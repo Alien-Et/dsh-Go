@@ -177,11 +177,12 @@ void main() {
     });
   }
 
-  for (final (action, ending) in [
+  for (final (action, ending, separator) in [
     for (final action in ['delete_card', 'forget', 'agent_forget'])
-      for (final ending in ['', '。']) (action, ending),
+      for (final ending in ['', '。'])
+        for (final separator in ['，', '!', '！', '?', '？']) (action, ending, separator),
   ]) {
-    test('$action retires a pending literal duplicate with ending "$ending" that never proved the forgotten card', () {
+    test('$action retires a pending literal duplicate with ending "$ending" before "$separator" that never proved the forgotten card', () {
       final original = say('original', '我喝咖啡不加糖。');
       final creating = begin(original);
       final remembered = call(creating, 'remember-original', 'remember', {
@@ -190,7 +191,7 @@ void main() {
       expect(remembered.applied, isTrue, reason: remembered.code);
       store.closeAgentTurn(creating);
       final target = actualCard(remembered.targetId!);
-      final repeated = say('unserved-repeat', '我喝咖啡不加糖，早餐也一样。');
+      final repeated = say('unserved-repeat', '我喝咖啡不加糖${separator}早餐也一样。');
       final waiting = say('independent-waiting', '我开始学长笛。');
       final keywordOnly = say('keyword-only', '我想去咖啡馆听音乐。');
       expect(target['evidence'], everyElement(containsPair('message_id', original['id'])));
@@ -268,14 +269,39 @@ void main() {
     expect(claim!['source_revisions'], {waiting['id']: 1});
   });
 
-  test('a decimal point does not split a pending number into a literal duplicate', () {
-    final target = seed('药量是 1。');
-    final waiting = say('decimal-update', '药量是 1.5，从明天开始。');
+  for (final ending in ['。', '.']) {
+    test('a decimal point is not the end of a pending fact with "$ending"', () {
+      final target = seed('药量是 1$ending');
+      final waiting = say('decimal-update', '药量是 1.5，从明天开始。');
+      store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+      expect(store.messages().single, allOf(
+        containsPair('text', waiting['text']),
+        containsPair('source_rev', 1),
+        containsPair('extraction_state', 'pending'),
+      ));
+      reopen();
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      );
+      expect(claim, isNotNull);
+      expect(claim!['source_revisions'], {waiting['id']: 1});
+    });
+  }
+
+  test('a decimal prefix does not hide a later exact sentence occurrence', () {
+    final target = seed('药量是 1.');
+    final waiting = say('later-exact', '药量是 1.5；旧记录药量是 1. 今天确认过。');
     store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
     expect(store.messages().single, allOf(
       containsPair('text', waiting['text']),
-      containsPair('extraction_state', 'pending'),
+      containsPair('source_rev', 1),
+      containsPair('extraction_state', 'skipped'),
+      containsPair('extraction_reason', 'history_cutoff'),
     ));
+    reopen();
+    expect(store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    ), isNull);
   });
 
   test('forgetting a private fact keeps another character literal duplicate pending', () {
