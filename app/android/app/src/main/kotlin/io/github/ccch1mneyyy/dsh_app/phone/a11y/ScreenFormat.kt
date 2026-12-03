@@ -314,7 +314,10 @@ object ScreenFormat {
             return "w${window.id}|${node.bounds}|$role|$identity" + (checkedState?.let { "|c=$it" } ?: "")
         }
 
-        fun observationKey() = "${fingerprint()}|${content.orEmpty().length}:${content.orEmpty()}|${states.joinToString("|") { "${it.length}:$it" }}"
+        fun observationKey(): String {
+            val description = clean(node.desc).orEmpty()
+            return "${fingerprint()}|${content.orEmpty().length}:${content.orEmpty()}|${description.length}:$description|${states.joinToString("|") { "${it.length}:$it" }}"
+        }
 
         fun key() = "$role|${clip(label, LABEL_CAP)}"
 
