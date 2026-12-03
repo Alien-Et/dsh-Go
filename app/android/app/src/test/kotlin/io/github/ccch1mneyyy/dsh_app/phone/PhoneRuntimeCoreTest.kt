@@ -112,6 +112,7 @@ class PhoneRuntimeCoreTest {
             var settleDurationMs: Long? = null
             var dispatchCapture: (() -> RuntimeFrame?)? = null
             var beforeAction: ((PhoneAction, RuntimeWait?) -> Unit)? = null
+            var afterNativeMissing: () -> Unit = {}
             var reportDispatchObservation = true
             var afterAcknowledgement: ((RuntimeWait?) -> Unit)? = null
             var localOcr: LocalOcrVisual.Output? = null
@@ -225,7 +226,12 @@ class PhoneRuntimeCoreTest {
                         reference.nodes.count { it.element.dispatchIdentity == original.dispatchIdentity },
                         reference.frame.complete && reference.frame.targetComplete,
                         fresh.complete && fresh.targetComplete, { it.element.dispatchIdentity }, { it.bounds },
-                        { it.fingerprint == original.fingerprint })
+                        { it.fingerprint == original.fingerprint }).also {
+                            if (it == DispatchTargetMatch.Result.Missing) {
+                                waiting.current()?.request?.onNativeTargetMissing?.invoke()
+                                afterNativeMissing()
+                            }
+                        }
                 return fresh to matched
             }
             private fun nativeRefusal(fresh: RuntimeFrame, result: DispatchTargetMatch.Result<*>): ActionResult {
@@ -325,10 +331,16 @@ class PhoneRuntimeCoreTest {
                             reference.nodes.count { it.element.dispatchIdentity == original.dispatchIdentity },
                             reference.frame.complete && reference.frame.targetComplete,
                             latest!!.complete && latest!!.targetComplete, { it.element.dispatchIdentity }, { it.bounds },
-                            { it.fingerprint == original.fingerprint })
+                            { it.fingerprint == original.fingerprint }).also {
+                                if (it == DispatchTargetMatch.Result.Missing) {
+                                    waiting.current()?.request?.onNativeTargetMissing?.invoke()
+                                    afterNativeMissing()
+                                }
+                            }
                     val found = (matched as? DispatchTargetMatch.Result.Found)?.target
                         ?: return CollectResult(emptyList(), 0, DispatchTargetMatch.refusal(matched, "list"), snapshot,
-                            rejection = CollectRejection.INVALID_TARGET)
+                            rejection = if (matched is DispatchTargetMatch.Result.Ambiguous)
+                                CollectRejection.TARGET_AMBIGUOUS else CollectRejection.TARGET_NOT_FOUND)
                     val shown = latest!!.formatted.elements.singleOrNull { it.ref == found.ref && it.windowId == found.windowId }
                     val canonical = shown?.takeIf { latest!!.complete && latest!!.targetComplete && latest!!.formatted.hidden == 0 }?.let {
                         PhoneSelector.resolve(PlanSelector.Id(snapshot.id, it.id), latest!!.formatted, snapshot.id) as? SelectorResolution.Found
@@ -2488,6 +2500,52 @@ class PhoneRuntimeCoreTest {
             assertTrue(f.actions.isEmpty())
             assertTrue(f.prompts.isEmpty())
         }
+    }
+
+    @Test fun optionalNativeMissingKeepsCoreReadAndStopPriorityForBothScreens() {
+        for (screen in PhoneScreen.entries) for (collect in listOf(false, true))
+            for (resultKind in listOf("missing", "read_denied", "stopped", "sensitive")) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                f.tasks.begin()
+                f.tasks.approve("sample.app")
+                driver.nodes = if (collect) listOf(UiNode(ref = 5, desc = "Items", scrollable = true,
+                    bounds = bounds, children = listOf(button("row")))) else listOf(button("Target"))
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false))
+                val original = checkNotNull(driver.latest).snapshot.id
+                driver.nodes = listOf(button("Other", 200))
+                var missingFacts = 0
+                driver.afterNativeMissing = {
+                    missingFacts++
+                    when (resultKind) {
+                        "read_denied" -> f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+                        "stopped" -> driver.waiting.current()?.recordStop(RuntimeStop(PlanOutcome.STOPPED, "paused"))
+                        "sensitive" -> driver.waiting.current()?.recordStop(RuntimeStop(PlanOutcome.SENSITIVE, "hidden content"))
+                    }
+                }
+                val step = mapOf("do" to if (collect) "collect" else "tap",
+                    "on" to mapOf("screen" to original, "id" to 1), "optional" to true,
+                    "expect" to mapOf("exists" to mapOf("text" to "Never shown"))) +
+                    if (collect) mapOf("max_pages" to 1) else emptyMap()
+                val result = f.runOn(screen, step, mapOf("do" to "read"))
+                val expected = when (resultKind) {
+                    "missing" -> "done"
+                    "read_denied" -> "denied"
+                    else -> resultKind
+                }
+                assertEquals("$screen/collect=$collect/$resultKind", expected, result["outcome"])
+                val plan = checkNotNull(f.lastOutput!!.nativePlanResult)
+                assertEquals(1, missingFacts)
+                assertEquals(resultKind == "missing", plan.steps.first().skipped)
+                assertEquals(if (resultKind == "missing") 2 else 1, plan.steps.size)
+                assertNull(plan.steps.first().satisfiedExpect)
+                assertTrue(f.actions.isEmpty())
+                assertTrue(f.prompts.isEmpty())
+                assertEquals(if (collect) 1 else 0, driver.collectRequests.size)
+                if (resultKind == "missing") {
+                    assertEquals(3, driver.observeCalls)
+                    assertEquals(4, driver.reads)
+                }
+            }
     }
 
     @Test fun refusedSensitiveActionStopsWithoutRetryOrNextAction() {

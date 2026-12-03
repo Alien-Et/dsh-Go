@@ -112,6 +112,10 @@ class PhoneInterpreterTest {
                 actual = when (matched) {
                     is DispatchTargetMatch.Result.Found -> matched.target
                     is DispatchTargetMatch.Result.Ambiguous -> return RuntimeDispatch(PlanOutcome.AMBIGUOUS, current)
+                    DispatchTargetMatch.Result.Missing -> {
+                        wait.onNativeTargetMissing?.invoke()
+                        return RuntimeDispatch(PlanOutcome.NOT_FOUND, current)
+                    }
                     else -> return RuntimeDispatch(PlanOutcome.NOT_FOUND, current)
                 }
                 val canonical = PhoneSelector.resolve(PlanSelector.Id(current.snapshot.id, actual.id),
@@ -1051,6 +1055,57 @@ class PhoneInterpreterTest {
         assertEquals(listOf(true, false), result.steps.map { it.skipped })
         assertEquals(WaitedFor.NONE, result.steps.first().waitedFor)
         assertEquals(1, host.actions.size)
+    }
+
+    @Test fun aNativeMissingOptionalTargetSkipsItsExpectationAndContinuesWithoutInput() {
+        for (optional in listOf(false, true)) {
+            val source = frame("s1")
+            val host = Host(source).apply { current = frame("s2", nodes = listOf(button("other", 200))) }
+            val result = execute(host, PlanStep(PlanAction.Tap(PlanSelector.Id("s1", 1)),
+                PlanCondition.Exists(PlanSelector.Literal(text = "also absent")), optional), PlanStep(PlanAction.Read))
+            assertEquals(if (optional) PlanOutcome.DONE else PlanOutcome.NOT_FOUND, result.outcome)
+            assertEquals(optional, result.steps.first().skipped)
+            assertEquals(if (optional) 2 else 1, result.steps.size)
+            assertNull(result.steps.first().satisfiedExpect)
+            assertNull(result.steps.first().packageAfter)
+            assertNull(result.steps.first().resolved)
+            assertFalse(result.steps.first().targetRecordable)
+            assertEquals(0, host.awaits)
+            assertEquals(if (optional) 2 else 1, host.observes)
+            assertTrue(host.actions.isEmpty())
+        }
+    }
+
+    @Test fun optionalNativeTargetsDoNotSkipReplacementAmbiguityOrAPartialAbsence() {
+        for (scenario in listOf("replaced", "ambiguous", "partial")) {
+            val source = frame("s1")
+            val host = Host(source).apply {
+                current = when (scenario) {
+                    "replaced" -> frame("s2", nodes = listOf(button("different")))
+                    "ambiguous" -> frame("s2", nodes = listOf(button("next", 200), button("next", 300)))
+                    else -> frame("s2", complete = false, nodes = listOf(button("other", 200)))
+                }
+            }
+            val result = execute(host, PlanStep(PlanAction.Tap(PlanSelector.Id("s1", 1)), optional = true),
+                PlanStep(PlanAction.Read))
+            assertEquals(scenario, if (scenario == "replaced") PlanOutcome.NOT_FOUND else PlanOutcome.AMBIGUOUS,
+                result.outcome)
+            assertEquals(1, result.steps.size)
+            assertFalse(result.steps.single().skipped)
+            assertEquals(1, host.observes)
+            assertTrue(host.actions.isEmpty())
+        }
+    }
+
+    @Test fun aNotFoundOutcomeAfterInputCannotSkipAnOptionalNativeStep() {
+        val host = Host(frame()).apply { dispatchFailure = RuntimeStop(PlanOutcome.NOT_FOUND, "later lookup failed") }
+        val result = execute(host, PlanStep(PlanAction.Tap(PlanSelector.Id("s1", 1)), optional = true),
+            PlanStep(PlanAction.Read))
+        assertEquals(PlanOutcome.NOT_FOUND, result.outcome)
+        assertEquals(1, result.steps.size)
+        assertFalse(result.steps.single().skipped)
+        assertEquals(1, host.actions.size)
+        assertEquals(1, host.observes)
     }
 
     @Test fun anAbsentRequiredTargetStopsWithoutDispatch() {
