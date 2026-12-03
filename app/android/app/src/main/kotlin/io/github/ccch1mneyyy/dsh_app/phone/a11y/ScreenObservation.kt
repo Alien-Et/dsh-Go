@@ -10,8 +10,8 @@ internal class ScreenObservation(
     val incomplete: Boolean,
     val elements: List<String>,
 ) {
-    // A masked screenshot does not authorize gestures on a password/code page, even after approval.
-    val hasSecretFields = secretFieldBounds(windows).isNotEmpty()
+    private val secretBounds = secretFieldBounds(windows)
+    val hasSecretFields = secretBounds.isNotEmpty()
     val poorTree = windows.isNotEmpty() && ScreenFormat.textCount(windows) < ScreenFormat.POOR_TREE
     private data class Window(val id: Int, val kind: WindowKind, val packageName: String?, val title: String?, val bounds: Box)
     private val windows = windows.map { Window(it.id, it.kind, it.packageName, it.title, it.bounds) }
@@ -51,8 +51,22 @@ internal class ScreenObservation(
 
     /** A canvas may have no numbered elements, but still has a usable, stable image viewport. */
     fun reusableCoordinates(previous: ScreenObservation): Boolean =
+        coordinateContextMatches(previous) && !hasSecretFields && !previous.hasSecretFields
+
+    /** Coordinate gestures use the full native secret geometry, not the formatted element budget. */
+    fun reusableCoordinates(previous: ScreenObservation, x: Int, y: Int, x2: Int, y2: Int,
+                            secretFieldsUnlocked: Boolean): Boolean =
+        coordinateContextMatches(previous) &&
+            (secretFieldsUnlocked || !secretFieldsOnPath(previous, x, y, x2, y2))
+
+    fun secretFieldsOnPath(previous: ScreenObservation, x: Int, y: Int, x2: Int, y2: Int): Boolean {
+        // The old image may mask a field that moved; an unreadable extent cannot prove separation.
+        fun intersects(bounds: List<Box>) = bounds.any { it.isEmpty || it.intersectsSegment(x, y, x2, y2) }
+        return intersects(secretBounds) || intersects(previous.secretBounds)
+    }
+
+    private fun coordinateContextMatches(previous: ScreenObservation): Boolean =
         !unavailable && !previous.unavailable && !incomplete && !previous.incomplete &&
-            !hasSecretFields && !previous.hasSecretFields &&
             keyboardShown != null && keyboardShown == previous.keyboardShown &&
             sameContext(previous) && elements == previous.elements
 }

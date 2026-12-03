@@ -1340,6 +1340,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         } else null
         val beforeImage: ImageObservation
         val dispatchObservation: ScreenObservation
+        val nativeSecretPath: Boolean
         val originalScope = visual.scope(snap.id)
         // Taken before verifying: a window shown after it refuses the start even when the scope is unknown.
         val transitions = visual.transitions()
@@ -1350,9 +1351,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (unavailable(cap)) return ActionResult(false, "这一屏读不到内容（可能受敏感视图策略限制），不盲点。请 handoff。", toSnapshot(publish(cap, false)))
             // l10n:keep agent screen result
             val current = observation(cap)
-            if (!current.reusableCoordinates(snap.observation)) {
-                val reason = if (current.hasSecretFields || snap.observation.hasSecretFields)
-                    "当前或上次观察含密码 / 验证码 / 支付框，不执行坐标手势。请 handoff 交给用户。" // l10n:keep agent safety result
+            nativeSecretPath = current.secretFieldsOnPath(snap.observation, point.first, point.second,
+                end?.first ?: point.first, end?.second ?: point.second)
+            if (!current.reusableCoordinates(snap.observation, point.first, point.second,
+                    end?.first ?: point.first, end?.second ?: point.second, lifted.secretFields)) {
+                val reason = if (nativeSecretPath && !lifted.secretFields)
+                    "坐标手势经过密码 / 验证码 / 支付框，或秘密框范围不明，不代操作。请 handoff 交给用户。" // l10n:keep agent safety result
                 else "无法确认当前界面仍与截图一致，没有点击。请重新看屏幕。" // l10n:keep agent screen result
                 return ActionResult(false, reason, toSnapshot(publish(cap, false)))
             }
@@ -1384,7 +1388,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val admission = coordinateAdmission ?: { claim: () -> Boolean -> allowed() && claim() }
         val start: (() -> Boolean) -> Boolean = { send ->
             actuator.coordinateStart({ published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
-                (!secretPath || lifted.secretFields) && visual.isCurrent(dispatchScope, transitions) }, admission, deadline, send)
+                (!(secretPath || nativeSecretPath) || lifted.secretFields) && visual.isCurrent(dispatchScope, transitions) }, admission, deadline, send)
         }
         // l10n:keep agent screen result
         val accepted = when (a.gesture) {
