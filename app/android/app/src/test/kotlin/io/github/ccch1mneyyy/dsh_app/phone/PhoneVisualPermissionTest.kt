@@ -231,13 +231,18 @@ class PhoneVisualPermissionTest {
         }
     }
 
-    @Test fun ordinaryAllowOnceKeepsTheIndependentVisualConsent() {
+    @Test fun ordinaryAllowOnceCoversOnlyTheCurrentCoordinateAction() {
         Fixture().use { f ->
-            f.decision = { if (it.visualScope != null) Decision.ALLOW_VISUAL_FOR_TASK else Decision.ALLOW_ONCE }
-            f.read(); assertFalse(f.tap().isError)
-            assertEquals(2, f.asks.size)
-            assertNotNull(f.asks[1].visualScope)
-            assertFalse(f.tasks.isApproved("example.app"))
+            f.decision = { Decision.ALLOW_ONCE }
+            repeat(2) { index ->
+                f.read(); assertFalse(f.tap().isError)
+                assertEquals(index + 1, f.asks.size)
+                assertEquals(index + 1, f.actions)
+                assertTrue(f.asks.all { it.visualScope == null })
+                assertFalse(f.tasks.isApproved("example.app"))
+                assertFalse(f.tasks.isWaived)
+                assertFalse(f.tasks.hasVisualGrant(checkNotNull(f.tasks.activeOwner()), checkNotNull(f.scope)))
+            }
         }
     }
 
