@@ -36,12 +36,20 @@ internal object BackgroundObserveTarget {
         return BackgroundTargetMatch.expected(value) != null
     }
 
+    /** Ordinary native reads retain the existing same-package rule when the observed uid is unreadable. */
+    fun sourceMatches(target: PhoneAppIdentity, value: (String) -> Any?): Boolean {
+        val pkg = value(Proto.PKG)
+        val uid = value(Proto.TARGET_UID)
+        return TargetIdentity.supported(value(Proto.TARGET_IDENTITY_VERSION)) && pkg is String && pkg.isNotBlank() &&
+            (uid == null || uid is Int && uid >= 0) && TargetIdentity.sameApp(pkg, uid as? Int, target)
+    }
+
     /** Match before output truncation; only the final result is projected onto the emitted prefix. */
-    fun resolve(value: (String) -> Any?, shown: PhoneAppIdentity?, current: List<Element>,
+    fun resolve(value: (String) -> Any?, shownPackage: String?, shownUid: Int?, current: List<Element>,
                 complete: Boolean, emittedCount: Int): Result {
         if (!validRequest(Proto.OP_OBSERVE, true, value)) return Result.Missing
-        val expected = TargetIdentity.requested(value(Proto.PKG) as String, value(Proto.TARGET_UID))
-        if (expected != shown) return Result.Missing
+        val expected = checkNotNull(TargetIdentity.requested(value(Proto.PKG) as String, value(Proto.TARGET_UID)))
+        if (!TargetIdentity.sameApp(shownPackage, shownUid, expected)) return Result.Missing
         return when (val matched = BackgroundTargetMatch.resolve(value, current, complete)) {
             is DispatchTargetMatch.Result.Found -> if (matched.target.id <= emittedCount)
                 Result.Found(matched.target.id) else Result.Omitted(matched.target.id)

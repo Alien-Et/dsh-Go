@@ -16,8 +16,9 @@ class BackgroundObserveTargetTest {
     private fun request(old: Element = element(), original: List<Element> = listOf(old)) =
         checkNotNull(BackgroundObserveTarget.request(app, old, original))
     private fun match(current: List<Element>, old: Element = element(), original: List<Element> = listOf(old),
-                      complete: Boolean = true, emitted: Int = current.size, shown: PhoneAppIdentity? = app) =
-        BackgroundObserveTarget.resolve(request(old, original)::get, shown, current, complete, emitted)
+                      complete: Boolean = true, emitted: Int = current.size,
+                      shownPackage: String? = app.packageName, shownUid: Int? = app.uid) =
+        BackgroundObserveTarget.resolve(request(old, original)::get, shownPackage, shownUid, current, complete, emitted)
     private fun packet(result: BackgroundObserveTarget.Result, emitted: Int = 2): Map<String, Any> =
         BackgroundObserveTarget.encode(result) + (Proto.COUNT to emitted)
     private fun decode(fields: Map<String, Any?>) = BackgroundObserveTarget.decode(fields::get)
@@ -57,7 +58,7 @@ class BackgroundObserveTargetTest {
             val malformed = fields + (key to value)
             assertFalse(key, BackgroundObserveTarget.validRequest(Proto.OP_OBSERVE, true, malformed::get))
             assertEquals(key, BackgroundObserveTarget.Result.Missing,
-                BackgroundObserveTarget.resolve(malformed::get, app, listOf(element()), true, 1))
+                BackgroundObserveTarget.resolve(malformed::get, app.packageName, app.uid, listOf(element()), true, 1))
         }
     }
 
@@ -113,9 +114,33 @@ class BackgroundObserveTargetTest {
         assertEquals(BackgroundObserveTarget.Result.Missing, match(emptyList()))
     }
 
-    @Test fun anotherPackageUidOrUnknownUidCannotMatchAnOldAppTarget() {
-        for (shown in listOf(null, app.copy(uid = app.uid + 1), app.copy(packageName = "another.app")))
-            assertEquals(BackgroundObserveTarget.Result.Missing, match(listOf(element()), shown = shown))
+    @Test fun anotherPackageOrKnownDifferentUidCannotMatchAnOldAppTarget() {
+        assertEquals(BackgroundObserveTarget.Result.Missing, match(listOf(element()), shownPackage = null, shownUid = null))
+        assertEquals(BackgroundObserveTarget.Result.Missing, match(listOf(element()), shownPackage = "another.app"))
+        assertEquals(BackgroundObserveTarget.Result.Missing, match(listOf(element()), shownUid = app.uid + 1))
+    }
+
+    @Test fun anUnreadableObservedUidKeepsTheExistingNativeRuleWithoutInventingAReceipt() {
+        val response = mapOf<String, Any?>(Proto.TARGET_IDENTITY_VERSION to 1, Proto.PKG to app.packageName)
+        assertEquals(BackgroundObserveTarget.Result.Found(1), match(listOf(element()), shownUid = null))
+        assertTrue(BackgroundObserveTarget.sourceMatches(app, response::get))
+        assertFalse(TargetIdentity.receipt(app, response[Proto.TARGET_IDENTITY_VERSION], response[Proto.PKG],
+            response[Proto.TARGET_UID]))
+        assertFalse(response.containsKey(Proto.TARGET_UID))
+        assertEquals(app.uid, request()[Proto.TARGET_UID])
+    }
+
+    @Test fun nativeSourceChecksStillRejectWrongVersionsPackagesAndMalformedUids() {
+        val response = mapOf<String, Any?>(Proto.TARGET_IDENTITY_VERSION to 1,
+            Proto.PKG to app.packageName, Proto.TARGET_UID to app.uid)
+        assertTrue(BackgroundObserveTarget.sourceMatches(app, response::get))
+        assertTrue(BackgroundObserveTarget.sourceMatches(app, (response + (Proto.TARGET_UID to null))::get))
+        val invalid = listOf(Proto.TARGET_IDENTITY_VERSION to null, Proto.TARGET_IDENTITY_VERSION to 0,
+            Proto.TARGET_IDENTITY_VERSION to 1L, Proto.PKG to null, Proto.PKG to " ", Proto.PKG to 1,
+            Proto.PKG to "another.app", Proto.TARGET_UID to app.uid + 1, Proto.TARGET_UID to -1,
+            Proto.TARGET_UID to app.uid.toLong(), Proto.TARGET_UID to "12345")
+        for ((key, value) in invalid)
+            assertFalse(key, BackgroundObserveTarget.sourceMatches(app, (response + (key to value))::get))
     }
 
     @Test fun everyReadOnlyResultHasATypedRoundTrip() {

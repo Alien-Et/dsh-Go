@@ -1187,7 +1187,7 @@ class PrivilegedDisplayCore internal constructor(
         if (targetRequest != null) {
             // Match the full copied native tree, including nodes omitted from the wire prefix.
             val native = elements.mapIndexed { index, node -> targetElement(index + 1, node) }
-            attachObserveTarget(BackgroundObserveTarget.resolve(targetRequest::get, shown.identity, native,
+            attachObserveTarget(BackgroundObserveTarget.resolve(targetRequest::get, shown.packageName, shown.uid, native,
                 tree?.complete == true, response.getInt(Proto.COUNT)), response)
         }
         // Only expose indices that survived the actual bounded output, never merely <=120.
