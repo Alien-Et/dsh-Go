@@ -749,7 +749,7 @@ class PhoneSkillCoreTest {
                         "savedTarget=${Json.write(script.steps.last()["on"])} " +
                         "training=[${trainingDevice.actions},${trainingDevice.screenReads},${trainingDevice.captureNodes},${clock.waitMs},${clock.now}]")
                     assertEquals(second, script.steps.last()["on"])
-                    assertTrue(script.parameters.all { it.label == it.name })
+                    assertTrue(script.parameters.all { it.label.isEmpty() })
                     val replayDevice = device("new primary", "new destination")
                     f.mainDriver = replayDevice
                     val replayKey = PhoneSkillRuns.Key("chat", "replay-two-fields")

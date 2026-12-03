@@ -127,7 +127,7 @@ class PhoneSkillScriptEditingTest {
         assertTrue(compiled.toString(), compiled is PhoneSkillScriptCompiler.Result.Ready)
         val original = (compiled as PhoneSkillScriptCompiler.Result.Ready).script
         val parameter = original.parameters.single()
-        assertEquals(parameter.name, parameter.label)
+        assertEquals("", parameter.label)
 
         val s = store()
         val before = install(s, original.toMap())
@@ -139,7 +139,14 @@ class PhoneSkillScriptEditingTest {
         assertEquals(before.body, saved.body)
         assertEquals(before.status, saved.status)
         assertEquals(Json.write(saved.script), Json.write(reply["script"]))
-        assertEquals(changed.parameters.single().name, changed.parameters.single().label)
+        assertEquals("", changed.parameters.single().label)
+        val second = call("skills.renameScriptParameter", store(), mapOf("parameter" to "query", "newName" to "Search"))
+        val reopened = store().get(name)
+        val twice = PhoneSkillScript.parse(checkNotNull(reopened.script))
+        assertEquals("Search", twice.parameters.single().name)
+        assertEquals("", twice.parameters.single().label)
+        assertEquals(original.bind(mapOf(parameter.name to "replacement")), twice.bind(mapOf("Search" to "replacement")))
+        assertEquals(Json.write(reopened.script), Json.write(second["script"]))
     }
 
     @Test fun renameThroughAnObservedLabelKeepsItsSourceAfterReload() {
@@ -188,6 +195,18 @@ class PhoneSkillScriptEditingTest {
         assertEquals(before.status, saved.status)
         assertEquals(Json.write(saved.script), Json.write(secondReply["script"]))
         assertEquals("Search", changed.parameters.single().label)
+    }
+
+    @Test fun renamePreservesALegacyNonemptyLabelEvenWhenItEqualsTheOldName() {
+        val original = script().toMap() + ("parameters" to listOf(mapOf("name" to "query", "label" to "query"),
+            mapOf("name" to "scope", "label" to "Scope")))
+        val s = store()
+        install(s, original)
+        call("skills.renameScriptParameter", s, mapOf("parameter" to "query", "newName" to "renamed"))
+        val changed = PhoneSkillScript.parse(checkNotNull(store().get(name).script))
+        assertEquals(listOf("query", "Scope"), changed.parameters.map { it.label })
+        assertEquals(PhoneSkillScript.parse(original).bind(mapOf("query" to "item", "scope" to "folder")),
+            changed.bind(mapOf("renamed" to "item", "scope" to "folder")))
     }
 
     @Test fun invalidDuplicateAndMissingParameterNamesLeaveTheSavedPairUntouched() {

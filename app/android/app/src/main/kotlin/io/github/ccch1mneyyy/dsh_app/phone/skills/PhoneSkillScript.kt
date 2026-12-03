@@ -16,6 +16,7 @@ internal class PhoneSkillScript private constructor(
     val steps: List<Map<String, Any?>>,
     val apps: List<App>,
 ) {
+    /** Empty means no observed field name; editing preserves legacy nonempty labels. */
     data class Parameter(val name: String, val label: String)
     data class App(val packageName: String, val version: Long? = null, val signature: String? = null) {
         fun toMap(): Map<String, Any?> = buildMap {
@@ -43,9 +44,7 @@ internal class PhoneSkillScript private constructor(
             else -> value
         }
         return parse(document + mapOf("steps" to rename(steps), "parameters" to parameters.map {
-            // The parameter name also serves as the fallback for an unknown input label.
-            mapOf("name" to if (it.name == parameter) newName else it.name,
-                "label" to if (it.name == parameter && it.label == parameter) newName else it.label)
+            mapOf("name" to if (it.name == parameter) newName else it.name, "label" to it.label)
         }))
     }
 
