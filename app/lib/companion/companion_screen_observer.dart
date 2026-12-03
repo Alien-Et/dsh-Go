@@ -428,6 +428,7 @@ class CompanionScreenObserver {
             'mood': reading.mood,
             'salience': reading.salience,
             'emotion': reading.emotion,
+            'quip': reading.quip,
           },
           isCurrentObservation: () => _valid(token, generation, requireIdle: _pace.waitsForIdle(reading)),
         );
