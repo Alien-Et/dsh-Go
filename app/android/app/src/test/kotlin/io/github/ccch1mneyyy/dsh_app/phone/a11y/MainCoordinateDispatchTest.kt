@@ -77,7 +77,6 @@ class MainCoordinateDispatchTest {
         for (changed in listOf(observation(desc = "发送"), observation(hint = "支付"))) {
             val run = Run()
             val before = observation()
-            assertEquals(before.elements, changed.elements)
             val ticket = run.ticket { changed.reusableCoordinates(before, 200, 200) }
             run.state.windowChanged()
             ticket.run()

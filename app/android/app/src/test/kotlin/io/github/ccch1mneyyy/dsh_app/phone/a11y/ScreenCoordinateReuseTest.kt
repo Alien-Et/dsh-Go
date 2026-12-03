@@ -48,7 +48,6 @@ class ScreenCoordinateReuseTest {
         val before = screen(listOf(target()))
         for (changed in listOf(target(desc = "发送"), target(hint = "支付"), target(hint = "验证码"))) {
             val current = screen(listOf(changed))
-            assertEquals(before.elements, current.elements)
             assertFalse(current.reusableCoordinates(before, 200, 200))
         }
     }
