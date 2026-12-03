@@ -61,6 +61,8 @@ internal class Capture(
     val visitedNodes: Int = 0,
     /** Window-event revision from before this enumeration, also used while the image is captured. */
     val imageTransitions: Long? = null,
+    /** Every on-screen content window was scanned, including windows below an opaque front. */
+    val targetComplete: Boolean = false,
 ) {
     val imagePackages: Set<String>? = if (imageWindows.any { it.packageName.isNullOrBlank() }) null
         else imageWindows.mapNotNull { it.packageName }.toSet() + windows.mapNotNull { it.packageName }
@@ -95,6 +97,7 @@ internal object TreeCapture {
         val natives = ArrayList<AccessibilityNodeInfo>(256)
         var count = 0
         var visitedNodes = 0
+        var contentWindows = 0
         var typedFresh = true
         var truncated = false
         var partial = false
@@ -225,6 +228,8 @@ internal object TreeCapture {
             typedEvents = st.typedEvents.takeIf { st.typedFresh },
             visitedNodes = st.visitedNodes,
             imageTransitions = imageTransitions,
+            targetComplete = all != null && chosen.isNotEmpty() && chosen.size == st.contentWindows &&
+                !st.truncated && !st.partial && hidden == null && unreadable == null,
         )
     }
 
@@ -248,10 +253,14 @@ internal object TreeCapture {
     }
 
     private fun imageWindowMetadata(all: List<AccessibilityWindowInfo>, screen: Box, st: State): List<CapturedImageWindow> = buildList {
+        val screenArea = screen.area.coerceAtLeast(1)
         for (w in all) {
             w.getBoundsInScreen(st.rect)
             val bounds = Box(st.rect.left, st.rect.top, st.rect.right, st.rect.bottom)
             if (bounds.intersect(screen).isEmpty) continue
+            if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION ||
+                w.type == AccessibilityWindowInfo.TYPE_SYSTEM && bounds.intersect(screen).area.toDouble() / screenArea >= 0.5)
+                st.contentWindows++
             var pkg: String? = null
             if (!Thread.currentThread().isInterrupted && SystemClock.uptimeMillis() < st.deadline) {
                 try {
