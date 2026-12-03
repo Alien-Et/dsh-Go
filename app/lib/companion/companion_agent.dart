@@ -551,10 +551,13 @@ class CompanionAgent extends ChangeNotifier {
       // asides must not evict an unanswered instruction or its conversation.
       screenLimit: 8,
     );
-    final oldLines = [
+    final priorRows = [
       for (final row in history)
-        if ((row['first_seq'] as int) < (run.source['first_seq'] as int))
-          row['role'] == 'user' ? CompanionLine.user(row['text'] as String) : CompanionLine.her(row['text'] as String),
+        if ((row['first_seq'] as int) < (run.source['first_seq'] as int)) row,
+    ];
+    final oldLines = [
+      for (final row in priorRows)
+        row['role'] == 'user' ? CompanionLine.user(row['text'] as String) : CompanionLine.her(row['text'] as String),
     ];
     List<Map<String, Object?>> messagesFrom(int skip) {
       final lines = companionLightContext(
@@ -563,9 +566,27 @@ class CompanionAgent extends ChangeNotifier {
         // would let the screen lines displace the conversation again.
         window: oldLines.length + 1,
       );
+      // Only the selected screen rows contribute this request-only detail.
+      // It follows history trimming and survives a process restart, without
+      // changing any stored/displayed line or inventing a fresh event.
+      final screenDetails = [
+        for (final row in priorRows.skip(skip))
+          if (row['role'] == 'assistant' && (row['id']! as String).startsWith(companionScreenLinePrefix))
+            if (row['screen_saw'] case final String saw when saw.isNotEmpty)
+              {
+                'id': row['id'], 'text': row['text'], 'saw': saw,
+                if (row['screen_app_label'] != null) 'app_label': row['screen_app_label'],
+                'said_at_utc': row['said_at_utc'],
+              },
+      ];
+      final context = screenDetails.isEmpty ? run.context : CompanionTurnContext(
+        {...?run.context?.data, 'screenLines': screenDetails}, run.context?.eventIds ?? const [],
+        sampledAt: run.context?.sampledAt ?? DateTime.fromMillisecondsSinceEpoch(run.source['said_at_utc']! as int, isUtc: true),
+        hasClock: run.context?.hasClock ?? false,
+      );
       final messages = companionRequestMessages(
         [for (final line in lines) (role: line.role, text: line.text)],
-        context: run.context,
+        context: context,
         memory: selection,
         assistantPage: run.assistantPage,
       );

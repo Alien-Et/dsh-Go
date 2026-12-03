@@ -1154,13 +1154,16 @@ class _CompanionAgentVisit {
     required ModelSelection source,
     String? app,
     String? scene,
+    String? saw,
   }) {
     final said = _screenLineWords(line);
+    final detail = companionScreenSaw(saw);
+    final label = app?.replaceAll(RegExp(r'[\x00-\x1f\x7f\s]+'), ' ').trim();
     final owner = memory;
     if (owner != null && said.isNotEmpty) {
       final now = clock();
       final id = companionScreenLineId(place.host);
-      owner.store.submitMessage(
+      final saved = owner.store.submitMessage(
         id: id,
         sessionId: place.phone ?? owner.store.lightSessionId,
         role: 'assistant',
@@ -1168,6 +1171,8 @@ class _CompanionAgentVisit {
         saidAtUtc: now.wallMs,
         offsetMinutes: now.offsetMinutes,
         characterId: characterId,
+        screenSaw: detail.isEmpty ? null : detail,
+        screenAppLabel: label == null || label.isEmpty ? null : label,
       );
       final client = boundClient;
       final hostSession = place.host;
@@ -1197,6 +1202,7 @@ class _CompanionAgentVisit {
                 text: said,
                 saidAtUtc: now.wallMs,
                 source: source,
+                saw: saved['screen_saw'] as String?,
               );
             })
             .catchError((Object error) {
@@ -1215,7 +1221,7 @@ class _CompanionAgentVisit {
       final dropped = earlier.sublist(0, earlier.length - 2).toSet();
       events = [for (final event in events) if (!dropped.contains(event)) event];
     }
-    remember('screen', companionScreenNote(said, app: app, scene: scene));
+    remember('screen', companionScreenNote(said, app: label, scene: scene, saw: detail));
   }
 
   Future<CompanionSnapshot?> refreshKeeper() async {

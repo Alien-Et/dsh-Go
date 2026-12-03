@@ -393,6 +393,7 @@ class CompanionScreenObserver {
         'type': 'screen_observation',
         'observed_at_ms': sample['observed_at_ms'],
         'package_name': sample['package_name'],
+        if (sample['app_label'] is String) 'app_label': sample['app_label'],
         'window_title': sample['window_title'],
         'capture_method': sample['capture_method'],
         'text': sample['text'],
@@ -428,6 +429,7 @@ class CompanionScreenObserver {
             'mood': reading.mood,
             'salience': reading.salience,
             'emotion': reading.emotion,
+            if (reading.saw.isNotEmpty) 'saw': reading.saw,
           },
           isCurrentObservation: () => _valid(token, generation, requireIdle: _pace.waitsForIdle(reading)),
         );
@@ -448,7 +450,8 @@ class CompanionScreenObserver {
           emotion: reading.emotion,
           observedAtMs: sample['observed_at_ms']! as int,
           source: classification.source,
-          app: sample['package_name']! as String,
+          app: context['app_label'] as String?,
+          saw: reading.saw,
           scene: reading.scene,
         );
         if (shown) _pace.shown(agent.screenElapsedMs, reading, quip: true);
