@@ -192,9 +192,10 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val image = snap.image ?: return null
         if (!image.isFresh(SystemClock.uptimeMillis())) return null
         val point = image.geometry.toScreen(action.x, action.y) ?: return null
+        val unreadable = snap.unreadable || snap.coordinateElements.isEmpty()
         val pkg = snap.observation.packageAt(point.first, point.second)
         mainCoordinateSafetyTarget(snap.id, snap.coordinateElements, point.first, point.second, snap.ocrScreen)?.let {
-            return VisualTarget(null, it.copy(packageName = pkg, appLabel = label(pkg)), unreadable = snap.unreadable)
+            return VisualTarget(null, it.copy(packageName = pkg, appLabel = label(pkg)), unreadable = unreadable)
         }
         if (action.gesture == PhoneAction.CoordinateGesture.TAP) {
             val scope = visual.scope(snap.id)
@@ -202,12 +203,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (scope != null && node != null) return VisualTarget(scope, TargetInfo(snap.id, 0, "按钮",
                 ScreenFormat.clip(ScreenMask.mask(node.text?.takeIf { it.isNotBlank() }
                     ?: node.description.orEmpty()), 160), scope.packageName, snap.appLabel,
-                isPassword = false, isSecretField = false, isEditable = false, viewId = node.viewId), unreadable = snap.unreadable)
+                isPassword = false, isSecretField = false, isEditable = false, viewId = node.viewId), unreadable = unreadable)
         }
         // A point's app comes from its own captured window, including a usable empty canvas.
         // Null is an explicit unknown app; Core must not replace it with the foreground app.
         VisualTarget(null, TargetInfo(snap.id, 0, "坐标", "", pkg, label(pkg),
-            isPassword = false, isSecretField = false, isEditable = false), unreadable = snap.unreadable) // l10n:keep native role
+            isPassword = false, isSecretField = false, isEditable = false), unreadable = unreadable) // l10n:keep native role
     }
 
     override fun runtimeFrame(screenId: String): RuntimeFrame? {
