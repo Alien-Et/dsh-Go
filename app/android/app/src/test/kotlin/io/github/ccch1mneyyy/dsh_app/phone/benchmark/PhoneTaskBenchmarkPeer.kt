@@ -186,12 +186,17 @@ internal class TaskBenchmarkDevice(
             failures += error.message ?: error.javaClass.simpleName
             null
         }
+        val timeAccounting = try { fixture.clock.timeTotals() } catch (error: IllegalStateException) {
+            failures += error.message ?: error.javaClass.simpleName
+            null
+        }
+        val timingComplete = !concurrentModelDelay && timeAccounting != null
         return mapOf("scenario" to scenario.id, "main_script_calls" to mainCalls, "fast_http_requests" to fastRequests,
             "main_output_chars" to mainChars, "native_output_chars" to nativeChars,
-            "elapsed_ms" to (fixture.clock.now - 1).takeUnless { concurrentModelDelay },
+            "elapsed_ms" to (fixture.clock.now - 1).takeIf { timingComplete },
             "device_clock_ms" to fixture.clock.now - 1, "model_delay_ms" to modelDelayMs,
-            "time_accounting_ms" to fixture.clock.timeTotals(),
-            "timing_complete" to !concurrentModelDelay, "original_checks" to verified,
+            "time_accounting_ms" to timeAccounting,
+            "timing_complete" to timingComplete, "original_checks" to verified,
             "goal_verified" to (failures.isEmpty() && row != null), "assertion_failures" to failures,
             "screen_reads" to fixture.driver.screenReads, "capture_nodes" to fixture.driver.captureNodes,
             "dispatches" to fixture.driver.actions, "wait_ms" to fixture.clock.waitMs,
