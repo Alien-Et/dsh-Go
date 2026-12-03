@@ -28,26 +28,26 @@ class PhoneSkillPackageMentionTest {
             PhoneSkillValidation::clean, PhoneSkillValidation::redactLegacy) { 1000L }
     }
 
-    private fun proposal(steps: String): PhoneSkillDrafter.Proposal {
+    private fun proposal(steps: String, app: String = packageName): PhoneSkillDrafter.Proposal {
         val trace = PhoneTaskTrace()
         trace.start(owner)
         repeat(3) {
-            val ticket = trace.beginAction(owner, PhoneAction.Tap("s1", 1), null, packageName)
+            val ticket = trace.beginAction(owner, PhoneAction.Tap("s1", 1), null, app)
             assertNotNull(ticket)
             trace.finish(ticket, true, false, true)
         }
         trace.complete(owner, true)
         val snapshot = trace.snapshot(owner)!!
-        assertEquals(listOf(packageName), snapshot.steps.mapNotNull { it.packageName }.distinct())
+        assertEquals(listOf(app), snapshot.steps.mapNotNull { it.packageName }.distinct())
         val request = PhoneSkillDrafter.prepare("Draft a procedure", true, snapshot, emptyList())!!
-        val body = document.copy(sections = document.sections + ("steps" to steps))
+        val body = document.copy(apps = listOf(app), sections = document.sections + ("steps" to steps))
             .render("trial", "learned", null)
             .replace("source: learned\nstate: trial\ndisable-model-invocation: true\nuser-invocable: false\n", "")
         return request.parse(body)!!
     }
 
-    private fun install(steps: String = document.sections.getValue("steps")): PhoneSkillSaved {
-        val proposed = proposal(steps)
+    private fun install(steps: String = document.sections.getValue("steps"), app: String = packageName): PhoneSkillSaved {
+        val proposed = proposal(steps, app)
         val store = store()
         return store.accept(store.putDraft(proposed.document, from, proposed.target).id)
     }
@@ -70,6 +70,18 @@ class PhoneSkillPackageMentionTest {
         val reply = save(steps)
         val reloaded = store().get(document.name)
         assertEquals(listOf(packageName), reloaded.document.apps)
+        assertEquals(steps, reloaded.document.sections["steps"])
+        assertEquals(reloaded.document.sections, reply["sections"])
+        assertEquals(reloaded.body, reply["body"])
+    }
+
+    @Test fun declaredPackageDigitsSurviveSaveAndReload() {
+        val app = "phone.notes12"
+        install(app = app)
+        val steps = "Open phone.notes12."
+        val reply = save(steps)
+        val reloaded = store().get(document.name)
+        assertEquals(listOf(app), reloaded.document.apps)
         assertEquals(steps, reloaded.document.sections["steps"])
         assertEquals(reloaded.document.sections, reply["sections"])
         assertEquals(reloaded.body, reply["body"])
