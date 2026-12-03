@@ -127,6 +127,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val readPackages: Set<String>,
         val runtimeKeys: List<String>,
         val runtimeComplete: Boolean,
+        val targetComplete: Boolean,
         val treeNodeVisits: Long,
         val coordinateElements: List<ScreenElement>,
     ) {
@@ -211,7 +212,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val snap = latest ?: return null
         if (!published() || snap.id != screenId) return null
         return RuntimeFrame(toSnapshot(snap), snap.ocrConditionScreen ?: snap.ocrScreen ?: snap.screen, snap.runtimeKeys, snap.runtimeComplete,
-            snap.observation.hasSecretFields, snap.treeNodeVisits)
+            snap.observation.hasSecretFields, snap.treeNodeVisits, targetComplete = snap.targetComplete)
     }
 
     override fun runtimeBaseline(): RuntimeFrame? = synchronized(lock) {
@@ -1739,7 +1740,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private fun runtimeCapture(cap: Capture, observed: ScreenObservation): RuntimeFrame {
         val snap = formatCapture(cap, false, "${screen.prefix}0", observed)
         return RuntimeFrame(toSnapshot(snap), snap.screen, snap.runtimeKeys, snap.runtimeComplete,
-            observed.hasSecretFields, snap.treeNodeVisits)
+            observed.hasSecretFields, snap.treeNodeVisits, targetComplete = snap.targetComplete)
     }
 
     private fun looksUnfinished(cap: Capture, previousPoorTree: Boolean): Boolean =
@@ -1926,7 +1927,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             id, formatted, pkg, appLabel, protectedPage, cap.ownAppInFront,
             cap.hiddenWindowTitle != null, cap.unreadableWindowTitle != null, observed, noteKeys,
             visualEvidence(cap), cap.windows.mapNotNull { it.packageName }.toSet(),
-            runtimeKeys(cap, observed), runtimeComplete(cap), cap.visitedNodes.toLong(),
+            runtimeKeys(cap, observed), runtimeComplete(cap), cap.targetComplete, cap.visitedNodes.toLong(),
             ScreenFormat.index(cap.windows).map { it.element },
         )
     }
