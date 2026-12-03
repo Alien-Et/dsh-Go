@@ -421,6 +421,156 @@ void main() {
     expect(store.messages().singleWhere((row) => row['id'] == mixed['id'])['extraction_state'], 'done');
   });
 
+  test('punctuation-equivalent decimal facts stay excluded from maintenance sources across reopen', () {
+    const cardText = '版本是 1.5。';
+    const forgottenBody = '版本是 1.5';
+    const firstFact = '我开始学长笛';
+    const secondFact = '周末我会去爬山';
+    // The mixed clause omits the card's terminal punctuation. Keep the decimal intact.
+    const mixedText = '$firstFact，$forgottenBody，$secondFact。';
+    final original = say('decimal-original', cardText);
+    final creating = begin(original);
+    final remembered = call(creating, 'remember-decimal', 'remember', {'text': cardText});
+    expect(remembered.applied, isTrue, reason: remembered.code);
+    store.closeAgentTurn(creating);
+    final target = actualCard(remembered.targetId!);
+    final mixed = say('decimal-mixed', mixedText);
+    store.deleteCard(id: remembered.targetId!, expectedRowRev: target['row_rev']! as int);
+    expect(store.cards(), isEmpty);
+    expect(store.messages().singleWhere((row) => row['id'] == mixed['id']), allOf(
+      containsPair('text', mixedText),
+      containsPair('source_rev', 1),
+      containsPair('extraction_state', 'pending'),
+    ));
+
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
+    expect(batch, isNotNull, reason: 'the two independent facts still need extraction');
+    final beforeReopen = batch!.sources.singleWhere((source) => source['id'] == mixed['id']);
+    expect(beforeReopen['text'], allOf(
+      contains(firstFact), contains(secondFact), isNot(contains(forgottenBody)),
+    ));
+    final quotes = (beforeReopen['quote_parts']! as List).cast<String>();
+    expect(quotes, hasLength(2));
+    for (final quote in quotes) {
+      expect(mixedText.contains(quote), isTrue);
+      expect(quote, isNot(contains(forgottenBody)));
+    }
+
+    reopen();
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    );
+    expect(claim, isNotNull);
+    expect(claim!['source_revisions'], containsPair(mixed['id'], 1));
+    final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+    final turn = extracting['id']! as String;
+    final projected = (extracting['sources'] as List<MemoryRow>)
+        .singleWhere((source) => source['id'] == mixed['id']);
+    expect(projected['text'], beforeReopen['text']);
+    expect(projected['quote_parts'], quotes);
+    final restored = call(turn, 'restore-decimal', 'remember', {
+      'text': cardText, 'source': mixed['id'],
+    });
+    expect(restored.applied, isFalse);
+    expect(store.cards(), isEmpty);
+    for (final fact in [firstFact, secondFact]) {
+      final kept = call(turn, 'remember-$fact', 'remember', {'text': fact, 'source': mixed['id']});
+      expect(kept.applied, isTrue, reason: kept.code);
+      final replayed = call(turn, 'remember-$fact', 'remember', {'text': fact, 'source': mixed['id']});
+      expect(replayed.replayed, isTrue);
+      expect(replayed.targetId, kept.targetId);
+    }
+    store.finishAgentMaintenance(turnId: turn, complete: true);
+    reopen();
+    expect(store.cards().map((card) => card['text']), unorderedEquals([firstFact, secondFact]));
+    for (final card in store.cards()) {
+      expect(card['eligible'], isTrue);
+      expect(card['evidence'], isNotEmpty);
+      for (final proof in (card['evidence'] as List).cast<MemoryRow>()) {
+        final quote = proof['quote']! as String;
+        expect(proof['message_id'], mixed['id']);
+        expect(proof['source_rev'], 1);
+        expect(mixedText.contains(quote), isTrue);
+        expect(quotes.any((part) => part.contains(quote)), isTrue,
+            reason: 'each saved proof stays within one retained original fragment');
+        expect(quote, isNot(contains(forgottenBody)));
+      }
+    }
+    expect(store.messages().singleWhere((row) => row['id'] == mixed['id']), allOf(
+      containsPair('text', mixedText), containsPair('source_rev', 1), containsPair('extraction_state', 'done'),
+    ));
+  });
+
+  test('legacy extraction removes a punctuation-equivalent decimal fact without bridging retained quotes', () {
+    const cardText = '版本是 1.5。';
+    const forgottenBody = '版本是 1.5';
+    const firstFact = '我开始学长笛';
+    const secondFact = '周末我会去爬山';
+    const mixedText = '$firstFact，$forgottenBody，$secondFact。';
+    final original = say('decimal-original', cardText);
+    final creating = begin(original);
+    final remembered = call(creating, 'remember-decimal', 'remember', {'text': cardText});
+    expect(remembered.applied, isTrue, reason: remembered.code);
+    store.closeAgentTurn(creating);
+    final target = actualCard(remembered.targetId!);
+    final mixed = say('decimal-mixed', mixedText);
+    store.deleteCard(id: remembered.targetId!, expectedRowRev: target['row_rev']! as int);
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
+    expect(batch, isNotNull, reason: 'the independent facts must remain available to the legacy lane');
+    final current = batch!;
+    final projected = current.sources.singleWhere((source) => source['id'] == mixed['id']);
+    expect(projected['text'], allOf(
+      contains(firstFact), contains(secondFact), isNot(contains(forgottenBody)),
+    ));
+    final quotes = (projected['quote_parts']! as List).cast<String>();
+    expect(quotes, hasLength(2));
+    final input = extractionInput(current, processedAtUtc: now);
+    final sent = (input['source'] as List).cast<MemoryRow>()
+        .singleWhere((source) => source['id'] == mixed['id']);
+    expect(sent.containsKey('text'), isFalse);
+    expect(sent['quote_parts'], quotes);
+    final joined = quotes.join('\n');
+    expect(mixedText.contains(joined), isFalse);
+    expect(() => parseExtractionProposal(jsonEncode({
+      'schema_version': 2, 'batch_id': current.id,
+      'covered_message_ids': [for (final source in current.sources) source['id']],
+      'completion': 'complete',
+      'operations': [{
+        'op': 'create', 'kind': 'fact', 'text': '$firstFact；$secondFact',
+        'evidence': [{'message_id': mixed['id'], 'quote': joined}],
+      }],
+    }), current), throwsFormatException, reason: 'a deleted decimal clause still separates its two original quotes');
+    final proposal = parseExtractionProposal(jsonEncode({
+      'schema_version': 2, 'batch_id': current.id,
+      'covered_message_ids': [for (final source in current.sources) source['id']],
+      'completion': 'complete',
+      'operations': [
+        for (final text in [firstFact, secondFact, cardText]) {
+          'op': 'create', 'kind': 'fact', 'text': text,
+          'evidence': [{'message_id': mixed['id'], 'quote': text == secondFact ? secondFact : firstFact}],
+        },
+      ],
+    }), current);
+    expect(store.commitExtraction(current, proposal), isTrue);
+    reopen();
+    expect(store.cards().map((card) => card['text']), unorderedEquals([firstFact, secondFact]));
+    for (final card in store.cards()) {
+      expect(card['eligible'], isTrue);
+      expect(card['evidence'], isNotEmpty);
+      for (final proof in (card['evidence'] as List).cast<MemoryRow>()) {
+        final quote = proof['quote']! as String;
+        expect(proof['message_id'], mixed['id']);
+        expect(proof['source_rev'], 1);
+        expect(mixedText.contains(quote), isTrue);
+        expect(quotes.any((part) => part.contains(quote)), isTrue);
+        expect(quote, isNot(contains(forgottenBody)));
+      }
+    }
+    expect(store.messages().singleWhere((row) => row['id'] == mixed['id']), allOf(
+      containsPair('text', mixedText), containsPair('source_rev', 1), containsPair('extraction_state', 'done'),
+    ));
+  });
+
   for (final operation in ['reference_only', 'merge']) {
     test('$operation cannot restore a forgotten fact from an independent card sharing its original', () {
       const forgottenText = '我喝咖啡不加糖';
