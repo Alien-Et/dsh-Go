@@ -1144,17 +1144,20 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             )
             val protected = r.snap.protectedPage || protectedPage(r.cap, r.found.windowId)
             val out = actuator.click(r.node, r.el.bounds, r.cap.screen, a.long, deadline) { native ->
+                var admitted = (!protected || a.runtimePermission != null && !a.long || lifted.systemPages) && admission.permits(native)
                 // A native action outside SystemUI cannot hit its notifications. A gesture can.
-                if ((a.runtimePermission == null || a.long) && (native == null || r.el.packageName == "com.android.systemui")) {
+                // Admission can itself read the tree, so this must be the last blocking read.
+                if (admitted && (a.runtimePermission == null || a.long) && (native == null || r.el.packageName == "com.android.systemui")) {
                     val fresh = capture()
                     try {
                         val bounds = if (native == null) r.el.bounds.intersect(r.cap.screen)
                             else locate(fresh, r.el)?.bounds ?: r.found.bounds
                         ownControl = native?.packageName?.toString() == ownPackage ||
                             ownNotification(fresh, bounds.centerX, bounds.centerY)
+                        admitted = !ownControl && !cancelled(gen) && allowed() &&
+                            actionSourcesAllowed(fresh.windows.mapNotNull { it.packageName }.toSet())
                     } finally { fresh.recycle() }
                 }
-                val admitted = !ownControl && (!protected || a.runtimePermission != null && !a.long || lifted.systemPages) && admission.permits(native)
                 if (!typedCurrent(r.cap)) navigation = null
                 admitted
             }
