@@ -136,7 +136,19 @@ data class ActionResult(
     internal val screenChanged: Boolean? = null,
     /** This request explicitly stopped a subsequent write at its absolute deadline. */
     internal val deadlineReached: Boolean = false,
+    /** Native search consent expired before submit; the Core may ask once outside driver locks. */
+    internal val pendingSearchSubmit: PendingSearchSubmit? = null,
 )
+
+/** One original input awaiting ordinary submit consent. Never changes target or replays applied text.
+ * The caller closes this receipt on every exit, including denied consent and a retired owner.
+ */
+interface PendingSearchSubmit : AutoCloseable {
+    val target: TargetInfo
+    val inputApplied: Boolean
+    fun perform(allowed: () -> Boolean): ActionResult
+    override fun close()
+}
 
 /** A definite refusal before collection starts; normal empty and partial results have none. */
 enum class CollectRejection { UNAVAILABLE, INVALID_TARGET, READ_REFUSED }
