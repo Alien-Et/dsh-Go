@@ -1,8 +1,10 @@
 package io.github.ccch1mneyyy.dsh_app.phone.skills
 
+import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
 import java.io.File
+import java.text.Normalizer
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -85,6 +87,52 @@ class PhoneSkillPackageMentionTest {
         assertEquals(steps, reloaded.document.sections["steps"])
         assertEquals(reloaded.document.sections, reply["sections"])
         assertEquals(reloaded.body, reply["body"])
+    }
+
+    @Test fun aLegacyTitleOnlyEditPreservesPackageDigitsAndItsScript() {
+        // Exact output of the 5f2321a14 Validation/Compiler/Store writer, including guest mirrors.
+        val fixture = javaClass.getResourceAsStream("/phone/skills/legacy-package-mention.json")!!
+            .bufferedReader(Charsets.UTF_8).use { Json.parseStrict(it.readText()) as Map<*, *> }
+        assertEquals("5f2321a14c646af1afd2690cb43763aae913e3c1", fixture["source"])
+        for ((path, contents) in fixture["files"] as Map<*, *>) {
+            File(folder.root, path as String).apply { parentFile.mkdirs() }.writeText(contents as String, Charsets.UTF_8)
+        }
+        val before = store().get(document.name)
+        val steps = "Use the com.example.app42-specific guide."
+        assertEquals(listOf("com.example.app42"), before.document.apps)
+        assertEquals(steps, before.document.sections["steps"])
+        assertNotNull(before.script)
+
+        val reply = service.ui("skills.save", mapOf("name" to document.name, "display" to "Updated notes"), store())
+        val reloaded = store().get(document.name)
+        assertEquals("Updated notes", reloaded.document.display)
+        assertEquals(listOf(steps, true), listOf(reloaded.document.sections["steps"], reloaded.script != null))
+        assertEquals(before.document.sections, reloaded.document.sections)
+        assertEquals(before.script, reloaded.script)
+        assertEquals(before.status, reloaded.status)
+        assertEquals(reloaded.body, reply["body"])
+        assertEquals(reloaded.script, reply["script"])
+    }
+
+    @Test fun aNormalizedPackageMentionRemainsEditableAfterReload() {
+        install(app = "phone.notes12")
+        // NFKC turns this currency symbol into letters; the original-value mask must still run.
+        save("The fee is \u20a85.")
+        assertEquals("The fee is <parameter>.", store().get(document.name).document.sections["steps"])
+
+        val first = save("Open phone\uff0enotes12")
+        val reopened = store().get(document.name)
+        assertEquals(reopened.body, first["body"])
+        val second = try {
+            service.ui("skills.save", mapOf("name" to document.name, "display" to "Updated notes"), store())
+        } catch (problem: PhoneSkillProblem) {
+            throw AssertionError("Saved steps must remain editable after reload: ${reopened.document.sections["steps"]}", problem)
+        }
+        val reloaded = store().get(document.name)
+        assertEquals("Open phone.notes12", Normalizer.normalize(reopened.document.sections.getValue("steps"), Normalizer.Form.NFKC))
+        assertEquals(reopened.document.sections, reloaded.document.sections)
+        assertEquals("Updated notes", reloaded.document.display)
+        assertEquals(reloaded.body, second["body"])
     }
 
     @Test fun actualToolsRemainValidAndUndeclaredNamesRemainRejected() {
