@@ -81,6 +81,22 @@ test('Host and remote codecs keep screen lines disjoint from ordinary prompts', 
   }
 });
 
+test('Host and remote codecs retain optional screen detail in both modes', options, async () => {
+  const engine = await loadEngine();
+  const load = file => import(pathToFileURL(join(engine.base, 'dsh-api-session-controller/lib', file)));
+  const { TYPERT } = await load('typert.host.js');
+  const { TYPERT_REMOTE } = await load('typert.remote-client.js');
+  const request = { kind: 'companion-screen-line', ...line('codec-screen-detail'), saw: '阿舟又把结局剪成悬念' };
+  for (const method of [TYPERT.invocations.find(item => item.method === 'prompt'),
+    TYPERT_REMOTE.methods['session/prompt']]) {
+    for (const strict of [false, true]) {
+      const codec = method.input({ strict }).create();
+      assert.deepEqual(codec.parse({ request }), { request });
+      assert.throws(() => codec.parse({ request: { ...request, saw: 4 } }));
+    }
+  }
+});
+
 test('Gateway writes a full-companion line without dispatching a user prompt', options, async t => {
   const f = await rpcFixture(t), item = line(f.agent.id);
   const request = { kind: 'companion-screen-line', ...item };
@@ -367,6 +383,54 @@ test('screen line is ordinary durable assistant history without a new model call
   assert.notEqual(resumed.agent, f.agent);
   assert.equal((await replacement.append(item)).status, 'duplicate', 'cold Agent reconstructs dedup from stored history');
   assert.equal(screenEvents(resumed.agent.session).length, 1);
+});
+
+test('screen detail survives JSONL and cold replay without changing the spoken words', options, async t => {
+  const f = await rpcFixture(t);
+  const item = { ...line(f.agent.id, '阿舟这回又卖关子！'), saw: '阿舟又把结局剪成悬念' };
+  assert.deepEqual(await f.call({ kind: 'companion-screen-line', ...item }), { accepted: true });
+  assert.equal(f.requests.length, 0);
+  const [event] = screenEvents(f.agent.session);
+  assert.equal(event.data.saw, item.saw);
+  assert.deepEqual(event.data.message.content, [{ type: 'text', text: item.text }]);
+  assert.equal((await f.screen.append({ ...item, saw: '重试不能改掉原来的细节' })).status, 'duplicate');
+  assert.equal(screenEvents(f.agent.session)[0].data.saw, item.saw);
+  const reader = await f.ctx.sessionPersistence.open(f.agent.id, 'read');
+  try {
+    const read = await reader.read();
+    const restored = f.engine.session.Session.fromRestore(f.agent.id, read.events, reader.header,
+      reader.inheritedEventCount, read.eventState);
+    assert.equal(screenEvents(restored)[0].data.saw, item.saw);
+    assert.deepEqual(restored.deriveMessages().find(message => message.id === item.id).content,
+      [{ type: 'text', text: item.text }]);
+  } finally { await reader.close(); }
+  await f.send(f.agent, '你说的是哪条视频？');
+  assert.equal(f.requests.length, 1);
+  assert(JSON.stringify(f.requests[0].body.messages).includes(item.saw), 'the actual provider receives the observed detail');
+  assert.deepEqual(screenEvents(f.agent.session)[0].data.message.content, [{ type: 'text', text: item.text }]);
+  assert.deepEqual(f.prompts, [], 'the screen RPC itself never entered ordinary prompt admission');
+  await f.disposeAgent();
+  const resumed = await f.ctx.agents.resume({ resumeSessionId: f.agent.id, agentOptions: f.route,
+    setup: async agentCtx => { await f.ctx.agentPresets.mount(agentCtx, 'dsh-go-companion-full'); } });
+  const replacement = createCompanionScreenLines({ ctx: f.ctx });
+  t.after(() => replacement.dispose());
+  assert.equal((await replacement.append(item)).status, 'duplicate');
+  await f.send(resumed.agent, '结尾怎么剪的来着？');
+  assert.equal(f.requests.length, 2);
+  assert(JSON.stringify(f.requests[1].body.messages).includes(item.saw), 'cold Agent history still supplies the same detail');
+  assert.deepEqual(screenEvents(resumed.agent.session)[0].data.message.content, [{ type: 'text', text: item.text }]);
+});
+
+test('HTTP screen detail accepts twenty Unicode scalars and rejects malformed values', options, async t => {
+  const f = await fixture(t);
+  const item = { ...line(f.agent.id), saw: '鲸'.repeat(19) + '🐋' };
+  assert.equal((await f.screen.append(item)).status, 'appended');
+  assert.equal(screenEvents(f.agent.session)[0].data.saw, item.saw);
+  for (const saw of [null, 7, {}, '鲸'.repeat(20) + '🐋', 'bad\u0000detail', '\ud800']) {
+    await assert.rejects(f.screen.append({ ...line(f.agent.id), saw }),
+      error => error.code === 'companion/invalid-request');
+  }
+  assert.equal(screenEvents(f.agent.session).length, 1);
 });
 
 test('running turn finishes before queued lines, which retain time order', options, async t => {

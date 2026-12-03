@@ -105,10 +105,14 @@ void main() {
     expect(decoded.scene, 'coding');
     expect(CompanionScreenReading.parse({...value, 'salience': double.nan}), isNull);
     expect(CompanionScreenReading.parse({...value, 'busy': 'false'}), isNull);
-    final long = CompanionScreenReading.parse({...value, 'quip': List.filled(31, '字').join()})!;
-    expect(long.quip, isEmpty, reason: 'only the quip too long for her bubble is dropped');
+    final sentence = '${List.filled(22, '鲸').join()}。';
+    final long = CompanionScreenReading.parse({...value, 'quip': '$sentence${List.filled(40, '字').join()}'})!;
+    expect(long.quip, sentence, reason: 'keep a complete sentence within the bubble instead of dropping the line');
     expect(long.scene, 'coding');
-    expect(CompanionScreenReading.parse({...value, 'quip': List.filled(30, '字').join()})!.quip.runes, hasLength(30));
+    final exact = List.filled(45, '🐳').join();
+    expect(CompanionScreenReading.parse({...value, 'quip': exact})!.quip, exact);
+    final unbroken = CompanionScreenReading.parse({...value, 'quip': '$exact🐳'})!.quip;
+    expect(unbroken, '${List.filled(44, '🐳').join()}…', reason: 'no sentence boundary still leaves a bounded, readable line');
     final pace = CompanionScreenPace();
     expect(pace.quipIsNew(decoded.quip), isTrue);
     pace.shown(1000, decoded, quip: true);
@@ -117,7 +121,7 @@ void main() {
     expect(pace.quipIsNew('等这一局结束再聊'), isTrue);
   });
 
-  test('short quips strip marks before repeat checks without extending the raw limit', () {
+  test('short quips strip marks before applying the visible bubble limit and repeat checks', () {
     final value = <String, Object?>{
       'scene': 'coding',
       'mood': 'calm',
@@ -137,9 +141,10 @@ void main() {
     expect(marksOnly.scene, 'coding');
     expect(pace.quipIsNew(marksOnly.quip), isFalse);
 
-    final rawLong = '[表情:开心]${List.filled(24, '字').join()}';
-    expect(rawLong.runes, hasLength(31));
-    expect(CompanionScreenReading.parse({...value, 'quip': rawLong})!.quip, isEmpty);
+    final visible = List.filled(40, '字').join();
+    final rawLong = '[表情:开心]$visible';
+    expect(rawLong.runes, hasLength(47));
+    expect(CompanionScreenReading.parse({...value, 'quip': rawLong})!.quip, visible);
   });
 
   test('a line she said lately, kept on the phone, is not said again', () {

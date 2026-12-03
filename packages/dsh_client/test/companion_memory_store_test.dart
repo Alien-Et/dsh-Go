@@ -6,6 +6,8 @@ import 'package:dsh_client/dsh_client.dart' show DshProtocolException;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'support/old_memory_schema.dart';
+
 const oldStore = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const oldCard = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const otherCard = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
@@ -518,6 +520,39 @@ void main() {
       expect(saved['current_basis_seq'], row['current_basis_seq']);
     }
   });
+
+  for (final fromVersion18 in [false, true]) {
+    test('${fromVersion18 ? 'a real v18 upgrade' : 'a fresh archive'} keeps screen detail separate from original words', () {
+      store.close();
+      final path = '${directory.path}/screen-details.sqlite';
+      database = sqlite3.open(path);
+      store = CompanionMemoryStore(database, nowMilliseconds: () => now, createId: createId);
+      final original = store.submitMessage(id: 'screen::existing-line', sessionId: store.lightSessionId,
+          role: 'assistant', text: '第八集的灯塔又亮了。', saidAtUtc: now, offsetMinutes: 480);
+      final archive = store.archive['id'];
+      if (fromVersion18) {
+        restoreOldMemorySchema(database, 18);
+        expect(database.select('PRAGMA table_info(memory_messages)').map((row) => row['name']),
+            isNot(contains('screen_saw')), reason: 'exercise an actual missing column, not only an old pragma');
+      }
+      store.close();
+      database = sqlite3.open(path);
+      store = CompanionMemoryStore(database, nowMilliseconds: () => now, createId: createId);
+      expect(database.select('PRAGMA user_version').single['user_version'], 19);
+      final columns = {for (final row in database.select('PRAGMA table_info(memory_messages)')) row['name']: row};
+      expect(columns.keys, containsAll(['screen_saw', 'screen_app_label']));
+      for (final field in ['screen_saw', 'screen_app_label']) {
+        expect(columns[field]!['type'], 'TEXT');
+        expect(columns[field]!['notnull'], 0, reason: 'older messages have no invented detail');
+        expect(store.messages().single[field], isNull);
+      }
+      expect(store.archive['id'], archive);
+      expect(store.messages().single['id'], original['id']);
+      expect(store.messages().single['text'], original['text']);
+      expect(store.messages().single['source_rev'], original['source_rev']);
+      expect(store.messages().single['first_seq'], original['first_seq']);
+    });
+  }
 
   test('archive identity and migration receipts survive closing and reopening', () {
     store.close();

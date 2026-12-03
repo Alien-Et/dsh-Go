@@ -276,7 +276,7 @@ void main() {
     expect(() => db.execute("UPDATE memory_cards SET collection='recent'"), throwsA(isA<SqliteException>()));
     expect(() => db.execute("UPDATE memory_requests SET category='notice'"), throwsA(isA<SqliteException>()));
     reopen();
-    expect(db.select('PRAGMA user_version').single['user_version'], 18);
+    expect(db.select('PRAGMA user_version').single['user_version'], 19);
     expect(db.select('PRAGMA foreign_key_check'), isEmpty);
     expect(store.cards(), cards);
     expect(store.requests(), receipts);
