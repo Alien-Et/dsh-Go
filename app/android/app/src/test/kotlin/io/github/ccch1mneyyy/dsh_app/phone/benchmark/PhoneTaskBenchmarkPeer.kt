@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** Stdio replaces the platform transport; task admission and both native execution paths are real. */
-private class TaskBenchmarkRpc {
+internal class TaskBenchmarkRpc {
     private val nextId = AtomicLong()
     private val pending = ConcurrentHashMap<Long, CompletableFuture<Any?>>()
 
@@ -54,11 +54,14 @@ private class TaskBenchmarkRpc {
     }
 }
 
-private class TaskBenchmarkDevice(private val scenario: BenchmarkScenario, private val rpc: TaskBenchmarkRpc) : AutoCloseable {
-    private val fixture = PhoneBenchmarkFixture(scenario, BenchmarkWaitPolicy.RUNTIME)
+internal class TaskBenchmarkDevice(
+    private val scenario: BenchmarkScenario,
+    private val rpc: TaskBenchmarkRpc,
+    private val fixture: PhoneBenchmarkFixture = PhoneBenchmarkFixture(scenario, BenchmarkWaitPolicy.RUNTIME),
+    private val sessions: PhoneTaskSessions = PhoneTaskSessions({ fixture.clock.now }, AtomicLong()::incrementAndGet,
+        { tasks, _ -> fixture.createCore(tasks) }, fixture.tasks, fixture.core),
+) : AutoCloseable {
     private val mainPool = Executors.newSingleThreadExecutor()
-    private val sessions = PhoneTaskSessions({ fixture.clock.now }, AtomicLong()::incrementAndGet,
-        { tasks, _ -> fixture.createCore(tasks) }, fixture.tasks, fixture.core)
     private val bridge = PhoneOperatorBridge(clock = { fixture.clock.now })
     private val original = ScriptedPhoneModel()
     private val mainModel = ScriptedPhoneModel()
