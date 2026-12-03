@@ -128,6 +128,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         var focus: FocusObservation? = null
         @Volatile var ocrScreen: FormattedScreen? = null
         @Volatile var ocrConditionScreen: FormattedScreen? = null
+        @Volatile var ocrOutput: LocalOcrVisual.Output? = null
         @Volatile var image: ImageObservation? = null
         // Null denotes an actual public image; only OCR-only coordinates depend on the ON epoch.
         @Volatile var ocrOnlyEpoch: Long? = null
@@ -176,6 +177,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val snap = latest
         if (published() && snap?.id == screenId && coordinateEpochCurrent(snap)) visual.accept(screenId)
     }
+
+    override fun rejectVisualObservation(screenId: String) { visual.reject(screenId) }
 
     override fun coordinateTarget(action: PhoneAction.TapXY): VisualTarget? = synchronized(lock) {
         val snap = latest ?: return null
@@ -309,7 +312,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         verifyOcrContext(cap, snap, generation, start + OBSERVE_MS)
                     val decoded = if (snap.screen.poorTree) shot.visualText() else null
                     if (current && SystemClock.uptimeMillis() < start + OBSERVE_MS &&
-                        epoch == localOcr.enabledEpoch() && ocrAllowed(cap, snap, generation)) formatted = decoded
+                        epoch == localOcr.enabledEpoch() && ocrAllowed(cap, snap, generation)) {
+                        // ScreenShooter returns these bytes only after masking this recognized frame.
+                        formatted = decoded?.copy(redactedImage = shot.bytes?.takeIf {
+                            it.isNotEmpty() && shot.localText is LocalOcrResult.Recognized
+                        })
+                    }
                     secure = shot.secure
                     if (secure) visual.observed(null, null)
                     if (shot.bytes != null &&
@@ -332,8 +340,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     if (snap.image != null && window != null) {
                         formatted = formatted?.numbered((snap.screen.elements.maxOfOrNull { it.id } ?: 0) + 1,
                             window.id, snap.packageName, ocrNativeTargets(snap))
-                    }
+                    } else formatted = formatted?.readOnly()
                     formatted?.let { result ->
+                        snap.ocrOutput = result
                         val conditions = result.appendTo(snap.screen)
                         snap.ocrConditionScreen = conditions
                         if (result.elements.isNotEmpty()) snap.ocrScreen = conditions
@@ -345,6 +354,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         return ScreenSnapshot(snap.id, text.toString(), snap.appLabel, snap.packageName, secure, snap.screen.poorTree, bytes, mime,
             readPackages = snap.readPackages, focus = snap.focus,
             imageReadPackages = imageReadPackages, hidden = snap.hidden)
+            .let { formatted?.publish(it, snap.screen.text) ?: it }
     }
 
     private fun ocrAllowed(cap: Capture, snap: Snapshot, gen: Long): Boolean =
@@ -1461,7 +1471,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                                 snap.ocrOnlyEpoch = epoch
                                 result = result.numbered((snap.screen.elements.maxOfOrNull { it.id } ?: 0) + 1,
                                     cap.windows.single().id, snap.packageName, ocrNativeTargets(snap))
-                            }
+                            } else result = result.readOnly()
+                            snap.ocrOutput = result
                             val conditions = result.appendTo(snap.screen)
                             snap.ocrConditionScreen = conditions
                             snap.ocrScreen = conditions.takeIf { result.elements.isNotEmpty() }
@@ -1473,6 +1484,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 // Preserve the input attempt's original result; verification cannot turn it into success.
                 snap.ocrScreen = null
                 snap.ocrConditionScreen = null
+                snap.ocrOutput = null
                 ocrText = if (snap.screen.poorTree) "\n" + LocalOcrBoundary.message(
                     LocalOcrResult.Failed(LocalOcrResult.Failure.ENGINE)) else ""
                 nextImage = null
@@ -1845,6 +1857,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     private fun toSnapshot(s: Snapshot, text: String = (s.ocrScreen ?: s.screen).text) =
         ScreenSnapshot(s.id, text, s.appLabel, s.packageName, hidden = s.hidden, poorTree = s.screen.poorTree, readPackages = s.readPackages, focus = s.focus)
+            .let { s.ocrOutput?.publish(it, s.screen.text) ?: it }
 
     /** A fresh text snapshot for an action result; null when the screen can't be read now. */
     private fun observeQuiet(): ScreenSnapshot? {

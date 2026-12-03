@@ -17,7 +17,17 @@ data class RuntimeFrame(
     val treeNodeVisits: Long? = null,
     /** Metadata fields actually present in observationKeys; learning cannot compare unlike layouts. */
     internal val observationMetadataKeys: Set<String> = emptySet(),
-)
+) {
+    /** A final visual refusal keeps readable OCR text but cannot retain executable selectors. */
+    internal fun withoutOcrTargets(shown: ScreenSnapshot = snapshot): RuntimeFrame {
+        val removed = formatted.elements.filter { it.coordinate != null }
+        if (removed.isEmpty()) return copy(snapshot = shown)
+        val readOnly = formatted.readOnlyOcrTexts + removed.mapNotNull { it.ocrText }
+        return copy(snapshot = shown, formatted = FormattedScreen(shown.text,
+            formatted.elements.filter { it.coordinate == null }, formatted.textNodes, formatted.poorTree,
+            formatted.keys - removed.map { it.key }.toSet(), formatted.hidden, readOnly))
+    }
+}
 
 sealed interface ConditionCheck {
     data object Met : ConditionCheck

@@ -81,7 +81,7 @@ internal class BackgroundCoordinateObservation private constructor(
     }
 }
 
-/** App-side candidate becomes actionable only when Core retains its image after final filtering. */
+/** App-side candidate becomes actionable only when Core retains its visual observation after final filtering. */
 internal class BackgroundCoordinateImage {
     data class Receipt(val nonce: String, val width: Int, val height: Int) {
         companion object {
@@ -166,6 +166,8 @@ internal class BackgroundCoordinateImage {
         this.secretBounds = secretBounds.toList()
     }
     @Synchronized fun accept(screenId: String) { if (screen == screenId && receipt != null) accepted = true }
+    @Synchronized fun isAccepted(screenId: String): Boolean = accepted && screen == screenId && receipt != null
+    @Synchronized fun reject(screenId: String) { if (screen == screenId) clear() }
     @Synchronized fun take(screenId: String): Receipt? {
         val result = receipt.takeIf { accepted && screen == screenId }
         clear()
