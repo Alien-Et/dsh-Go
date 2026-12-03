@@ -42,6 +42,7 @@ class PhoneInterpreterTest {
         var now = 0L
         var interruptCheckAt: Int? = null
         var dispatchFrameNullAt: Int? = null
+        var dispatchMessage: String? = null
         var interruptObserveAt: Int? = null
         var interruptDispatchAt: Int? = null
         var interruptAwaitAt: Int? = null
@@ -98,6 +99,7 @@ class PhoneInterpreterTest {
             references.clear()
             references[current.snapshot.id] = current
             return await(current, wait).copy(output = collection.takeIf { action is PlanAction.Collect },
+                message = dispatchMessage,
                 frame = current.takeUnless { actions.size == dispatchFrameNullAt })
         }
         private fun interrupt(): Nothing {
@@ -1059,6 +1061,46 @@ class PhoneInterpreterTest {
         assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
         assertEquals(1, host.actions.size)
         assertEquals(host.current.snapshot.text, result.screen)
+    }
+
+    @Test fun incompleteCompletionKeepsTheAcceptedActionReceipt() {
+        val receipt = "Action submitted; the new screen could not be read. Do not retry."
+        for (hidden in listOf(false, true)) for (retained in listOf(false, true)) {
+            val result = incompleteCompletion(receipt, hidden, retained)
+            assertTrue(checkNotNull(result.message).startsWith(receipt + "\n"))
+            assertTrue(result.message!!.contains("尚不能确认计划完成"))
+        }
+    }
+
+    @Test fun incompleteCompletionWithNoReceiptDoesNotAddAnEmptyPrefix() {
+        for (receipt in listOf(null, "", " \n\t")) {
+            val message = checkNotNull(incompleteCompletion(receipt, hidden = false, retained = true).message)
+            assertFalse(message.first().isWhitespace())
+            assertTrue(message.contains("尚不能确认计划完成"))
+        }
+    }
+
+    private fun incompleteCompletion(receipt: String?, hidden: Boolean, retained: Boolean): PhonePlanResult {
+        val before = frame(complete = hidden).let {
+            if (hidden) it.copy(formatted = it.formatted.copy(hidden = 1)) else it
+        }
+        val host = Host(before).apply {
+            dispatchMessage = receipt
+            if (retained) dispatchFrameNullAt = 1
+        }
+        val steps = if (retained) arrayOf(PlanStep(PlanAction.Read),
+            PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK))) else
+            arrayOf(PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK)))
+        val result = execute(host, *steps)
+        assertEquals(PlanOutcome.STOPPED, result.outcome)
+        assertEquals(steps.size, result.stoppedAt)
+        assertEquals(before.snapshot.text, result.screen)
+        assertTrue(result.steps.all { it.completed })
+        assertEquals(1, host.actions.size)
+        assertEquals(if (retained) 1 else 0, host.observes)
+        assertEquals(1, host.awaits)
+        assertEquals(if (retained) 10L else 8L, host.now)
+        return result
     }
 
     @Test fun bindingAnIdScopeDoesNotRequireItsFutureTargetToExistYet() {
