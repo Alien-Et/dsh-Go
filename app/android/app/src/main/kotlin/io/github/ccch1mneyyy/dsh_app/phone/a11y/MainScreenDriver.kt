@@ -1562,6 +1562,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val transitions = visual.transitions()
         val ordinary = if (a.gesture == PhoneAction.CoordinateGesture.TAP) snap.visualEvidence?.target(point.first, point.second) else null
         val cap = capture()
+        var sources = cap.windows.mapNotNull { it.packageName }.toSet()
         try {
             // l10n:keep agent screen result
             if (unavailable(cap)) return ActionResult(false, "这一屏读不到内容（可能受敏感视图策略限制），不盲点。请 handoff。", toSnapshot(publish(cap, false)))
@@ -1602,7 +1603,6 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val before = clock.count
         val dispatchScope = visual.scope(snap.id)
         val waitScope = runtimeWaits.current()
-        var recheckedSources: Set<String>? = null
         val admission = coordinateAdmission ?: { claim: () -> Boolean -> allowed() && claim() }
         val revalidate = {
             if (cancelled(gen) || !published() || !allowed() ||
@@ -1620,16 +1620,16 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         val current = observation(fresh)
                         nativeSecretPath = current.secretFieldsOnPath(snap.observation, point.first, point.second,
                             end?.first ?: point.first, end?.second ?: point.second)
-                        val sources = fresh.windows.mapNotNull { it.packageName }.toSet()
+                        val currentSources = fresh.windows.mapNotNull { it.packageName }.toSet()
                         val unchanged = current.reusableCoordinates(snap.observation, point.first, point.second,
                             end?.first ?: point.first, end?.second ?: point.second, lifted.secretFields) &&
                             (ordinary == null || visual.scope(snap.id) === originalScope &&
                                 visualEvidence(fresh)?.target(point.first, point.second) == ordinary)
-                        if (!unchanged || !actionSourcesAllowed(sources)) false
+                        if (!unchanged || !actionSourcesAllowed(currentSources)) false
                         else {
                             dispatchObservation = beforeRuntimeDispatch(fresh, current, observeDispatch = true,
                                 wait = waitScope?.request)
-                            recheckedSources = sources
+                            sources = currentSources
                             contentRevision = revision
                             clock.contentRevision == revision
                         }
@@ -1642,7 +1642,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             actuator.coordinateStart({ published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
                 image.isFresh(SystemClock.uptimeMillis()) && clock.contentRevision == contentRevision &&
                 (!(secretPath || nativeSecretPath) || lifted.secretFields) &&
-                recheckedSources?.let(actionSourcesAllowed) != false &&
+                actionSourcesAllowed(sources) &&
                 visual.isCurrent(dispatchScope, transitions) }, admission, deadline, revalidate) {
                 gestureAttempted = true
                 send()
