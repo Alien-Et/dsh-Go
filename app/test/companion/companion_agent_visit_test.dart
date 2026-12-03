@@ -1546,6 +1546,25 @@ void main() {
     });
   });
 
+  test('a directly presented screen quip persists detail when truncation ends on a space', () async {
+    final visit = await _Visit.open(const []);
+    final ambient = _AmbientUi();
+    final resident = _screenResident(visit, ambient);
+    await resident.openMemory();
+    const spoken = '这本园艺书的封面挺有意思。';
+    expect(await visit.agent.presentScreenQuip(
+      text: spoken, emotion: 'neutral', observedAtMs: _now,
+      source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'),
+      saw: 'Practical Gardening demo', app: '读书',
+    ), isTrue);
+    expect(ambient.presented.single.text, spoken);
+    final saved = visit.memory.store.messages().single;
+    expect(saved['text'], spoken);
+    expect(saved['screen_saw'], 'Practical Gardening');
+    expect(saved['screen_app_label'], '读书');
+    expect(visit.requests, isEmpty);
+  });
+
   test('a displayed quip keeps detail in selected request context after reopening without decorating original words', () async {
     const said = '第八集的灯塔又亮了。';
     final rawSaw = '第八集<灯塔>${List.filled(16, '🐳').join()}';

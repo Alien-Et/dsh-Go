@@ -147,6 +147,22 @@ void main() {
     expect(CompanionScreenReading.parse({...value, 'quip': rawLong})!.quip, visible);
   });
 
+  test('screen detail cleaning stays idempotent across whitespace, marks and the scalar limit', () {
+    final cases = <String, String>{
+      'Practical Gardening demo': 'Practical Gardening',
+      '[表情:开\n心]灯塔': '灯塔',
+      '\u0000[动作:点头]\t🐳标题': '🐳标题',
+      '${List.filled(20, '🐳').join()}后续': List.filled(20, '🐳').join(),
+    };
+    for (final entry in cases.entries) {
+      final clean = companionScreenSaw(entry.key);
+      expect(clean, entry.value);
+      expect(companionScreenSaw(clean), clean, reason: 'parsing and later persistence must retain the same detail');
+      expect(clean, clean.trim());
+      expect(clean.runes.length, lessThanOrEqualTo(20));
+    }
+  });
+
   test('a line she said lately, kept on the phone, is not said again', () {
     final earlier = [(text: 'Star 又涨了，好厉害！', at: 0), (text: '这一轮测试还剩 18 个失败。', at: 0)];
     expect(companionScreenLineRepeats('star又涨了 好厉害', earlier), isTrue);
