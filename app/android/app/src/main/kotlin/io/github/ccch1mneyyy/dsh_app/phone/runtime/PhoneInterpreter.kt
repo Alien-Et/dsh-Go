@@ -316,8 +316,9 @@ internal class PhoneInterpreter(
             }
         }
         if (!legacy && frame?.let { !it.complete || it.formatted.hidden != 0 } == true) {
+            val incomplete = "返回页面仍不完整，尚不能确认计划完成；请根据当前屏幕继续观察。" // l10n:keep
             return finish(PlanOutcome.STOPPED, currentStep,
-                reason = "返回页面仍不完整，尚不能确认计划完成；请根据当前屏幕继续观察。") // l10n:keep
+                reason = listOfNotNull(message?.takeIf { it.isNotBlank() }, incomplete).joinToString("\n"))
         }
         return finish(PlanOutcome.DONE, null)
     }
