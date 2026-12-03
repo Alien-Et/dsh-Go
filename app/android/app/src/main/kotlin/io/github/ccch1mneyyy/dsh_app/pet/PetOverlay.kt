@@ -49,6 +49,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.MainActivity
 import io.github.ccch1mneyyy.dsh_app.R
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneNotificationMarker
 import io.github.ccch1mneyyy.dsh_app.nativemedia.MicArbiter
 import io.github.ccch1mneyyy.dsh_app.phone.CompanionScreenBridge
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneControl
@@ -2446,7 +2447,7 @@ internal object PetOverlay {
         openPendingIntent = pi
         val n = Notification.Builder(app, CHANNEL_OPEN)
             .setSmallIcon(R.drawable.ic_stat_dsh)
-            .setContentTitle(title ?: AppStrings.APP_NAME)
+            .setContentTitle(PhoneNotificationMarker.label(title ?: AppStrings.APP_NAME))
             .setContentText(AppStrings.get(app, R.string.pet_tap_open))
             .setContentIntent(pi)
             .setAutoCancel(true)

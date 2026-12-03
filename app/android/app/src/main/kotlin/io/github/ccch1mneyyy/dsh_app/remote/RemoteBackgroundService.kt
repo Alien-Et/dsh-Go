@@ -14,6 +14,7 @@ import android.os.PowerManager
 import android.util.Log
 import io.github.ccch1mneyyy.dsh_app.MainActivity
 import io.github.ccch1mneyyy.dsh_app.R
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneNotificationMarker
 import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
 import io.github.ccch1mneyyy.dsh_app.runtime.ApproximateBackgroundLocation
 import io.github.ccch1mneyyy.dsh_app.runtime.SilentBackgroundAudio
@@ -148,7 +149,7 @@ internal class RemoteBackgroundService : Service() {
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_dsh)
-            .setContentTitle(AppStrings.get(this, R.string.remote_background_channel))
+            .setContentTitle(PhoneNotificationMarker.label(AppStrings.get(this, R.string.remote_background_channel)))
             .setContentText(AppStrings.get(this, R.string.remote_background_notification))
             .setContentIntent(open)
             .setOngoing(true)

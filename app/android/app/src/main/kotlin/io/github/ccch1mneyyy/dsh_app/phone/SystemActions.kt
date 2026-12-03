@@ -322,7 +322,7 @@ class SystemActions(private val app: Context) : SystemApi {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = builder(CHANNEL_NOTIFY)
-            .setContentTitle(title.take(100))
+            .setContentTitle(PhoneNotificationMarker.label(title.take(100)))
             .setContentText(text.take(500))
             .setStyle(Notification.BigTextStyle().bigText(text.take(2000)))
             .setContentIntent(open)

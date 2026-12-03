@@ -1281,7 +1281,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         val text = if (a11yEnabledInSettings()) AppStrings.get(app, R.string.phone_a11y_disconnected_notice) else AppStrings.get(app, R.string.phone_a11y_enable_notice)
         nm.notify(
             NOTIFY_FIX_ID,
-            b.setSmallIcon(R.drawable.ic_stat_dsh).setContentTitle(AppStrings.get(app, R.string.phone_a11y_title)).setContentText(text)
+            b.setSmallIcon(R.drawable.ic_stat_dsh).setContentTitle(PhoneNotificationMarker.label(AppStrings.get(app, R.string.phone_a11y_title))).setContentText(text)
                 .setContentIntent(pi).setAutoCancel(true).build(),
         )
     }

@@ -10,6 +10,7 @@ import android.os.Build
 import io.github.ccch1mneyyy.dsh_app.R
 import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
 import io.github.ccch1mneyyy.dsh_app.phone.SystemActions
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneNotificationMarker
 import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
 
 internal class CompanionReminderAndroid(private val context: Context) : CompanionReminderEffects {
@@ -54,7 +55,7 @@ internal class CompanionReminderAndroid(private val context: Context) : Companio
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(context, SystemActions.CHANNEL_NOTIFY)
             .setSmallIcon(R.drawable.ic_stat_dsh)
-            .setContentTitle(AppStrings.get(context, R.string.phone_reminder_channel))
+            .setContentTitle(PhoneNotificationMarker.label(AppStrings.get(context, R.string.phone_reminder_channel)))
             .setContentText(reminder.text)
             .setStyle(Notification.BigTextStyle().bigText(reminder.text))
             .setContentIntent(open)
