@@ -30,7 +30,7 @@ class PhoneRuntimeCoreTest {
                                 val nodes: List<IndexedElement>, val allowed: () -> Boolean) : NativeReference {
         override val screenId get() = frame.snapshot.id
     }
-    private fun button(text: String, y: Int = 10, viewId: String? = null) = UiNode(ref = y, className = "android.widget.Button",
+    private fun button(text: String, y: Int = 10, viewId: String? = null, ref: Int = y) = UiNode(ref = ref, className = "android.widget.Button",
         text = text, clickable = true, viewId = viewId, bounds = Box(0, y, 300, y + 40))
     private fun input(text: String = "old", secret: Boolean = false, focused: Boolean = true,
         hint: String = if (secret) "密码" else "搜索", desc: String? = null) = UiNode(
@@ -94,6 +94,8 @@ class PhoneRuntimeCoreTest {
                 return NativeFixture(this, native.first, native.second, allowed).also(issuedReferences::add)
             }
             var collectStop: RuntimeStop? = null
+            var collectRejection: CollectRejection? = null
+            var collectReason = "end"
             var collectDeadlineReached = false
             var collectScreen = true
             var secureCollect = false
@@ -336,8 +338,8 @@ class PhoneRuntimeCoreTest {
                         selectorResolvedRecordable = canonical?.recordable, selectorReadPackages = snapshot.readPackages))
                 }
                 afterCollect()
-                return CollectResult(items, 1, "end", snapshot.takeIf { collectScreen },
-                    readPackages = collectSources, deadlineReached = deadlineReached)
+                return CollectResult(items, 1, collectReason, snapshot.takeIf { collectScreen },
+                    readPackages = collectSources, rejection = collectRejection, deadlineReached = deadlineReached)
             }
         }
         val core = PhoneCore(object : PhoneEnv {
@@ -2584,6 +2586,76 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun aNativeExactDuplicateOutsideTheFormattedPrefixStillRefusesTheOldId() {
+        for (screen in PhoneScreen.entries) for (covered in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            fun list(children: List<UiNode>) = UiNode(ref = 800, desc = "Items", scrollable = true,
+                bounds = bounds, children = children)
+            val originalNode = button("Target", 20, ref = 900)
+            driver.keepRecentRuntime = true
+            driver.nodes = listOf(list(listOf(originalNode)))
+            repeat(2) { f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND))) }
+            val original = driver.previousRuntime!!.formatted.elements.single { it.ref == 900 }
+            val filler = List(60) { i -> button("filler-$i-" + "x".repeat(55), 120 + i * 5, ref = 1000 + i) }
+            driver.nodes = listOf(list(listOf(originalNode) + filler + button("Target", 20, ref = 901)))
+            driver.targetCompleteRead = covered
+            val windows = listOf(UiWindow(1, WindowKind.APP, "sample.app", null, bounds,
+                UiNode(bounds = bounds, children = driver.nodes)))
+            val allNative = ScreenFormat.index(windows)
+            val visible = ScreenFormat.format(ScreenInput("check", "Sample", "sample.app", 400, 800, false, windows))
+            assertEquals(2, allNative.count { it.fingerprint == original.fingerprint })
+            assertTrue(visible.hidden > 0)
+            assertEquals(1, visible.elements.count { it.fingerprint == original.fingerprint })
+            val result = f.runOn(screen, mapOf("do" to "tap",
+                "on" to mapOf("screen" to "${screen.prefix}1", "id" to original.id)))
+            assertEquals("ambiguous", result["outcome"])
+            assertTrue(f.actions.isEmpty())
+            assertTrue(driver.nativeSelections.isEmpty())
+            assertEquals(4, driver.reads)
+            assertEquals(driver.latest!!.snapshot.text, f.lastOutput!!.nativePlanResult!!.screen)
+        }
+    }
+
+    @Test fun anActualNativeTargetBeyondTheFormattedPrefixDoesNotBecomeAnOrdinal() {
+        for (screen in PhoneScreen.entries) for (exact in listOf(false, true))
+            for (covered in listOf(false, true)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                fun list(children: List<UiNode>) = UiNode(ref = 800, desc = "Items", scrollable = true,
+                    bounds = bounds, children = children)
+                val originalNode = button("Target", 20, ref = 900)
+                driver.keepRecentRuntime = true
+                driver.nodes = listOf(list(listOf(originalNode)))
+                repeat(2) { f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND))) }
+                val original = driver.previousRuntime!!.formatted.elements.single { it.ref == 900 }
+                val filler = List(60) { i -> button("filler-$i-" + "x".repeat(55), 120 + i * 5, ref = 1000 + i) }
+                val actual = if (exact) originalNode else button("Target", 80, ref = 900)
+                driver.nodes = listOf(list(filler + actual))
+                driver.targetCompleteRead = covered
+                val windows = listOf(UiWindow(1, WindowKind.APP, "sample.app", null, bounds,
+                    UiNode(bounds = bounds, children = driver.nodes)))
+                val allNative = ScreenFormat.index(windows)
+                val visible = ScreenFormat.format(ScreenInput("check", "Sample", "sample.app", 400, 800, false, windows))
+                assertEquals(1, allNative.count { it.element.dispatchIdentity == original.dispatchIdentity })
+                assertTrue(visible.hidden > 0)
+                assertTrue(visible.elements.none { it.ref == actual.ref })
+                val result = f.runOn(screen, mapOf("do" to "tap",
+                    "on" to mapOf("screen" to "${screen.prefix}1", "id" to original.id)))
+                val accepted = exact || covered
+                // Native G1 may act, but the existing final hidden-frame guard still prevents DONE.
+                assertEquals(if (accepted) "stopped" else "ambiguous", result["outcome"])
+                assertEquals(if (accepted) 1 else 0, f.actions.size)
+                assertEquals(if (accepted) 1 else 0, driver.nativeSelections.size)
+                assertEquals(if (accepted) 6 else 4, driver.reads)
+                val plan = f.lastOutput!!.nativePlanResult!!
+                if (accepted) assertTrue(plan.message.orEmpty().contains("返回页面仍不完整"))
+                val step = plan.steps.single()
+                assertNull(step.resolved)
+                assertFalse(step.targetRecordable)
+                if (accepted) assertEquals(allNative.single { it.ref == actual.ref }.fingerprint,
+                    driver.nativeSelections.single())
+            }
+    }
+
     @Test fun oldActionScopeIdsStayLatestOnlyAndNeverObtainANativeActionReference() {
         for (useLatest in listOf(false, true)) Fixture().use { f ->
             f.main.keepRecentRuntime = true
@@ -2837,6 +2909,49 @@ class PhoneRuntimeCoreTest {
             assertFalse(mcpText(checkNotNull(f.lastOutput)).contains("row one"))
             if (hidden) assertFalse((result["screen"] as String).contains("条目"))
         }
+    }
+
+    @Test fun typedCollectMatchingFailuresRemainBelowReadRevocationAndHiddenScreens() {
+        val matchLabel = "PRIVATE_MATCH_LABEL"
+        val bodyLabel = "PRIVATE_COLLECT_BODY"
+        for (screen in PhoneScreen.entries)
+            for (rejection in listOf(CollectRejection.TARGET_NOT_FOUND, CollectRejection.TARGET_AMBIGUOUS))
+                for (hidden in listOf(false, true)) for (revoke in listOf(false, true)) Fixture().use { f ->
+                    val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                    driver.nodes = listOf(UiNode(ref = 5, desc = "Items", scrollable = true,
+                        bounds = bounds, children = listOf(button("row"))))
+                    driver.collectRejection = rejection
+                    driver.collectReason = "原位置现在是「$matchLabel」，没有收集。"
+                    driver.collectItems = listOf(bodyLabel)
+                    driver.collectSources = setOf("sample.app")
+                    driver.hiddenCollect = hidden
+                    if (revoke) driver.afterCollect = {
+                        f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+                    }
+                    val result = f.runOn(screen,
+                        mapOf("do" to "collect", "on" to mapOf("role" to "list"), "max_pages" to 1),
+                        mapOf("do" to "key", "key" to "back"))
+                    val expected = when {
+                        revoke -> "denied"
+                        hidden -> "sensitive"
+                        rejection == CollectRejection.TARGET_AMBIGUOUS -> "ambiguous"
+                        else -> "not_found"
+                    }
+                    assertEquals("$screen/$rejection/hidden=$hidden/revoke=$revoke", expected, result["outcome"])
+                    assertEquals(1, result["stopped_at"])
+                    val out = checkNotNull(f.lastOutput)
+                    val plan = checkNotNull(out.nativePlanResult)
+                    assertNull(plan.steps.single().output)
+                    for (text in listOf(out.text, Json.write(result), mcpText(out))) {
+                        assertFalse(text.contains(bodyLabel))
+                        if (hidden || revoke) assertFalse(text.contains(matchLabel))
+                    }
+                    if (!hidden && !revoke) assertTrue(plan.message!!.contains(matchLabel))
+                    assertEquals(1, driver.collectRequests.size)
+                    assertEquals(2, driver.reads)
+                    assertTrue(f.actions.isEmpty())
+                    assertTrue(f.prompts.isEmpty())
+                }
     }
 
     @Test fun timeoutCollectionKeepsAuthorizedRowsAndStopsBeforeTheNextAction() {
