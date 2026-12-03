@@ -2209,7 +2209,7 @@ class PhoneRuntimeCoreTest {
             val result = checkNotNull(out.nativePlanResult)
             assertEquals(PlanOutcome.STOPPED, result.outcome)
             assertTrue(result.message!!.contains("unused"))
-            assertEquals(listOf("plan.steps[0]：已忽略 1 个未知字段"), result.warnings)
+            assertEquals(listOf("plan.steps[0]：已忽略 1 个未知字段（[\"extra\"]）"), result.warnings)
             assertTrue((Json.parse(out.text) as Map<*, *>)["message"].toString().contains(result.warnings.single()))
             assertEquals(result.toJson(), f.recordedRuns.single().toJson())
             assertEquals(0, f.main.reads + f.background.reads + f.launchCount)

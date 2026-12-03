@@ -1681,7 +1681,7 @@ class PhoneTaskSessionsTest {
     private fun openApp(session: String, pkg: String, background: Boolean = true): ToolOutput =
         sessions.run(admit(session), PhoneToolCatalog.OPEN, mapOf("app" to pkg, "background" to background))
 
-    private val recoveryNotice = "计划参数已调整：plan.steps[0]：已忽略 1 个未知字段"
+    private val recoveryNotice = "计划参数已调整：plan.steps[0]：已忽略 1 个未知字段（[\"extra\"]）"
     private fun recoveryArgs(action: Map<String, Any?> = mapOf("do" to "key", "key" to "back"),
                              recover: Boolean = true, screen: String = "main") =
         mapOf("screen" to screen, "steps" to listOf(action + if (recover) mapOf("extra" to "ignored-value") else emptyMap()))

@@ -183,11 +183,16 @@ object PhonePlanParser {
         }
 
         private fun filterFields(raw: Map<*, *>, path: String, allowed: Set<String>): Map<*, *> {
-            val unknown = raw.keys.count { it !in allowed }
-            if (unknown == 0) return raw
+            val unknown = raw.keys.filter { it !in allowed }
+            if (unknown.isEmpty()) return raw
             if (!recover) fail(path, "unknown field")
-            // Unknown names and values are arbitrary model input; report only their count.
-            note(path, "已忽略 $unknown 个未知字段", unknown) // l10n:keep
+            val names = unknown.take(6).map { value ->
+                val name = value as String
+                if (name.codePointCount(0, name.length) <= 64) name
+                    else name.substring(0, name.offsetByCodePoints(0, 63)) + "…"
+            }
+            val rest = if (unknown.size > names.size) "，另有 ${unknown.size - names.size} 个" else "" // l10n:keep
+            note(path, "已忽略 ${unknown.size} 个未知字段（${Json.write(names)}$rest）", unknown.size) // l10n:keep
             return raw.filterKeys { it in allowed }
         }
 

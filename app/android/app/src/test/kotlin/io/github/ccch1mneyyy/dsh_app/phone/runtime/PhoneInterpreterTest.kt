@@ -808,6 +808,25 @@ class PhoneInterpreterTest {
         assertTrue(result.message.orEmpty().contains("尚不能确认计划完成"))
     }
 
+    @Test fun recoveredPlansKeepThePartialFrameCompletionAndOrdinalGuards() {
+        for (ordinal in listOf(false, true)) {
+            val partial = frame(complete = false)
+            val host = Host(partial).apply { dispatchFrameNullAt = 1 }
+            val raw = if (ordinal) listOf(mapOf("do" to "tap",
+                "on" to mapOf("text" to "next", "index" to -1), "extra" to true))
+            else listOf(mapOf("do" to "read", "extra" to true), mapOf("do" to "key", "key" to "back"))
+            val plan = PhonePlanParser.parse(mapOf("steps" to raw))
+            val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
+            assertEquals(if (ordinal) PlanOutcome.AMBIGUOUS else PlanOutcome.STOPPED, result.outcome)
+            assertEquals(plan.warnings, result.warnings)
+            assertTrue(result.warnings.isNotEmpty())
+            assertEquals(if (ordinal) 0 else 1, host.actions.size)
+            assertEquals(1, host.observes)
+            assertEquals(if (ordinal) 2L else 10L, host.now)
+            assertEquals(partial.snapshot.text, result.screen)
+        }
+    }
+
     @Test fun aPartialFrameCannotSatisfyAnIndexedExpectation() {
         val host = Host(frame()).apply {
             nextFrames += frame("s2", complete = false, nodes = listOf(button("marker")))

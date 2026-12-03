@@ -173,21 +173,41 @@ class PhonePlanParserTest {
         assertEquals(before, Json.write(raw))
     }
 
-    @Test fun warningsGroupByPathWithoutEchoingArbitraryNamesOrValues() {
+    @Test fun warningsGroupByPathWithBoundedNamesAndNoValues() {
         val arbitraryName = "unknown-name\n" + "x".repeat(5_000)
         val raw = plan(*Array(14) { read() + mapOf(arbitraryName to "ignored-value", "extra" to "input-body",
             "timeout_ms" to 0) })
         val parsed = PhonePlanParser.parse(raw)
         assertTrue(parsed.steps.all { it.timeoutMs == 1L })
         assertEquals(13, parsed.warnings.size)
-        assertEquals("plan.steps[0]：已忽略 2 个未知字段；timeout_ms 从 0 调整为 1（范围 1..60000）", parsed.warnings.first())
+        val shownName = "unknown-name\n" + "x".repeat(50) + "…"
+        assertEquals("plan.steps[0]：已忽略 2 个未知字段（${Json.write(listOf(shownName, "extra"))}）；timeout_ms 从 0 调整为 1（范围 1..60000）", parsed.warnings.first())
         assertEquals("另有 2 处路径的 6 项调整，详情已省略。", parsed.warnings.last())
         val text = Json.write(parsed.warnings)
-        assertTrue(text.length < 2_000)
-        for (privateText in listOf("unknown-name", "ignored-value", "input-body")) assertFalse(text.contains(privateText))
+        assertTrue(text.length < 3_000)
+        assertTrue(text.contains("unknown-name"))
+        for (privateText in listOf("x".repeat(51), "ignored-value", "input-body")) assertFalse(text.contains(privateText))
+        assertTrue(parsed.warnings.none { '\n' in it })
         assertEquals(parsed, PhonePlanParser.parse(Json.write(raw)))
         assertTrue(PhonePlanParser.parse(plan(read())).warnings.isEmpty())
         assertTrue(PhonePlanParser.parse(plan(read() + ("timeout_ms" to 60_000))).warnings.isEmpty())
+    }
+
+    @Test fun unknownNamesAreJsonEscapedAndBoundedByUnicodeCodePoints() {
+        val exact = "🐈".repeat(64)
+        val longer = "🐈".repeat(65)
+        val raw = read() + linkedMapOf(
+            "quote\"\\\n\t" to "private-value", exact to null, longer to null,
+            "four" to null, "five" to null, "six" to null, "hidden-seven" to null,
+        )
+        val parsed = PhonePlanParser.parse(plan(raw))
+        val names = listOf("quote\"\\\n\t", exact, "🐈".repeat(63) + "…", "four", "five", "six")
+        assertEquals(listOf("plan.steps[0]：已忽略 7 个未知字段（${Json.write(names)}，另有 1 个）"), parsed.warnings)
+        assertEquals(listOf(PlanStep(PlanAction.Read)), parsed.steps)
+        assertFalse(parsed.warnings.single().contains("private-value"))
+        assertFalse(parsed.warnings.single().contains("hidden-seven"))
+        assertFalse(parsed.warnings.single().contains('\n'))
+        assertEquals(parsed, PhonePlanParser.parse(Json.write(plan(raw))))
     }
 
     @Test fun exactCallersRetainUnknownFieldAndIntegerBoundaryRefusals() {
