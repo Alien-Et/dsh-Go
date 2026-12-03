@@ -99,6 +99,9 @@ class UiNode(
     /** Raw native facts for ordinary visual targets; missing facts never imply a leaf/click action. */
     val rawChildCount: Int = -1,
     val actionClick: Boolean = false,
+    /** Native ownership facts, separate from the window package and event-text fallback. */
+    val packageName: String? = null,
+    val notificationMarker: Boolean = false,
 )
 
 enum class WindowKind { APP, SYSTEM }

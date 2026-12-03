@@ -5,6 +5,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SafetyGateSystemPagesTest {
+    @Test fun ownNotificationCannotBorrowOwnAppSystemPageOrGlobalUnlocks() {
+        val pkg = "com.android.systemui"
+        val tasks = PhoneTasks().apply { begin(); approve(pkg) }
+        val gate = SafetyGate({ PhonePolicies(confirmMode = ConfirmMode.ALWAYS,
+            unlocks = PhoneUnlocks(ownApp = true, systemPages = true, secretFields = true)) }, tasks, { null })
+        for (screen in PhoneScreen.entries) for (kind in listOf(WriteKind.TAP, WriteKind.LONG_TAP, WriteKind.TYPE)) {
+            val result = gate.checkWrite(kind, target(pkg, "Allow once").copy(ownControl = true), pkg, null, screen = screen)
+            assertEquals("own-app", (result as SafetyGate.Verdict.Refuse).rule)
+        }
+        assertSame(SafetyGate.Verdict.Allow, gate.checkWrite(WriteKind.TAP, target(pkg, "Bluetooth"), pkg, null))
+    }
+
     @Test fun unrecognizedDeviceLanguageUsesTheExistingSystemUnlockOnBothScreens() {
         val pkg = "com.android.settings"
         val tasks = PhoneTasks().apply { begin(); approve(pkg) }

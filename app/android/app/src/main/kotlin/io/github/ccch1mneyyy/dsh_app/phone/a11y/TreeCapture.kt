@@ -307,8 +307,10 @@ internal object TreeCapture {
             ?: extras?.getCharSequence("AccessibilityNodeInfo.chromeRole"))?.toString()?.lowercase()
         val range = node.rangeInfo
         val showingHint = Build.VERSION.SDK_INT >= 26 && node.isShowingHintText
+        val nativeText = node.text?.toString()
+        val viewId = node.viewIdResourceName
         // An empty node text may only be what the app hands accessibility (see EventTexts).
-        val text = node.text?.toString().let { own ->
+        val text = nativeText.let { own ->
             if (!own.isNullOrEmpty() || showingHint || node.isPassword) own
             else st.eventTexts?.text(node)?.takeIf { it.isNotEmpty() } ?: own
         }
@@ -318,7 +320,7 @@ internal object TreeCapture {
             text = text,
             desc = node.contentDescription?.toString(),
             hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString() else null,
-            viewId = node.viewIdResourceName,
+            viewId = viewId,
             bounds = bounds,
             clickable = node.isClickable,
             longClickable = node.isLongClickable,
@@ -340,6 +342,9 @@ internal object TreeCapture {
             children = children,
             rawChildCount = rawChildren,
             actionClick = node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK },
+            packageName = node.packageName?.toString(),
+            notificationMarker = io.github.ccch1mneyyy.dsh_app.phone.PhoneNotificationMarker.present(nativeText) ||
+                io.github.ccch1mneyyy.dsh_app.phone.PhoneNotificationMarker.present(node.contentDescription),
         )
     }
 }

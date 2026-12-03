@@ -767,7 +767,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val cap = capture()
         try {
             val found = locate(cap, el) ?: return null
-            info(screenId, el).copy(runtimePermission = runtimePermission(cap, found))
+            info(screenId, el).copy(runtimePermission = runtimePermission(cap, found),
+                ownControl = ownNotification(cap, found.bounds.centerX, found.bounds.centerY))
         } finally { cap.recycle() }
     }
 
@@ -1092,6 +1093,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             return ActionResult(false, "权限请求已经变了，没有点击。请重新查看并确认当前应用和权限。") // l10n:keep agent result
         val lifted = lifted
         return when {
+            ownNotification(r.cap, r.found.bounds.centerX, r.found.bounds.centerY) ->
+                ActionResult(false, "这是 DSH 自己的通知或确认卡，不操作。") // l10n:keep agent result
             // l10n:keep agent screen result
             (r.el.packageName == ownPackage || r.snap.ownApp) && !lifted.ownApp -> ActionResult(false, "这是 DSH 自己的界面，不操作。")
             // l10n:keep agent screen result
@@ -1123,6 +1126,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 ?.takeIf { typedCurrent(r.cap) } else null
             val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = true)
             val before = clock.count
+            var ownControl = false
             val admission = MainTapAdmission(
                 localDismiss = runtimeWaits.current()?.request?.localDismissAction == true,
                 target = r.el, nativeTarget = r.node, originalSources = sources,
@@ -1140,10 +1144,22 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             )
             val protected = r.snap.protectedPage || protectedPage(r.cap, r.found.windowId)
             val out = actuator.click(r.node, r.el.bounds, r.cap.screen, a.long, deadline) { native ->
-                val admitted = (!protected || a.runtimePermission != null && !a.long || lifted.systemPages) && admission.permits(native)
+                // A native action outside SystemUI cannot hit its notifications. A gesture can.
+                if ((a.runtimePermission == null || a.long) && (native == null || r.el.packageName == "com.android.systemui")) {
+                    val fresh = capture()
+                    try {
+                        val bounds = if (native == null) r.el.bounds.intersect(r.cap.screen)
+                            else locate(fresh, r.el)?.bounds ?: r.found.bounds
+                        ownControl = native?.packageName?.toString() == ownPackage ||
+                            ownNotification(fresh, bounds.centerX, bounds.centerY)
+                    } finally { fresh.recycle() }
+                }
+                val admitted = !ownControl && (!protected || a.runtimePermission != null && !a.long || lifted.systemPages) && admission.permits(native)
                 if (!typedCurrent(r.cap)) navigation = null
                 admitted
             }
+            if (ownControl)
+                return ActionResult(false, "这是 DSH 自己的通知或确认卡，不操作。") // l10n:keep agent result
             if (admission.permissionChanged)
                 return ActionResult(false, "权限请求已经变了，没有点击。请重新查看并确认当前应用和权限。") // l10n:keep agent result
             val what = short(r.el.label.ifEmpty { r.el.role })
@@ -1352,6 +1368,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         try {
             // l10n:keep agent screen result
             if (unavailable(cap)) return ActionResult(false, "这一屏读不到内容（可能受敏感视图策略限制），不盲点。请 handoff。", toSnapshot(publish(cap, false)))
+            if (ownNotification(cap, point.first, point.second, end?.first ?: point.first, end?.second ?: point.second))
+                return ActionResult(false, "这是 DSH 自己的通知或确认卡，不操作。") // l10n:keep agent result
             // l10n:keep agent screen result
             protected = snap.protectedPage || protectedPage(cap)
             if (protected && !lifted.systemPages)
@@ -1811,12 +1829,16 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         try {
             val target = locate(fresh, r.el) ?: return null
             if (fresh.native(target.ref) != r.node || gesture && target.bounds != r.found.bounds) return null
+            if (gesture && ownNotification(fresh, target.bounds.centerX, target.bounds.centerY)) return null
             return runtimePermission(fresh, target)
         } finally { fresh.recycle() }
     }
 
     private fun locate(cap: Capture, el: ScreenElement): IndexedElement? =
         ScreenFormat.index(cap.windows).singleOrNull { it.fingerprint == el.fingerprint }
+
+    private fun ownNotification(cap: Capture, x: Int, y: Int, x2: Int = x, y2: Int = y): Boolean =
+        ProtectedPages.ownNotificationBounds(cap.windows, ownPackage).any { it.intersectsSegment(x, y, x2, y2) }
 
     /** Private conditions and the final published screen use the same formatting limits and notes. */
     private fun formatCapture(cap: Capture, detail: Boolean, id: String,

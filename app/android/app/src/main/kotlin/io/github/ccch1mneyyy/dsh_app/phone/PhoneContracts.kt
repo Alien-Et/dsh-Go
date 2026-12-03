@@ -89,6 +89,8 @@ data class TargetInfo(
     internal val coordinate: Pair<Int, Int>? = null,
     /** Native permission-controller request at this element, never supplied by a tool argument. */
     internal val runtimePermission: RuntimePermissionRequest? = null,
+    /** Positively identified DSH control hosted by SystemUI; never covered by ownApp unlock. */
+    internal val ownControl: Boolean = false,
 )
 
 /** Recipient and original permission message from the same native controller window. */

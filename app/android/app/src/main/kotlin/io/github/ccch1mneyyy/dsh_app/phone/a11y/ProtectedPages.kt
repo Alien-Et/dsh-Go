@@ -7,6 +7,20 @@ import java.util.Locale
 // stay read-only, apart from a native runtime request for the app currently being operated.
 
 object ProtectedPages {
+    /** A marker or native package protects only its notification, never the whole shade. */
+    internal fun ownNotificationBounds(windows: List<UiWindow>, ownPackage: String): List<Box> {
+        val bounds = linkedSetOf<Box>()
+        fun visit(node: UiNode, row: Box?) {
+            val currentRow = if (node.viewId == "com.android.systemui:id/expandableNotificationRow") node.bounds else row
+            if (node.packageName == ownPackage || node.notificationMarker) {
+                bounds += currentRow ?: node.bounds
+            }
+            node.children.forEach { visit(it, currentRow) }
+        }
+        windows.filter { it.packageName == "com.android.systemui" }.forEach { it.root?.let { root -> visit(root, null) } }
+        return bounds.toList()
+    }
+
     private val permissionControllers = setOf(
         "com.android.permissioncontroller", "com.google.android.permissioncontroller",
         "com.android.packageinstaller", "com.google.android.packageinstaller",

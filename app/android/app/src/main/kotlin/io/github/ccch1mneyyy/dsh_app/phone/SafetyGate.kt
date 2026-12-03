@@ -280,6 +280,7 @@ class SafetyGate(
         if (kind == WriteKind.KEY) return Verdict.Allow // back / home / recents / shade: always a way out
         val p = policies()
         val lifted = p.unlocks
+        if (target?.ownControl == true) return Verdict.Refuse(OWN_APP, "own-app")
         if (pkg == ownPackage && !lifted.ownApp) return Verdict.Refuse(OWN_APP, "own-app")
         if (pkg != null && pkg in p.denyPackages) return Verdict.Refuse(denied(app), "deny-list")
         if (kind == WriteKind.SCROLL) return Verdict.Allow
