@@ -1035,6 +1035,7 @@ class PhoneCore(
                         waitEventCount = add(result.waitEventCount, next.waitEventCount),
                         treeNodeVisits = add(result.treeNodeVisits, next.treeNodeVisits), localActions = actions.toList(),
                         targetSensitive = initial.targetSensitive, inputLabel = initial.inputLabel,
+                        targetRecordable = result.targetRecordable && next.targetRecordable,
                         localDecision = next.localDecision ?: result.localDecision)
                 }
                 fun remainingWait() = wait.timeoutMs?.let { (it - result.waitMs).coerceAtLeast(0) }
@@ -1142,6 +1143,7 @@ class PhoneCore(
                 // Preserve the existing recovery lookup, then use that exact driver for the whole dispatch.
                 val driver = env.driver(plan.screen, owner) ?: env.driver(plan.screen, owner)
                 var preparedInput = false
+                var completionWait = request
                 fun type(args: Args): Out {
                     fun send(args: Args) = act(PhoneToolCatalog.TYPE, args, scope, owner,
                         deadline = deadline, selectedDriver = { driver })
@@ -1152,6 +1154,7 @@ class PhoneCore(
                     if (initial.isEditable || initial.coordinate != null) return send(args)
                     preparedInput = true
                     val waitBudget = request.timeoutMs ?: if (request.condition != null) RuntimeDriverWait.DEFAULT_CONDITION_MS else null
+                    completionWait = request.copy(timeoutMs = waitBudget)
                     val tapped = driver.withRuntimeWait(request.copy(timeoutMs = waitBudget, condition = null, onBeforeDispatch = null,
                         onDispatchObservation = null, onExistingDispatchCapture = null,
                         onLocalAction = null, fullResultScreen = true)) {
@@ -1272,7 +1275,7 @@ class PhoneCore(
                         waitEventCount = observed.waitEventCount, treeNodeVisits = observed.treeNodeVisits,
                         targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && inputReadable },
                         yieldedForLocalAction = observed.yieldedForLocalAction, targetRecordable = !preparedInput)
-                    val completed = preserveReceipt(out, initial, completeLocalWait(driver, initial, request, attempted, refused,
+                    val completed = preserveReceipt(out, initial, completeLocalWait(driver, initial, completionWait, attempted, refused,
                         acknowledgedAction = true), input = action is PlanAction.Type, mainOpenReceipt = mainOpenReceipt)
                     candidateReadSources = candidateSources.get().takeIf { completed.candidates.isNotEmpty() }
                     if (completed.localActions.isNotEmpty() || completed.outcome != initial.outcome) lastOut = checkNotNull(lastOut).copy(
@@ -1305,7 +1308,7 @@ class PhoneCore(
                     observed.waitEventCount, observed.treeNodeVisits,
                     targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && inputReadable && !sensitiveResult },
                     yieldedForLocalAction = observed.yieldedForLocalAction, targetRecordable = !preparedInput)
-                val completed = preserveReceipt(out, initial, completeLocalWait(driver, initial, request, attempted, refused,
+                val completed = preserveReceipt(out, initial, completeLocalWait(driver, initial, completionWait, attempted, refused,
                     acknowledgedAction = true), input = action is PlanAction.Type, mainOpenReceipt = mainOpenReceipt)
                 // Auxiliary waits can produce candidates after the parent action returned.
                 // Bind the final candidates to their private observation, even if publication failed.

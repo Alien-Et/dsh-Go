@@ -86,6 +86,7 @@ class PhoneRuntimeCoreTest {
             var nativeVisualScope: VisualScope? = null
             var digestActionScreens = false
             var actionScreenSuffix: (String) -> String = { "" }
+            var settlingMs: Long? = null
             val waiting = RuntimeDriverWait()
             override fun availability() = Availability(available, "driver unavailable")
             override fun foregroundPackage() = packageName
@@ -129,10 +130,18 @@ class PhoneRuntimeCoreTest {
                 block()
             }.also { observationCounters += it.waitEventCount to it.treeNodeVisits }
             private fun settle(scope: RuntimeDriverWait.Scope) {
-                val ms = minOf(7, scope.limit(7))
+                val available = scope.limit(if (settlingMs != null && scope.request.condition != null) 8_000 else 7)
+                val ms = minOf(settlingMs ?: 7L, available)
                 time.addAndGet(ms)
                 scope.recordEvents(2)
-                when (val check = scope.request.condition?.invoke(checkNotNull(latest))) {
+                val check = scope.request.condition?.invoke(checkNotNull(latest))
+                if (settlingMs != null && check == ConditionCheck.Pending && ms < available &&
+                    scope.request.onLocalAction?.invoke(checkNotNull(latest)) == true) {
+                    scope.record(ms, WaitedFor.NONE)
+                    scope.recordLocalActionYield()
+                    return
+                }
+                when (check) {
                     null -> scope.record(ms, WaitedFor.STABLE)
                     ConditionCheck.Met -> scope.record(ms, WaitedFor.EXPECT)
                     ConditionCheck.Pending -> scope.record(ms, WaitedFor.TIMEOUT)
@@ -2139,6 +2148,58 @@ class PhoneRuntimeCoreTest {
         assertEquals(1, automatic["tool_calls_after_screen"])
         println("R5_INPUT " + Json.write(mapOf("explicit_two_calls" to explicit, "automatic" to automatic,
             "model_requests" to null, "device_elapsed_ms" to null)))
+    }
+
+    @Test fun automaticClosingCannotMakePreparedInputRecordableAgain() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(button("搜索"))
+            f.afterAction = { action ->
+                driver.nodes = if (action is PhoneAction.Type) listOf(input(), button("Skip", 220, "sample.app:id/skip"))
+                    else listOf(input())
+            }
+            f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+            val row = f.lastOutput!!.nativePlanResult!!.steps.single()
+            assertEquals(listOf("Tap", "Type", "Tap"), f.actions.map { it.javaClass.simpleName })
+            assertTrue(row.localActions.single().closed == true)
+            assertFalse(row.targetRecordable)
+            assertNull(row.resolved)
+            assertTrue(row.observedPostconditions.isEmpty())
+        }
+    }
+
+    @Test fun automaticClosingUsesThePreparedInputConditionsRemainingBudget() {
+        for (screen in PhoneScreen.entries) for (explicit in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            val limits = mutableListOf<Long>()
+            driver.nodes = listOf(button("搜索"))
+            var taps = 0
+            f.afterAction = { action ->
+                limits += driver.waiting.current()!!.limit(8_000)
+                when (action) {
+                    is PhoneAction.Tap -> {
+                        taps++
+                        driver.settlingMs = 7
+                        driver.nodes = if (taps == 1) listOf(input()) else listOf(input(), button("Ready", 220))
+                    }
+                    is PhoneAction.Type -> {
+                        driver.settlingMs = 7_990
+                        driver.nodes = listOf(input(), button("Skip", 220, "sample.app:id/skip"))
+                    }
+                    else -> error("unexpected action")
+                }
+            }
+            val step = mutableMapOf<String, Any?>("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement",
+                "expect" to mapOf("exists" to mapOf("text" to "Ready")))
+            if (explicit) step["timeout_ms"] = 8_000
+            val result = f.runOn(screen, step)
+            assertEquals("done", result["outcome"])
+            assertEquals(listOf(8_000L, 7_993L, 3L), limits)
+            assertEquals(8_000L, steps(result).single()["wait_ms"])
+            assertEquals(3, f.actions.size)
+            assertEquals(4, driver.reads)
+            assertFalse(f.lastOutput!!.nativePlanResult!!.steps.single().targetRecordable)
+        }
     }
 
     @Test fun focusedTypeUsesTheExistingWholeFieldActionAndDoesNotRecordInputTextInSteps() {
