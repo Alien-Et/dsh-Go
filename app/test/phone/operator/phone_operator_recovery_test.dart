@@ -57,14 +57,14 @@ void main() {
         'do': 'collect',
         'on': {
           'role': 'list',
-          'index': -1,
-          'in': {'screen': '${prefix}1', 'id': 0, 'extra': 'PRIVATE_VALUE'},
+          'index': 0,
+          'in': {'screen': '${prefix}1', 'id': 1, 'extra': 'PRIVATE_VALUE'},
         },
         'max_pages': 31,
         'timeout_ms': 0,
         'text': 'PRIVATE_VALUE',
         'expect': {
-          'exists': {'text': 'Completed', 'index': 2147483648},
+          'exists': {'text': 'Completed', 'index': 2147483647},
           'extra': 'PRIVATE_VALUE',
         },
       };
@@ -91,7 +91,7 @@ void main() {
       expect(inputs.first.containsKey('warnings'), isFalse);
       expect(inputs.last['warnings'], isA<List>());
       final notices = (inputs.last['warnings'] as List).cast<String>();
-      for (final field in ['timeout_ms', 'max_pages', 'id', 'index']) {
+      for (final field in ['timeout_ms', 'max_pages']) {
         expect(notices.join(), contains('$field 从'));
       }
       expect(notices.join(), contains('已忽略'));
@@ -196,7 +196,7 @@ void main() {
         if (inputs.length == 1) launch.modelSent();
         return Stream.value(
           inputs.length == 1
-              ? '{"do":"tap","on":{"screen":"s1","id":0},"extra":"PRIVATE"}\n'
+              ? '{"do":"tap","on":{"screen":"s1","id":1},"timeout_ms":0,"extra":"PRIVATE"}\n'
               : '{"done":true,"evidence":["[1] 文本 Completed"]}\n',
         );
       },
@@ -213,12 +213,61 @@ void main() {
     expect(result.evidence, ['  [1] 文本 Completed']);
     expect(inputs.last['warnings'], isA<List>());
     final notices = (inputs.last['warnings'] as List).cast<String>();
-    expect(notices.join(), contains('id 从 0 调整为 1'));
+    expect(notices.join(), contains('timeout_ms 从 0 调整为 1'));
     expect(notices.join(), contains('["extra"]'));
     for (final notice in notices) {
       expect(result.message, contains(notice));
     }
     expect(result.message, isNot(contains('PRIVATE')));
+  });
+
+  test('invalid target ranges stop before dispatch and report only the field constraint', () async {
+    for (final prefix in ['s', 'b']) {
+      for (final (field, selector) in <(String, Map<String, Object?>)>[
+        ('index', {'text': 'Initial', 'index': -1}),
+        ('index', {'text': 'Initial', 'index': 2147483648}),
+        ('id', {'screen': '${prefix}1', 'id': 0}),
+        ('id', {'screen': '${prefix}1', 'id': 2147483648}),
+        ('screen', {'screen': '${prefix}0', 'id': 1}),
+        ('screen', {'screen': '${prefix}-1', 'id': 1}),
+        ('screen', {'screen': '${prefix}01', 'id': 1}),
+        ('screen', {'screen': prefix == 's' ? 'b1' : 's1', 'id': 1}),
+        ('screen', {'screen': prefix + '9' * 64, 'id': 1}),
+        ('screen', {'screen': 'PRIVATE_TARGET', 'id': 1}),
+      ]) {
+        var calls = 0, requests = 0;
+        final adapter = PhoneOperatorLegacy(
+          supportsRun: true,
+          call: (_, _) async {
+            calls++;
+            return _reply('tap', _page(prefix, 2, 'Completed'));
+          },
+        );
+        final result = await runPhoneOperator(
+          goal: 'Use the selected control',
+          initialScreen: PhoneOperatorScreen(_page(prefix, 1, 'Initial')),
+          cancellation: PhoneOperatorCancellation(),
+          maxSteps: 2,
+          timeBudget: const Duration(seconds: 2),
+          request: (_, _, _) {
+            requests++;
+            return Stream.value(
+              '${jsonEncode({'do': 'tap', 'on': selector, 'extra': 'PRIVATE_VALUE'})}\n'
+              '{"do":"key","key":"back"}\n',
+            );
+          },
+          execute: adapter.execute,
+        );
+        expect(calls, 0, reason: '$prefix/$field/$selector');
+        expect(requests, 1);
+        expect(result.completed, isFalse);
+        expect(result.steps, isEmpty);
+        expect(result.confirmedActions, isEmpty);
+        expect(result.reason, contains('plan.steps[0].on.$field'));
+        expect(result.message, isNot(contains('PRIVATE')));
+        expect(result.screen.text, _page(prefix, 1, 'Initial'));
+      }
+    }
   });
 
   test('terminal warnings survive invalid stream endings without publishing completion', () async {

@@ -338,6 +338,8 @@ Future<PhoneOperatorResult> runPhoneOperator({
               }
           }
         }
+      } on PhoneOperatorTargetException catch (error) {
+        return handoff(interrupted() ?? '计划目标无效：${error.message}'); // l10n:keep
       } on FormatException {
         return handoff(interrupted() ?? '计划格式错误或未完整返回'); // l10n:keep
       } catch (_) {

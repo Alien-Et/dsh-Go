@@ -1,5 +1,10 @@
 import 'dart:convert';
 
+/// A generated field constraint, without any model-supplied field value.
+final class PhoneOperatorTargetException extends FormatException {
+  const PhoneOperatorTargetException(super.message);
+}
+
 /// One validated record from a phone model response.
 sealed class PhoneOperatorCommand {
   const PhoneOperatorCommand({this.warnings = const []});
@@ -97,7 +102,7 @@ final class PhoneOperatorPlanReader {
     if (json.containsKey('expect')) json['expect'] = _condition(json['expect'], '$path.expect');
     if (json.containsKey('optional') && json['optional'] is! bool) throw const FormatException('invalid optional');
     if (json.containsKey('timeout_ms')) {
-      json['timeout_ms'] = _integer(json['timeout_ms'], 1, 60000, path, 'timeout_ms');
+      json['timeout_ms'] = _integer(json['timeout_ms'], 1, 60000, path, 'timeout_ms', clamp: true);
     }
     switch (action) {
       case 'open':
@@ -129,7 +134,7 @@ final class PhoneOperatorPlanReader {
       case 'collect':
         if (!json.containsKey('on')) throw const FormatException('collect requires a list');
         if (json.containsKey('max_pages')) {
-          json['max_pages'] = _integer(json['max_pages'], 1, 30, path, 'max_pages');
+          json['max_pages'] = _integer(json['max_pages'], 1, 30, path, 'max_pages', clamp: true);
         }
         if (json.containsKey('until')) _string(json['until'], 2000, empty: true);
     }
@@ -157,10 +162,14 @@ final class PhoneOperatorPlanReader {
         throw const FormatException('mixed numbered and literal selector');
       }
       final sel = _fields(object, const {'screen', 'id'}, path);
-      final screen = _string(sel['screen'], 64);
-      if (!_screenId.hasMatch(screen) || !screen.startsWith(background ? 'b' : 's')) {
-        throw const FormatException('invalid selector screen');
+      final screen = sel['screen'];
+      final prefix = background ? 'b' : 's';
+      if (screen is! String || screen.length > 64 || !_screenId.hasMatch(screen) || !screen.startsWith(prefix)) {
+        throw PhoneOperatorTargetException(
+          '$path.screen: expected $prefix followed by a positive integer (at most 64 characters)',
+        );
       }
+      _string(screen, 64);
       sel['id'] = _integer(sel['id'], 1, _maxInt32, path, 'id');
       return Map<String, Object?>.unmodifiable(sel);
     }
@@ -231,8 +240,11 @@ final class PhoneOperatorPlanReader {
     };
   }
 
-  int _integer(Object? value, int min, int max, String path, String field) {
+  int _integer(Object? value, int min, int max, String path, String field, {bool clamp = false}) {
     if (value is! int) throw const FormatException('invalid phone plan integer');
+    if (!clamp && (value < min || value > max)) {
+      throw PhoneOperatorTargetException('$path.$field: integer outside $min..$max');
+    }
     final normalized = value.clamp(min, max);
     if (normalized != value) {
       // l10n:keep parser adjustment for the calling model

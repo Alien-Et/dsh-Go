@@ -132,14 +132,14 @@ void main() {
           {
             'exists': {
               'text': 'Search',
-              'index': -1,
+              'index': 0,
               'regex': true,
-              'in': {'role': 'list', 'index': 2147483648, 'secret key': 'secret value'},
+              'in': {'role': 'list', 'index': 2147483647, 'secret key': 'secret value'},
             },
           },
           {
             'text_equals': {
-              'on': {'screen': 's1', 'id': 0, 'unknown': true},
+              'on': {'screen': 's1', 'id': 1, 'unknown': true},
               'text': '',
               'another': [],
             },
@@ -172,10 +172,7 @@ void main() {
     });
     expect(jsonEncode(source), original);
     expect(command.warnings, contains('plan.steps[0]：已忽略 2 个未知字段（["text","until"]）；timeout_ms 从 0 调整为 1（范围 1..60000）'));
-    expect(
-      command.warnings,
-      contains('plan.steps[0].expect.all[0].exists：已忽略 1 个未知字段（["regex"]）；index 从 -1 调整为 0（范围 0..2147483647）'),
-    );
+    expect(command.warnings, contains('plan.steps[0].expect.all[0].exists：已忽略 1 个未知字段（["regex"]）'));
     for (final hidden in ['private value', 'secret value']) {
       expect(command.warnings.join(), isNot(contains(hidden)));
     }
@@ -189,13 +186,8 @@ void main() {
     expect(() => command.warnings.add('changed'), throwsUnsupportedError);
   });
 
-  test('clamps all four integer fields without coercing malformed types', () {
-    for (final (field, min, max) in [
-      ('timeout_ms', 1, 60000),
-      ('max_pages', 1, 30),
-      ('id', 1, 2147483647),
-      ('index', 0, 2147483647),
-    ]) {
+  test('clamps only timeout and page counts without coercing malformed types', () {
+    for (final (field, min, max) in [('timeout_ms', 1, 60000), ('max_pages', 1, 30)]) {
       Map<String, Object?> input(Object? value) => switch (field) {
         'timeout_ms' => {'do': 'read', field: value},
         'max_pages' => {
@@ -203,23 +195,62 @@ void main() {
           'on': {'role': 'list'},
           field: value,
         },
-        'id' => {
-          'do': 'tap',
-          'on': {'screen': 's1', field: value},
-        },
-        _ => {
-          'do': 'tap',
-          'on': {'text': 'Target', field: value},
-        },
+        _ => throw StateError('unexpected field'),
       };
       for (final (value, expected) in [(min - 1, min), (min, min), (max, max), (max + 1, max)]) {
         final command = PhoneOperatorCommand.parse(input(value)) as PhoneOperatorStep;
-        expect((field == 'id' || field == 'index' ? command.json['on'] as Map : command.json)[field], expected);
+        expect(command.json[field], expected);
         expect(command.warnings.isEmpty, value == expected, reason: '$field=$value');
         if (value != expected) expect(command.warnings.single, contains('$field 从 $value 调整为 $expected'));
       }
       for (final value in [null, true, '$min', min.toDouble(), [], <String, Object?>{}]) {
         expect(() => PhoneOperatorCommand.parse(input(value)), throwsFormatException, reason: '$field=$value');
+      }
+    }
+  });
+
+  test('target integers retain exact boundaries and reject overflow throughout nested selectors', () {
+    for (final (field, min) in [('id', 1), ('index', 0)]) {
+      Map<String, Object?> selector(Object? value) => {
+        if (field == 'id') 'screen': 's1' else 'text': 'Target',
+        field: value,
+      };
+      for (final value in [min, 2147483647]) {
+        final command = PhoneOperatorCommand.parse({'do': 'tap', 'on': selector(value)}) as PhoneOperatorStep;
+        expect((command.json['on'] as Map)[field], value);
+        expect(command.warnings, isEmpty);
+      }
+      for (final value in [min - 1, 2147483648, null, true, '$min', min.toDouble(), [], <String, Object?>{}]) {
+        final on = selector(value);
+        for (final step in [
+          {'do': 'tap', 'on': on},
+          {'do': 'collect', 'on': on},
+          {
+            'do': 'tap',
+            'on': {'text': 'Child', 'in': on},
+          },
+          {
+            'do': 'read',
+            'expect': {'exists': on},
+          },
+          {
+            'do': 'wait',
+            'until': {
+              'all': [
+                {'gone': on},
+              ],
+            },
+          },
+          {
+            'do': 'read',
+            'expect': {
+              'text_equals': {'on': on, 'text': ''},
+            },
+          },
+        ]) {
+          expect(() => PhoneOperatorCommand.parse(step), throwsFormatException, reason: '$field=$value');
+          expect(() => parse(jsonEncode(step)), throwsFormatException, reason: '$field=$value JSON');
+        }
       }
     }
   });
@@ -256,7 +287,7 @@ void main() {
         'all': [
           for (var i = 0; i < 20; i++)
             {
-              'exists': {'text': 'Target $i', 'index': -1, 'private key $i': 'private value $i', 'another': null},
+              'exists': {'text': 'Target $i', 'index': 0, 'private key $i': 'private value $i', 'another': null},
             },
         ],
       },
@@ -269,7 +300,7 @@ void main() {
       });
     }
     expect(command.warnings, hasLength(13));
-    expect(command.warnings.last, '另有 8 处路径的 24 项调整，详情已省略。');
+    expect(command.warnings.last, '另有 8 处路径的 16 项调整，详情已省略。');
     expect(command.warnings.join(), contains('private key 0'));
     expect(command.warnings.join(), isNot(contains('private value')));
     final reader = PhoneOperatorPlanReader();
@@ -365,11 +396,11 @@ void main() {
     for (final invalid in [null, '1', true, 1.0]) {
       rejects({'do': 'read', 'timeout_ms': invalid});
     }
-    accepts({
+    rejects({
       'do': 'tap',
       'on': {'text': 'x', 'index': 2147483648},
     });
-    accepts({
+    rejects({
       'do': 'tap',
       'on': {'screen': 's1', 'id': 2147483648},
     });
