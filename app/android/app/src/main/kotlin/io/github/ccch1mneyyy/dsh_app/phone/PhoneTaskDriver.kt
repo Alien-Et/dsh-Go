@@ -7,7 +7,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWait
 
 /** Only ids actually returned to this task lifetime may be used by its model. No image is retained. */
 class PhoneTaskObservations(private val tasks: PhoneTasks) {
-    private data class Seen(val driver: PhoneDriver, val id: String, val owner: PhoneTasks.Owner)
+    private data class Seen(val driver: PhoneDriver, val id: String, val owner: PhoneTasks.Owner,
+                            val previousId: String? = null)
     private val seen = mutableMapOf<PhoneScreen, Seen>()
 
     fun bind(driver: PhoneDriver, owner: PhoneTasks.Owner): PhoneDriver = object : PhoneDriver by driver {
@@ -19,12 +20,13 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
             tasks.runIfCurrent(owner) { accepted = !tasks.isPaused }
             return accepted
         }
-        private fun owns(id: String): Boolean {
+        private fun owns(id: String, recent: Boolean = false): Boolean {
             var matched = false
             tasks.runIfCurrent(owner) {
                 synchronized(seen) {
                     val value = seen[driver.screen]
-                    matched = value != null && value.driver === driver && value.id == id &&
+                    matched = value != null && value.driver === driver &&
+                        (value.id == id || recent && value.previousId == id) &&
                         value.owner.taskId == owner.taskId && value.owner.lifecycle == owner.lifecycle
                 }
             }
@@ -35,8 +37,14 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
             // Same order as reads: Tasks -> observation ledger, with owner check and write together.
             if (!tasks.runIfCurrent(owner) {
                 synchronized(seen) {
-                    seen[driver.screen] = Seen(driver, snapshot.id, owner)
-                    tasks.syncVisualScope(owner, driver.screen, driver.visualScope(snapshot.id))
+                    if (snapshot.hidden) seen.remove(driver.screen)
+                    else {
+                        val previous = seen[driver.screen]?.takeIf { it.driver === driver &&
+                            it.owner.taskId == owner.taskId && it.owner.lifecycle == owner.lifecycle }
+                        val previousId = if (previous?.id == snapshot.id) previous.previousId else previous?.id
+                        seen[driver.screen] = Seen(driver, snapshot.id, owner, previousId)
+                    }
+                    tasks.syncVisualScope(owner, driver.screen, if (snapshot.hidden) null else driver.visualScope(snapshot.id))
                 }
             }) throw InterruptedException()
             return snapshot
@@ -56,11 +64,11 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
         }
         override fun runtimeFrame(screenId: String): RuntimeFrame? {
             current()
-            if (!owns(screenId)) return null
+            if (!owns(screenId, recent = true)) return null
             // Driver state is read outside Tasks/ledger locks, as with target resolution.
             val frame = driver.runtimeFrame(screenId)
             current()
-            return frame?.takeIf { it.snapshot.id == screenId && owns(screenId) }
+            return frame?.takeIf { it.snapshot.id == screenId && owns(screenId, recent = true) }
         }
         override fun runtimeBaseline(): RuntimeFrame? {
             current()
@@ -139,12 +147,12 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
         }
         override fun target(screenId: String, elementId: Int): TargetInfo? {
             current()
-            return try { if (owns(screenId)) driver.target(screenId, elementId) else null } finally { syncCurrentScope() }
+            return try { if (owns(screenId, recent = true)) driver.target(screenId, elementId) else null } finally { syncCurrentScope() }
         }
         override fun resolveTarget(screenId: String, elementId: Int): Either<ActionResult, TargetInfo> {
             current()
             return try {
-                if (!owns(screenId)) Either.Left(ActionResult(false, "", staleSnapshot = true))
+                if (!owns(screenId, recent = true)) Either.Left(ActionResult(false, "", staleSnapshot = true))
                 else when (val resolved = driver.resolveTarget(screenId, elementId)) {
                     is Either.Left -> Either.Left(result(resolved.value))
                     is Either.Right -> resolved.also { current() }
@@ -215,7 +223,9 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
                              coordinateAdmission: ((() -> Boolean) -> Boolean)?,
                              actionSourcesAllowed: (Set<String>) -> Boolean): ActionResult {
             current()
-            if (action !is PhoneAction.Key && !owns(action.screenId)) {
+            val recent = action is PhoneAction.Tap || action is PhoneAction.Type ||
+                action is PhoneAction.Scroll && action.elementId != null
+            if (action !is PhoneAction.Key && !owns(action.screenId, recent)) {
                 // l10n:keep agent observation ownership result
                 return ActionResult(false, "这个屏幕编号不属于本任务的当前观察。请本任务重新 screen，不要使用另一对话的编号。")
             }
@@ -241,7 +251,7 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
                              allowed: () -> Boolean, canRead: (String?) -> Boolean,
                              scrollSourcesAllowed: (Set<String>) -> Boolean): CollectResult {
             current()
-            if (!owns(screenId)) return CollectResult(emptyList(), 0, "屏幕编号不属于本任务，请重新 screen", null, rejection = CollectRejection.INVALID_TARGET) // l10n:keep agent observation ownership result
+            if (!owns(screenId, recent = true)) return CollectResult(emptyList(), 0, "屏幕编号不属于本任务，请重新 screen", null, rejection = CollectRejection.INVALID_TARGET) // l10n:keep agent observation ownership result
             return try {
                 val result = driver.collect(screenId, listElementId, maxPages, until,
                     { taskAllowed() && allowed() }, { pkg -> taskAllowed() && canRead(pkg) },

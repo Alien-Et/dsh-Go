@@ -11,7 +11,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhoneTaskObservationsTest {
-    private class Driver : PhoneDriver {
+    private class Driver(override val screen: PhoneScreen = PhoneScreen.MAIN) : PhoneDriver {
         var runtime: RuntimeFrame? = null
         var runtimeWait: RuntimeWait? = null
         var runtimeCalls = 0
@@ -41,7 +41,8 @@ class PhoneTaskObservationsTest {
         override fun prepareSkillReplayStep(step: SkillReplayStep): Either<String, SkillReplayPlan> =
             replayPlan?.let { Either.Right(it) } ?: Either.Left("unsupported")
 
-        override val screen = PhoneScreen.MAIN
+        var observationId = "s1"
+        var observationHidden = false
         var actions = 0
         var performedScreen: ScreenSnapshot? = null
         var scrollSourceGate: ((Set<String>) -> Boolean)? = null
@@ -68,7 +69,7 @@ class PhoneTaskObservationsTest {
         }
         override fun visualScope(screenId: String): VisualScope? = scope.takeIf { screenId == "s1" }
         override fun availability() = Availability(true)
-        override fun observe(detail: Boolean, image: Boolean) = ScreenSnapshot("s1", "screen", "App", "app")
+        override fun observe(detail: Boolean, image: Boolean) = ScreenSnapshot(observationId, "screen", "App", "app", hidden = observationHidden)
         override fun target(screenId: String, elementId: Int) = TargetInfo(screenId, elementId, "button", "send", "app", "App", false, false, false)
         override fun perform(action: PhoneAction): ActionResult { actions++; return ActionResult(true, "done", performedScreen) }
         override fun perform(action: PhoneAction, allowed: () -> Boolean,
@@ -112,6 +113,82 @@ class PhoneTaskObservationsTest {
 
     private fun runtimeFrame(id: String) = RuntimeFrame(ScreenSnapshot(id, "screen", "App", "app"),
         FormattedScreen("screen", emptyList(), 0, false, emptySet(), 0), emptyList(), complete = true)
+
+    @Test fun ordinaryTargetsKeepTwoObservationsWithoutRetainingOldCoordinateOrFocusAdmission() {
+        for (screen in PhoneScreen.entries) {
+            val tasks = PhoneTasks(); val physical = Driver(screen)
+            val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
+            val first = "${screen.prefix}1"; val second = "${screen.prefix}2"; val third = "${screen.prefix}3"
+            physical.observationId = first
+            physical.runtime = runtimeFrame(first)
+            bound.observe(false, false)
+            physical.observationId = second
+            bound.observe(false, false)
+            bound.observe(false, false) // Re-publishing one id does not evict the previous observation.
+            assertNotNull(bound.target(first, 1))
+            assertTrue(bound.resolveTarget(first, 1) is Either.Right)
+            assertSame(physical.runtime, bound.runtimeFrame(first))
+            assertTrue(bound.perform(PhoneAction.Tap(first, 1)).ok)
+            assertTrue(bound.perform(PhoneAction.Scroll(first, 1, PhoneAction.Direction.DOWN)).ok)
+            assertNull(bound.collect(first, 1, 1, null).rejection)
+            assertEquals(2, physical.actions)
+            assertFalse(bound.perform(PhoneAction.TapXY(first, 1, 1)).ok)
+            assertTrue(bound.prepareFocusInput(first) is Either.Left)
+            assertEquals(0, physical.focusPreparations)
+            bound.acceptVisualObservation(first)
+            assertTrue(physical.imageCommits.isEmpty())
+            assertEquals(2, physical.actions)
+            physical.observationId = third
+            bound.observe(false, false)
+            assertNull(bound.target(first, 1))
+            assertTrue(bound.resolveTarget(first, 1) is Either.Left)
+            assertNull(bound.runtimeFrame(first))
+            assertFalse(bound.perform(PhoneAction.Tap(first, 1)).ok)
+            assertEquals(CollectRejection.INVALID_TARGET, bound.collect(first, 1, 1, null).rejection)
+            assertNotNull(bound.target(second, 1))
+            assertNotNull(bound.target(third, 1))
+            assertEquals(2, physical.actions)
+        }
+    }
+
+    @Test fun replacingDriverOrOwnerDropsBothRecentObservations() {
+        for (replaceDriver in listOf(false, true)) {
+            val tasks = PhoneTasks(); val ledger = PhoneTaskObservations(tasks); val physical = Driver()
+            val original = owner(tasks)
+            val bound = ledger.bind(physical, original)
+            bound.observe(false, false)
+            physical.observationId = "s2"
+            bound.observe(false, false)
+            val replacement = if (replaceDriver) Driver() else physical
+            if (!replaceDriver) { tasks.stop("retired"); tasks.clearStop(); tasks.begin() }
+            val next = ledger.bind(replacement, checkNotNull(tasks.activeOwner()))
+            for (id in listOf("s1", "s2")) {
+                assertNull(next.target(id, 1))
+                assertFalse(next.perform(PhoneAction.Tap(id, 1)).ok)
+            }
+            replacement.observationId = "s3"
+            next.observe(false, false)
+            assertNull(next.target("s2", 1))
+            assertNotNull(next.target("s3", 1))
+            assertEquals(0, replacement.actions)
+        }
+    }
+
+    @Test fun aHiddenObservationDropsRecentIdsBeforeAnotherVisiblePage() {
+        val tasks = PhoneTasks(); val physical = Driver()
+        val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
+        bound.observe(false, false)
+        physical.observationId = "s2"
+        bound.observe(false, false)
+        physical.observationId = "s3"; physical.observationHidden = true
+        bound.observe(false, false)
+        for (id in listOf("s1", "s2", "s3")) assertNull(bound.target(id, 1))
+        physical.observationId = "s4"; physical.observationHidden = false
+        bound.observe(false, false)
+        assertNull(bound.target("s3", 1))
+        assertNotNull(bound.target("s4", 1))
+        assertEquals(0, physical.actions)
+    }
 
     @Test fun runtimeMetadataRequiresTheSameTaskObservationAndPhysicalDriver() {
         val tasks = PhoneTasks(); val ledger = PhoneTaskObservations(tasks)
@@ -684,7 +761,9 @@ class PhoneTaskObservationsTest {
         val plan = (bound.prepareFocusInput("s1") as Either.Right).value
         try { assertTrue(plan.perform("x") { true }.ok) } finally { plan.close() }
         assertNotNull(bound.target("sAfter", 1))
-        assertNull(bound.target("s1", 1))
+        assertNotNull(bound.target("s1", 1))
+        assertTrue(bound.prepareFocusInput("s1") is Either.Left)
+        assertEquals(1, physical.focusPreparations)
     }
 
 
