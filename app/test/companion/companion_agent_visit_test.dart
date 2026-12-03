@@ -5800,10 +5800,14 @@ void main() {
           final picture = receipts.singleWhere((row) => row['provider'] == selection.provider);
           final text = receipts.singleWhere((row) => row['provider'] == 'deepseek');
           expect(picture['id'], visionRequests.last['requestId']);
-          expect(picture['terminal'], behavior == 'http-error' ? 'http_error' : behavior == 'incomplete' ? 'incomplete' : 'complete');
+          expect(picture['terminal'], behavior == 'http-error' ? 'dispatch_unknown' : behavior == 'incomplete' ? 'incomplete' : 'complete');
           if (behavior == 'http-error') {
+            expect(picture['state'], 'interrupted');
             expect(picture['sent_at_ms'], isNull);
             expect(picture['uncertain_at_ms'], isNotNull);
+            final raw = picture['raw_usage']! as Map;
+            expect(raw['terminal'], 'http_error');
+            expect(raw['complete'], isFalse);
           }
           expect(text['terminal'], 'complete');
           expect(text['input_uncached'], 12);
@@ -5812,7 +5816,8 @@ void main() {
             expect(picture['input_uncached'], 7);
             expect(picture['output_tokens'], 5);
           }
-          expect(visit.replies, isEmpty);
+          expect(visit.replies, hasLength(visit.requests.length),
+              reason: 'the indexed response list has exactly one reply for each text request');
           expect(store.messages(), presendMessages);
           expect(store.cards(), presendCards);
         }
