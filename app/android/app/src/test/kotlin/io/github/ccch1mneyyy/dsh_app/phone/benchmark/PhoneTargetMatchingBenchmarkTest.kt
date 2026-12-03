@@ -123,6 +123,10 @@ class PhoneTargetMatchingBenchmarkTest {
                     "on" to mapOf("text" to "Continue", "role" to "button")))))
                 assertEquals(output.text, 1, fixture.driver.actions)
                 assertEquals("button_1", fixture.driver.dispatchedTargets.single().viewId)
+                assertEquals(PlanOutcome.STOPPED, output.nativePlanResult?.outcome)
+                assertTrue(output.text, output.isError)
+                assertTrue(checkNotNull(output.nativePlanResult).steps.single().completed)
+                assertTrue(output.text, "尚不能确认计划完成" in output.text)
             }
         }
     }
