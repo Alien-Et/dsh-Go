@@ -695,8 +695,9 @@ class BackgroundDisplay internal constructor(
             val metadata = response.getBundle(Proto.SEARCH_SUBMIT_TARGET)
             val element = metadata?.let { buildElements(it, markNew = false).singleOrNull() }
             val peer = resourceIo.peer()
+            val publicationId = lastScreenId
             if (response.get(Proto.OK) != true || shownApp(response) != target || token.isNullOrEmpty() ||
-                inputApplied == null || element == null || !element.isEditable || peer == null) {
+                inputApplied == null || element == null || !element.isEditable || peer == null || publicationId == null) {
                 if (!token.isNullOrEmpty() && peer != null) discardSearchSubmit(peer, target, token)
                 clearSnapshot()
                 return ActionResult(false, Reasons.of("textTargetChanged", null,
@@ -713,7 +714,7 @@ class BackgroundDisplay internal constructor(
                 if (inputApplied) "文字已输入，搜索焦点已变化，等待确认原输入框的提交。" // l10n:keep agent input receipt
                 else "搜索输入状态已变化，等待确认原输入框的输入和提交。", // l10n:keep agent input receipt
                 pendingSearchSubmit = BackgroundSearchSubmit(peer, target, actual, token, inputApplied,
-                    deadlineElapsedMs, after))
+                    deadlineElapsedMs, after, publicationId, allowed))
         }
         BackgroundDispatchObservation.attach(encode = {
             response.getString(Proto.DISPATCH_TARGET_FACTS)?.let(BackgroundDispatchTarget::target)
@@ -748,6 +749,8 @@ class BackgroundDisplay internal constructor(
         override val inputApplied: Boolean,
         private val deadlineElapsedMs: Long?,
         private val after: AfterRead,
+        private val publicationId: String,
+        private val originalAllowed: () -> Boolean,
     ) : PendingSearchSubmit {
         private var closed = false
         private var used = false
@@ -782,12 +785,13 @@ class BackgroundDisplay internal constructor(
         override fun perform(allowed: () -> Boolean): ActionResult = synchronized(this) {
             if (closed || used) return ActionResult(false, Reasons.of("textTargetChanged"))
             used = true
-            if (!allowed() || lastScreenId != target.screenId || currentTarget != app ||
+            val activeAllowed = { originalAllowed() && allowed() }
+            if (!activeAllowed() || lastScreenId != publicationId || currentTarget != app ||
                 !resourceIo.existingResource { it === peer })
                 return ActionResult(false, Reasons.of("textTargetChanged", null, textAccepted = inputApplied))
             val request = request(submit = true)
             val reply = try {
-                dispatch(allowed) { beforeSend ->
+                dispatch(activeAllowed) { beforeSend ->
                     OwnerScopeProtocol.execute(peer, ownerToken, request) {
                         beforeSend()
                         consumed = true // An uncertain transport result is never retried or discarded as unsent.
