@@ -515,11 +515,12 @@ class CompanionMemoryOwner extends ChangeNotifier {
           );
     if (screenObservation) {
       // A ranking always returns its nearest candidates, even for an unrelated
-      // screen. Existing keyword matches identify the shared moments to carry.
+      // screen. Match stored keywords or a visible app/title/name line in the
+      // story itself; older cards may have no separate keywords.
       final stories = selectMemoryContext(
         cards.where((card) => card['collection'] == 'our_story').toList(),
         input: input, nowMs: _now(), controlRevision: revision, explicitTopicIds: explicit,
-        limit: 2, includePinnedPreferences: false,
+        limit: 2, includePinnedPreferences: false, literalTerms: input.split('\n'),
       );
       final ordinary = {for (final card in cards) if (card['collection'] != 'our_story') card['id']};
       selection = selectRankedMemoryContext(
