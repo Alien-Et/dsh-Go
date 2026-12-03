@@ -1546,9 +1546,9 @@ void main() {
     });
   });
 
-  test('a displayed quip persists bounded detail and app label without decorating its original words', () async {
+  test('a displayed quip keeps detail in selected request context after reopening without decorating original words', () async {
     const said = '第八集的灯塔又亮了。';
-    final rawSaw = '第八集灯塔${List.filled(16, '🐳').join()}';
+    final rawSaw = '第八集<灯塔>${List.filled(16, '🐳').join()}';
     final saw = String.fromCharCodes(rawSaw.runes.take(20));
     final archive = await Directory.systemTemp.createTemp('screen-detail-reopen-');
     addTearDown(() => archive.delete(recursive: true));
@@ -1590,16 +1590,46 @@ void main() {
       expect(detail.runes.length, lessThanOrEqualTo(160));
       resident.close();
       await visit.close();
-      final reopened = CompanionMemoryStore(sqlite3.open(path),
-          nowMilliseconds: () => DateTime.now().millisecondsSinceEpoch);
-      try {
-        final restored = reopened.messages().singleWhere((message) => message['id'] == row['id']);
-        expect(restored['text'], said);
-        expect(restored['screen_saw'], saw);
-        expect(restored['screen_app_label'], '星河视频');
-      } finally {
-        reopened.close();
+      final reopened = await _Visit.open([
+        _message(words: '是第八集灯塔亮起的那一下。'), _message(words: '继续看新一段。'),
+      ], memoryPath: path, clock: () => CompanionInitiativeClock(
+          wallMs: DateTime.now().millisecondsSinceEpoch, monoMs: 0, offsetMinutes: 480));
+      final restoredResident = _screenResident(reopened, _AmbientUi());
+      await restoredResident.openMemory();
+      reopened.memory.changed();
+      await pumpEventQueue();
+      final restored = reopened.memory.store.messages().singleWhere((message) => message['id'] == row['id']);
+      expect(restored['text'], said);
+      expect(restored['screen_saw'], saw);
+      expect(restored['screen_app_label'], '星河视频');
+      reopened.clockAt = DateTime.now().millisecondsSinceEpoch;
+      await reopened.attachment.submit('刚才你说的灯塔，具体是哪段？');
+      expect(reopened.attachment.error, isNull);
+      final context = _context(reopened.requests.single);
+      expect(context['screenLines'], [
+        {'id': row['id'], 'text': said, 'saw': saw, 'app_label': '星河视频', 'said_at_utc': row['said_at_utc']},
+      ], reason: 'a new process has no ephemeral screen event; its request must use the saved detail');
+      final contextText = [
+        for (final message in (reopened.requests.single['messages']! as List).cast<Map>())
+          if (message['role'] == 'user' && message['content'] is List)
+            for (final block in (message['content']! as List).cast<Map>())
+              if (block['type'] == 'text' && (block['text']! as String).startsWith('<companion_context>'))
+                block['text']! as String,
+      ].single;
+      expect(contextText, contains(r'\u003c灯塔\u003e'), reason: 'detail remains escaped JSON data in request context');
+      expect(reopened.memory.store.messages().singleWhere((message) => message['id'] == row['id'])['text'], said);
+      for (var i = 0; i < 8; i++) {
+        reopened.memory.store.submitMessage(id: 'screen::after-reopen-$i', sessionId: reopened.memory.store.lightSessionId,
+            role: 'assistant', text: '新画面第 $i 句。', saidAtUtc: reopened.clockAt, offsetMinutes: 480,
+            characterId: restoredResident.characterId);
       }
+      reopened.memory.changed();
+      await pumpEventQueue();
+      await reopened.attachment.submit('继续看新一段。');
+      expect(reopened.attachment.error, isNull);
+      expect(_context(reopened.requests.last).containsKey('screenLines'), isFalse,
+          reason: 'detail from a screen line outside the selected eight must not survive in a side channel');
+      expect(jsonEncode(reopened.requests.last), isNot(contains(saw)));
     } finally {
       observer.stop();
       native.close();
