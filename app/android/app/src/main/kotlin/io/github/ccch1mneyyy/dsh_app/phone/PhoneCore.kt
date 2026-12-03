@@ -1039,7 +1039,11 @@ class PhoneCore(
                         targetSensitive = initial.targetSensitive, inputLabel = initial.inputLabel,
                         localDecision = next.localDecision ?: result.localDecision)
                 }
-                fun remainingWait() = wait.timeoutMs?.let { (it - result.waitMs).coerceAtLeast(0) }
+                fun remainingWait(): Long? {
+                    val limit = wait.timeoutMs
+                        ?: RuntimeDriverWait.DEFAULT_CONDITION_MS.takeIf { wait.condition != null } ?: return null
+                    return (limit - result.waitMs).coerceAtLeast(0)
+                }
                 fun nextWait(automatic: Boolean) = wait.copy(timeoutMs = remainingWait(), onBeforeDispatch = null,
                     onDispatchObservation = null, onExistingDispatchCapture = null,
                     onLocalAction = wait.onLocalAction.takeIf { automatic })

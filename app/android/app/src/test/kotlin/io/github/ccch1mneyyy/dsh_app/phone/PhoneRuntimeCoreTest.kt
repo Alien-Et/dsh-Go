@@ -82,6 +82,7 @@ class PhoneRuntimeCoreTest {
             var resolvedTarget: (TargetInfo) -> TargetInfo = { it }
             var actionOk = true
             var actionReceipt: ActionResult? = null
+            var settleDurationMs: Long? = null
             var dispatchCapture: (() -> RuntimeFrame?)? = null
             var reportDispatchObservation = true
             var localOcr: LocalOcrVisual.Output? = null
@@ -132,10 +133,18 @@ class PhoneRuntimeCoreTest {
                 block()
             }.also { observationCounters += it.waitEventCount to it.treeNodeVisits }
             private fun settle(scope: RuntimeDriverWait.Scope) {
-                val ms = minOf(7, scope.limit(7))
+                val limit = scope.limit(if (settleDurationMs == null) 7L else RuntimeDriverWait.DEFAULT_CONDITION_MS)
+                val ms = minOf(settleDurationMs ?: 7L, limit)
                 time.addAndGet(ms)
                 scope.recordEvents(2)
-                when (val check = scope.request.condition?.invoke(checkNotNull(latest))) {
+                val check = scope.request.condition?.invoke(checkNotNull(latest))
+                if (settleDurationMs != null && check == ConditionCheck.Pending && ms < limit &&
+                    scope.request.onLocalAction?.invoke(checkNotNull(latest)) == true) {
+                    scope.record(ms, WaitedFor.NONE)
+                    scope.recordLocalActionYield()
+                    return
+                }
+                when (check) {
                     null -> scope.record(ms, if (settleTimedOut) WaitedFor.TIMEOUT else WaitedFor.STABLE)
                     ConditionCheck.Met -> scope.record(ms, WaitedFor.EXPECT)
                     ConditionCheck.Pending -> scope.record(ms, WaitedFor.TIMEOUT)
@@ -1653,6 +1662,41 @@ class PhoneRuntimeCoreTest {
             else assertTrue(result.steps.first().postconditionClippedSources.isNotEmpty())
             assertEquals(2, f.actions.size)
         }
+    }
+
+    @Test fun localDismissalKeepsTheOriginalDefaultOrExplicitConditionBudget() {
+        for (screen in PhoneScreen.entries) for (condition in listOf(true, false))
+            for (timeout in listOf<Long?>(null, 8_000L)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                val limits = mutableListOf<Long>()
+                val timeouts = mutableListOf<Long?>()
+                val firstWait = if (condition) 7_997L else 7L
+                f.afterAction = {
+                    val scope = checkNotNull(driver.waiting.current())
+                    limits += scope.limit(8_000L)
+                    timeouts += scope.request.timeoutMs
+                    driver.settleDurationMs = if (f.actions.size == 1) firstWait else 7L
+                    driver.nodes = if (f.actions.size == 1)
+                        listOf(button("Skip", viewId = "sample.app:id/skip"))
+                    else listOf(button("Ready"))
+                }
+                val step = tap("继续").toMutableMap()
+                if (condition) step["expect"] = mapOf("exists" to mapOf("text" to "Ready"))
+                if (timeout != null) step["timeout_ms"] = timeout
+                val result = f.runOn(screen, step)
+                val childTimeout = if (condition || timeout != null) 8_000L - firstWait else null
+                assertEquals("done", result["outcome"])
+                assertEquals(listOf(8_000L, childTimeout ?: 8_000L), limits)
+                assertEquals(listOf(timeout, childTimeout), timeouts)
+                val completed = checkNotNull(f.lastOutput!!.nativePlanResult).steps.single()
+                assertEquals(if (condition) 8_000L else 14L, completed.waitMs)
+                assertEquals(2, f.actions.size)
+                assertTrue(f.actions.all { it is PhoneAction.Tap })
+                assertEquals(3, driver.reads)
+                assertEquals(1, driver.observeCalls)
+                assertTrue(completed.completed)
+                assertEquals(true, completed.localActions.single().closed)
+            }
     }
 
     @Test fun aDismissalCannotReplaceTheOriginalActionsLearningBaseline() {
