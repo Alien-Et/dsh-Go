@@ -117,23 +117,22 @@ class PartialGoneConditionsTest {
             frame(region(), unreadTail()), null))
     }
 
-    @Test fun aScopedOrdinalCanUseItsCompletelyReadScope() {
+    @Test fun aCompletelyReadScopeCannotResolveAnOrdinalOnAPartialFrame() {
         val first = item(bounds = Box(20, 20, 380, 70))
         val second = item(bounds = Box(20, 80, 380, 130))
         val before = frame(region(first, second, scrollable = true), unreadTail())
         val current = frame(region(first, scrollable = true), unreadTail())
         val selector = loading.copy(index = 1, within = PlanSelector.Literal(viewId = "status"))
         assertTrue(PhoneSelector.resolve(selector, before.formatted) is SelectorResolution.Found)
-        assertEquals(ConditionCheck.Met, gone(before, current, selector))
-        // An unscoped ordinal has no proven coverage of every possible matching window.
-        assertEquals(ConditionCheck.Pending, gone(before, current, loading.copy(index = 1)))
+        assertTrue(gone(before, current, selector) is ConditionCheck.Ambiguous)
+        assertTrue(gone(before, current, loading.copy(index = 1)) is ConditionCheck.Ambiguous)
     }
 
     @Test fun anIncompleteScopeCannotProveAnOrdinalIsGoneByRenumberingItsPrefix() {
         val before = frame(region(item(), item(bounds = Box(20, 80, 380, 130)), scrollable = true), unreadTail())
         val current = frame(region(item(bounds = Box(20, 80, 380, 130)), Slot.Unread, scrollable = true), unreadTail())
-        assertEquals(ConditionCheck.Pending, gone(before, current,
-            loading.copy(index = 1, within = PlanSelector.Literal(viewId = "status"))))
+        assertTrue(gone(before, current,
+            loading.copy(index = 1, within = PlanSelector.Literal(viewId = "status"))) is ConditionCheck.Ambiguous)
     }
 
     @Test fun aGoneScopeNeedsItsOwnReadRegionInsteadOfOnlyATargetRectangle() {
@@ -143,28 +142,37 @@ class PartialGoneConditionsTest {
         assertEquals(ConditionCheck.Pending, gone(before, frame(region(Slot.Missing), unreadTail()), selector))
     }
 
-    @Test fun aNumberedReferenceKeepsItsRegionWithoutAnExtraObservation() {
-        val reference = frame(region(item()), unreadTail(), id = "s8")
-        val current = frame(region(), unreadTail(), id = "s9")
-        var reads = 0; var waits = 0; var time = 0L
-        val host = object : RuntimeHost {
-            override fun nowMs() = time
-            override fun check(): RuntimeStop? = null
-            override fun reference(screenId: String) = reference.takeIf { screenId == "s8" }
-            override fun observe(): RuntimeDispatch { reads++; time++; return RuntimeDispatch(frame = current) }
-            override fun dispatch(action: PlanAction, frame: RuntimeFrame?, target: ScreenElement?, wait: RuntimeWait): RuntimeDispatch =
-                error("no input requested")
-            override fun await(frame: RuntimeFrame, wait: RuntimeWait): RuntimeDispatch {
-                waits++; time += 10
-                return RuntimeDispatch(frame = current, waitMs = 10,
-                    waitedFor = if (wait.condition!!(current) == ConditionCheck.Met) WaitedFor.EXPECT else WaitedFor.TIMEOUT)
+    @Test fun aNumberedReferenceKeepsItsLocalProofWhilePartialCompletionStops() {
+        for (readCompleteFrame in listOf(false, true)) {
+            val reference = frame(region(item()), unreadTail(), id = "s8")
+            val current = frame(region(), unreadTail(), id = "s9")
+            val complete = frame(region(), id = "s10", complete = true)
+            var reads = 0; var waits = 0; var time = 0L
+            val host = object : RuntimeHost {
+                override fun nowMs() = time
+                override fun check(): RuntimeStop? = null
+                override fun reference(screenId: String) = reference.takeIf { screenId == "s8" }
+                override fun observe(): RuntimeDispatch { reads++; time++; return RuntimeDispatch(frame = if (reads == 1) current else complete) }
+                override fun dispatch(action: PlanAction, frame: RuntimeFrame?, target: ScreenElement?, wait: RuntimeWait): RuntimeDispatch =
+                    error("no input requested")
+                override fun await(frame: RuntimeFrame, wait: RuntimeWait): RuntimeDispatch {
+                    waits++; time += 10
+                    return RuntimeDispatch(frame = current, waitMs = 10,
+                        waitedFor = if (wait.condition!!(current) == ConditionCheck.Met) WaitedFor.EXPECT else WaitedFor.TIMEOUT)
+                }
             }
+            val steps = mutableListOf(PlanStep(
+                PlanAction.Wait(PlanCondition.Gone(PlanSelector.Id("s8", 1))), timeoutMs = 10))
+            if (readCompleteFrame) steps += PlanStep(PlanAction.Read)
+            val result = PhoneInterpreter(host).run(PhonePlan(steps), { 1000 - time })
+            assertEquals(if (readCompleteFrame) PlanOutcome.DONE else PlanOutcome.STOPPED, result.outcome)
+            assertEquals(if (readCompleteFrame) 2 else 1, reads)
+            assertEquals(0, waits)
+            assertEquals(if (readCompleteFrame) 2L else 1L, time)
+            assertTrue(result.steps.first().completed)
+            assertEquals(WaitedFor.EXPECT, result.steps.first().waitedFor)
+            assertEquals((if (readCompleteFrame) complete else current).snapshot.text, result.screen)
+            if (!readCompleteFrame) assertTrue(result.message.orEmpty().contains("尚不能确认计划完成"))
         }
-        val result = PhoneInterpreter(host).run(PhonePlan(listOf(PlanStep(
-            PlanAction.Wait(PlanCondition.Gone(PlanSelector.Id("s8", 1))), timeoutMs = 10))), { 1000 - time })
-        assertEquals(PlanOutcome.DONE, result.outcome)
-        assertEquals(1, reads)
-        assertEquals(0, waits)
-        assertEquals(1L, time)
     }
 }

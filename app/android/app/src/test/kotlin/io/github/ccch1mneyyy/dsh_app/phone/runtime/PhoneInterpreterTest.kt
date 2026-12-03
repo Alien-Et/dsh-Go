@@ -118,6 +118,37 @@ class PhoneInterpreterTest {
     }
     private fun execute(host: Host, vararg steps: PlanStep, budget: Long = 1_000, legacy: Boolean = false) =
         PhoneInterpreter(host).run(PhonePlan(steps.toList()), { budget - host.now }, legacy)
+    @Test fun aMissingPostreadRetainsTheEarlierFramesCompletionLimit() {
+        for (coverage in listOf("complete", "partial", "hidden")) {
+            val before = frame(complete = coverage != "partial").let { base ->
+                if (coverage != "hidden") base else base.copy(formatted = base.formatted.let {
+                    FormattedScreen(it.text, it.elements, it.textNodes, it.poorTree, it.keys, hidden = 1)
+                })
+            }
+            val host = Host(before).apply { dispatchFrameNullAt = 1 }
+            val result = execute(host, PlanStep(PlanAction.Read), PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK)))
+            val complete = coverage == "complete"
+            assertEquals(coverage, if (complete) PlanOutcome.DONE else PlanOutcome.STOPPED, result.outcome)
+            assertEquals(if (complete) null else 2, result.stoppedAt)
+            assertEquals(before.snapshot.text, result.screen)
+            assertTrue(result.steps.all { it.completed })
+            assertEquals(1, host.actions.size)
+            assertEquals(1, host.observes)
+            assertEquals(1, host.awaits)
+            if (!complete) assertTrue(checkNotNull(result.message).contains("尚不能确认计划完成"))
+        }
+    }
+
+    @Test fun aMissingPostreadWithoutAnEarlierFrameKeepsItsActionReceipt() {
+        val host = Host(frame(complete = false)).apply { dispatchFrameNullAt = 1 }
+        val result = execute(host, PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK)))
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertTrue(result.steps.single().completed)
+        assertNull(result.screen)
+        assertEquals(1, host.actions.size)
+        assertEquals(0, host.observes)
+    }
+
     @Test fun numberedBackgroundRowsKeepTheirWireIdentityAfterReordering() =
         reorderedBackgroundNumber(shortWireEqualsDisplay = false)
 
@@ -521,7 +552,7 @@ class PhoneInterpreterTest {
             absent.formatted.keys, hidden = 1))
         var publicResult: Map<String, Any?>? = null
         for ((observed, fact) in listOf(absent to true, present to false, null to null,
-            absent.copy(complete = false) to null, hidden to null, present.copy(complete = false) to false)) {
+            absent.copy(complete = false) to null, hidden to null, present.copy(complete = false) to null)) {
             var dispatchCaptures = 0
             val host = Host(present).apply {
                 dispatchObservation = { dispatchCaptures++; observed }

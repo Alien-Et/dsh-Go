@@ -1010,7 +1010,10 @@ class PhoneLocalDismissTest {
             }
             val result = f.run(tap())
             val after = checkNotNull(f.driver.latest)
-            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertTrue(result.steps.single().completed)
+            assertEquals(after.snapshot.text, result.screen)
+            assertTrue(result.message.orEmpty().contains("尚不能确认计划完成"))
             assertEquals(listOf("Continue", "Skip"), f.tapped)
             assertTrue(after.complete)
             assertTrue(after.formatted.hidden > 0)
