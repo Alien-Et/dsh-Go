@@ -599,6 +599,99 @@ void main() {
     });
   }
 
+  for (final fresh in [false, true]) {
+    test('a merge update checks the final target proof after forgetting (fresh: $fresh)', () {
+      const forgottenText = '我喝咖啡不加糖';
+      final mixed = say('mixed-original', '$forgottenText。我开始学长笛，现在的爱好是长笛练习。');
+      final creating = begin(mixed);
+      final forgotten = call(creating, 'remember-preference', 'remember', {'text': forgottenText});
+      final target = call(creating, 'remember-target', 'remember', {'text': '我开始学长笛'});
+      expect(forgotten.applied, isTrue, reason: forgotten.code);
+      expect(target.applied, isTrue, reason: target.code);
+      late String from;
+      if (!fresh) {
+        final earlier = call(creating, 'remember-from', 'remember', {'text': '现在的爱好是长笛练习'});
+        expect(earlier.applied, isTrue, reason: earlier.code);
+        from = earlier.targetId!;
+      }
+      store.closeAgentTurn(creating);
+      final dependentTurn = begin(say('dependent-original', '长笛是我最近开始的兴趣。'), [actualCard(target.targetId!)]);
+      final dependent = call(dependentTurn, 'remember-dependent', 'remember', {
+        'text': '我最近开始学长笛', 'references': [target.targetId],
+      });
+      expect(dependent.applied, isTrue, reason: dependent.code);
+      store.closeAgentTurn(dependentTurn);
+      store.deleteCard(id: forgotten.targetId!, expectedRowRev: actualCard(forgotten.targetId!)['row_rev']! as int);
+      MemoryRow proofSource = mixed;
+      if (fresh) {
+        proofSource = say('new-confirmation', '$forgottenText。我仍把长笛作为新爱好。');
+        final renewed = begin(proofSource);
+        final later = call(renewed, 'remember-from', 'remember', {'text': '长笛仍是我的新爱好'});
+        expect(later.applied, isTrue, reason: later.code);
+        from = later.targetId!;
+        store.closeAgentTurn(renewed);
+      }
+      final before = store.cards();
+      final merging = begin(say('merge-command', '合并两条长笛手记，并按原话整理关联的手记。'), before);
+      final input = {
+        'card': target.targetId, 'from': [from],
+        'updates': [{
+          'card': dependent.targetId, 'text': '$forgottenText，这条偏好已经重新确认',
+          'sources': <String>[], 'references': [target.targetId],
+        }],
+      };
+      final merged = call(merging, 'merge-proof', 'merge', input);
+      if (!fresh) {
+        expect(merged.applied, isFalse);
+        expect(merged.code, 'source_fact_forgotten');
+        expect(store.cards(), before);
+      } else {
+        expect(merged.applied, isTrue, reason: 'the dependent inherits the merged target\'s genuinely new proof');
+        expect(merged.changedCardIds, unorderedEquals([target.targetId, from, dependent.targetId]));
+        final targetAfter = actualCard(target.targetId!);
+        final dependentAfter = actualCard(dependent.targetId!);
+        expect((targetAfter['evidence'] as List).cast<MemoryRow>().map((proof) => proof['message_id']),
+            contains(proofSource['id']));
+        expect(dependentAfter['evidence'], isEmpty);
+        expect(dependentAfter['current_basis_seq'], proofSource['first_seq']);
+        expect(store.cards().map((row) => row['id']), unorderedEquals([target.targetId, dependent.targetId]));
+        expect(store.memoryRetrievalCandidates(characterId: null).map((row) => row['id']),
+            contains(dependent.targetId));
+        expect(call(merging, 'merge-proof', 'merge', input).replayed, isTrue);
+        expect(actualCard(target.targetId!)['row_rev'], targetAfter['row_rev']);
+        expect(actualCard(dependent.targetId!)['row_rev'], dependentAfter['row_rev']);
+      }
+      store.closeAgentTurn(merging);
+    });
+  }
+
+  test('repeated retained fragments produce one proof without changing the original', () {
+    const forgottenText = '我喝咖啡不加糖';
+    const retainedText = '我喜欢爬山';
+    final mixed = say('mixed-original', '$retainedText $forgottenText $retainedText');
+    final creating = begin(mixed);
+    final forgotten = call(creating, 'remember-preference', 'remember', {'text': forgottenText});
+    expect(forgotten.applied, isTrue, reason: forgotten.code);
+    store.closeAgentTurn(creating);
+    store.deleteCard(id: forgotten.targetId!, expectedRowRev: actualCard(forgotten.targetId!)['row_rev']! as int);
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    )!;
+    final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+    expect((extracting['sources'] as List<MemoryRow>).single['text'], '$retainedText\n$retainedText');
+    final kept = call(extracting['id']! as String, 'remember-hiking', 'remember', {
+      'text': retainedText, 'source': mixed['id'],
+    });
+    expect(kept.applied, isTrue, reason: kept.code);
+    final proof = (actualCard(kept.targetId!)['evidence'] as List).cast<MemoryRow>().single;
+    expect(proof, allOf(containsPair('message_id', mixed['id']), containsPair('source_rev', 1),
+        containsPair('quote', retainedText)));
+    store.finishAgentMaintenance(turnId: extracting['id']! as String, complete: true);
+    expect(store.messages().single, allOf(
+      containsPair('text', mixed['text']), containsPair('extraction_state', 'done'),
+    ));
+  });
+
   for (final lane in ['structured', 'agent']) {
     test('$lane can still take a long pending original after removing one fact', () {
       const forgottenText = '我喝咖啡不加糖';
