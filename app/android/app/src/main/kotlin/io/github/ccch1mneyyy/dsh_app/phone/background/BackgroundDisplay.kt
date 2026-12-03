@@ -780,6 +780,7 @@ class BackgroundDisplay internal constructor(
             if (submit) {
                 deadlineElapsedMs?.let { putLong(Proto.ACTION_DEADLINE_ELAPSED_MS, it) }
                 putBoolean(Proto.ALLOW_SECRET, PhoneRegistry.unlocks().secretFields)
+                putBoolean(Proto.ALLOW_SYSTEM_PAGES, PhoneRegistry.unlocks().systemPages)
                 requestRuntimeWait(this)
                 if (after.requested) putInt(Proto.AFTER_LOCAL_VISUAL, 1)
             }
@@ -805,14 +806,15 @@ class BackgroundDisplay internal constructor(
                 return ActionResult(false, Reasons.of("textTargetChanged", null, textAccepted = inputApplied))
             val request = request(submit = true)
             val reply = try {
-                dispatch(allowed) { beforeSend ->
+                dispatch({ allowed() && (!request.getBoolean(Proto.ALLOW_SYSTEM_PAGES) || PhoneRegistry.unlocks().systemPages) }) { beforeSend ->
                     OwnerScopeProtocol.execute(peer, ownerToken, request) {
                         beforeSend()
                         consumed = true // An uncertain transport result is never retried or discarded as unsent.
                     }
                 }
             } catch (error: Exception) { clearSnapshot(); throw error }
-                ?: return ActionResult(false, PhoneTasks.STOPPED_MESSAGE)
+                ?: return ActionResult(false, if (request.getBoolean(Proto.ALLOW_SYSTEM_PAGES) && !PhoneRegistry.unlocks().systemPages)
+                    Reasons.of("systemPageProtected") else PhoneTasks.STOPPED_MESSAGE)
             toResult(reply, app, "已在原输入框提交", textAction = true, after = after) // l10n:keep agent input receipt
         }
     }

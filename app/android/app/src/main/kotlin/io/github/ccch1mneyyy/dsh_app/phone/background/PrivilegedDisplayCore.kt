@@ -2315,7 +2315,8 @@ class PrivilegedDisplayCore internal constructor(
     }
 
     /** A new tree must resolve the saved native identity, not merely a reusable element number. */
-    private fun freshSubmitTree(automation: UiAutomation, pkg: String, witness: AccessibilityNodeInfo): TreeRead {
+    private fun freshSubmitTree(automation: UiAutomation, pkg: String, witness: AccessibilityNodeInfo,
+                                allowSystemPages: Boolean): TreeRead {
         val tree = readTree(automation, displayId(), pkg, targetWitness = witness, verifyInputFocus = true)
         val node = tree.target ?: throw Fault("textTargetChanged")
         if (!node.refresh() || node != witness || node.windowId != tree.targetWindowId ||
@@ -2323,12 +2324,16 @@ class PrivilegedDisplayCore internal constructor(
             node.recycle()
             throw Fault("textTargetChanged")
         }
+        if (tree.protectedPage && !allowSystemPages) {
+            node.recycle()
+            throw Fault("systemPageProtected")
+        }
         return tree
     }
 
     private fun submitTextNode(automation: UiAutomation, pkg: String, node: AccessibilityNodeInfo,
                                identity: TextInputIdentity, text: String, focused: Boolean,
-                               actionDeadline: ActionDeadline?, allowSecret: Boolean,
+                               actionDeadline: ActionDeadline?, allowSecret: Boolean, allowSystemPages: Boolean,
                                searchChanged: ((AccessibilityNodeInfo) -> Unit)? = null) {
         if (!focused || !node.isFocused || node.isShowingHintText || node.text?.toString() != text)
             throw Fault("textTargetChanged")
@@ -2340,7 +2345,7 @@ class PrivilegedDisplayCore internal constructor(
         }
         // Older systems keep their supported Enter path, guarded at its actual KEY_DOWN boundary.
         globalKey("enter", actionDeadline) {
-            val fresh = freshSubmitTree(automation, pkg, node)
+            val fresh = freshSubmitTree(automation, pkg, node, allowSystemPages)
             val original = checkNotNull(fresh.target)
             try {
                 if (isSecret(original) && !allowSecret) throw Fault("textRequiresManual")
@@ -2373,7 +2378,7 @@ class PrivilegedDisplayCore internal constructor(
             pending.deadline?.check()
             val vd = display ?: throw Fault("displayMissing")
             withTreeConnection(vd.display, pkg, "textConnectionUnavailable") { automation ->
-                val read = freshSubmitTree(automation, pkg, pending.witness)
+                val read = freshSubmitTree(automation, pkg, pending.witness, request.getBoolean(Proto.ALLOW_SYSTEM_PAGES))
                 val node = checkNotNull(read.target)
                 try {
                     val current = toElement(node, bestText(node), Rect(), 0)
@@ -2389,14 +2394,15 @@ class PrivilegedDisplayCore internal constructor(
                         if (!node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) throw Fault("textFocusMissing")
                     }
                     if (!pending.inputApplied) setTextAndReadback(automation, node, pending.text, response, pending.deadline)
-                    val fresh = freshSubmitTree(automation, pkg, pending.witness)
+                    val fresh = freshSubmitTree(automation, pkg, pending.witness, request.getBoolean(Proto.ALLOW_SYSTEM_PAGES))
                     val original = checkNotNull(fresh.target)
                     try {
                         if (textInputIdentity(original) != pending.identity ||
                             original.isShowingHintText || original.text?.toString() != pending.text ||
                             isSecret(original) && !request.getBoolean(Proto.ALLOW_SECRET)) throw Fault("textTargetChanged")
                         requireShown(pkg, pending.uid)
-                        submitTextNode(automation, pkg, original, pending.identity, pending.text, fresh.targetFocused, pending.deadline, request.getBoolean(Proto.ALLOW_SECRET))
+                        submitTextNode(automation, pkg, original, pending.identity, pending.text, fresh.targetFocused, pending.deadline,
+                            request.getBoolean(Proto.ALLOW_SECRET), request.getBoolean(Proto.ALLOW_SYSTEM_PAGES))
                     } finally { original.recycle() }
                 } finally { node.recycle() }
             }
@@ -2472,7 +2478,7 @@ class PrivilegedDisplayCore internal constructor(
                     requireShown(pkg, null)
                     setTextAndReadback(automation, node, text, response, actionDeadline)
                     if (submit) {
-                        val fresh = freshSubmitTree(automation, pkg, node)
+                        val fresh = freshSubmitTree(automation, pkg, node, request.getBoolean(Proto.ALLOW_SYSTEM_PAGES))
                         val original = checkNotNull(fresh.target)
                         try {
                             requireShown(pkg, null)
@@ -2485,7 +2491,8 @@ class PrivilegedDisplayCore internal constructor(
                                 return@withTreeConnection
                             }
                             if (!same) throw Fault("textTargetChanged")
-                            submitTextNode(automation, pkg, original, identity, text, fresh.targetFocused, actionDeadline, request.getBoolean(Proto.ALLOW_SECRET),
+                            submitTextNode(automation, pkg, original, identity, text, fresh.targetFocused, actionDeadline,
+                                request.getBoolean(Proto.ALLOW_SECRET), request.getBoolean(Proto.ALLOW_SYSTEM_PAGES),
                                 searchChanged = if (requiresSearchSubmit) { changed ->
                                     keepPendingSearchSubmit(pkg, request, response, changed, text,
                                         inputApplied = true, actionDeadline = actionDeadline)
