@@ -286,6 +286,52 @@ void main() {
     expect(store.messages().singleWhere((row) => row['id'] == other['id'])['extraction_state'], 'done');
   });
 
+  test('refreshing the same fact keeps an unserved repeated sentence available for its independent fact', () {
+    final original = say('refresh-original', '我喝咖啡不加糖。');
+    final creating = begin(original);
+    final remembered = call(creating, 'remember-before-refresh', 'remember', {'text': '我喝咖啡不加糖'});
+    expect(remembered.applied, isTrue, reason: remembered.code);
+    store.closeAgentTurn(creating);
+    final before = actualCard(remembered.targetId!);
+    final waiting = say('unserved-before-refresh', '我喝咖啡不加糖，另外我开始学长笛。');
+    final confirmed = say('confirmed-again', '我喝咖啡不加糖。');
+    final refreshing = begin(confirmed, [before]);
+    final refreshed = call(refreshing, 'refresh-same-fact', 'remember', {
+      'card': remembered.targetId, 'text': before['text'], 'source': confirmed['id'],
+    });
+    expect(refreshed.applied, isTrue, reason: refreshed.code);
+    store.closeAgentTurn(refreshing);
+    final current = actualCard(remembered.targetId!);
+    expect(current['text'], before['text']);
+    expect(current['row_rev'], (before['row_rev']! as int) + 1);
+    expect(current['evidence'], [allOf(
+      containsPair('message_id', confirmed['id']), containsPair('source_rev', 1),
+    )]);
+    expect(store.messages().singleWhere((row) => row['id'] == waiting['id']), allOf(
+      containsPair('text', waiting['text']), containsPair('source_rev', 1),
+      containsPair('extraction_state', 'pending'), containsPair('extraction_reason', null),
+    ));
+    expect(database.select(
+      'SELECT 1 FROM memory_card_cleanup_sources WHERE message_id=?', [waiting['id']],
+    ), isEmpty);
+
+    reopen();
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    );
+    expect(claim, isNotNull);
+    expect(claim!['source_revisions'], {waiting['id']: 1, confirmed['id']: 1});
+    final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+    final independent = call(extracting['id']! as String, 'remember-new-flute-fact', 'remember', {
+      'text': '我开始学长笛', 'source': waiting['id'],
+    });
+    expect(independent.applied, isTrue, reason: independent.code);
+    store.finishAgentMaintenance(turnId: extracting['id']! as String, complete: true);
+    expect(actualCard(independent.targetId!)['text'], '我开始学长笛');
+    expect(actualCard(remembered.targetId!)['text'], before['text']);
+    expect(store.messages().singleWhere((row) => row['id'] == waiting['id'])['extraction_state'], 'done');
+  });
+
   for (final settlement in ['cold_open', 'late_finish']) {
     test('deleting a root preserves an independent AND member after $settlement', () {
       final x = say('root-source', '我住厦门。');
