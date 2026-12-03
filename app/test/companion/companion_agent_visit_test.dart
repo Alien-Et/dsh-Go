@@ -1188,7 +1188,10 @@ void main() {
       const spoken = '才看到关键处就没了，这集真会卡。';
       final visit = await _Visit.open([_message(words: spoken), _message(words: '好，接着聊。')]);
       const character = CompanionCharacter(name: '伙伴');
-      visit.attachment.updateCharacter(character, const CompanionMoves(), sourceKey: companionBundledCharacterKey);
+      final moves = custom ? const CompanionMoves(motions: [
+        CompanionMove(kind: CompanionMoveKind.motion, raw: 'lean', label: '探头', ai: true),
+      ]) : const CompanionMoves();
+      visit.attachment.updateCharacter(character, moves, sourceKey: companionBundledCharacterKey);
       await visit.container.read(companionPersonaProvider.notifier).ready;
       if (custom) {
         await visit.container.read(companionPersonaProvider.notifier).set(
@@ -1197,7 +1200,7 @@ void main() {
       }
       final ambient = _AmbientUi();
       final resident = visit.agent.retainAlwaysOn(
-        root: Future.value(visit.root), character: character, moves: const CompanionMoves(),
+        root: Future.value(visit.root), character: character, moves: moves,
         sourceKey: companionBundledCharacterKey, ui: ambient,
         mapHandoff: CompanionMapHandoff(visit.container.read(companionMapsProvider)),
       );
@@ -1213,9 +1216,11 @@ void main() {
       expect(system, isNot(contains('先办本轮明确请求')));
       expect(system, contains('表情和动作'));
       expect(system, contains('companion_memory'));
+      expect(system.split('\n').map((line) => line.trim()), isNot(contains('null')));
       if (custom) {
         expect(system, contains('你喜欢慢慢看纪录片。'));
         expect(system, contains('称呼对方为「阿岚」'));
+        expect(system, contains('[动作:探头]'));
       }
       final messages = (request['messages']! as List).cast<Map>();
       final last = (messages.last['content']! as List).cast<Map>();
