@@ -126,8 +126,22 @@ class ImageReadSourcesTest {
         assertNull(exported(clean, currentEpoch = 8L).image)
         assertNull(exported(clean, currentEpoch = null).image)
         assertNull(exported(clean, capturedEpoch = null, currentEpoch = null).image)
-        assertNull(exported(recognized(emptyList())).image)
-        assertNull(exported(recognized(listOf("   "))).image)
+        // A successful empty recognition is normal for a picture-only app window.
+        // The real frame, OCR epoch and source policy still qualify these pixels.
+        for (emptyText in listOf(emptyList<String>(), listOf("   ", "\t", "\n"))) {
+            val recognizedEmpty = recognized(emptyText)
+            assertTrue(recognizedEmpty is LocalOcrResult.Recognized)
+            val imageOnly = exported(recognizedEmpty)
+            assertSame(pixels, imageOnly.image)
+            assertEquals("image/jpeg", imageOnly.imageMime)
+            assertEquals(formatted.text, imageOnly.text)
+            assertEquals(setOf("example.a"), imageOnly.readPackages)
+            assertEquals(setOf("example.a"), imageOnly.imageReadPackages)
+            assertNull(companionScreenImage(null, "example.a", recognizedEmpty, 7L, 7L))
+            assertNull(exported(recognizedEmpty, currentEpoch = 8L).image)
+            assertNull(exported(recognizedEmpty, capturedEpoch = null, currentEpoch = null).image)
+            assertNull(companionScreenImage(pixels, "com.android.permissioncontroller", recognizedEmpty, 7L, 7L))
+        }
         assertNull(exported(LocalOcrResult.Unavailable(LocalOcrResult.Reason.DISABLED)).image)
         assertNull(exported(LocalOcrResult.Failed(LocalOcrResult.Failure.ENGINE)).image)
 
