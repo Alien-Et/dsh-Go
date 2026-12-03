@@ -32,6 +32,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeFrame
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeStop
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWait
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.DispatchTargetAdmission
 
 /**
  * BACKGROUND [PhoneDriver] (screen ids `b<n>`): reads and drives the trusted virtual display
@@ -658,17 +659,56 @@ class BackgroundDisplay internal constructor(
         val captureDispatch = passive?.onDispatchObservation != null && BackgroundDispatchObservation.requested(
             request.getString(Proto.OP), true, request.containsKey(Proto.ELEMENT), request.getBoolean(Proto.SUBMIT))
         if (captureDispatch) request.putBoolean(Proto.CAPTURE_DISPATCH_OBSERVATION, true)
-        val response = try {
-            dispatch({ allowed() && (!request.getBoolean(Proto.ALLOW_SYSTEM_PAGES) || PhoneRegistry.unlocks().systemPages) }) {
-                OwnerScopeProtocol.execute(channel(), ownerToken, request, it)
+        var response: Bundle
+        while (true) {
+            val authorization = passive?.dispatchTargetAuthorization?.invoke()
+            if (authorization != null && passive?.onDispatchTarget != null) {
+                request.putString(Proto.DISPATCH_TARGET_AUTHORIZATION, BackgroundDispatchTarget.authorization(
+                    authorization.copy(target = authorization.target.copy(
+                        packageName = authorization.target.packageName ?: target.packageName))))
+                passive.dispatchSelector?.let { request.putString(Proto.DISPATCH_SELECTOR, BackgroundDispatchTarget.selector(it)) }
+                request.putBoolean(Proto.ALLOW_SECRET, PhoneRegistry.unlocks().secretFields)
             }
-        } catch (error: Exception) { clearSnapshot(); throw error }
-            ?: return ActionResult(false, if (request.getBoolean(Proto.ALLOW_SYSTEM_PAGES) && !PhoneRegistry.unlocks().systemPages)
-                "系统页面解锁已关闭，本次请求未发送；请重新查看屏幕。" else PhoneTasks.STOPPED_MESSAGE) // l10n:keep agent result
+            response = try {
+                dispatch({ allowed() && (!request.getBoolean(Proto.ALLOW_SYSTEM_PAGES) || PhoneRegistry.unlocks().systemPages) }) {
+                    OwnerScopeProtocol.execute(channel(), ownerToken, request, it)
+                }
+            } catch (error: Exception) { clearSnapshot(); throw error }
+                ?: return ActionResult(false, if (request.getBoolean(Proto.ALLOW_SYSTEM_PAGES) && !PhoneRegistry.unlocks().systemPages)
+                    "系统页面解锁已关闭，本次请求未发送；请重新查看屏幕。" else PhoneTasks.STOPPED_MESSAGE) // l10n:keep agent result
+            if ((request.containsKey(Proto.DISPATCH_TARGET_AUTHORIZATION) || request.containsKey(Proto.DISPATCH_SELECTOR)) &&
+                response.get(Proto.OK) == true && !BackgroundDispatchTarget.acknowledged(response::get, action.screenId)) {
+                response.putBoolean(Proto.OK, false)
+                response.putString(Proto.ERROR, "dispatchTargetUnverified")
+                response.remove(Proto.DISPATCH_TARGET_FACTS)
+            }
+            val actualUid = response.get(Proto.TARGET_UID)
+            if (!BackgroundDispatchTarget.recheck(response::get) ||
+                !TargetIdentity.supported(response.get(Proto.TARGET_IDENTITY_VERSION)) ||
+                actualUid != null && actualUid !is Int || !TargetIdentity.sameApp(
+                    response.get(Proto.PKG) as? String, actualUid as? Int, target)) break
+            val actual = response.getString(Proto.DISPATCH_TARGET_FACTS)?.let(BackgroundDispatchTarget::target)
+                ?.takeIf { it.screenId == action.screenId && it.elementId == response.get(Proto.DISPATCH_TARGET_INDEX) }
+                ?: break
+            if (!allowed()) break
+            val admission = passive?.onDispatchTarget?.invoke(actual) ?: break
+            if (admission == DispatchTargetAdmission.REFUSE) break
+            if (admission == DispatchTargetAdmission.RECHECK && allowed())
+                runtimeBeforeDispatch(checkNotNull(request.getString(Proto.OP)))?.let { return it }
+            // Nothing was sent: confirmation returns to normal admission and a new native capture.
+            // No ACK, failed input, focus action, or unclassified reply enters this loop.
+        }
+        BackgroundDispatchObservation.attach(encode = {
+            response.getString(Proto.DISPATCH_TARGET_FACTS)?.let(BackgroundDispatchTarget::target)
+                ?.takeIf { it.screenId == action.screenId }
+        }, publish = { passive?.onDispatchTargetObserved?.invoke(it) })
         BackgroundDispatchObservation.accept(passive, target, response.get(Proto.OK).takeIf { captureDispatch },
             attachment = { response.getBundle(Proto.DISPATCH_OBSERVATION) },
             value = { before, key -> before.get(key) }, frame = ::privateRuntimeFrame)
-        return toResult(response, target, "已在后台屏执行", textAction = action is PhoneAction.Type, after = after)
+        val noInputFrame = response.get(Proto.OK) == false && response.get(Proto.ACTION_ATTEMPTED) == false &&
+            response.getString(Proto.ERROR) in setOf("targetMatchRefused", "dispatchTargetRecheck")
+        return toResult(response, target, "已在后台屏执行", textAction = action is PhoneAction.Type,
+            after = after.takeUnless { noInputFrame })
     }
 
     /**
@@ -790,9 +830,11 @@ class BackgroundDisplay internal constructor(
 
     private fun fingerprint(elementId: Int, request: Bundle) {
         val e = lastElements.getOrNull(elementId - 1) ?: return
-        request.putString(Proto.EXPECT_ROLE, e.role)
-        request.putString(Proto.EXPECT_LABEL, e.label)
-        e.viewId?.let { request.putString(Proto.EXPECT_VIEW_ID, it) }
+        for ((key, value) in BackgroundTargetMatch.request(e, lastElements)) when (value) {
+            is String -> request.putString(key, value)
+            is Int -> request.putInt(key, value)
+            is IntArray -> request.putIntArray(key, value)
+        }
     }
 
     private fun putTarget(request: Bundle, target: PhoneAppIdentity) {
@@ -896,7 +938,14 @@ class BackgroundDisplay internal constructor(
         if (snap == null) coordinateImage.invalidateScope()
         return ActionResult(ok, message, snap,
             deadlineReached = !ok && response.get(Proto.ACTION_ATTEMPTED) is Boolean &&
-                response.getString(Proto.ERROR) == "deadlineReached")
+                response.getString(Proto.ERROR) == "deadlineReached",
+            targetMatchRefused = !ok && response.get(Proto.ACTION_ATTEMPTED) == false &&
+                response.getString(Proto.ERROR) == "targetMatchRefused",
+            targetMatchAmbiguous = !ok && response.get(Proto.ACTION_ATTEMPTED) == false &&
+                response.getString(Proto.ERROR) == "targetMatchRefused" && response.get(Proto.DISPATCH_TARGET_AMBIGUOUS) == true,
+            targetMatchCandidates = if (!ok && snap != null && response.get(Proto.ACTION_ATTEMPTED) == false &&
+                response.getString(Proto.ERROR) == "targetMatchRefused")
+                BackgroundDispatchTarget.candidates(response.getString(Proto.DISPATCH_TARGET_CANDIDATES)) else emptyList())
     }
 
     private fun actionVisualNote(value: Any?): String {
@@ -1002,9 +1051,12 @@ class BackgroundDisplay internal constructor(
         val shownLocal = if (coordinate != null) localText?.numbered(elements.size + 1, 0, pkg, nativeOcrTargets) else localText
         if (shownLocal != null) text += "\n" + shownLocal.text
         val shownImage = image.takeIf { publishImage }
+        val targetReadSources = if (response.get(Proto.ACTION_ATTEMPTED) == false &&
+            response.getString(Proto.ERROR) in setOf("targetMatchRefused", "dispatchTargetRecheck"))
+            BackgroundDispatchObservation.readPackages(pkg, response.get(Proto.DISPATCH_READ_PACKAGES)) else null
         return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = false, poorTree = poor,
             image = shownImage, imageMime = if (shownImage == null) null else response.getString("imageMime"),
-            readPackages = setOf(pkg), protectedPage = response.getBoolean(Proto.PROTECTED_PAGE))
+            readPackages = targetReadSources ?: setOf(pkg), protectedPage = response.getBoolean(Proto.PROTECTED_PAGE))
             .also { rememberRuntime(it, response, elements, shownLocal) }
     }
 
@@ -1177,6 +1229,7 @@ class BackgroundDisplay internal constructor(
         val region = response.getIntArray(Proto.A_REGION) ?: IntArray(n)
         val indent = response.getIntArray(Proto.A_INDENT) ?: IntArray(n)
         val bounds = response.getIntArray(Proto.A_BOUNDS)?.takeIf { it.size == n * 4 }
+        val native = BackgroundTargetMatch.native(n, response::get)
         val out = ArrayList<Element>(n)
         for (i in 0 until n) {
             val lbl = label[i].orEmpty()
@@ -1198,6 +1251,12 @@ class BackgroundDisplay internal constructor(
                     isScrollable = f and Proto.FLAG_SCROLLABLE != 0,
                     bounds = bounds?.let { ElementBounds(it[i * 4], it[i * 4 + 1], it[i * 4 + 2], it[i * 4 + 3]) },
                     inputLabel = inputLabels?.getOrNull(i),
+                    nativeWindowId = native?.get(i)?.windowId,
+                    nativeBounds = native?.get(i)?.bounds,
+                    nativeChecked = native?.get(i)?.checked,
+                    nativeLabelHash = native?.get(i)?.labelHash,
+                    nativeIdentityCount = native?.get(i)?.identityCount,
+                    nativeCaptureComplete = native?.get(i)?.complete == true,
                 ),
             )
         }
