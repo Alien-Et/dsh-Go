@@ -1245,6 +1245,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = true)
             val before = clock.count
             var ownControl = false
+            var protectedAtDispatch = false
             val admission = MainTapAdmission(
                 localDismiss = runtimeWaits.current()?.request?.localDismissAction == true,
                 target = r.el, nativeTarget = r.node, originalSources = sources,
@@ -1272,7 +1273,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                             else locate(fresh, r.el)?.bounds ?: r.found.bounds
                         ownControl = native?.packageName?.toString() == ownPackage ||
                             ownNotification(fresh, bounds.centerX, bounds.centerY)
-                        admitted = !ownControl && !cancelled(gen) && allowed() &&
+                        protectedAtDispatch = protectedPage(fresh, r.found.windowId) && !lifted.systemPages
+                        admitted = !ownControl && !protectedAtDispatch && !cancelled(gen) && allowed() &&
                             actionSourcesAllowed(fresh.windows.mapNotNull { it.packageName }.toSet())
                     } finally { fresh.recycle() }
                 }
@@ -1281,6 +1283,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             }
             if (ownControl)
                 return ActionResult(false, "这是 DSH 自己的通知或确认卡，不操作。") // l10n:keep agent result
+            if (protectedAtDispatch)
+                return ActionResult(false, "这是系统权限 / 安全相关页面，DSH 不在这里点击或输入。需要的话请用 handoff 交给用户。") // l10n:keep agent result
             if (admission.permissionChanged)
                 return ActionResult(false, "权限请求已经变了，没有点击。请重新查看并确认当前应用和权限。") // l10n:keep agent result
             val what = short(r.el.label.ifEmpty { r.el.role })
