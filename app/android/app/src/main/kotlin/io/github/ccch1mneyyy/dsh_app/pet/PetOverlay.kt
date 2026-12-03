@@ -156,6 +156,9 @@ internal object PetOverlay {
     // ---- windows ----
     private val windows = OverlayWindowOwner()
     private val windowTickets = IdentityHashMap<View, OverlayWindowOwner.Ticket>()
+    // Geometry only, bounded by the five existing roles. Keep traversed/removed
+    // bounds until a capture consumes them; a buffered frame may precede a move.
+    private val captureBoundsByRole = LinkedHashMap<OverlayWindowOwner.Role, ScreenRect>()
     private var petTicket: OverlayWindowOwner.Ticket? = null
     private var host = OverlayHost.NONE
     private var hostContext: Context? = null
@@ -1164,10 +1167,14 @@ internal object PetOverlay {
 
     private fun update(v: View, p: WindowManager.LayoutParams) {
         if (!alive(windowTickets[v])) return
+        rememberCaptureBounds(v)
         try { wm?.updateViewLayout(v, p) } catch (e: Exception) { Log.w(TAG, "overlay update failed", e) }
+        rememberCaptureBounds(v)
+        v.postOnAnimation { rememberCaptureBounds(v) }
     }
 
     private fun remove(v: View) {
+        rememberCaptureBounds(v)
         val ticket = windowTickets.remove(v)
         v.visibility = View.GONE // A deferred or failed platform removal must not leak UI into a screenshot.
         windows.remove(ticket)
@@ -1176,6 +1183,38 @@ internal object PetOverlay {
     }
 
     private fun alive(ticket: OverlayWindowOwner.Ticket?) = windows.owns(petTicket) && windows.owns(ticket)
+
+    /** Main lane only. Return immutable geometry, never Views, for a read-only frame mask. */
+    fun captureBounds(): Map<OverlayWindowOwner.Role, ScreenRect> {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val current = windowTickets.keys.mapNotNull { view ->
+            val role = windowTickets[view]?.role ?: return@mapNotNull null
+            windowCaptureBounds(view)?.let { role to it }
+        }
+        current.forEach { (role, bounds) -> rememberCaptureBounds(role, bounds) }
+        val result = captureBoundsByRole.toMap()
+        captureBoundsByRole.clear()
+        current.forEach { (role, bounds) -> rememberCaptureBounds(role, bounds) }
+        return result
+    }
+
+    private fun windowCaptureBounds(view: View): ScreenRect? {
+        if (!view.isAttachedToWindow || view.visibility != View.VISIBLE || view.width <= 0 || view.height <= 0) return null
+        val at = IntArray(2).also(view::getLocationOnScreen)
+        return ScreenRect(at[0], at[1], at[0] + view.width, at[1] + view.height)
+    }
+
+    private fun rememberCaptureBounds(view: View) {
+        val role = windowTickets[view]?.role ?: return
+        windowCaptureBounds(view)?.let { rememberCaptureBounds(role, it) }
+    }
+
+    private fun rememberCaptureBounds(role: OverlayWindowOwner.Role, bounds: ScreenRect) {
+        val old = captureBoundsByRole[role]
+        captureBoundsByRole[role] = if (old == null) bounds else ScreenRect(
+            minOf(old.left, bounds.left), minOf(old.top, bounds.top),
+            maxOf(old.right, bounds.right), maxOf(old.bottom, bounds.bottom))
+    }
 
     private val cleanupRunnable = Runnable {
         windows.retryRemovals()
@@ -1190,7 +1229,7 @@ internal object PetOverlay {
 
     private fun installWindow(ticket: OverlayWindowOwner.Ticket, v: View, manager: WindowManager, p: WindowManager.LayoutParams): Boolean {
         val attached = object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewAttachedToWindow(view: View) { rememberCaptureBounds(view) }
             override fun onViewDetachedFromWindow(view: View) {
                 if (!windows.owns(ticket)) return
                 windows.revoke(ticket)

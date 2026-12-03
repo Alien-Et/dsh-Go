@@ -30,6 +30,10 @@ import android.os.SystemClock
 import android.view.Display
 import android.view.WindowManager
 import io.github.ccch1mneyyy.dsh_app.companion.CompanionConversationNotification
+import io.github.ccch1mneyyy.dsh_app.pet.OverlayWindowOwner
+import io.github.ccch1mneyyy.dsh_app.pet.PetOverlay
+import io.github.ccch1mneyyy.dsh_app.pet.ScreenRect
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.Box
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.CompanionScreenChange
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.LocalOcrBoundary
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.LocalOcrResult
@@ -37,6 +41,10 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.MlKitLocalOcr
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ProtectedPages
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenMask
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -66,6 +74,7 @@ class CompanionScreenProjectionService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var latestImage: Image? = null
+    private var imageMask: Map<OverlayWindowOwner.Role, ScreenRect> = emptyMap()
     private var imageAt = 0L
     private var frameEpoch = 0L
     private var captureWidth = 0
@@ -78,8 +87,11 @@ class CompanionScreenProjectionService : Service() {
     private val ocr by lazy { MlKitLocalOcr.get(applicationContext) }
 
     private data class AppIdentity(val packageName: String, val activity: String, val at: Long)
-    private data class Validation(val app: AppIdentity, val epoch: Long, val at: Long, val grid: ByteArray)
-    private data class Frame(val epoch: Long, val grid: ByteArray, val bitmap: Bitmap?)
+    private data class Validation(val app: AppIdentity, val epoch: Long, val at: Long)
+    private data class Frame(val epoch: Long, val bitmap: Bitmap?)
+    private data class Pixels(val image: Image, val epoch: Long, val width: Int, val height: Int,
+        val displayWidth: Int, val displayHeight: Int, val colors: IntArray,
+        val mask: Map<OverlayWindowOwner.Role, ScreenRect>)
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() { end() }
@@ -170,6 +182,9 @@ class CompanionScreenProjectionService : Service() {
     private fun allowed(): Boolean = !ended.get() &&
         CompanionScreenBridge.captureAllowed(applicationContext, generation)
 
+    private fun samplingAllowed(): Boolean = allowed() &&
+        CompanionScreenBridge.captureSamplingAllowed(applicationContext, generation)
+
     private fun startCapture(code: Int, data: Intent) {
         if (!allowed()) { end(); return }
         try {
@@ -184,6 +199,8 @@ class CompanionScreenProjectionService : Service() {
             defaultDisplayScope = true
             val surface = newReader(size.x, size.y)
             synchronized(frameLock) { reader = surface; frameEpoch++ }
+            // Start with current own-window geometry, not moves made before this grant.
+            ownWindowBounds(SystemClock.uptimeMillis() + 3500)
             // Exactly one createVirtualDisplay per system consent.
             virtualDisplay = capture.createVirtualDisplay("companion-screen",
                 surface.width, surface.height, resources.configuration.densityDpi,
@@ -230,12 +247,16 @@ class CompanionScreenProjectionService : Service() {
         val h = (height * scale).roundToInt().coerceAtLeast(1)
         return ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3).also { created ->
             created.setOnImageAvailableListener({ source ->
-                val image = try { source.acquireLatestImage() } catch (_: Exception) { null }
-                if (image != null) synchronized(frameLock) {
-                    if (!allowed() || source !== reader || !visible || !defaultDisplayScope) image.close()
-                    else {
+                synchronized(frameLock) {
+                    val image = try { source.acquireLatestImage() } catch (_: Exception) { null }
+                    if (source !== reader) image?.close()
+                    else if (!samplingAllowed() || !visible || !defaultDisplayScope) {
+                        image?.close()
+                        clearImageLocked()
+                    } else if (image != null) {
                         latestImage?.close()
                         latestImage = image
+                        imageMask = emptyMap()
                         imageAt = System.currentTimeMillis()
                     }
                 }
@@ -258,7 +279,7 @@ class CompanionScreenProjectionService : Service() {
     private fun read(control: PhoneControl, excluded: Set<String>, current: () -> Boolean): Map<String, Any?> =
         synchronized(sampleLock) {
             if (Looper.myLooper() == Looper.getMainLooper()) return@synchronized status("worker_required")
-            fun live() = instance === this && projecting && allowed() && current() && visible &&
+            fun live() = instance === this && projecting && samplingAllowed() && current() && visible &&
                 defaultDisplayScope && !control.isLocked()
             if (!live()) return@synchronized status("inactive")
             if (control.shownControls() != null) return@synchronized status("phone_busy")
@@ -270,7 +291,8 @@ class CompanionScreenProjectionService : Service() {
                 return@synchronized status("unchanged")
             lastSampleAt = now
             val epoch = ocr.enabledEpoch() ?: return@synchronized status("ocr_unavailable")
-            val frame = try { frame(app, now) } catch (_: Exception) { null }
+            val deadline = SystemClock.uptimeMillis() + 3500
+            val frame = try { frame(app, now, deadline) } catch (_: Exception) { null }
                 ?: return@synchronized status("capture_unavailable")
             val bitmap = frame.bitmap ?: return@synchronized status("unchanged")
             validation = null
@@ -283,7 +305,6 @@ class CompanionScreenProjectionService : Service() {
                 permitted(control, excluded, app.packageName)
             try {
                 if (!stillCurrent()) return@synchronized status("changed")
-                val deadline = SystemClock.uptimeMillis() + 3500
                 val result = LocalOcrBoundary.read(true, true, bitmap.width, bitmap.height,
                     deadline, SystemClock::uptimeMillis, { !fastCurrent() }) {
                     ocr.recognize(bitmap, deadline) { !fastCurrent() }
@@ -299,7 +320,7 @@ class CompanionScreenProjectionService : Service() {
                 val filtered = control.core.safety.filterScreen(ScreenSnapshot(
                     "companion-projection", text, null, app.packageName, readPackages = setOf(app.packageName)))
                 if (!stillCurrent() || filtered.text != text) return@synchronized status("protected")
-                validation = Validation(app, frame.epoch, SystemClock.uptimeMillis(), frame.grid.copyOf())
+                validation = Validation(app, frame.epoch, SystemClock.uptimeMillis())
                 mapOf("status" to "observed", "observed_at_ms" to System.currentTimeMillis(),
                     "package_name" to app.packageName, "capture_method" to "ocr", "text" to text,
                     // There is no accessibility keyboard/activity signal. Unknown
@@ -308,25 +329,73 @@ class CompanionScreenProjectionService : Service() {
             } finally { bitmap.recycle() }
         }
 
-    private fun frame(app: AppIdentity, now: Long): Frame? = synchronized(frameLock) {
-        val image = latestImage ?: return@synchronized null
-        if (imageAt < app.at || !visible || !defaultDisplayScope) return@synchronized null
-        if (sampledEpoch != frameEpoch) {
+    private fun frame(app: AppIdentity, now: Long, deadline: Long): Frame? {
+        // Never wait for main while holding frameLock: settings/stop use that
+        // same lock to retire buffered pixels without waiting for OCR.
+        val before = ownWindowBounds(deadline) ?: return null
+        val pixels = synchronized(frameLock) {
+            val image = latestImage ?: return@synchronized null
+            if (imageAt < app.at || !visible || !defaultDisplayScope) return@synchronized null
+            Pixels(image, frameEpoch, image.width, image.height, captureWidth, captureHeight,
+                colors(image), imageMask)
+        } ?: return null
+        val after = ownWindowBounds(deadline) ?: return null
+        val own = LinkedHashMap(pixels.mask)
+        for (snapshot in listOf(before, after)) for ((role, rect) in snapshot) {
+            val old = own[role]
+            own[role] = if (old == null) rect else ScreenRect(minOf(old.left, rect.left), minOf(old.top, rect.top),
+                maxOf(old.right, rect.right), maxOf(old.bottom, rect.bottom))
+        }
+        synchronized(frameLock) {
+            // Re-reading a buffered Image must retain its old removed-window mask.
+            if (latestImage === pixels.image && frameEpoch == pixels.epoch) imageMask = own
+        }
+        val bounds = own.values.map { rect ->
+            Box(floor(rect.left.toDouble() * pixels.width / pixels.displayWidth).toInt().coerceIn(0, pixels.width),
+                floor(rect.top.toDouble() * pixels.height / pixels.displayHeight).toInt().coerceIn(0, pixels.height),
+                ceil(rect.right.toDouble() * pixels.width / pixels.displayWidth).toInt().coerceIn(0, pixels.width),
+                ceil(rect.bottom.toDouble() * pixels.height / pixels.displayHeight).toInt().coerceIn(0, pixels.height))
+        }
+        for (box in bounds) for (y in box.top until box.bottom) for (x in box.left until box.right)
+            pixels.colors[y * pixels.width + x] = Color.BLACK
+        if (sampledEpoch != pixels.epoch) {
             changes.clear()
-            sampledEpoch = frameEpoch
+            sampledEpoch = pixels.epoch
             sampledApp = null
         }
-        val grid = grid(image)
-        if (blank(grid)) return@synchronized null
+        // The grid and OCR consume exactly the same masked pixels.
+        val grid = grid(pixels.colors, pixels.width, pixels.height)
+        if (blank(grid)) return null
         val due = changes.changed(grid, now, sampledApp != app)
         sampledApp = app
-        Frame(frameEpoch, grid, if (due) bitmap(image) else null)
+        return Frame(pixels.epoch, if (due)
+            Bitmap.createBitmap(pixels.colors, pixels.width, pixels.height, Bitmap.Config.ARGB_8888) else null)
+    }
+
+    private fun ownWindowBounds(deadline: Long): Map<OverlayWindowOwner.Role, ScreenRect>? {
+        val done = CountDownLatch(1)
+        var result: Map<OverlayWindowOwner.Role, ScreenRect>? = null
+        val read = Runnable {
+            try { if (allowed()) result = runCatching { PetOverlay.captureBounds() }.getOrNull() }
+            finally { done.countDown() }
+        }
+        if (!main.post(read)) return null
+        return try {
+            if (!done.await((deadline - SystemClock.uptimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS)) {
+                main.removeCallbacks(read)
+                null
+            } else result
+        } catch (_: InterruptedException) {
+            main.removeCallbacks(read)
+            Thread.currentThread().interrupt()
+            null
+        }
     }
 
     private fun validate(control: PhoneControl, excluded: Set<String>, pkg: String): Boolean = synchronized(sampleLock) {
         if (Looper.myLooper() == Looper.getMainLooper()) return@synchronized false
         val previous = validation ?: return@synchronized false
-        fun live() = instance === this && projecting && allowed() && visible && defaultDisplayScope &&
+        fun live() = instance === this && projecting && samplingAllowed() && visible && defaultDisplayScope &&
             !control.isLocked() && control.shownControls() == null
         val now = SystemClock.uptimeMillis()
         if (!live() || previous.app.packageName != pkg || now < previous.at || now - previous.at > 60000 ||
@@ -334,25 +403,24 @@ class CompanionScreenProjectionService : Service() {
         val same = try {
             synchronized(frameLock) {
                 val image = latestImage
-                image != null && imageAt >= previous.app.at && frameEpoch == previous.epoch &&
-                    grid(image).contentEquals(previous.grid)
+                // This observation belongs to the current app/activity, not a
+                // frozen video or status bar. The grid only schedules a new OCR.
+                image != null && imageAt >= previous.app.at && frameEpoch == previous.epoch
             }
         } catch (_: Exception) { false }
         same && live() && currentApplication(this) == previous.app && permitted(control, excluded, pkg)
     }
 
-    private fun grid(image: Image): ByteArray {
-        val plane = image.planes[0]
-        val pixels = plane.buffer
+    private fun grid(colors: IntArray, imageWidth: Int, imageHeight: Int): ByteArray {
         val width = CompanionScreenChange.WIDTH
         val height = CompanionScreenChange.HEIGHT
         return ByteArray(width * height) { index ->
-            val x = ((index % width + 0.5) * image.width / width).toInt().coerceAtMost(image.width - 1)
-            val y = ((index / width + 0.5) * image.height / height).toInt().coerceAtMost(image.height - 1)
-            val at = y * plane.rowStride + x * plane.pixelStride
-            val r = pixels.get(at).toInt() and 255
-            val g = pixels.get(at + 1).toInt() and 255
-            val b = pixels.get(at + 2).toInt() and 255
+            val x = ((index % width + 0.5) * imageWidth / width).toInt().coerceAtMost(imageWidth - 1)
+            val y = ((index / width + 0.5) * imageHeight / height).toInt().coerceAtMost(imageHeight - 1)
+            val color = colors[y * imageWidth + x]
+            val r = Color.red(color)
+            val g = Color.green(color)
+            val b = Color.blue(color)
             ((77 * r + 150 * g + 29 * b) shr 8).toByte()
         }
     }
@@ -366,7 +434,7 @@ class CompanionScreenProjectionService : Service() {
         return high < 12 || high - low < 6
     }
 
-    private fun bitmap(image: Image): Bitmap {
+    private fun colors(image: Image): IntArray {
         val plane = image.planes[0]
         val pixels = plane.buffer
         val colors = IntArray(image.width * image.height)
@@ -375,12 +443,13 @@ class CompanionScreenProjectionService : Service() {
             colors[y * image.width + x] = Color.rgb(pixels.get(at).toInt() and 255,
                 pixels.get(at + 1).toInt() and 255, pixels.get(at + 2).toInt() and 255)
         }
-        return Bitmap.createBitmap(colors, image.width, image.height, Bitmap.Config.ARGB_8888)
+        return colors
     }
 
     private fun clearImageLocked() {
         val image = latestImage
         latestImage = null
+        imageMask = emptyMap()
         imageAt = 0
         runCatching { image?.close() }
     }
@@ -427,10 +496,25 @@ class CompanionScreenProjectionService : Service() {
     companion object {
         @Volatile private var instance: CompanionScreenProjectionService? = null
         val running: Boolean get() = instance?.let { it.projecting && it.allowed() } == true
+        // instance is set only after accepting RESULT_OK. Keep that consent
+        // while the worker is still creating its single virtual display.
+        internal val hasConsentedSession: Boolean get() = instance?.allowed() == true
 
         fun stop(context: Context) {
             instance?.end()
             context.stopService(Intent(context, CompanionScreenProjectionService::class.java))
+        }
+
+        fun invalidateObservations(context: Context) {
+            val current = instance?.takeIf {
+                it.applicationContext.packageName == context.applicationContext.packageName
+            } ?: return
+            synchronized(current.frameLock) {
+                current.frameEpoch++
+                current.clearImageLocked()
+                // A preserved grant must not revive a pre-pause buffered frame.
+                runCatching { current.reader?.acquireLatestImage()?.close() }
+            }
         }
 
         fun sample(context: Context, control: PhoneControl, excluded: Set<String>,

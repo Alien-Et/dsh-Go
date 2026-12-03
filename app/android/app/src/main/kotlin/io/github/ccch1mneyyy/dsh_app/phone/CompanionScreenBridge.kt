@@ -180,7 +180,7 @@ class CompanionScreenBridge(context: Context, private val control: PhoneControl,
         fun isEnabled(context: Context): Boolean = settings(context).enabled
         fun pause(context: Context) = settings(context).pause()
 
-        /** 再陪我看 from her float: on again with any 先别吵 ended; without accessibility the system asks to record. */
+        /** 再陪我看 ends 先别吵 and reuses a live projection; an ended grant needs fresh system consent. */
         fun watch(context: Context) {
             val shared = settings(context)
             if (!shared.configure(mapOf("enabled" to true))) return
@@ -190,6 +190,8 @@ class CompanionScreenBridge(context: Context, private val control: PhoneControl,
         }
         internal fun generation(context: Context): Long = settings(context).captureGeneration
         internal fun captureAllowed(context: Context, generation: Long): Boolean = settings(context).captureActive(generation)
+        internal fun captureSamplingAllowed(context: Context, generation: Long): Boolean =
+            settings(context).captureSamplingActive(generation)
         internal fun changed(context: Context) = settings(context).signal()
         internal fun captureEnded(context: Context, generation: Long) = settings(context).captureEnded(generation)
     }
@@ -244,8 +246,6 @@ private class ScreenSettings(private val app: Context) {
 
     fun signal() { listeners.forEach { it() } }
 
-    /** Each explicit enable/retry asks the system for a new session. No cached consent Intent or
-     * automatic restart is reused. */
     /** Watching was turned on before she was around: ask for the recording once she is. */
     @Volatile private var captureWanted = false
 
@@ -256,6 +256,9 @@ private class ScreenSettings(private val app: Context) {
     fun requestCapture() {
         // Asked now: a request still waiting for her must not ask again later.
         captureWanted = false
+        // Muting and changing the resident only pause sampling. Keep the real
+        // OS session; an ended session still takes the one-use consent path below.
+        if (CompanionScreenProjectionService.hasConsentedSession) return
         CompanionScreenProjectionService.stop(app)
         beginCapture()
         try {
@@ -277,7 +280,11 @@ private class ScreenSettings(private val app: Context) {
     }
 
     fun captureActive(epoch: Long): Boolean = synchronized(lock) {
-        residentOwner != null && enabled && epoch == captureGeneration && System.currentTimeMillis() >= mutedUntil
+        enabled && epoch == captureGeneration
+    }
+
+    fun captureSamplingActive(epoch: Long): Boolean = synchronized(lock) {
+        captureActive(epoch) && active(generation)
     }
 
     fun active(owner: Any, epoch: Long): Boolean = synchronized(lock) {
@@ -291,11 +298,11 @@ private class ScreenSettings(private val app: Context) {
     fun resident(owner: Any, active: Boolean) {
         val changed = synchronized(lock) {
             if (active) {
-                if (residentOwner === owner) false else { residentOwner = owner; generation++; captureGeneration++; true }
-            } else if (residentOwner === owner) { residentOwner = null; generation++; captureGeneration++; true } else false
+                if (residentOwner === owner) false else { residentOwner = owner; generation++; true }
+            } else if (residentOwner === owner) { residentOwner = null; generation++; true } else false
         }
         if (changed) {
-            if (!active) CompanionScreenProjectionService.stop(app)
+            CompanionScreenProjectionService.invalidateObservations(app)
             signal()
         }
     }
@@ -328,6 +335,7 @@ private class ScreenSettings(private val app: Context) {
             true
         }
         if (!enabled) CompanionScreenProjectionService.stop(app)
+        else CompanionScreenProjectionService.invalidateObservations(app)
         signal()
         return result
     }
@@ -340,22 +348,25 @@ private class ScreenSettings(private val app: Context) {
 
     fun mute() {
         synchronized(lock) {
-            mutedUntil = System.currentTimeMillis() + 3600000; generation++; captureGeneration++
+            mutedUntil = System.currentTimeMillis() + 3600000; generation++
             prefs.edit().putLong("muted_until_ms", mutedUntil).commit()
         }
-        CompanionScreenProjectionService.stop(app)
+        CompanionScreenProjectionService.invalidateObservations(app)
         signal()
     }
 
     fun unmute() {
         val changed = synchronized(lock) {
             if (mutedUntil <= System.currentTimeMillis()) false else {
-                mutedUntil = 0; generation++; captureGeneration++
+                mutedUntil = 0; generation++
                 prefs.edit().putLong("muted_until_ms", 0).commit()
                 true
             }
         }
-        if (changed) signal()
+        if (changed) {
+            CompanionScreenProjectionService.invalidateObservations(app)
+            signal()
+        }
     }
 
     /** Glances are never limited. A line ("serious") takes a persisted slot only

@@ -75,7 +75,7 @@ internal class CompanionScreenSampler(private val service: PhoneA11yService, ove
                 if (epoch == null || ocr.enabledEpoch() != epoch) return skipped("ocr_unavailable")
                 val recognized = shot.localText as? LocalOcrResult.Recognized ?: return skipped("ocr_unavailable")
                 val lines = recognized.lines.map { it.text }
-                if (lines.isEmpty() || lines.any { SafetyRules.isSecret(it) || ScreenMask.mask(it) != it } ||
+                if (lines.any { SafetyRules.isSecret(it) || ScreenMask.mask(it) != it } ||
                     ProtectedPages.isProtected(pkg, lines.take(8))) return skipped("protected")
                 text = lines.joinToString("\n").take(3000)
                 method = "ocr"
@@ -97,6 +97,9 @@ internal class CompanionScreenSampler(private val service: PhoneA11yService, ove
                 ocr.enabledEpoch() == epoch)
                 mapOf("mime_type" to "image/jpeg", "width" to geometry.width, "height" to geometry.height,
                     "bytes" to imageBytes) else null
+            // Empty successful OCR is normal for pictures. An actual surviving
+            // image is required before publishing an otherwise empty observation.
+            if (text.isBlank() && picture == null) return skipped("capture_unavailable")
             return mapOf("status" to "observed", "observed_at_ms" to System.currentTimeMillis(),
                 "package_name" to pkg, "window_title" to ScreenMask.mask(title),
                 "capture_method" to method, "text" to text,
@@ -163,8 +166,7 @@ internal fun companionScreenImage(bytes: ByteArray?, packageName: String, localT
                                  capturedEpoch: Long?, currentEpoch: Long?): ByteArray? {
     if (bytes == null || capturedEpoch == null || currentEpoch != capturedEpoch) return null
     val lines = (localText as? LocalOcrResult.Recognized)?.lines?.map { it.text } ?: return null
-    if (lines.none { it.isNotBlank() } ||
-        lines.any { SafetyRules.isSecret(it) || ScreenMask.mask(it) != it } ||
+    if (lines.any { SafetyRules.isSecret(it) || ScreenMask.mask(it) != it } ||
         ProtectedPages.isProtected(packageName, lines.take(8))) return null
     // Keep line checks above: joining can introduce an order-number context.
     val joined = lines.map { line -> line.trim { it.isWhitespace() || it == '-' } }
