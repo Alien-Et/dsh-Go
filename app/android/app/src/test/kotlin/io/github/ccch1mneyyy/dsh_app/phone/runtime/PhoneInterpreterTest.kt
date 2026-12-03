@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
+import io.github.ccch1mneyyy.dsh_app.phone.NativeReference
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.Json
@@ -91,9 +92,36 @@ class PhoneInterpreterTest {
             referenceActionCounts += actions.size
             return references[screenId]
         }
+        private class Native(val frame: RuntimeFrame) : NativeReference {
+            override val screenId get() = frame.snapshot.id
+        }
+        override fun nativeReference(screenId: String): NativeReference? = references[screenId]?.let(::Native)
+        private fun identity(element: ScreenElement) = element.dispatchIdentity ?: DispatchTargetMatch.Identity(
+            element.windowId, element.kind, element.role, element.viewId, element.selectorName ?: element.label, null)
         override fun dispatch(action: PlanAction, frame: RuntimeFrame?, target: ScreenElement?, wait: RuntimeWait): RuntimeDispatch {
+            var actual = target
+            val reference = wait.nativeReference as? Native
+            if (reference != null && target != null) {
+                // These fixtures supply their whole native candidate list. The driver owns G1 selection.
+                val expected = identity(target)
+                val matched = DispatchTargetMatch.resolve(expected, target.bounds, current.formatted.elements,
+                    reference.frame.formatted.elements.count { identity(it) == expected },
+                    reference.frame.complete, current.complete, ::identity, { it.bounds },
+                    { it.fingerprint == target.fingerprint })
+                actual = when (matched) {
+                    is DispatchTargetMatch.Result.Found -> matched.target
+                    is DispatchTargetMatch.Result.Ambiguous -> return RuntimeDispatch(PlanOutcome.AMBIGUOUS, current)
+                    else -> return RuntimeDispatch(PlanOutcome.NOT_FOUND, current)
+                }
+                val canonical = PhoneSelector.resolve(PlanSelector.Id(current.snapshot.id, actual.id),
+                    current.formatted, current.snapshot.id) as SelectorResolution.Found
+                wait.onDispatchTargetObserved?.invoke(TargetInfo(frame!!.snapshot.id, actual.id, actual.role,
+                    actual.label, actual.packageName, null, actual.password, actual.secret, actual.editable,
+                    selectorResolved = canonical.resolved, selectorResolvedRecordable = canonical.recordable,
+                    selectorReadPackages = setOfNotNull(current.snapshot.packageName)))
+            }
             actions += action
-            targets += target?.id
+            targets += actual?.id
             dispatchSelectors += wait.dispatchSelector
             now += 3
             if (actions.size == interruptDispatchAt) interrupt()
@@ -172,7 +200,7 @@ class PhoneInterpreterTest {
             BackgroundTree.label(raw, "", filled = false, password = false, secret = false)) else raw
         val second = if (shortWireEqualsDisplay) raw else "x".repeat(47) + "1234567890124"
         val before = backgroundFrame("b1", listOf(first, second))
-        val after = backgroundFrame("b2", listOf(second, first))
+        val after = backgroundFrame("b2", listOf(second, first), rowOffset = 240)
         val wanted = before.formatted.element(2)!!.fullText
         assertNotEquals(wanted, before.formatted.element(3)!!.fullText)
         assertEquals(before.formatted.element(2)!!.label, before.formatted.element(3)!!.label)
@@ -478,12 +506,12 @@ class PhoneInterpreterTest {
         (PhonePlanParser.parse(Json.write(mapOf("screen" to "background", "steps" to listOf(mapOf(
             "do" to "tap", "on" to selector.toJson()))))).steps.single().action as PlanAction.Tap).on as PlanSelector.Literal
 
-    private fun backgroundFrame(id: String, rawRows: List<String>): RuntimeFrame {
+    private fun backgroundFrame(id: String, rawRows: List<String>, rowOffset: Int = 0): RuntimeFrame {
         val elements = listOf(Element(1, "列表", "Rows", Region.MIDDLE, isScrollable = true,
             bounds = ElementBounds(0, 80, 400, 300), packageName = "example.app")) +
             rawRows.mapIndexed { index, raw -> Element(index + 2, "按钮",
                 BackgroundTree.label(raw, "", filled = false, password = false, secret = false), Region.MIDDLE, indent = 1,
-                viewId = "example.app:id/row", bounds = ElementBounds(0, 100 + index * 60, 400, 150 + index * 60),
+                viewId = "example.app:id/row", bounds = ElementBounds(0, 100 + rowOffset + index * 60, 400, 150 + rowOffset + index * 60),
                 packageName = "example.app") } + listOf(
                 Element(rawRows.size + 2, "按钮", "Sort", Region.MIDDLE, bounds = ElementBounds(0, 400, 400, 450), packageName = "example.app"),
                 Element(rawRows.size + 3, "文本", "Other 5", Region.MIDDLE, bounds = ElementBounds(0, 500, 400, 550), packageName = "example.app"),
@@ -948,7 +976,7 @@ class PhoneInterpreterTest {
         assertEquals(PlanOutcome.DONE, result.outcome)
         assertTrue(host.referenceActionCounts.all { it == 0 })
         assertEquals(listOf("first", "second"), result.steps.map { it.resolved?.text })
-        assertTrue(host.actions.all { (it as PlanAction.Tap).on is PlanSelector.Literal })
+        assertTrue(host.actions.all { (it as PlanAction.Tap).on is PlanSelector.Id })
         assertEquals(listOf(null, null), host.dispatchSelectors)
     }
 

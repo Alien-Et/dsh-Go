@@ -107,6 +107,10 @@ internal interface RuntimeHost {
     fun observe(): RuntimeDispatch
     /** Memory only. All numbered selectors are bound before the first action. */
     fun reference(screenId: String): RuntimeFrame?
+    /** An action's nested scope id keeps its original latest-observation limit. */
+    fun latestReference(screenId: String): RuntimeFrame? = reference(screenId)
+    /** Freezes an owned native screen for this invocation before its first observation advances ids. */
+    fun nativeReference(screenId: String): io.github.ccch1mneyyy.dsh_app.phone.NativeReference? = null
     /** Must use the normal action policy and confirmation path, including the physical dispatch gate. */
     fun dispatch(action: PlanAction, frame: RuntimeFrame?, target: ScreenElement?, wait: RuntimeWait): RuntimeDispatch
     fun await(frame: RuntimeFrame, wait: RuntimeWait): RuntimeDispatch

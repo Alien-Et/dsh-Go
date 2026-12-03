@@ -841,9 +841,11 @@ class PhoneCore(
         var finalSourceRefusal: SafetyGate.Verdict.Refuse? = null
         var opened = false
         var allOpensConfirmed = true
-        val references = synchronized(runtimeFrames) {
-            runtimeFrames.values.filter { it.belongsTo(owner) }.flatMap { it.frames() }.associateBy { it.snapshot.id }
-        }
+        val returnedFrames = synchronized(runtimeFrames) { runtimeFrames.values.filter { it.belongsTo(owner) }.toList() }
+        val references = returnedFrames.flatMap { it.frames() }.associateBy { it.snapshot.id }
+        val latestReferences = returnedFrames.mapNotNull { it.frame }.associateBy { it.snapshot.id }
+        val referenceDrivers = returnedFrames.flatMap { entry -> entry.frames().map { it.snapshot.id to entry.driver } }.toMap()
+        val referencesOpen = java.util.concurrent.atomic.AtomicBoolean(true)
         fun interrupted(): RuntimeStop? = when {
             !current(owner) || !env.enabled() -> RuntimeStop(PlanOutcome.STOPPED, PhoneTasks.STOPPED_MESSAGE)
             tasks.isPaused -> RuntimeStop(PlanOutcome.STOPPED, "用户已暂停本任务，没有继续执行。") // l10n:keep
@@ -909,6 +911,9 @@ class PhoneCore(
             override fun nowMs() = env.nowMs() - (scope.waited.get() - waitedBefore)
             override fun check() = interrupted()
             override fun reference(screenId: String): RuntimeFrame? = references[screenId]
+            override fun latestReference(screenId: String): RuntimeFrame? = latestReferences[screenId]
+            override fun nativeReference(screenId: String): NativeReference? = referenceDrivers[screenId]
+                ?.nativeReference(screenId) { referencesOpen.get() && interrupted() == null }
             override fun observe(): RuntimeDispatch {
                 val driver = env.driver(plan.screen, owner)
                 fun read() = screen(Args(mapOf("background" to (plan.screen == PhoneScreen.BACKGROUND), "image" to false)), owner)
@@ -1073,7 +1078,7 @@ class PhoneCore(
                     return (limit - result.waitMs).coerceAtLeast(0)
                 }
                 fun nextWait(automatic: Boolean) = wait.copy(timeoutMs = remainingWait(), onBeforeDispatch = null,
-                    onDispatchObservation = null, onExistingDispatchCapture = null, dispatchSelector = null, onDispatchTarget = null, dispatchTargetAuthorization = null, onDispatchTargetObserved = null,
+                    onDispatchObservation = null, onExistingDispatchCapture = null, dispatchSelector = null, nativeReference = null, onDispatchTarget = null, dispatchTargetAuthorization = null, onDispatchTargetObserved = null,
                     onLocalAction = wait.onLocalAction.takeIf { automatic })
                 while (result.outcome == PlanOutcome.DONE) {
                     interrupted()?.let { return result.copy(outcome = it.outcome, message = it.message, localActions = actions.toList()) }
@@ -1343,7 +1348,9 @@ class PhoneCore(
                 })
             }
         }
-        val result = PhoneInterpreter(host, ::updateProgress).run(plan, ::remaining, legacy).let { raw ->
+        val completedPlan = try { PhoneInterpreter(host, ::updateProgress).run(plan, ::remaining, legacy) }
+        finally { referencesOpen.set(false) }
+        val result = completedPlan.let { raw ->
             val policy = returnedCollectionPolicy ?: env.policies()
             val screenReadable = latestShown?.hidden != true && readRefusal(latestShown, policy) == null
             val candidatesReadable = candidateReadSources?.let { safety.checkReadSources(policy, it) == null } ?: screenReadable
