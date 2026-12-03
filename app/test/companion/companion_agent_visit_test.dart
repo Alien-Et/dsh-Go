@@ -1103,7 +1103,7 @@ CompanionAgentResident _screenStoryResident(_Visit visit, _AmbientUi ambient) {
   return resident;
 }
 
-MemoryRow _rememberScreenStory(_Visit visit, String role, int serial, String words, List<String> keywords, {int? at}) {
+MemoryRow _rememberScreenStory(_Visit visit, String role, int serial, String words, List<String>? keywords, {int? at}) {
   final store = visit.memory.store;
   store.setScreenMemoryEnabled(true);
   final when = at ?? _now - 86400000 + serial;
@@ -1116,7 +1116,7 @@ MemoryRow _rememberScreenStory(_Visit visit, String role, int serial, String wor
   final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String, characterId: role);
   final saved = store.applyAgentMemoryTool(turnId: turn['id']! as String, callId: 'story-$serial',
       toolName: 'remember', input: {'collection': 'our_story', 'kind': 'episode', 'text': words,
-        'keywords': keywords, 'sources': [screen['id'], reply['id']]});
+        if (keywords != null) 'keywords': keywords, 'sources': [screen['id'], reply['id']]});
   expect(saved.applied, isTrue, reason: saved.code);
   store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true);
   return store.cards().singleWhere((row) => row['id'] == saved.targetId);
@@ -1289,6 +1289,56 @@ void main() {
         expect(queries, contains('${context['app_label']}\n${context['text']}'));
         expect(visit.requests.single['system'], contains('不必每次都提'));
       });
+    }
+  }
+
+  for (final classify in [true, false]) {
+    for (final keywords in <List<String>?>[null, const []]) {
+      for (final visible in ['app', 'name', 'unrelated']) {
+        test('${classify ? 'a glance' : 'an aside'} recalls a story with ${keywords == null ? 'omitted' : 'empty'} keywords from $visible', () async {
+          const ranking = MethodChannel('test/screen_story_fallback');
+          final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(ranking, (call) async {
+            if (call.method == 'load') return {'modelKey': 'explicit-story-fallback-test', 'dimensions': 512};
+            if (call.method == 'unload') return null;
+            final texts = ((call.arguments as Map)['texts']! as List).cast<String>();
+            return [for (final _ in texts) List<double>.filled(512, 0)..[0] = 1];
+          });
+          addTearDown(() => messenger.setMockMethodCallHandler(ranking, null));
+          final visit = await _Visit.open([_message(words: classify ? jsonEncode({
+            'scene': 'video', 'mood': 'calm', 'salience': .4, 'busy': false,
+            'quip': '那个灯塔结尾又想起来了。', 'emotion': 'neutral',
+          }) : '那个灯塔结尾又想起来了。')], memoryEmbeddings: CompanionMemoryEmbeddings(channel: ranking, supported: true));
+          final resident = _screenStoryResident(visit, _AmbientUi());
+          await resident.openMemory();
+          final story = _rememberScreenStory(visit, resident.characterId!, 1,
+              '一起在星河视频看阿舟的灯塔视频，你吐槽过他那个结尾。', keywords);
+          final unrelated = _rememberScreenStory(visit, resident.characterId!, 2,
+              '一起在纸舟阅读看登山小说，我们聊过山谷。', keywords);
+          expect(story['keywords'], keywords ?? [story['text']], reason: 'these are supported persisted card shapes');
+          visit.memory.changed();
+          await pumpEventQueue();
+          final context = <String, Object?>{
+            'type': 'screen_observation', 'observed_at_ms': _now, 'capture_method': 'tree',
+            if (visible != 'name') 'app_label': visible == 'app' ? '星河视频' : '晴天预报',
+            'package_name': 'test.foreground',
+            'text': switch (visible) {
+              'app' => '阿舟更新了灯塔后续。',
+              'name' => '阿舟',
+              _ => '明天晴，气温二十度。',
+            },
+          };
+          if (classify) {
+            expect(await visit.agent.classifyScreen(context: context), isNotNull);
+          } else {
+            expect(await visit.agent.observeScreen(context: context, isCurrentObservation: () async => true), isTrue);
+          }
+          final stories = _screenStoryRequestItems(visit.requests.single)
+              .where((row) => row['collection'] == 'our_story').map((row) => row['id']).toList();
+          expect(stories, visible == 'unrelated' ? isEmpty : [story['id']]);
+          expect(stories, isNot(contains(unrelated['id'])));
+        });
+      }
     }
   }
 
