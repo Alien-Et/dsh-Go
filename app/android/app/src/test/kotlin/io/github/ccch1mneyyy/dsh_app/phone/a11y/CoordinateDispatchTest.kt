@@ -133,7 +133,8 @@ class CoordinateDispatchTest {
                 tasks.runIfCurrent(owner) { if (!tasks.isPaused) accepted = claim() }
                 accepted
             }, revalidate = {
-                pool.submit { tasks.stop("during native read"); checked.set(true) }.get(5, TimeUnit.SECONDS)
+                pool.submit { tasks.stop("during native read") }.get(5, TimeUnit.SECONDS)
+                checked.set(true)
                 true
             }) { sent++; true }
             ticket.run()
