@@ -1161,14 +1161,14 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     final sourceOnly = rawAffected.difference(originals.keys.toSet());
     final refreshValues = <String, MemoryRow>{};
     final refreshedRevisions = <String, int>{};
-    final refreshedValues = <String, ({int basis, int sourceAt})>{};
+    final refreshedValues = <String, ({int basis, int sourceAt, List<MemoryRow> sources})>{};
     for (final id in sourceOnly) {
       final card = _db.select('SELECT * FROM memory_cards WHERE id=?', [id]).single;
       final withdrawn = withdrawnGroups[id] ?? const <String>{};
       final sources = _db
           .select(
             '''
-            SELECT s.support_group,m.first_seq,m.text,COALESCE(m.edited_at_utc,m.said_at_utc) AS at
+            SELECT m.*,s.support_group,COALESCE(m.edited_at_utc,m.said_at_utc) AS at
             FROM memory_card_sources s JOIN memory_messages m ON m.id=s.message_id AND m.source_rev=s.source_rev
             WHERE s.card_id=?
           ''',
@@ -1180,9 +1180,19 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       if (values == null) throw const _AgentMemoryRejected('incomplete_effect_set');
       refreshValues[id] = Map.unmodifiable(values);
       refreshedRevisions[id] = (card['row_rev'] as int) + 1;
+      // A changing ancestor would require this card in the explicit effect
+      // set. A source-only card keeps its unchanged reference closure.
+      final parents = {
+        for (final reference in _db.select('SELECT parent_card_id FROM memory_card_references WHERE card_id=?', [id]))
+          reference['parent_card_id'] as String,
+      };
       refreshedValues[id] = (
         basis: values['current_basis_seq'] as int? ?? 0,
         sourceAt: values['source_at_ms'] as int,
+        sources: [
+          for (final source in sources) Map<String, Object?>.from(source),
+          ..._agentProofSources(parents),
+        ],
       );
     }
     final planned = {for (final id in revised.keys) id: (originals[id]!['row_rev'] as int) + 1};
@@ -1208,9 +1218,9 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         refreshedRevisions: refreshedRevisions,
         plannedReference: (reference) {
           final parent = prepare(reference);
-          if (parent != null) return (basis: parent.basis, sourceAt: parent.sourceAt, sources: parent.proofSources);
-          final refreshed = refreshedValues[reference];
-          return refreshed == null ? null : (basis: refreshed.basis, sourceAt: refreshed.sourceAt, sources: null);
+          return parent == null
+              ? refreshedValues[reference]
+              : (basis: parent.basis, sourceAt: parent.sourceAt, sources: parent.proofSources);
         },
       );
       preparing.remove(id);
