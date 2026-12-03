@@ -411,6 +411,39 @@ void main() {
     expect(store.messages().singleWhere((row) => row['id'] == mixed['id'])['extraction_state'], 'done');
   });
 
+  for (final operation in ['reference_only', 'merge']) {
+    test('$operation cannot restore a forgotten fact from an independent card sharing its original', () {
+      const forgottenText = '我喝咖啡不加糖';
+      const firstFact = '我开始学长笛';
+      const secondFact = '周末我会去爬山';
+      final mixed = say('mixed-original', '$forgottenText。$firstFact。$secondFact。');
+      final creating = begin(mixed);
+      final forgotten = call(creating, 'remember-preference', 'remember', {'text': forgottenText});
+      final first = call(creating, 'remember-flute', 'remember', {'text': firstFact});
+      final second = call(creating, 'remember-hiking', 'remember', {'text': secondFact});
+      for (final result in [forgotten, first, second]) {
+        expect(result.applied, isTrue, reason: result.code);
+      }
+      store.closeAgentTurn(creating);
+      final target = actualCard(forgotten.targetId!);
+      store.deleteCard(id: forgotten.targetId!, expectedRowRev: target['row_rev']! as int);
+      expect(store.cards().map((row) => row['text']), unorderedEquals([firstFact, secondFact]));
+      reopen();
+      final before = store.cards();
+      final consolidating = begin(say('consolidate', '请整理剩下的兴趣手记。'), before);
+      final result = operation == 'reference_only'
+          ? call(consolidating, 'restore-from-reference', 'remember', {
+              'text': forgottenText, 'references': [first.targetId], 'sources': <String>[],
+            })
+          : call(consolidating, 'restore-through-merge', 'merge', {
+              'card': first.targetId, 'from': [second.targetId], 'text': forgottenText,
+            });
+      expect(result.applied, isFalse, reason: 'the shared original excludes this literal through every write path');
+      expect(store.cards(), before, reason: 'reject the rewrite before changing either independent card');
+      store.closeAgentTurn(consolidating);
+    });
+  }
+
   test('schema18 pending originals retain independent facts after upgrade and local forgetting', () {
     const forgottenText = '我喝咖啡不加糖';
     const newFact = '我开始学长笛。';
