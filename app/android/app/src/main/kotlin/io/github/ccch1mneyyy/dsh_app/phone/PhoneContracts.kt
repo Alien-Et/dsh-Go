@@ -91,6 +91,8 @@ data class TargetInfo(
     internal val runtimePermission: RuntimePermissionRequest? = null,
     /** Positively identified DSH control hosted by SystemUI; never covered by ownApp unlock. */
     internal val ownControl: Boolean = false,
+    /** Search action or field metadata observed by the native driver, never entered content. */
+    val isSearchField: Boolean = false,
     /** Actual literal-selection fact from the dispatch capture; absent for numbered targets. */
     internal val selectorRecordable: Boolean? = null,
     /** Public canonical target from this same selection, separate from the requested predicate. */
@@ -116,6 +118,8 @@ sealed interface PhoneAction {
         val text: String,
         /** Press the IME action / Enter after typing. */
         val submit: Boolean = false,
+        /** This call's live consent check; native drivers supply the current search fact. */
+        internal val requiresSearchSubmit: (() -> Boolean)? = null,
     ) : PhoneAction
 
     data class Scroll(override val screenId: String, val elementId: Int?, val direction: Direction) : PhoneAction
@@ -150,6 +154,8 @@ data class ActionResult(
     internal val screenChanged: Boolean? = null,
     /** This request explicitly stopped a subsequent write at its absolute deadline. */
     internal val deadlineReached: Boolean = false,
+    /** Native search consent expired before submit; the Core may ask once outside driver locks. */
+    internal val pendingSearchSubmit: PendingSearchSubmit? = null,
     /** A no-input target mismatch whose diagnostic is derived from the attached fresh screen. */
     internal val targetMatchRefused: Boolean = false,
     /** Literal ambiguity from that same no-input capture; its screen owns the read sources. */
@@ -157,6 +163,16 @@ data class ActionResult(
     /** An incomplete ordinal remains ambiguous even when this capture exposes no candidates. */
     internal val targetMatchAmbiguous: Boolean = false,
 )
+
+/** One original input awaiting ordinary submit consent. Never changes target or replays applied text.
+ * The caller closes this receipt on every exit, including denied consent and a retired owner.
+ */
+interface PendingSearchSubmit : AutoCloseable {
+    val target: TargetInfo
+    val inputApplied: Boolean
+    fun perform(allowed: () -> Boolean): ActionResult
+    override fun close()
+}
 
 /** A definite refusal before collection starts; normal empty and partial results have none. */
 enum class CollectRejection { UNAVAILABLE, INVALID_TARGET, READ_REFUSED }

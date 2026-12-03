@@ -15,7 +15,8 @@ internal object BackgroundDispatchTarget {
     private fun targetFields(value: TargetInfo): Map<String, Any?> = with(value) {
         linkedMapOf<String, Any?>("screen" to screenId, "id" to elementId, "role" to role, "label" to label,
             "package" to packageName, "app" to appLabel, "password" to isPassword,
-            "secret" to isSecretField, "editable" to isEditable, "viewId" to viewId, "inputLabel" to inputLabel).apply {
+            "secret" to isSecretField, "editable" to isEditable, "viewId" to viewId, "inputLabel" to inputLabel,
+            "search" to isSearchField).apply {
             value.runtimePermission?.let { put("runtimePermission", mapOf("package" to it.packageName,
                 "app" to it.appLabel, "description" to it.description)) }
             if (value.ownControl) put("ownControl", true)
@@ -41,6 +42,7 @@ internal object BackgroundDispatchTarget {
             value["editable"] as? Boolean ?: return null, value["viewId"] as? String, value["inputLabel"] as? String,
             runtimePermission = permission,
             ownControl = value["ownControl"]?.let { it as? Boolean ?: return null } ?: false,
+            isSearchField = value["search"] as? Boolean ?: false,
             selectorRecordable = value["selectorRecordable"] as? Boolean,
             selectorResolved = runCatching { value["selectorResolved"]?.let(::literal) }.getOrNull(),
             selectorResolvedRecordable = value["selectorResolvedRecordable"] as? Boolean,
