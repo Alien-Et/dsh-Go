@@ -2143,7 +2143,8 @@ class PrivilegedDisplayCore internal constructor(
                                identity: TextInputIdentity, text: String, focused: Boolean,
                                actionDeadline: ActionDeadline?, allowSecret: Boolean,
                                searchChanged: ((AccessibilityNodeInfo) -> Unit)? = null) {
-        if (!focused || !node.isFocused) throw Fault("textTargetChanged")
+        if (!focused || !node.isFocused || node.isShowingHintText || node.text?.toString() != text)
+            throw Fault("textTargetChanged")
         val action = if (Build.VERSION.SDK_INT >= 30) AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id else -1
         if (action >= 0 && node.actionList.any { it.id == action }) {
             actionDeadline?.beforeAction()

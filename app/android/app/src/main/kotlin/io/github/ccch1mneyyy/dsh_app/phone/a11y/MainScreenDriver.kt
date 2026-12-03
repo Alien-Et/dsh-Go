@@ -1207,7 +1207,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private fun pendingSearchSubmit(a: PhoneAction.Type, r: Resolved, gen: Long,
                                     deadline: ActionDeadline, inputApplied: Boolean): ActionResult {
         val pending = MainSearchSubmit(a.copy(requiresSearchSubmit = null), r.snap, r.el,
-            AccessibilityNodeInfo.obtain(r.node), r.node.inputType, gen, actionDeadline, deadline, inputApplied)
+            AccessibilityNodeInfo.obtain(r.node), r.node.inputType, gen,
+            (actionDeadline - SystemClock.uptimeMillis()).coerceAtLeast(0L), deadline, inputApplied)
         return ActionResult(false,
             if (inputApplied) "文字已输入，搜索焦点已变化，等待确认原输入框的提交。" // l10n:keep agent input receipt
             else "搜索输入状态已变化，等待确认原输入框的输入和提交。", // l10n:keep agent input receipt
@@ -1221,7 +1222,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         private val witness: AccessibilityNodeInfo,
         private val inputType: Int,
         private val generation: Long,
-        private val originalBudget: Long,
+        private val remainingBudget: Long,
         private val deadline: ActionDeadline,
         override val inputApplied: Boolean,
     ) : PendingSearchSubmit {
@@ -1240,9 +1241,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             synchronized(lock) {
                 if (!allowed() || cancelled(generation) || latest !== snapshot || !availability().ok)
                     return refused(SUBMIT_CHANGED)
-                // Neither a confirmation nor a queued channel starts this action's budget again.
-                actionDeadline = originalBudget
-                if (SystemClock.uptimeMillis() >= actionDeadline || !deadline.permits())
+                // Core's userWait pauses the active budget; the original absolute deadline still applies.
+                actionDeadline = SystemClock.uptimeMillis() + remainingBudget
+                if (remainingBudget <= 0L || !deadline.permits())
                     return refused(ACTION_DEADLINE, deadlineReached = true)
                 val fresh = submitTarget(snapshot, element, witness, sameFingerprint = true)
                     ?: return refused(SUBMIT_CHANGED)
@@ -1272,8 +1273,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = !a.submit && r.node.isFocused)
         val before = clock.count
         if (inputApplied) {
-            // The previous phase already read back this exact text. Never replace it a second time.
-            if (r.node.isShowingHintText || r.node.text?.toString() != a.text)
+            // Retain the existing formatting/event-text rules without replacing this input a second time.
+            if ((r.node.isShowingHintTextCompat() && a.text.isNotEmpty()) ||
+                readBackMatch(readBackText(r.node), a.text, ignoreSpaces = false) == ReadBackMatch.DIFFERENT)
                 return ActionResult(false, SUBMIT_CHANGED)
             if (!submitFocusMatches(r)) {
                 if (cancelled(gen) || !allowed() || !deadline.permits() ||
@@ -1300,6 +1302,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 ?: return ActionResult(false, "$message $SUBMIT_CHANGED")
             try {
                 refuseWrite(fresh, isSecretField(fresh.node))?.let { return it.copy(message = "$message ${it.message}") }
+                val currentText = readBackText(fresh.node)
+                if ((fresh.node.isShowingHintTextCompat() && a.text.isNotEmpty()) ||
+                    readBackMatch(currentText, a.text, ignoreSpaces = false) == ReadBackMatch.DIFFERENT)
+                    return after(before, r.snap, gen,
+                        readBackMismatch(currentText, info(r.snap.id, fresh.el), currentSecret = isSecretField(fresh.node)),
+                        ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
                 val sameInput = fresh.el.fingerprint == r.el.fingerprint && fresh.node.inputType == inputType &&
                     submitFocusMatches(fresh)
                 val sameSearch = sameInput && inputType != android.text.InputType.TYPE_NULL &&
@@ -1785,14 +1793,17 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         var got: String? = null
         while (true) {
             if (!node.refresh()) return null
-            got = if (node.isShowingHintTextCompat()) "" else node.text?.toString().orEmpty()
-                .ifEmpty { service.eventTexts.text(node).orEmpty() } // fields that show their text only in events
+            got = readBackText(node)
             val match = readBackMatch(got, expected, ignoreSpaces)
             if (match == ReadBackMatch.SAME || match == ReadBackMatch.FORMATTED ||
                 SystemClock.uptimeMillis() > deadline || cancelled(gen)) return got
             clock.pause(100) { cancelled(gen) }
         }
     }
+
+    private fun readBackText(node: AccessibilityNodeInfo): String =
+        if (node.isShowingHintTextCompat()) "" else node.text?.toString().orEmpty()
+            .ifEmpty { service.eventTexts.text(node).orEmpty() } // fields that show their text only in events
 
     private fun AccessibilityNodeInfo.isShowingHintTextCompat() = android.os.Build.VERSION.SDK_INT >= 26 && isShowingHintText
 
