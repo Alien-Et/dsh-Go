@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.a11y
 
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
+import io.github.ccch1mneyyy.dsh_app.phone.RuntimePermissionRequest
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeFrame
 import org.junit.Assert.*
 import org.junit.Test
@@ -20,15 +21,19 @@ class MainTapAdmissionTest {
             formatted, ScreenFormat.observationKeys(windows), complete)
     }
 
-    private inner class Fixture(localDismiss: Boolean = true) {
+    private inner class Fixture(localDismiss: Boolean = true, permission: RuntimePermissionRequest? = null) {
         val resolved = frame()
         val native = Native(1, 10)
         var current = resolved
         var currentNative: Native? = native
         var afterCapture: () -> Unit = {}
+        var duringPolicy: () -> Unit = {}
+        var afterPermissionRead: () -> Unit = {}
+        var currentPermission = permission
         var active = true
         var captures = 0
         var policyChecks = 0
+        var permissionReads = 0
         var writes = 0
         var admittedSources: Set<String>? = null
         val admission = MainTapAdmission(localDismiss, resolved.formatted.elements.single(), native,
@@ -41,7 +46,11 @@ class MainTapAdmissionTest {
             allowed = { sources ->
                 policyChecks++
                 admittedSources = sources
+                duringPolicy()
                 active
+            }, permission = permission, readPermission = {
+                permissionReads++
+                currentPermission.also { afterPermissionRead() }
             })
 
         fun dispatch(target: Native? = native): Boolean {
@@ -117,6 +126,7 @@ class MainTapAdmissionTest {
             f.afterCapture = { error("ordinary taps must not sample the local-dismiss gate") }
             assertTrue(f.dispatch(target))
             assertEquals(0, f.captures)
+            assertEquals(0, f.permissionReads)
             assertEquals(1, f.policyChecks)
             assertEquals(setOf("sample.app"), f.admittedSources)
             assertEquals(1, f.writes)
@@ -130,5 +140,50 @@ class MainTapAdmissionTest {
             assertFalse(f.dispatch())
             assertEquals(0, f.writes)
         }
+    }
+
+    @Test fun permissionChangesAfterConfirmationBlockEveryTapExit() {
+        val approved = RuntimePermissionRequest("sample.app", "Sample", "Allow Sample to use the camera?")
+        for (target in listOf(Native(1, 10), Native(1, 9), null)) {
+            for (changed in listOf(approved.copy(packageName = "other.app"),
+                approved.copy(description = "Allow Sample to record audio?"), null)) {
+                val f = Fixture(localDismiss = false, permission = approved)
+                f.currentPermission = changed
+                assertFalse(f.dispatch(target))
+                assertEquals(1, f.permissionReads)
+                assertEquals(0, f.writes)
+                assertTrue(f.admission.permissionChanged)
+            }
+        }
+    }
+
+    @Test fun aPermissionChangeDuringEarlierAdmissionIsReadAtDispatch() {
+        val approved = RuntimePermissionRequest("sample.app", "Sample", "Allow Sample to use the camera?")
+        val f = Fixture(localDismiss = false, permission = approved)
+        f.duringPolicy = { f.currentPermission = approved.copy(description = "Allow Sample to record audio?") }
+        assertFalse(f.dispatch())
+        assertEquals(1, f.permissionReads)
+        assertEquals(0, f.writes)
+    }
+
+    @Test fun anUnchangedPermissionHasOneFinalReadAndOneDispatch() {
+        val approved = RuntimePermissionRequest("sample.app", "Sample", "Allow Sample to use the camera?")
+        for (target in listOf(Native(1, 10), Native(1, 9), null)) {
+            val f = Fixture(localDismiss = false, permission = approved)
+            assertTrue(f.dispatch(target))
+            assertEquals(1, f.permissionReads)
+            assertEquals(1, f.writes)
+            assertFalse(f.admission.permissionChanged)
+        }
+    }
+
+    @Test fun stoppingDuringTheFinalPermissionReadStillPreventsDispatch() {
+        val approved = RuntimePermissionRequest("sample.app", "Sample", "Allow Sample to use the camera?")
+        val f = Fixture(localDismiss = false, permission = approved)
+        f.afterPermissionRead = { f.active = false }
+        assertFalse(f.dispatch())
+        assertEquals(1, f.permissionReads)
+        assertEquals(0, f.writes)
+        assertFalse(f.admission.permissionChanged)
     }
 }

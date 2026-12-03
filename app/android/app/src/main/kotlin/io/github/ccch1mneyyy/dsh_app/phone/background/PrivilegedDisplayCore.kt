@@ -1853,7 +1853,7 @@ class PrivilegedDisplayCore internal constructor(
                     request.getString(Proto.PERMISSION_DESCRIPTION) ?: throw Fault("invalidArguments"))
             }
             if (permission != null && (request.getString(Proto.OP) != Proto.OP_TAP || request.getBoolean(Proto.LONG) || index !in tree.permissionElements ||
-                    permission != tree.runtimePermission)) throw Fault("staleSnapshot")
+                    permission != tree.runtimePermission)) throw Fault("permissionChanged")
             if (request.getString(Proto.OP) != Proto.OP_SCROLL && tree.protectedPage &&
                 !request.getBoolean(Proto.ALLOW_SYSTEM_PAGES) && permission == null) throw Fault("systemPageProtected")
             val fresh = tree.elements.getOrNull(index - 1) ?: throw Fault("elementMissing")
@@ -2059,7 +2059,10 @@ class PrivilegedDisplayCore internal constructor(
         val cy = (e.bounds.top + e.bounds.bottom) / 2
         val long = request.getBoolean(Proto.LONG)
         requireShown(pkg, null)
-        injectTap(cx, cy, long, actionDeadline)
+        injectTap(cx, cy, long, actionDeadline, beforeDown = if (request.containsKey(Proto.PERMISSION_PACKAGE)) ({
+            val current = resolveElement(pkg, request)
+            if (current.bounds != e.bounds) throw Fault("permissionChanged")
+        }) else null)
     }
 
     private fun scroll(pkg: String, request: Bundle, onRead: ((TreeRead) -> Unit)? = null, actionDeadline: ActionDeadline? = null) {
@@ -2171,7 +2174,9 @@ class PrivilegedDisplayCore internal constructor(
 
     // ---- injection shims (hidden APIs via reflection) ----------------------
 
-    private fun injectTap(x: Int, y: Int, long: Boolean, actionDeadline: ActionDeadline? = null) {
+    private fun injectTap(x: Int, y: Int, long: Boolean, actionDeadline: ActionDeadline? = null,
+                          beforeDown: (() -> Unit)? = null) {
+        beforeDown?.invoke()
         val down = SystemClock.uptimeMillis()
         sendMotion(MotionEvent.ACTION_DOWN, x, y, down, actionDeadline = actionDeadline)
         sleepChecked(if (long) 650 else 60)

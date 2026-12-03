@@ -1089,7 +1089,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                             nativeSecret: Boolean = false): ActionResult? {
         refuseRuntimeSensitive(r.cap)?.let { return it }
         if (permission != null && runtimePermission(r.cap, r.found) != permission)
-            return ActionResult(false, "权限请求已变化，没有点击。请重新查看并确认当前应用和权限。") // l10n:keep agent result
+            return ActionResult(false, "权限请求已经变了，没有点击。请重新查看并确认当前应用和权限。") // l10n:keep agent result
         val lifted = lifted
         return when {
             // l10n:keep agent screen result
@@ -1135,6 +1135,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     } finally { fresh.recycle() }
                 },
                 allowed = { currentSources -> !cancelled(gen) && allowed() && actionSourcesAllowed(currentSources) },
+                permission = a.runtimePermission.takeUnless { a.long },
+                readPermission = { currentPermission(r, gesture = it == null) },
             )
             val protected = r.snap.protectedPage || protectedPage(r.cap, r.found.windowId)
             val out = actuator.click(r.node, r.el.bounds, r.cap.screen, a.long, deadline) { native ->
@@ -1142,6 +1144,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 if (!typedCurrent(r.cap)) navigation = null
                 admitted
             }
+            if (admission.permissionChanged)
+                return ActionResult(false, "权限请求已经变了，没有点击。请重新查看并确认当前应用和权限。") // l10n:keep agent result
             val what = short(r.el.label.ifEmpty { r.el.role })
             // l10n:keep agent screen result
             if (!out.accepted) return after(before, r.snap, gen,
@@ -1799,6 +1803,16 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val labels = cap.imageWindows.asSequence().filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
             .mapNotNull { it.packageName }.distinct().mapNotNull { pkg -> label(pkg)?.let { pkg to it } }.toMap()
         return ProtectedPages.runtimePermission(window, target.ref, labels)
+    }
+
+    /** Re-read after admission, immediately before the node or gesture is sent. */
+    private fun currentPermission(r: Resolved, gesture: Boolean): RuntimePermissionRequest? {
+        val fresh = capture()
+        try {
+            val target = locate(fresh, r.el) ?: return null
+            if (fresh.native(target.ref) != r.node || gesture && target.bounds != r.found.bounds) return null
+            return runtimePermission(fresh, target)
+        } finally { fresh.recycle() }
     }
 
     private fun locate(cap: Capture, el: ScreenElement): IndexedElement? =

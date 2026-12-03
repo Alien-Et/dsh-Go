@@ -317,6 +317,7 @@ object Reasons {
         // l10n:keep privileged protocol
         "textRequiresManual" -> "此输入框需要用户手动输入"
         "systemPageProtected" -> "这是系统权限 / 安全相关页面，DSH 只看不操作；请交给用户处理" // l10n:keep agent result
+        "permissionChanged" -> "权限请求已经变了，没有点击。请重新查看并确认当前应用和权限。" // l10n:keep agent result
         // l10n:keep privileged protocol
         "textReadbackMismatch" -> "文字已提交，但输入框内容与预期不一致"
         // l10n:keep privileged protocol
