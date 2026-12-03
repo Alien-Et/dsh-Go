@@ -82,7 +82,7 @@ void main() {
     }
   });
 
-  test('rejects unsupported actions, mixed selectors, extra keys and malformed conditions', () {
+  test('rejects unsupported actions, mixed selectors, wrong types and malformed conditions', () {
     for (final text in [
       '[]',
       '{"do":"repeat"}',
@@ -95,8 +95,6 @@ void main() {
       '{"do":"tap","on":{"screen":"other","id":1}}',
       '{"do":"tap","on":{"index":0}}',
       '{"do":"tap","on":{"in":{"text":"x"}}}',
-      '{"do":"tap","on":{"text":"x","index":-1}}',
-      '{"do":"tap","on":{"text":"x","regex":true}}',
       '{"do":"type","text":1}',
       '{"do":"type","text":"x","submit":"true"}',
       '{"do":"scroll","dir":"sideways"}',
@@ -106,19 +104,173 @@ void main() {
       '{"do":"wait","until":{"changed":true,"app":"example.shop"}}',
       '{"do":"wait","until":{"text_equals":{"on":{"role":"input"},"text":null}}}',
       '{"do":"wait","until":{"eval":"system()"}}',
-      '{"do":"collect","on":{"role":"list"},"max_pages":31}',
-      '{"do":"read","timeout_ms":-1}',
       '{"do":"read","optional":1}',
-      '{"do":"read","if":true}',
       '{"done":false,"evidence":["x"]}',
       '{"done":true,"evidence":[]}',
       '{"done":true,"evidence":[" "]}',
       r'{"done":true,"evidence":["a\nb"]}',
       '{"done":true,"evidence":["x"],"do":"read"}',
       '{"handoff":" "}',
+      '{"handoff":"stop","do":"read"}',
+      '{"done":true,"evidence":["[1] Saved"],"handoff":"stop"}',
+      '{"do":"tap","on":{"screen":"s7","id":1,"index":0}}',
+      '{"do":"tap","on":{"screen":"s7","id":1,"in":{"role":"list"}}}',
     ]) {
       expect(() => parse(text), throwsFormatException, reason: text);
     }
+  });
+
+  test('drops unknown fields at their own object and returns deeply normalized copies', () {
+    final source = <String, Object?>{
+      'do': 'read',
+      'text': {'invalid': 'ignored action parameter'},
+      'until': null,
+      'timeout_ms': 0,
+      'expect': {
+        'unknown predicate': 'private value',
+        'all': [
+          {
+            'exists': {
+              'text': 'Search',
+              'index': -1,
+              'regex': true,
+              'in': {'role': 'list', 'index': 2147483648, 'secret key': 'secret value'},
+            },
+          },
+          {
+            'text_equals': {
+              'on': {'screen': 's1', 'id': 0, 'unknown': true},
+              'text': '',
+              'another': [],
+            },
+          },
+        ],
+      },
+    };
+    final original = jsonEncode(source);
+    final command = PhoneOperatorCommand.parse(source) as PhoneOperatorStep;
+    expect(command.json, {
+      'do': 'read',
+      'timeout_ms': 1,
+      'expect': {
+        'all': [
+          {
+            'exists': {
+              'text': 'Search',
+              'index': 0,
+              'in': {'role': 'list', 'index': 2147483647},
+            },
+          },
+          {
+            'text_equals': {
+              'on': {'screen': 's1', 'id': 1},
+              'text': '',
+            },
+          },
+        ],
+      },
+    });
+    expect(jsonEncode(source), original);
+    expect(command.warnings, contains('plan.steps[0]：已忽略 2 个未知字段；timeout_ms 从 0 调整为 1（范围 1..60000）'));
+    expect(
+      command.warnings,
+      contains('plan.steps[0].expect.all[0].exists：已忽略 1 个未知字段；index 从 -1 调整为 0（范围 0..2147483647）'),
+    );
+    for (final hidden in ['unknown predicate', 'private value', 'secret key', 'secret value', 'regex']) {
+      expect(command.warnings.join(), isNot(contains(hidden)));
+    }
+    final conditions = (command.json['expect'] as Map)['all'] as List;
+    expect(() => (conditions.first as Map)['exists'] = {}, throwsUnsupportedError);
+    expect(() => conditions.add({}), throwsUnsupportedError);
+    expect(() => command.warnings.add('changed'), throwsUnsupportedError);
+  });
+
+  test('clamps all four integer fields without coercing malformed types', () {
+    for (final (field, min, max) in [
+      ('timeout_ms', 1, 60000),
+      ('max_pages', 1, 30),
+      ('id', 1, 2147483647),
+      ('index', 0, 2147483647),
+    ]) {
+      Map<String, Object?> input(Object? value) => switch (field) {
+        'timeout_ms' => {'do': 'read', field: value},
+        'max_pages' => {
+          'do': 'collect',
+          'on': {'role': 'list'},
+          field: value,
+        },
+        'id' => {
+          'do': 'tap',
+          'on': {'screen': 's1', field: value},
+        },
+        _ => {
+          'do': 'tap',
+          'on': {'text': 'Target', field: value},
+        },
+      };
+      for (final (value, expected) in [(min - 1, min), (min, min), (max, max), (max + 1, max)]) {
+        final command = PhoneOperatorCommand.parse(input(value)) as PhoneOperatorStep;
+        expect((field == 'id' || field == 'index' ? command.json['on'] as Map : command.json)[field], expected);
+        expect(command.warnings.isEmpty, value == expected, reason: '$field=$value');
+        if (value != expected) expect(command.warnings.single, contains('$field 从 $value 调整为 $expected'));
+      }
+      for (final value in [null, true, '$min', min.toDouble(), [], <String, Object?>{}]) {
+        expect(() => PhoneOperatorCommand.parse(input(value)), throwsFormatException, reason: '$field=$value');
+      }
+    }
+  });
+
+  test('unknown fields do not add cross-action unions or alter terminal evidence', () {
+    for (final (input, normalized) in [
+      ('{"do":"read","text":1,"until":false,"on":null}', {'do': 'read'}),
+      ('{"do":"open","app":"example.shop","background":true}', {'do': 'open', 'app': 'example.shop'}),
+      (
+        '{"do":"tap","on":{"text":"x","regex":true}}',
+        {
+          'do': 'tap',
+          'on': {'text': 'x'},
+        },
+      ),
+      ('{"do":"read","if":true}', {'do': 'read'}),
+    ]) {
+      final command = parse(input) as PhoneOperatorStep;
+      expect(command.json, normalized);
+      expect(command.warnings, isNotEmpty);
+    }
+    final done = parse('{"done":true,"evidence":["  [1] Saved"],"extra":"not evidence"}') as PhoneOperatorFinish;
+    expect(done.evidence, ['  [1] Saved']);
+    expect(done.warnings, ['plan：已忽略 1 个未知字段']);
+    final handoff = parse('{"handoff":"Stop","extra":true}') as PhoneOperatorHandoff;
+    expect(handoff.reason, 'Stop');
+    expect(handoff.warnings, ['plan：已忽略 1 个未知字段']);
+  });
+
+  test('warning display limits never truncate normalization or expose unknown keys and values', () {
+    final command = PhoneOperatorCommand.parse({
+      'do': 'wait',
+      'until': {
+        'all': [
+          for (var i = 0; i < 20; i++)
+            {
+              'exists': {'text': 'Target $i', 'index': -1, 'private key $i': 'private value $i', 'another': null},
+            },
+        ],
+      },
+    }) as PhoneOperatorStep;
+    final children = (command.json['until'] as Map)['all'] as List;
+    expect(children, hasLength(20));
+    for (var i = 0; i < 20; i++) {
+      expect(children[i], {
+        'exists': {'text': 'Target $i', 'index': 0},
+      });
+    }
+    expect(command.warnings, hasLength(13));
+    expect(command.warnings.last, '另有 8 处路径的 24 项调整，详情已省略。');
+    expect(command.warnings.join(), isNot(contains('private')));
+    final reader = PhoneOperatorPlanReader();
+    final first = reader.read({'do': 'read', 'timeout_ms': 0});
+    expect(reader.read({'do': 'read'}).warnings, isEmpty);
+    expect(first.warnings, ['plan.steps[0]：timeout_ms 从 0 调整为 1（范围 1..60000）']);
   });
 
   test('refuses excessively nested external predicates before dispatch', () {
@@ -185,14 +337,14 @@ void main() {
       });
     }
     accepts({'do': 'read', 'timeout_ms': 60000});
-    for (final invalid in [0, 60001, 1.0]) {
+    for (final invalid in [null, '1', true, 1.0]) {
       rejects({'do': 'read', 'timeout_ms': invalid});
     }
-    rejects({
+    accepts({
       'do': 'tap',
       'on': {'text': 'x', 'index': 2147483648},
     });
-    rejects({
+    accepts({
       'do': 'tap',
       'on': {'screen': 's1', 'id': 2147483648},
     });
