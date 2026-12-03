@@ -962,7 +962,7 @@ class BackgroundDisplay internal constructor(
             detailed = detailed,
             treeComplete = response.get(Proto.TREE_COMPLETE) as? Boolean) + switched
         if (response.getBoolean(Proto.PROTECTED_PAGE) && !PhoneRegistry.unlocks().systemPages)
-            text += "\n提示：这是系统权限 / 安全相关页面，DSH 只看不操作；需要的话用 handoff 交给用户。" // l10n:keep agent result
+            text += "\n提示：这是系统权限 / 安全相关页面。识别出的当前操作应用的原生权限请求，可单次确认后点击允许按钮；其他受保护控件只读，需要操作请用 handoff 交给用户。" // l10n:keep agent result
         if (response.getBoolean(Proto.IMAGE_OMITTED)) {
             // l10n:keep agent screen protocol
             text += "\n（本页含敏感输入或控件树未完整读取，已省略截图；可继续使用已脱敏的文字信息）"

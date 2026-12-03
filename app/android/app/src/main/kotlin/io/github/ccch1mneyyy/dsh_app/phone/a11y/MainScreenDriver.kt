@@ -1871,7 +1871,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         // l10n:keep agent screen result
         if (cap.ownAppInFront && !lifted.ownApp) note("ownApp", "提示：这是 DSH 自己的界面，DSH 不操作它。")
         // l10n:keep agent screen result
-        if (protectedPage && !lifted.systemPages) note("protected", "提示：这是系统权限 / 安全相关页面，DSH 只看不操作；需要的话用 handoff 交给用户。")
+        if (protectedPage && !lifted.systemPages) note("protected", "提示：这是系统权限 / 安全相关页面。识别出的当前操作应用的原生权限请求，可单次确认后点击允许按钮；其他受保护控件只读，需要操作请用 handoff 交给用户。")
         // l10n:keep agent screen result
         if (cap.truncated) notes += "truncated" to "提示：页面元素太多，只读了一部分。"
         // l10n:keep agent screen result
