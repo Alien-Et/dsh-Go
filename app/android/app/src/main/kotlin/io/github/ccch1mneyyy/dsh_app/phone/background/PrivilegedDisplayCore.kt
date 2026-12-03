@@ -182,6 +182,8 @@ class PrivilegedDisplayCore internal constructor(
                     request.get(Proto.LOCAL_DISMISS))) throw Fault("invalidArguments")
             if (!BackgroundRuntime.validRequest(op, request.containsKey(Proto.RUNTIME_WAIT),
                     request.get(Proto.RUNTIME_WAIT))) throw Fault("invalidArguments")
+            if (!BackgroundObserveTarget.validRequest(op, request.containsKey(Proto.OBSERVE_TARGET_VERSION),
+                    request::get)) throw Fault("invalidArguments")
             if (op == Proto.OP_PROBE) {
                 response.putBoolean(Proto.OK, true)
                 response.putInt(Proto.UID, Process.myUid())
@@ -193,6 +195,7 @@ class PrivilegedDisplayCore internal constructor(
                 response.putInt(Proto.AFTER_LOCAL_VISUAL, 1)
                 response.putInt(Proto.REPLAY_NAVIGATION, 1)
                 response.putInt(Proto.RUNTIME_WAIT, 1)
+                response.putInt(Proto.OBSERVE_TARGET_VERSION, 1)
                 // Protocol facts of this APK, not device checks: a device that cannot do something
                 // reports it from the real operation, with its own error code.
                 response.putInt(Proto.RELEASE_RECEIPT, 1)
@@ -394,7 +397,10 @@ class PrivilegedDisplayCore internal constructor(
                     detail = request.getBoolean(Proto.DETAIL), localVisual = localVisual)
             }
             // A read never refuses over which app is on top: it reports what is there.
-            Proto.OP_OBSERVE -> observe(openedPackage(request, pkg), request.getBoolean(Proto.WANT_IMAGE), response, requireTree = true, detail = request.getBoolean(Proto.DETAIL), localVisual = localVisual, coordinates = request.containsKey(Proto.BACKGROUND_COORDINATES))
+            Proto.OP_OBSERVE -> observe(openedPackage(request, pkg), request.getBoolean(Proto.WANT_IMAGE), response,
+                requireTree = true, detail = request.getBoolean(Proto.DETAIL), localVisual = localVisual,
+                coordinates = request.containsKey(Proto.BACKGROUND_COORDINATES),
+                targetRequest = request.takeIf { it.containsKey(Proto.OBSERVE_TARGET_VERSION) })
             Proto.OP_COORDINATE -> coordinate(pkg, expected?.uid, request, response, actionDeadline)
             Proto.OP_TAP -> {
                 beforeIdentity = requireShown(pkg, expected?.uid, reportIdentity = captureBefore)
@@ -1065,9 +1071,19 @@ class PrivilegedDisplayCore internal constructor(
         response.putBundle(Proto.AFTER_VISUAL, after)
     }
 
+    private fun attachObserveTarget(result: BackgroundObserveTarget.Result, response: Bundle) {
+        for ((key, value) in BackgroundObserveTarget.encode(result)) when (value) {
+            is Int -> response.putInt(key, value)
+            is Boolean -> response.putBoolean(key, value)
+            is String -> response.putString(key, value)
+        }
+    }
+
     private fun observe(requested: String, wantImage: Boolean, response: Bundle, requireTree: Boolean = false, detail: Boolean = false,
                         localVisual: Boolean = false, coordinates: Boolean = false,
-                        coordinatePost: BackgroundCoordinateObservation? = null) {
+                        coordinatePost: BackgroundCoordinateObservation? = null, targetRequest: Bundle? = null) {
+        // Even an empty/protected observation carries a read-only result, never a write acknowledgement.
+        if (targetRequest != null) attachObserveTarget(BackgroundObserveTarget.Result.Missing, response)
         response.putInt(Proto.COORDINATE_SCOPE_VERSION, 1)
         response.putBoolean(Proto.COORDINATE_SCOPE_KNOWN, false)
         coordinateObservation = null
@@ -1167,6 +1183,12 @@ class PrivilegedDisplayCore internal constructor(
             emitElements(elements, response, dismissalContext = dismissalContext)
             response.putInt(Proto.ELEMENT_OVERFLOW, elements.size - response.getInt(Proto.COUNT))
             tree?.let { response.putBoolean(Proto.TREE_COMPLETE, it.complete) }
+        }
+        if (targetRequest != null) {
+            // Match the full copied native tree, including nodes omitted from the wire prefix.
+            val native = elements.mapIndexed { index, node -> targetElement(index + 1, node) }
+            attachObserveTarget(BackgroundObserveTarget.resolve(targetRequest::get, shown.identity, native,
+                tree?.complete == true, response.getInt(Proto.COUNT)), response)
         }
         // Only expose indices that survived the actual bounded output, never merely <=120.
         if (coordinateObservation != null && coordinates && tree != null) {

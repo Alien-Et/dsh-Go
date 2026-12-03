@@ -19,7 +19,7 @@ object Proto {
     const val OP_REPLAY_NAVIGATION = "replayNavigation"
     const val NAVIGATION = "navigation"
     // A running service whose revision differs is refused at connect and replaced (see the starters).
-    const val REVISION = "dsh-vdisplay-7"
+    const val REVISION = "dsh-vdisplay-8"
 
     // request keys
     const val OP = "op"
@@ -54,6 +54,14 @@ object Proto {
     const val EXPECT_MATCH_COUNT = "expectMatchCount"
     const val EXPECT_CAPTURE_COMPLETE = "expectCaptureComplete"
     const val EXPECT_LABEL_HASH = "expectLabelHash"
+    /** OP_OBSERVE only: match this native reference on the same read, without input authorization. */
+    const val OBSERVE_TARGET_VERSION = "observeTargetVersion"
+    const val OBSERVE_TARGET_RESULT = "observeTargetResult"
+    const val OBSERVE_TARGET_INDEX = "observeTargetIndex"
+    const val OBSERVE_TARGET_COUNT = "observeTargetCount"
+    const val OBSERVE_TARGET_INCOMPLETE = "observeTargetIncomplete"
+    const val OBSERVE_TARGET_PREVIOUS_COUNT = "observeTargetPreviousCount"
+    const val OBSERVE_TARGET_REPLACED_LABEL = "observeTargetReplacedLabel"
     const val DISPATCH_SELECTOR = "dispatchSelector"
     const val DISPATCH_TARGET_AUTHORIZATION = "dispatchTargetAuthorization"
     /** The peer has selected this current target but has not dispatched any input. */
