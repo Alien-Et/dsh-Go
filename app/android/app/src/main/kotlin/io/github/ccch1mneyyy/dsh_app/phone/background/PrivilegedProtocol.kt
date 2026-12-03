@@ -49,6 +49,10 @@ object Proto {
     const val SUBMIT = "submit"
     /** `text` only: submit consent depended on this same field remaining search. */
     const val REQUIRE_SEARCH_SUBMIT = "requireSearchSubmit"
+    /** One native text call awaiting ordinary submit consent; returned and consumed only once. */
+    const val PENDING_SEARCH_SUBMIT = "pendingSearchSubmit"
+    const val SEARCH_SUBMIT_INPUT_APPLIED = "searchSubmitInputApplied"
+    const val SEARCH_SUBMIT_TARGET = "searchSubmitTarget"
 
     /** `text` only: the person allowed password / code inputs (absent, as from an older app: no). */
     const val ALLOW_SECRET = "allowSecret"
@@ -228,6 +232,7 @@ object Reasons {
                 "textReadbackMismatch" -> "回读与预期不一致"
                 // l10n:keep agent input receipt
                 "textSearchChanged" -> "输入框已不再是搜索框，未发起键盘提交"
+                "textSubmitUnconfirmed" -> "已尝试原输入框的键盘提交，但系统未确认" // l10n:keep agent input receipt
                 // l10n:keep agent input receipt
                 "deadlineReached" -> "后续操作前已到截止时间"
                 // l10n:keep agent input receipt
