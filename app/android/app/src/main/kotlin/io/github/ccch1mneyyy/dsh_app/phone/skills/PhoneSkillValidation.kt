@@ -39,7 +39,12 @@ internal object PhoneSkillValidation {
             if (SensitiveWords.secretHit(normalized, null, null) != null || secretMarker.containsMatchIn(normalized))
                 throw PhoneSkillProblem("sensitive", key)
             for (mention in tool.findAll(normalized)) {
-                if (mention.groupValues[1] !in PhoneToolCatalog.names) invalid(key)
+                if (mention.groupValues[1] !in PhoneToolCatalog.names) {
+                    // A declared package may start with phone.; match its whole token, not a prefix.
+                    val app = normalized.substring(mention.range.first)
+                        .takeWhile { it.isLetterOrDigit() || it in "_.-" }.trimEnd('.')
+                    if (!mention.value.startsWith("phone.", ignoreCase = true) || app !in document.apps) invalid(key)
+                }
             }
             return redact(text, document.apps, param)
         }
