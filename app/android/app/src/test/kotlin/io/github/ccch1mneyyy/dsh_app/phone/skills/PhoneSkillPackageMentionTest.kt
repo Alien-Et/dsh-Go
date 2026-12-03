@@ -143,7 +143,7 @@ class PhoneSkillPackageMentionTest {
 
         val app = "phone.notes12Rs5"
         val script = PhoneSkillScript.parse(mapOf("version" to 1, "revision" to 1,
-            "parameters" to emptyList<Any>(), "steps" to List(3) {
+            "parameters" to emptyList<Any>(), "apps" to emptyList<Any>(), "steps" to List(3) {
                 mapOf("do" to "tap", "on" to mapOf("view_id" to "$app:id/next"), "expect" to mapOf("app" to app))
             })).toMap()
         val before = install(app = app, script = script)
