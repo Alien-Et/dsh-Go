@@ -1648,7 +1648,7 @@ class CompanionMemoryStore {
         if (rootCards.any((card) =>
             card['collection'] != 'recent' &&
             _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?) &&
-            _containsCardText(source['text'] as String, card))) {
+            _containsCardText(source['text'] as String, card, pendingPunctuation: true))) {
           sources.add(source['id'] as String);
         }
       }
@@ -1695,14 +1695,19 @@ class CompanionMemoryStore {
     return groups;
   }
 
-  bool _containsCardText(String text, MemoryRow card) {
+  bool _containsCardText(String text, MemoryRow card, {bool pendingPunctuation = false}) {
     final original = normalizeMemoryText(card['text'] as String);
-    if (_anchorWord(original) && _containsAnchor(normalizeMemoryText(text), original)) return true;
+    if (_anchorWord(original) &&
+        _containsAnchor(normalizeMemoryText(text), original, terminalPunctuation: true)) return true;
     final clause = normalizeMemoryText(original.replaceFirst(RegExp(r'[。.!！?？]+$'), ''));
+    // Pending text can end with a question or exclamation. These new boundaries
+    // do not expand card dependencies or permission to delete another original.
+    final boundary = RegExp(pendingPunctuation
+        ? r'(?:[，,。;；!！?？\r\n]|\.(?!\d))+'
+        : r'(?:[，,。;；\r\n]|\.(?!\d))+');
     return clause != original &&
         clause.isNotEmpty &&
-        // A period before a digit is a decimal point (1.5), not a clause boundary.
-        text.split(RegExp(r'(?:[，,。;；\r\n]|\.(?!\d))+')).any((part) => normalizeMemoryText(part) == clause);
+        text.split(boundary).any((part) => normalizeMemoryText(part) == clause);
   }
 
   Set<String> _removeFactRelations(
@@ -3983,13 +3988,16 @@ final _asciiWord = RegExp(r'[a-z0-9_]');
 bool _anchorWord(String word) =>
     _wordCharacter.hasMatch(word) && (!_hanCharacter.hasMatch(word) || word.runes.length >= 2);
 
-bool _containsAnchor(String text, String word) {
+bool _containsAnchor(String text, String word, {bool terminalPunctuation = false}) {
   var start = 0;
   while (start <= text.length - word.length) {
     final at = text.indexOf(word, start);
     if (at < 0) return false;
     final end = at + word.length;
-    if ((!_asciiWord.hasMatch(word[0]) || at == 0 || !_asciiWord.hasMatch(text[at - 1])) &&
+    final decimal = terminalPunctuation && word.endsWith('.') &&
+        end < text.length && RegExp(r'\d').hasMatch(text[end]);
+    if (!decimal &&
+        (!_asciiWord.hasMatch(word[0]) || at == 0 || !_asciiWord.hasMatch(text[at - 1])) &&
         (!_asciiWord.hasMatch(word[word.length - 1]) || end == text.length || !_asciiWord.hasMatch(text[end]))) {
       return true;
     }
