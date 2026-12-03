@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import io.github.ccch1mneyyy.dsh_app.phone.Json
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneNotificationMarker
 import io.github.ccch1mneyyy.dsh_app.runtime.VendorSettings
 
 /**
@@ -42,7 +43,7 @@ object XiaomiFocus {
      * and the line in the card. Long titles and lines are cut to stay within [PARAM_MAX_BYTES].
      */
     fun param(c: LiveContent): String {
-        val word = (c.chip ?: c.title).take(ISLAND_CHARS)
+        val word = PhoneNotificationMarker.compact(c.chip ?: c.title, ISLAND_CHARS)
         var title = c.title
         var text = c.text
         while (true) {
@@ -73,7 +74,7 @@ object XiaomiFocus {
                     ),
                     "smallIslandArea" to mapOf("picInfo" to pic),
                 ),
-                "baseInfo" to mapOf("type" to 2, "title" to title, "content" to text),
+                "baseInfo" to mapOf("type" to 2, "title" to PhoneNotificationMarker.label(title), "content" to text),
             ),
         )
     }

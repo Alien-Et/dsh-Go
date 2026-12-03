@@ -323,7 +323,7 @@ object LiveActivity {
                     Notification.BigTextStyle().bigText(c.text)
                 },
             )
-            c.chipWords?.let(builder::setShortCriticalText)
+            c.chipWords?.let { builder.setShortCriticalText(PhoneNotificationMarker.compact(it)) }
         } else if (c.busy) {
             builder.setProgress(0, 0, true)
         } else {
@@ -356,7 +356,7 @@ object LiveActivity {
             .setContentTitle(PhoneNotificationMarker.label(AppStrings.APP_NAME))
             .setContentText(c.publicText)
             .setOngoing(true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) c.chipWords?.let(builder::setShortCriticalText)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) c.chipWords?.let { builder.setShortCriticalText(PhoneNotificationMarker.compact(it)) }
         return builder.build()
     }
 

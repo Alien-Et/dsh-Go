@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.notify
 
 import io.github.ccch1mneyyy.dsh_app.phone.Json
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneNotificationMarker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -81,15 +82,18 @@ class LiveContentTest {
         assertEquals("dsh_live_waiting", v2["business"])
         assertEquals(true, v2["updatable"])
         assertEquals(false, v2["enableFloat"])
-        assertEquals("待确认", v2["aodTitle"])
+        assertEquals("[DSH]待", v2["aodTitle"])
+        assertTrue(PhoneNotificationMarker.present(v2["ticker"] as String))
         @Suppress("UNCHECKED_CAST")
         val island = v2["param_island"] as Map<String, Any?>
         val big = (island["bigIslandArea"] as Map<*, *>)["imageTextInfoLeft"] as Map<*, *>
         assertEquals(XiaomiFocus.PIC_ICON, (big["picInfo"] as Map<*, *>)["pic"])
-        assertEquals("待确认", (big["textInfo"] as Map<*, *>)["title"])
+        assertEquals("[DSH]待", (big["textInfo"] as Map<*, *>)["title"])
         val base = v2["baseInfo"] as Map<*, *>
-        assertEquals("修一下登录页", base["title"])
+        assertEquals("[DSH] 修一下登录页", base["title"])
         assertEquals("运行：git push", base["content"])
+        assertEquals("修一下登录页", c.title)
+        assertEquals("待确认", c.chip)
     }
 
     @Test fun xiaomiFocusTemplateStaysWithinItsCap() {
@@ -97,5 +101,34 @@ class LiveContentTest {
         val json = XiaomiFocus.param(huge)
         assertTrue(json.toByteArray(Charsets.UTF_8).size <= XiaomiFocus.PARAM_MAX_BYTES)
         Json.parse(json)
+    }
+
+    @Test fun xiaomiTitleBudgetNeverTrimsTheMarkerOrChangesTheInput() {
+        val huge = LiveContent(LiveContent.Kind.WAITING, "题\"".repeat(5000), "字".repeat(5000), "待确认", "x")
+        val original = huge.copy()
+        val json = XiaomiFocus.param(huge)
+        assertTrue(json.toByteArray(Charsets.UTF_8).size <= XiaomiFocus.PARAM_MAX_BYTES)
+        val v2 = (Json.parse(json) as Map<*, *>)["param_v2"] as Map<*, *>
+        val title = (v2["baseInfo"] as Map<*, *>)["title"] as String
+        assertTrue(title.length < huge.title.length)
+        assertTrue(title.startsWith("[DSH] "))
+        assertTrue(PhoneNotificationMarker.present(v2["aodTitle"] as String))
+        assertTrue(PhoneNotificationMarker.present(v2["ticker"] as String))
+        assertEquals(original, huge)
+    }
+
+    @Test fun compactMarkerFitsBothTextSlotsWithoutSplittingASurrogate() {
+        for (limit in listOf(6, 7)) {
+            for (text in listOf("待确认", "Waiting", "", "🚦 ready")) {
+                val label = PhoneNotificationMarker.compact(text, limit)
+                assertTrue(label.length <= limit)
+                assertTrue(PhoneNotificationMarker.present(label))
+                assertFalse(label.last().isHighSurrogate())
+            }
+        }
+        assertEquals("[DSH]待", PhoneNotificationMarker.compact("待确认", 6))
+        assertEquals("[DSH]待确", PhoneNotificationMarker.compact("待确认"))
+        assertEquals("[DSH]", PhoneNotificationMarker.compact("🚦 ready", 6))
+        assertEquals("[DSH]🚦", PhoneNotificationMarker.compact("🚦 ready"))
     }
 }
