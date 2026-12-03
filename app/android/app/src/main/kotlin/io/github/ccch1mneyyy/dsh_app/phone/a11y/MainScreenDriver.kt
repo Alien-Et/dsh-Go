@@ -2114,7 +2114,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private fun nativeSnapshot(s: Snapshot) = Snapshot(
         s.id, s.screen, s.packageName, s.appLabel, s.protectedPage, s.ownApp, s.hidden,
         s.unreadable, s.observation, s.noteKeys, null, s.readPackages, s.runtimeKeys,
-        s.runtimeComplete, s.treeNodeVisits, emptyList(),
+        s.runtimeComplete, s.targetComplete, s.treeNodeVisits, emptyList(),
     )
 
     private fun numberedSnapshot(screenId: String, forAction: Boolean = true): Snapshot? {
