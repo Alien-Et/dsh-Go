@@ -1177,9 +1177,14 @@ void main() {
     () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
   );
 
-  for (final custom in [false, true]) {
-    test('screen aside uses her own passing thought without a service request: custom=$custom', () async {
-      const thought = '这个结尾又开始吊胃口了。';
+  for (final scenario in [
+    (custom: false, thought: '这个结尾又开始吊胃口了。'),
+    (custom: true, thought: '这个结尾又开始吊胃口了。'),
+    (custom: false, thought: ''),
+    (custom: true, thought: ''),
+  ]) {
+    final custom = scenario.custom, thought = scenario.thought;
+    test('screen aside uses her own passing thought without a service request: custom=$custom, draft=$thought', () async {
       const spoken = '才看到关键处就没了，这集真会卡。';
       final visit = await _Visit.open([_message(words: spoken), _message(words: '好，接着聊。')]);
       const character = CompanionCharacter(name: '伙伴');
@@ -1215,7 +1220,9 @@ void main() {
       final messages = (request['messages']! as List).cast<Map>();
       final last = (messages.last['content']! as List).cast<Map>();
       expect(last.where((block) => block['type'] == 'text').map((block) => block['text']), contains(
-        '（你瞄了一眼对方的屏幕，画面在 companion_context 里；你刚冒出的念头是「$thought」，可用可改。像朋友那样随口说一两句。）',
+        thought.isEmpty
+            ? '（你瞄了一眼对方的屏幕，画面在 companion_context 里；像朋友那样随口说一两句。）'
+            : '（你瞄了一眼对方的屏幕，画面在 companion_context 里；你刚冒出的念头是「$thought」，可用可改。像朋友那样随口说一两句。）',
       ));
       expect(request.containsKey('tools'), isFalse);
       expect(_context(request)['screenObservation'], context);
