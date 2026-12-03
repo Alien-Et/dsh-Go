@@ -20,7 +20,9 @@ class PhoneTargetAdmissionBenchmarkTest {
 
     private fun targetCoverageAtDispatch(indexed: Boolean) {
         val front = frame("Continue", "front")
-        val back = frame("Other", "back").windows.single().copy(id = 2, packageName = "another.app")
+        val back = frame("Other", "back").windows.single().let {
+            UiWindow(2, WindowKind.APP, "another.app", it.title, it.bounds, it.root)
+        }
         val complete = front.copy(windows = front.windows + back)
         val capturedFront = complete.copy(windows = front.windows, targetComplete = false)
         for (changeAfterMs in listOf(6L, 11L)) {
