@@ -704,12 +704,13 @@ class _AmbientUi extends _RoomUi implements CompanionAgentAmbientUi {
 // A decoded screen reading waits on an actual MethodChannel future. The
 // Agent/Observer/SQLite path is real; pixels, native leases and UI are ports.
 class _ScreenSamplePort {
-  _ScreenSamplePort({this.seriousPerHour = 0, this.seriousUsed = 0});
+  _ScreenSamplePort({this.frequency = 'live', this.seriousPerHour = 0, this.seriousUsed = 0});
 
   static const phone = MethodChannel('dsh/phone');
   static const states = MethodChannel('dsh/companion_screen/state');
   final noted = Completer<void>();
   final releaseNote = Completer<void>();
+  final String frequency;
   final int seriousPerHour;
   int seriousUsed;
   int seriousPermitCalls = 0;
@@ -721,7 +722,7 @@ class _ScreenSamplePort {
     'enabled': true,
     'resident_active': resident,
     'generation': 1,
-    'frequency': 'live',
+    'frequency': frequency,
     'serious_per_hour': seriousPerHour,
     'vision_enabled': false,
   };
@@ -1286,7 +1287,7 @@ void main() {
     expect(messages.last['role'], 'user');
   });
 
-  for (final (classification, ordinaryWindow) in [(true, 6), (false, 24)]) {
+  for (final (classification, ordinaryWindow) in [(true, 8), (false, 24)]) {
     test('screen ${classification ? 'classification' : 'observation'} keeps separate conversation and screen windows', () async {
       final reading = jsonEncode({
         'scene': 'reading', 'mood': 'calm', 'salience': 0.3,
@@ -1311,10 +1312,17 @@ void main() {
       final oldPhone = store.lightSessionId;
       store.startLightConversation();
       final otherRole = store.ensureCompanionCharacter(sourceKey: 'local:other-screen-role')['id']! as String;
-      void add(String id, String speaker, String text, {String? phone, String? character, String scope = 'real'}) {
+      // Publish the real topic's control revision before a model receipt can
+      // notify the Owner; that notification must not cancel this first turn.
+      visit.memory.changed();
+      await pumpEventQueue();
+      expect(visit.memory.working, isFalse);
+      void add(String id, String speaker, String text, {
+        String? phone, String? character, String scope = 'real', int? at,
+      }) {
         store.submitMessage(
           id: id, sessionId: phone ?? store.lightSessionId, characterId: character ?? role,
-          role: speaker, scope: scope, text: text, saidAtUtc: _now, offsetMinutes: 480,
+          role: speaker, scope: scope, text: text, saidAtUtc: at ?? _now, offsetMinutes: 480,
         );
       }
       String ordinary(int i) => '普通对话<$i>结束。';
@@ -1348,10 +1356,11 @@ void main() {
       try {
         for (var i = 0; i < 30; i++) {
           // A user id beginning screen: remains an ordinary user message.
-          add(i == 28 ? 'screen:user:ordinary-$i' : 'ordinary:$i', i.isEven ? 'user' : 'assistant', ordinary(i));
+          add(i == 28 ? 'screen:user:ordinary-$i' : 'ordinary:$i', i.isEven ? 'user' : 'assistant', ordinary(i),
+            at: _now - (30 - i) * 60000);
         }
         for (var i = 0; i < 30; i++) {
-          add('screen:current:$i', 'assistant', screen(i));
+          add('screen:current:$i', 'assistant', screen(i), at: _now - (30 - i) * 60000);
         }
         // Newer ineligible rows must neither leak nor consume either allowance.
         for (final (label, phone, character, scope) in [
@@ -1370,9 +1379,9 @@ void main() {
         final expected = <Map<String, Object?>>[
           for (var i = 30 - ordinaryWindow; i < 30; i++)
             {'role': i.isEven ? 'user' : 'assistant', 'text': !classification && i == 29
-                ? [ordinary(i), for (var s = 22; s < 30; s++) screen(s)].join('\n') : ordinary(i)},
-          if (classification)
-            for (var i = 22; i < 30; i++) {'role': 'assistant', 'text': screen(i)},
+                ? [ordinary(i), for (var s = 22; s < 30; s++) screen(s)].join('\n') : ordinary(i),
+              if (classification) 'minutes_ago': 30 - i},
+          if (classification) {'role': 'assistant', 'text': screen(29), 'minutes_ago': 1},
           if (!classification) {'role': 'user', 'text': instruction},
         ];
         // This outer HTTP-body assertion is the regression oracle on the old API.
@@ -1408,11 +1417,10 @@ void main() {
         final fresh = await request();
         expect(visit.requests, hasLength(2));
         expect(conversation(fresh), classification ? [
-          {'role': 'user', 'text': '界线之后的普通甲。'},
-          {'role': 'assistant', 'text': '界线之后的看屏甲。'},
-          {'role': 'assistant', 'text': '界线之后的普通乙。'},
-          {'role': 'assistant', 'text': '界线之后的看屏乙。'},
-          {'role': 'user', 'text': '界线之后的普通丙。'},
+          {'role': 'user', 'text': '界线之后的普通甲。', 'minutes_ago': 0},
+          {'role': 'assistant', 'text': '界线之后的普通乙。', 'minutes_ago': 0},
+          {'role': 'assistant', 'text': '界线之后的看屏乙。', 'minutes_ago': 0},
+          {'role': 'user', 'text': '界线之后的普通丙。', 'minutes_ago': 0},
         ] : [
           {'role': 'user', 'text': '界线之后的普通甲。'},
           {'role': 'assistant', 'text': '界线之后的看屏甲。\n界线之后的普通乙。\n界线之后的看屏乙。'},
@@ -1681,15 +1689,13 @@ void main() {
     });
   }
 
-  for (final staleAfterAside in [false, true]) {
+  for (final frequency in ['quiet', 'normal', 'chatty', 'live']) {
     test(
-      staleAfterAside
-          ? 'screen observer validates its sample before reusing an aside permit for a quip'
-          : 'screen observer reuses one line permit after a duplicate aside',
+      'screen observer presents the classifier quip before any aside in $frequency',
       () async {
-        const oldAside = '这集伏笔我之前提过。';
         const quip = '这一幕的新转折挺有意思。';
-        final native = _ScreenSamplePort(seriousPerHour: 10, seriousUsed: 9);
+        final native = _ScreenSamplePort(frequency: frequency, seriousPerHour: 10, seriousUsed: 9);
+        final releaseAside = Completer<void>();
         var responses = 0;
         final visit = await _Visit.open(
           [
@@ -1701,25 +1707,15 @@ void main() {
               'quip': quip,
               'emotion': 'neutral',
             })),
-            _message(words: oldAside),
+            _message(words: '不应等这次额外请求。'),
           ],
           beforeReply: (_) async {
-            if (++responses == 2 && staleAfterAside) native.valid = false;
+            if (++responses == 2) await releaseAside.future;
           },
         );
         const character = CompanionCharacter(name: '伙伴');
         const sourceKey = 'builtin:companion/whale-girl';
         visit.attachment.updateCharacter(character, const CompanionMoves(), sourceKey: sourceKey);
-        visit.memory.store.submitMessage(
-          id: 'screen::00000000-0000-4000-8000-000000000048',
-          sessionId: visit.memory.store.lightSessionId,
-          role: 'assistant',
-          text: oldAside,
-          saidAtUtc: _now - const Duration(hours: 2).inMilliseconds,
-          offsetMinutes: 480,
-          characterId: visit.attachment.characterId,
-        );
-        expect(visit.agent.screenLineRepeats(oldAside), isTrue);
         expect(visit.agent.screenLineRepeats(quip), isFalse);
         final ambient = _AmbientUi();
         final resident = visit.agent.retainAlwaysOn(
@@ -1738,24 +1734,26 @@ void main() {
           expect(visit.requests, hasLength(1));
           expect(native.seriousPermitCalls, 0);
           native.releaseNote.complete();
-          // Both versions finish the same real aside request. Do not wait for
-          // the fallback line, which the baseline wrongly refuses to present.
-          await _until(() => visit.requests.length >= 2 && !visit.agent.running);
+          // Both versions reach this boundary: a wrong second request is held
+          // at HTTP, so the visible-line assertion also proves immediacy.
+          await _until(() => visit.requests.length >= 2 || ambient.presented.isNotEmpty);
           await Future<void>.delayed(Duration.zero);
-          expect(visit.requests, hasLength(2));
           expect({
+            'modelRequests': visit.requests.length,
             'lines': ambient.presented.map((line) => line.text).toList(),
             'seriousRequests': native.seriousPermitCalls,
             'seriousUsed': native.seriousUsed,
           }, {
-            'lines': staleAfterAside ? <String>[] : [quip],
+            'modelRequests': 1,
+            'lines': [quip],
             'seriousRequests': 1,
             'seriousUsed': 10,
           });
         } finally {
           if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+          if (!releaseAside.isCompleted) releaseAside.complete();
           observer.dispose();
-          await Future<void>.delayed(Duration.zero);
+          await pumpEventQueue();
           native.close();
           resident.close();
           await visit.close();
@@ -1763,6 +1761,51 @@ void main() {
       },
     );
   }
+
+  test('screen observer passes an empty quip and the seen detail to an eligible aside', () async {
+    const saw = '第八集雨中重逢';
+    const aside = '雨里重逢的这一幕终于等到了。';
+    final native = _ScreenSamplePort(frequency: 'normal');
+    final visit = await _Visit.open([
+      _message(words: jsonEncode({
+        'scene': 'video', 'mood': 'calm', 'salience': 0.9,
+        'busy': false, 'quip': '', 'saw': saw, 'emotion': 'neutral',
+      })),
+      _message(words: aside),
+    ]);
+    const character = CompanionCharacter(name: '伙伴');
+    const sourceKey = 'builtin:companion/whale-girl';
+    visit.attachment.updateCharacter(character, const CompanionMoves(), sourceKey: sourceKey);
+    final ambient = _AmbientUi();
+    final resident = visit.agent.retainAlwaysOn(
+      root: Future.value(visit.root),
+      character: character,
+      moves: const CompanionMoves(),
+      sourceKey: sourceKey,
+      ui: ambient,
+      mapHandoff: CompanionMapHandoff(visit.container.read(companionMapsProvider)),
+    );
+    native.install();
+    final observer = CompanionScreenObserver(agent: visit.agent);
+    try {
+      observer.start();
+      await native.noted.future.timeout(const Duration(seconds: 5));
+      native.releaseNote.complete();
+      await _until(() => visit.requests.length >= 2 && !visit.agent.running);
+      expect(visit.requests, hasLength(2));
+      expect(ambient.presented.map((line) => line.text), [aside]);
+      expect(_context(visit.requests.last)['screenObservation'], containsPair('quip', ''));
+      expect(_context(visit.requests.last)['screenObservation'], containsPair('saw', saw));
+      expect(native.seriousPermitCalls, 1);
+    } finally {
+      if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+      observer.dispose();
+      await pumpEventQueue();
+      native.close();
+      resident.close();
+      await visit.close();
+    }
+  });
 
   test('notice visit keeps an unrelated user task ordinary after an actually shown offer', () async {
     final visit = await _shownOffer([_message(words: '可以。')]);
@@ -5481,8 +5524,8 @@ void main() {
         expect(observationReceipt['input_uncached'], 12);
         expect(observationReceipt['output_tokens'], 8);
 
-        // Populate this role's actual conversation first; absence in the image
-        // payload must not pass merely because there was no recent chat.
+        // Populate this role's actual conversation before exercising the
+        // person's selected image route and the ordinary text route.
         const privateUser = '这是只留在伙伴聊天里的私密标记松灯七。';
         const privateAssistant = '我记得这句聊天中的回声海桥九。';
         visit.replies.add(_message(words: privateAssistant));
@@ -5505,11 +5548,14 @@ void main() {
         final history = store.modelMessages(
           sessionId: store.lightSessionId,
           characterId: resident.characterId,
-          limit: 6,
+          limit: 8,
+          screenLimit: 1,
         );
         expect(history.map((row) => row['text']), containsAll([privateUser, privateAssistant]));
+        // These real phone timestamps are later than the fixture's fixed
+        // classification clock: a clock skew must clamp their age to zero.
         final historyInput = [
-          for (final row in history) {'role': row['role'], 'text': row['text']},
+          for (final row in history) {'role': row['role'], 'text': row['text'], 'minutes_ago': 0},
         ];
         final vision = await visit.agent.prepareScreenVision({
           'vision_enabled': true,
@@ -5540,7 +5586,7 @@ void main() {
         );
         expect(visionRequests, hasLength(1));
         final imageBody = visionRequests.single;
-        // Only her own screen lines go along with the picture, never the chat.
+        // The image route receives the same bounded conversation as text.
         final screenLines = [
           for (final row in store.modelMessages(
             sessionId: store.lightSessionId,
@@ -5554,8 +5600,9 @@ void main() {
           for (final line in (input['your_recent_screen_lines']! as List).cast<Map>()) line['text'],
         ];
         final imageInput = jsonDecode(imageBody['input']! as String) as Map;
-        expect(imageInput.keys, ['screen_observation', 'your_recent_screen_lines']);
+        expect(imageInput.keys, ['screen_observation', 'recent_conversation', 'your_recent_screen_lines']);
         expect(imageInput['screen_observation'], context);
+        expect(imageInput['recent_conversation'], historyInput);
         expect(linesIn(imageInput), screenLines);
         expect(
           (imageInput['your_recent_screen_lines']! as List).cast<Map>().every(
@@ -5563,8 +5610,8 @@ void main() {
           ),
           isTrue,
         );
-        expect(jsonEncode(imageBody), isNot(contains(privateUser)));
-        expect(jsonEncode(imageBody), isNot(contains(privateAssistant)));
+        expect(jsonEncode(imageBody), contains(privateUser));
+        expect(jsonEncode(imageBody), contains(privateAssistant));
         expect(imageBody['kind'], 'screen');
         expect(imageBody['provider'], selection.provider);
         expect(imageBody['model'], selection.model);
@@ -5579,8 +5626,7 @@ void main() {
         expect(imageReceipt['input_uncached'], 7);
         expect(imageReceipt['output_tokens'], 5);
 
-        // The existing text-only classification contract still uses that same
-        // actual history. The image-only change must not remove it here.
+        // Text classification retains the same actual history and ages.
         final claimed = {...classification, 'source': {'provider': 'model-claimed', 'model': 'model-claimed'}};
         visit.replies.add(_message(words: jsonEncode(claimed)));
         final classifiedText = (await visit.agent.classifyScreen(context: context))!;
@@ -5596,7 +5642,7 @@ void main() {
         expect(linesIn(textInput), screenLines);
         expect(visionRequests, hasLength(1));
         expect(
-          store.modelMessages(sessionId: store.lightSessionId, characterId: resident.characterId, limit: 6),
+          store.modelMessages(sessionId: store.lightSessionId, characterId: resident.characterId, limit: 8, screenLimit: 1),
           history,
         );
 
