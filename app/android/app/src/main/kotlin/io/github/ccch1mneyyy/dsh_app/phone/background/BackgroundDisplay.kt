@@ -290,11 +290,12 @@ class BackgroundDisplay internal constructor(
     override fun observe(detail: Boolean, image: Boolean, automaticImage: Boolean): ScreenSnapshot =
         observeFrame(detail, image, true, automaticImage)
 
-    private fun observeFrame(detail: Boolean, image: Boolean, requestLocalText: Boolean, automaticImage: Boolean = false): ScreenSnapshot {
+    private fun observeFrame(detail: Boolean, image: Boolean, requestLocalText: Boolean, automaticImage: Boolean = false,
+                             referenceTarget: PhoneAppIdentity? = null, nativeRequest: Map<String, Any?>? = null): ScreenSnapshot {
         coordinateImage.clear()
         val started = SystemClock.uptimeMillis()
         val ocrEpoch = if (requestLocalText) localOcr?.enabledEpoch() else null
-        val target = currentTarget ?: return idleSnapshot()
+        val target = referenceTarget ?: currentTarget ?: return idleSnapshot()
         val pixels = image || automaticImage || (ocrEpoch != null && coordinateSupported && localReadAllowed(target))
         val request = Bundle().apply {
             putString(Proto.OP, Proto.OP_OBSERVE)
@@ -305,6 +306,7 @@ class BackgroundDisplay internal constructor(
             putBoolean(Proto.WANT_IMAGE, pixels)
             if (pixels && coordinateSupported) putInt(Proto.BACKGROUND_COORDINATES, 1)
             putBoolean(Proto.LOCAL_VISUAL, true)
+            nativeRequest?.let { targetFields(this, it) }
         }
         val response = try {
             resourceIo.call { OwnerScopeProtocol.execute(channel(), ownerToken, request) }
@@ -428,11 +430,6 @@ class BackgroundDisplay internal constructor(
     override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?,
                          allowed: () -> Boolean, canRead: (String?) -> Boolean): CollectResult {
         val previous = collecting.get()
-        if (allowed()) runtimeBeforeDispatch()?.let {
-            return CollectResult(emptyList(), 0, it.message, it.screen, it.screen?.readPackages.orEmpty(),
-                rejection = if (it.deadlineReached) null else CollectRejection.READ_REFUSED,
-                deadlineReached = it.deadlineReached)
-        }
         collecting.set(true)
         val result = try { collectPages(screenId, listElementId, maxPages, until, allowed, canRead) }
         finally { if (previous == null) collecting.remove() else collecting.set(previous) }
@@ -448,45 +445,54 @@ class BackgroundDisplay internal constructor(
     private fun collectPages(screenId: String, listElementId: Int, maxPages: Int, until: String?,
                              allowed: () -> Boolean, canRead: (String?) -> Boolean): CollectResult {
         if (!allowed()) return CollectResult(emptyList(), 0, PhoneTasks.STOPPED_MESSAGE, null)
-        check(screenId == lastScreenId) { Reasons.of("staleSnapshot") }
-        val source = currentTarget?.packageName
-        if (!canRead(source)) return CollectResult(emptyList(), 0, "本页内容不允许读取", null) // l10n:keep agent screen result
-        if (maxPages.coerceIn(1, 30) == 1) {
-            val selected = lastElements.getOrNull(listElementId - 1)
-                ?: throw IllegalStateException(Reasons.of("elementMissing"))
-            check(selected.isScrollable) { Reasons.of("inputRejected") }
-            val labels = lastElements.drop(listElementId)
-                .takeWhile { it.indent > selected.indent }
-                .map { it.label }.filter { it.isNotEmpty() }.distinct()
-            val stop = if (until != null && labels.any { it.contains(until) }) "untilMatched" else "pageLimit"
-            return CollectResult(labels, 1, stop, null, setOfNotNull(source))
-        }
-        val seen = LinkedHashSet<String>()
-        var pages = 0
-        var stop = "listEnd"
-        var last: ScreenSnapshot? = null
-        val readPackages = LinkedHashSet<String>()
-        var deadlineReached = false
-        while (pages < maxPages.coerceIn(1, 30)) {
-            if (!allowed()) { stop = PhoneTasks.STOPPED_MESSAGE; break }
-            val snap = observeFrame(detail = false, image = false, requestLocalText = false)
-            last = snap
-            // Each page is read under the rules of the app it shows: a scroll may have brought up
-            // another app, and what was allowed for the first one says nothing about that one.
-            val shown = snap.packageName
-            if (!canRead(shown)) { stop = "本页内容不允许读取"; break } // l10n:keep agent screen result
-            shown?.let(readPackages::add)
-            val before = seen.size
-            for (e in lastElements) if (e.label.isNotEmpty()) seen.add(e.label)
-            pages++
-            if (until != null && seen.any { it.contains(until) }) { stop = "untilMatched"; break }
-            if (seen.size == before) { stop = "listEnd"; break }
-            if (pages >= maxPages) { stop = "pageLimit"; break }
-            // Preserve the legacy whole-page collect path; explicit list tracking is separate.
-            val result = perform(PhoneAction.Scroll(snap.id, null, PhoneAction.Direction.DOWN)) { allowed() && canRead(shown) }
-            if (!result.ok) { stop = result.message; deadlineReached = result.deadlineReached; break }
-        }
-        return CollectResult(seen.toList(), pages, stop, last, readPackages.toSet(), deadlineReached = deadlineReached)
+        val original = nativeScreen(screenId) ?: throw IllegalStateException(Reasons.of("staleSnapshot"))
+        val reference = runtimeWaits.current()?.request?.nativeReference
+        val activeAllowed = { allowed() && referenceAllowed(reference) }
+        val scope = runtimeWaits.current()
+        var firstRead = true
+        return BackgroundCollect.collect(original.target, original.elements, listElementId, maxPages, until,
+            activeAllowed, canRead,
+            observe = { fields ->
+                // A condition's pre-dispatch baseline used detail before; reuse that one read.
+                val first = firstRead
+                val detail = first && scope?.request?.onBeforeDispatch != null
+                firstRead = false
+                val snapshot = observeFrame(detail, false, false,
+                    referenceTarget = original.target.takeIf { first }, nativeRequest = fields)
+                val response = checkNotNull(lastRuntimeResponse)
+                check(lastScreenId == snapshot.id)
+                BackgroundCollect.Page(snapshot, lastElements, response::get)
+            },
+            scroll = { snapshot ->
+                val child = scope?.request?.let(BackgroundCollect::followingWait)
+                fun nextPage() = perform(PhoneAction.Scroll(snapshot.id, null, PhoneAction.Direction.DOWN)) {
+                    activeAllowed() && canRead(snapshot.packageName)
+                }
+                if (child == null) nextPage() else withRuntimeWait(child, ::nextPage).value
+            },
+            beforeFirst = { page ->
+                val fresh = runtimeFrame(page.snapshot.id)?.takeIf { it.snapshot.id == page.snapshot.id }
+                val captured = fresh?.let { page.snapshot to it }
+                val refused = BackgroundRuntime.beforeDispatch(scope?.request, { captured }, { it.second }, { it.first })
+                if (parentReadStopped(scope)) ActionResult(false,
+                    Reasons.of("deadlineReached", null, actionAttempted = false), deadlineReached = true) else refused
+            },
+            targetObserved = { page, selected ->
+                val frame = runtimeFrame(page.snapshot.id)?.takeIf { it.snapshot.id == page.snapshot.id &&
+                    it.complete && it.targetComplete && it.formatted.hidden == 0 }
+                val canonical = frame?.let { current ->
+                    io.github.ccch1mneyyy.dsh_app.phone.runtime.PhoneSelector.resolve(
+                        io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanSelector.Id(page.snapshot.id, selected.id),
+                        current.formatted, page.snapshot.id) as? io.github.ccch1mneyyy.dsh_app.phone.runtime.SelectorResolution.Found
+                }
+                if (canonical?.element?.id == selected.id)
+                    scope?.request?.onDispatchTargetObserved?.invoke(TargetInfo(screenId, selected.id, selected.role,
+                        selected.label, selected.packageName, page.snapshot.appLabel, selected.isPassword,
+                        selected.isSecretField, selected.isEditable, selected.viewId, selected.inputLabel,
+                        selectorRecordable = canonical.recordable, selectorResolved = canonical.resolved,
+                        selectorResolvedRecordable = canonical.recordable,
+                        selectorReadPackages = page.snapshot.readPackages + listOfNotNull(page.snapshot.packageName)))
+            })
     }
 
     override fun target(screenId: String, elementId: Int): TargetInfo? {
@@ -984,7 +990,11 @@ class BackgroundDisplay internal constructor(
 
     private fun fingerprint(elementId: Int, request: Bundle, original: List<Element>) {
         val e = original.getOrNull(elementId - 1) ?: return
-        for ((key, value) in BackgroundTargetMatch.request(e, original)) when (value) {
+        targetFields(request, BackgroundTargetMatch.request(e, original))
+    }
+
+    private fun targetFields(request: Bundle, fields: Map<String, Any?>) {
+        for ((key, value) in fields) when (value) {
             is String -> request.putString(key, value)
             is Int -> request.putInt(key, value)
             is IntArray -> request.putIntArray(key, value)
@@ -1140,14 +1150,14 @@ class BackgroundDisplay internal constructor(
             // l10n:keep agent screen protocol
             val text = "屏幕 $id · 后台屏 · 应用隐藏了无障碍内容，已交还用户" + switched
             return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, hidden = true, readPackages = setOf(pkg))
-                .also { rememberRuntime(it, response, emptyList()) }
+                .also { rememberRuntime(it, response, emptyList(), target) }
         }
         if (response.getBoolean(Proto.FRAME_NOT_READY)) {
             lastScreenId = id; lastElements = emptyList(); previousLabels = emptySet()
             // l10n:keep agent screen protocol
             val text = "屏幕 $id · 后台屏\n" + Reasons.of("frameNotReady") + switched
             return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = false, poorTree = true, readPackages = setOf(pkg))
-                .also { rememberRuntime(it, response, emptyList()) }
+                .also { rememberRuntime(it, response, emptyList(), target) }
         }
         val compactRuntime = runtimeWaitSupported && actionWaits.get() != null &&
             runtimeWaits.current()?.request?.let { it.condition == null && it.onLocalAction == null } == true
@@ -1211,7 +1221,7 @@ class BackgroundDisplay internal constructor(
             BackgroundDispatchObservation.readPackages(pkg, response.get(Proto.DISPATCH_READ_PACKAGES)) else null
         return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = false, poorTree = poor,
             image = shownImage, imageMime = if (shownImage == null) null else response.getString("imageMime"),
-            readPackages = targetReadSources ?: setOf(pkg)).also { rememberRuntime(it, response, elements, shownLocal, nativeText) }
+            readPackages = targetReadSources ?: setOf(pkg)).also { rememberRuntime(it, response, elements, target, shownLocal, nativeText) }
     }
 
     private fun runtimeCondition() = collecting.get() != true && runtimeWaits.current()?.request?.condition != null
@@ -1342,12 +1352,10 @@ class BackgroundDisplay internal constructor(
         return publishSnapshot(response, target, markNew, publishImage = false, coordinatesAllowed = false)
     }
 
-    private fun rememberRuntime(snapshot: ScreenSnapshot, response: Bundle, elements: List<Element>,
+    private fun rememberRuntime(snapshot: ScreenSnapshot, response: Bundle, elements: List<Element>, target: PhoneAppIdentity?,
                                 ocr: LocalOcrVisual.Output? = null, nativeText: String = snapshot.text) {
         val native = runtimeMetadata(snapshot.copy(text = nativeText, image = null, imageMime = null, focus = null),
             response, elements)
-        val target = if (TargetIdentity.supported(response.get(Proto.TARGET_IDENTITY_VERSION)))
-            TargetIdentity.shown(response.get(Proto.PKG), response.get(Proto.TARGET_UID)) else null
         if (snapshot.hidden || target == null || response.get(Proto.FRAME_NOT_READY) == true) clearNativeScreens()
         else {
             val retained = NativeScreen(native, elements, target)
@@ -1467,7 +1475,7 @@ class BackgroundDisplay internal constructor(
         // l10n:keep agent target identity
         ScreenSnapshot(id, "屏幕 $id · 后台屏 · 现在没有应用界面" + placementNote(response.getString(Proto.SHOWN_NOTE)) +
             // l10n:keep agent target identity
-            "。可以用 open 重新打开应用。", null, null).also { rememberRuntime(it, response, emptyList()) }
+            "。可以用 open 重新打开应用。", null, null).also { rememberRuntime(it, response, emptyList(), null) }
     }
 
     private fun idleSnapshot(): ScreenSnapshot {
