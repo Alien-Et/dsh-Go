@@ -873,7 +873,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 is PhoneAction.Tap -> tap(action, gen, allowed, actionSourcesAllowed, deadline)
                 is PhoneAction.Type -> type(action, gen, allowed, deadline)
                 is PhoneAction.Scroll -> scroll(action, gen, allowed, actionSourcesAllowed, deadline)
-                is PhoneAction.TapXY -> tapXY(action, gen, allowed, coordinateAdmission, deadline)
+                is PhoneAction.TapXY -> tapXY(action, gen, allowed, coordinateAdmission, actionSourcesAllowed, deadline)
             }
         }
     }
@@ -1518,7 +1518,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     }
 
     private fun tapXY(a: PhoneAction.TapXY, gen: Long, allowed: () -> Boolean,
-                      coordinateAdmission: ((() -> Boolean) -> Boolean)?, deadline: ActionDeadline): ActionResult {
+                      coordinateAdmission: ((() -> Boolean) -> Boolean)?,
+                      actionSourcesAllowed: (Set<String>) -> Boolean, deadline: ActionDeadline): ActionResult {
         val snap = latest
         if (snap == null || snap.id != a.screenId) {
             val now = observeQuiet()
@@ -1552,8 +1553,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 ?: return ActionResult(false, "滑动终点不在截图内。") // l10n:keep
         } else null
         val beforeImage: ImageObservation
-        val dispatchObservation: ScreenObservation
-        val nativeSecretPath: Boolean
+        var dispatchObservation: ScreenObservation
+        var nativeSecretPath: Boolean
+        var contentRevision = clock.contentRevision
         val originalScope = visual.scope(snap.id)
         // Taken before verifying: a window shown after it refuses the start even when the scope is unknown.
         val transitions = visual.transitions()
@@ -1598,10 +1600,52 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         snap.image = null
         val before = clock.count
         val dispatchScope = visual.scope(snap.id)
+        val waitScope = runtimeWaits.current()
+        var recheckedSources: Set<String>? = null
         val admission = coordinateAdmission ?: { claim: () -> Boolean -> allowed() && claim() }
+        val revalidate = {
+            if (cancelled(gen) || !published() || !allowed() ||
+                !image.isFresh(SystemClock.uptimeMillis()) || !visual.isCurrent(dispatchScope, transitions)) false
+            else if (clock.contentRevision == contentRevision) true
+            else {
+                val revision = clock.contentRevision
+                val left = actionDeadline - SystemClock.uptimeMillis()
+                if (!availability().ok || left <= 0 || deadline.permits() == false) false
+                else {
+                    val fresh = capture(minOf(CAPTURE_MS, left))
+                    try {
+                        // The invocation belongs to the worker; main has no thread-local wait scope.
+                        waitScope?.recordNodes(fresh.visitedNodes.toLong())
+                        val current = observation(fresh)
+                        nativeSecretPath = current.secretFieldsOnPath(snap.observation, point.first, point.second,
+                            end?.first ?: point.first, end?.second ?: point.second)
+                        val sources = fresh.windows.mapNotNull { it.packageName }.toSet()
+                        val unchanged = current.reusableCoordinates(snap.observation, point.first, point.second,
+                            end?.first ?: point.first, end?.second ?: point.second, lifted.secretFields) &&
+                            (ordinary == null || visual.scope(snap.id) === originalScope &&
+                                visualEvidence(fresh)?.target(point.first, point.second) == ordinary)
+                        if (!unchanged || !actionSourcesAllowed(sources)) false
+                        else {
+                            dispatchObservation = beforeRuntimeDispatch(fresh, current, observeDispatch = true,
+                                wait = waitScope?.request)
+                            recheckedSources = sources
+                            contentRevision = revision
+                            clock.contentRevision == revision
+                        }
+                    } finally { fresh.recycle() }
+                }
+            }
+        }
+        var gestureAttempted = false
         val start: (() -> Boolean) -> Boolean = { send ->
             actuator.coordinateStart({ published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
-                (!(secretPath || nativeSecretPath) || lifted.secretFields) && visual.isCurrent(dispatchScope, transitions) }, admission, deadline, send)
+                image.isFresh(SystemClock.uptimeMillis()) && clock.contentRevision == contentRevision &&
+                (!(secretPath || nativeSecretPath) || lifted.secretFields) &&
+                recheckedSources?.let(actionSourcesAllowed) != false &&
+                visual.isCurrent(dispatchScope, transitions) }, admission, deadline, revalidate) {
+                gestureAttempted = true
+                send()
+            }
         }
         // l10n:keep agent screen result
         val accepted = when (a.gesture) {
@@ -1610,6 +1654,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             PhoneAction.CoordinateGesture.SWIPE -> actuator.swipe(point.first, point.second, end!!.first, end.second, a.durationMs, start)
         }
         if (!accepted) {
+            if (!gestureAttempted) return ActionResult(false,
+                "截图中的目标或可确认范围已变化，没有执行。请重新读屏。", deadlineReached = deadline.blocked) // l10n:keep agent safety result
             val message = "系统未确认手势完成；可能已产生部分效果，请先读屏，不要直接重试。" // l10n:keep
             if (cancelled(gen)) return ActionResult(false, message)
             return after(before, snap, gen, message, previousImage = beforeImage, ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
@@ -1817,8 +1863,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     }
 
     private fun beforeRuntimeDispatch(cap: Capture, observed: ScreenObservation = observation(cap),
-                                      observeDispatch: Boolean = false): ScreenObservation {
-        val wait = runtimeWaits.current()?.request
+                                      observeDispatch: Boolean = false,
+                                      wait: RuntimeWait? = runtimeWaits.current()?.request): ScreenObservation {
         val baseline = wait?.onBeforeDispatch
         val passive = if (observeDispatch) wait?.onDispatchObservation else null
         val captured = wait?.onExistingDispatchCapture
