@@ -17,7 +17,8 @@ internal object PhoneSkillValidation {
     private val tokenValue = Regex("""(?i)(?:\bsk-[a-z0-9_-]{16,}|\bgh[pousr]_[a-z0-9_]{16,}|\bgithub_pat_[a-z0-9_]{16,}|\b(?:bearer|basic)[ \t]+[a-z0-9./_+~=-]{8,})""")
     private val tool = Regex("""(?i)(?<![\w.])(?:mcp__phone__|phone\.)([a-z_][a-z0-9_-]*)""")
     private val secretMarker = Regex("""(?i)\b(?:api[_ -]?key|access[_ -]?token|passwd|pwd|sms[_ -]?code|auth[_ -]?code|verify[_ -]?code)\b""")
-    private val packageToken = Regex("""(?<![\w.])[a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*)+(?![\w.])""")
+    // Sentence periods may follow a package; dotted and hyphenated suffixes still belong to the token.
+    private val packageToken = Regex("""(?<![\w.])[a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*)+(?![\w-]|\.+[\w-])""")
 
     fun clean(document: PhoneSkillDocument): PhoneSkillDocument {
         if (!PhoneSkillDocument.validName(document.name))
@@ -41,9 +42,9 @@ internal object PhoneSkillValidation {
             for (mention in tool.findAll(normalized)) {
                 if (mention.groupValues[1] !in PhoneToolCatalog.names) {
                     // A declared package may start with phone.; match its whole token, not a prefix.
-                    val app = normalized.substring(mention.range.first)
-                        .takeWhile { it.isLetterOrDigit() || it in "_.-" }.trimEnd('.')
-                    if (!mention.value.startsWith("phone.", ignoreCase = true) || app !in document.apps) invalid(key)
+                    val app = packageToken.find(normalized, mention.range.first)
+                    if (!mention.value.startsWith("phone.", ignoreCase = true) || app == null ||
+                        app.range.first != mention.range.first || app.value !in document.apps) invalid(key)
                 }
             }
             return redact(text, document.apps, param)
