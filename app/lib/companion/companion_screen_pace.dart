@@ -134,8 +134,13 @@ String companionScreenLinesSaid(List<CompanionScreenLine> lines, {required int n
 /// Model detail is a small piece of screen data, never another spoken line.
 String companionScreenSaw(Object? value) {
   if (value is! String) return '';
-  final words = companionWithoutMarks(value).replaceAll(RegExp(r'[\x00-\x1f\x7f\s]+'), ' ').trim();
-  return String.fromCharCodes(words.runes.take(20));
+  var words = value;
+  for (;;) {
+    final clean = companionWithoutMarks(words.replaceAll(RegExp(r'[\x00-\x1f\x7f\s]+'), ' '));
+    if (clean == words) break;
+    words = clean;
+  }
+  return String.fromCharCodes(words.runes.take(20)).trim();
 }
 
 String _screenQuip(String raw) {
