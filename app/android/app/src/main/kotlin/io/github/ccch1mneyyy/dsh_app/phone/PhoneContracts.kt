@@ -164,7 +164,7 @@ interface PendingSearchSubmit : AutoCloseable {
 }
 
 /** A definite refusal before collection starts; normal empty and partial results have none. */
-enum class CollectRejection { UNAVAILABLE, INVALID_TARGET, READ_REFUSED }
+enum class CollectRejection { UNAVAILABLE, INVALID_TARGET, READ_REFUSED, TARGET_NOT_FOUND, TARGET_AMBIGUOUS }
 
 data class CollectResult(
     /** De-duplicated items, one per line, in on-screen order. */

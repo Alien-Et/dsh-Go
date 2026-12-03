@@ -2094,7 +2094,12 @@ class PhoneCore(
             return Out(r.stopReason, error = true,
                 screen = collectedScreen?.let(::publish),
                 app = pkg, summary = summary,
-                decision = if (rejection == CollectRejection.UNAVAILABLE) "unavailable" else "refused:collect", readPolicy = readPolicy)
+                decision = when (rejection) {
+                    CollectRejection.UNAVAILABLE -> "unavailable"
+                    CollectRejection.TARGET_NOT_FOUND -> "stale"
+                    CollectRejection.TARGET_AMBIGUOUS -> "ambiguous"
+                    else -> "refused:collect"
+                }, readPolicy = readPolicy)
         }
         val finalScreen = collectedScreen?.let(::publish)
         val timedOut = r.deadlineReached || deadline?.reached?.get() == true

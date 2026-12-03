@@ -1041,7 +1041,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                             return CollectResult(items.list(), read,
                                 DispatchTargetMatch.refusal(failure, el.label.ifEmpty { el.role }),
                                 toSnapshot(publish(cap, false)), readPackages.toSet(),
-                                rejection = CollectRejection.INVALID_TARGET)
+                                rejection = if (failure is DispatchTargetMatch.Result.Ambiguous)
+                                    CollectRejection.TARGET_AMBIGUOUS else CollectRejection.TARGET_NOT_FOUND)
                         }
                         el = chosen.element
                         direction = if (el.horizontal) PhoneAction.Direction.RIGHT else PhoneAction.Direction.DOWN
