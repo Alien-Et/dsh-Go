@@ -65,6 +65,7 @@ class PhoneRuntimeCoreTest {
             var reportReadCounters = true
             var secureRead = false
             var hiddenRead = false
+            var completeRead = true
             var exposeRuntimeFrame = true
             val observationCounters = mutableListOf<Pair<Long?, Long?>>()
             var latest: RuntimeFrame? = null
@@ -109,7 +110,7 @@ class PhoneRuntimeCoreTest {
                 val formatted = ocr?.appendTo(native) ?: native
                 val snapshot = ScreenSnapshot(id, formatted.text, "Sample", packageName,
                     secure = secureRead, hidden = hiddenRead, readPackages = setOf(packageName) + additionalReadPackages)
-                return RuntimeFrame(snapshot, formatted, formatted.elements.map { it.observationKey }, true,
+                return RuntimeFrame(snapshot, formatted, formatted.elements.map { it.observationKey }, completeRead,
                     hasSecretFields = formatted.elements.any { it.password || it.secret }, treeNodeVisits = count)
             }
             private fun publish(): ScreenSnapshot {
@@ -2151,6 +2152,29 @@ class PhoneRuntimeCoreTest {
         assertEquals(1, automatic["tool_calls_after_screen"])
         println("R5_INPUT " + Json.write(mapOf("explicit_two_calls" to explicit, "automatic" to automatic,
             "model_requests" to null, "device_elapsed_ms" to null)))
+    }
+
+    @Test fun preparedInputKeepsItsReceiptButCannotCompleteOnAPartialFrame() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(button("搜索"))
+            f.afterAction = { action ->
+                driver.nodes = listOf(input(hint = "关键字"))
+                if (action is PhoneAction.Type) driver.completeRead = false
+            }
+            f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            val row = result.steps.single()
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertTrue(row.completed)
+            assertFalse(row.targetRecordable)
+            assertNull(row.resolved)
+            assertEquals(listOf("Tap", "Type"), f.actions.map { it.javaClass.simpleName })
+            assertEquals(3, driver.reads)
+            assertEquals(14L, row.waitMs)
+            assertEquals(driver.latest!!.snapshot.text, result.screen)
+            assertTrue(result.message.orEmpty().contains("尚不能确认计划完成"))
+        }
     }
 
     @Test fun automaticClosingCannotMakePreparedInputRecordableAgain() {
