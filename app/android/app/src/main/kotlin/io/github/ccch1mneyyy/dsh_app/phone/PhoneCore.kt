@@ -1180,10 +1180,12 @@ class PhoneCore(
                         deadline = deadline, selectedDriver = { driver })
                     val sid = args.str("screen") ?: return send(args)
                     val id = args.int("id") ?: return send(args)
-                    // Preparation only needs the published kind; act revalidates the target before each effect.
-                    val initial = driver?.runtimeFrame(sid)?.formatted?.element(id) ?: return send(args)
-                    // Recognized text still follows its existing coordinate-only restrictions.
-                    if (initial.editable || initial.coordinate != null) return send(args)
+                    // Published input fields need no preparation; act still revalidates before the effect.
+                    val published = driver?.runtimeFrame(sid)?.formatted?.element(id) ?: return send(args)
+                    if (published.editable || published.coordinate != null) return send(args)
+                    val initial = driver.target(sid, id) ?: return send(args)
+                    // A refreshed recognized target must not turn this input into a coordinate tap.
+                    if (initial.isEditable || initial.coordinate != null) return send(args)
                     preparedInput = true
                     val waitBudget = request.timeoutMs ?: if (request.condition != null) RuntimeDriverWait.DEFAULT_CONDITION_MS else null
                     completionWait = request.copy(timeoutMs = waitBudget)
