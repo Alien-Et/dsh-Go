@@ -6,7 +6,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 
 class PlanParseException(val path: String, reason: String) : IllegalArgumentException("$path: $reason")
 
-/** Model input only. Normalize known integer bounds and ignore extras; never coerce types or execute. */
+/** Model input only. Normalize non-target integer bounds and ignore extras; never coerce types or execute. */
 object PhonePlanParser {
     const val MAX_STEPS = 30
     const val MAX_TEXT_CHARS = 2_000
@@ -101,14 +101,14 @@ object PhonePlanParser {
                 })
                 "wait" -> PlanAction.Wait(condition(raw["until"], "$path.until"))
                 "collect" -> PlanAction.Collect(selector(raw["on"], "$path.on"),
-                    if (raw.containsKey("max_pages")) integer(raw["max_pages"], "$path.max_pages", 1, 30).toInt() else 10,
+                    if (raw.containsKey("max_pages")) integer(raw["max_pages"], "$path.max_pages", 1, 30, clamp = true).toInt() else 10,
                     if (raw.containsKey("until")) string(raw["until"], "$path.until", MAX_TEXT_CHARS, empty = true) else null)
                 else -> PlanAction.Read
             }
             return PlanStep(action,
                 expect = if (raw.containsKey("expect")) condition(raw["expect"], "$path.expect") else null,
                 optional = bool(raw, "optional", path),
-                timeoutMs = if (raw.containsKey("timeout_ms")) integer(raw["timeout_ms"], "$path.timeout_ms", 1, MAX_TIMEOUT_MS) else null)
+                timeoutMs = if (raw.containsKey("timeout_ms")) integer(raw["timeout_ms"], "$path.timeout_ms", 1, MAX_TIMEOUT_MS, clamp = true) else null)
         }
 
         private fun optionalSelector(raw: Map<*, *>, path: String): PlanSelector? =
@@ -196,13 +196,13 @@ object PhonePlanParser {
             return raw.filterKeys { it in allowed }
         }
 
-        private fun integer(value: Any?, path: String, min: Long, max: Long): Long {
+        private fun integer(value: Any?, path: String, min: Long, max: Long, clamp: Boolean = false): Long {
             val n = when (value) {
                 is Int -> value.toLong()
                 is Long -> value
                 else -> fail(path, "expected integer")
             }
-            if (!recover && n !in min..max) fail(path, "integer outside $min..$max")
+            if ((!recover || !clamp) && n !in min..max) fail(path, "integer outside $min..$max")
             val clamped = n.coerceIn(min, max)
             if (clamped != n) note(path.substringBeforeLast('.'),
                 "${path.substringAfterLast('.')} 从 $n 调整为 $clamped（范围 $min..$max）") // l10n:keep

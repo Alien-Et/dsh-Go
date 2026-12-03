@@ -2369,12 +2369,46 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun outOfRangePlanTargetsRejectTheWholePlanBeforeAnyReadOrInput() {
+        for (screen in PhoneScreen.entries) {
+            val prefix = screen.prefix
+            val selectors = listOf(
+                mapOf("text" to "继续", "index" to -1),
+                mapOf("text" to "继续", "index" to Int.MAX_VALUE.toLong() + 1),
+                mapOf("screen" to "${prefix}1", "id" to 0),
+                mapOf("screen" to "${prefix}1", "id" to Int.MAX_VALUE.toLong() + 1),
+                mapOf("screen" to "${prefix}0", "id" to 1),
+                mapOf("screen" to "${prefix}-1", "id" to 1),
+                mapOf("screen" to "${prefix}01", "id" to 1),
+                mapOf("screen" to "$prefix" + "9".repeat(64), "id" to 1),
+                mapOf("screen" to if (screen == PhoneScreen.MAIN) "b1" else "s1", "id" to 1),
+            )
+            for (on in selectors) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false))
+                assertEquals("${prefix}1", driver.latest!!.snapshot.id)
+                val beforeReads = driver.reads
+                // A later invalid target rejects before even the earlier valid tap can run.
+                val steps = listOf(tap("继续"), mapOf("do" to "tap", "on" to on, "extra" to "PRIVATE_VALUE"))
+                val out = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to screen.name.lowercase(), "steps" to steps))
+                assertTrue("$screen/$on: ${out.text}", out.isError)
+                assertTrue(out.text, out.text.contains("plan.steps[1].on."))
+                assertFalse(out.text.contains("PRIVATE_VALUE"))
+                assertEquals(beforeReads, driver.reads)
+                assertEquals(1, f.main.reads + f.background.reads)
+                assertTrue(f.actions.isEmpty())
+                assertTrue(f.prompts.isEmpty())
+                assertTrue(driver.collectRequests.isEmpty())
+            }
+        }
+    }
+
     @Test fun recoveredInputsReachTheDriverWithoutExtraReadsAndAppearInBothResults() {
         for (screen in PhoneScreen.entries) {
             val counts = mutableListOf<Pair<Int, Int>>()
             for (recover in listOf(false, true)) Fixture().use { f ->
                 val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
-                val on = mapOf("text" to "继续", "index" to if (recover) Long.MIN_VALUE else 0L)
+                val on = mapOf("text" to "继续", "index" to 0L)
                 val step = mapOf("do" to "tap", "on" to on, "timeout_ms" to if (recover) Long.MAX_VALUE else 60_000L) +
                     if (recover) mapOf("extra" to "ignored-payload") else emptyMap()
                 val out = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to screen.name.lowercase(), "steps" to listOf(step)))

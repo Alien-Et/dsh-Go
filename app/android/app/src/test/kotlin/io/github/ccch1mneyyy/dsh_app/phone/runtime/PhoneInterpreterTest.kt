@@ -852,7 +852,7 @@ class PhoneInterpreterTest {
             val partial = frame(complete = false)
             val host = Host(partial).apply { dispatchFrameNullAt = 1 }
             val raw = if (ordinal) listOf(mapOf("do" to "tap",
-                "on" to mapOf("text" to "next", "index" to -1), "extra" to true))
+                "on" to mapOf("text" to "next", "index" to 0), "extra" to true))
             else listOf(mapOf("do" to "read", "extra" to true), mapOf("do" to "key", "key" to "back"))
             val plan = PhonePlanParser.parse(mapOf("steps" to raw))
             val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
