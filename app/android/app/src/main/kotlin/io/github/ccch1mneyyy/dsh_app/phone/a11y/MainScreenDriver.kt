@@ -194,7 +194,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val point = image.geometry.toScreen(action.x, action.y) ?: return null
         val pkg = snap.observation.packageAt(point.first, point.second)
         mainCoordinateSafetyTarget(snap.id, snap.coordinateElements, point.first, point.second, snap.ocrScreen)?.let {
-            return VisualTarget(null, it.copy(packageName = pkg, appLabel = label(pkg)))
+            return VisualTarget(null, it.copy(packageName = pkg, appLabel = label(pkg)), unreadable = snap.unreadable)
         }
         if (action.gesture == PhoneAction.CoordinateGesture.TAP) {
             val scope = visual.scope(snap.id)
@@ -202,12 +202,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (scope != null && node != null) return VisualTarget(scope, TargetInfo(snap.id, 0, "按钮",
                 ScreenFormat.clip(ScreenMask.mask(node.text?.takeIf { it.isNotBlank() }
                     ?: node.description.orEmpty()), 160), scope.packageName, snap.appLabel,
-                isPassword = false, isSecretField = false, isEditable = false, viewId = node.viewId))
+                isPassword = false, isSecretField = false, isEditable = false, viewId = node.viewId), unreadable = snap.unreadable)
         }
         // A point's app comes from its own captured window, including a usable empty canvas.
         // Null is an explicit unknown app; Core must not replace it with the foreground app.
         VisualTarget(null, TargetInfo(snap.id, 0, "坐标", "", pkg, label(pkg),
-            isPassword = false, isSecretField = false, isEditable = false)) // l10n:keep native role
+            isPassword = false, isSecretField = false, isEditable = false), unreadable = snap.unreadable) // l10n:keep native role
     }
 
     override fun runtimeFrame(screenId: String): RuntimeFrame? {
@@ -1529,6 +1529,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             return ActionResult(false, "屏幕编号 ${a.screenId} 已过期，坐标对不上了。请重新 screen 加 image 再点。", now)
         }
         // l10n:keep agent screen result
+        if (snap.hidden) return ActionResult(false, "这一屏读不到内容（可能受敏感视图策略限制），不盲点。请 handoff。", observeQuiet())
+        // l10n:keep agent screen result
         val image = snap.image?.takeIf { visual.imageAccepted(snap.id) && coordinateEpochCurrent(snap) }
             ?: return ActionResult(false, "屏幕 ${a.screenId} 没有已通过本次过滤的截图。坐标操作要先用 screen 加 image 拿一张实际保留的截图。")
         val geometry = image.geometry
@@ -1558,6 +1560,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         var transitions = visual.transitions()
         val cap = capture()
         try {
+            // l10n:keep agent screen result
+            if (cap.hiddenWindowTitle != null) return ActionResult(false, "这一屏读不到内容（可能受敏感视图策略限制），不盲点。请 handoff。", toSnapshot(publish(cap, false)))
             val current = observation(cap)
             if (!coordinatePageAllowed(cap) || !current.reusableCoordinates(snap.observation, point, end)) {
                 val reason = if (current.hasSecretFields || snap.observation.hasSecretFields)
@@ -1634,6 +1638,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     /** Local comparison must not hide a newly protected page whose title lies outside the neighbourhood. */
     private fun coordinatePageAllowed(cap: Capture): Boolean {
+        if (cap.hiddenWindowTitle != null) return false
         if (cap.ownAppInFront && !lifted.ownApp) return false
         val titles = cap.windows.mapNotNull { it.title } + ProtectedPages.titleTexts(cap.windows.firstOrNull()?.root, cap.screen.height)
         return lifted.systemPages || !ProtectedPages.isProtected(cap.packageName, titles)

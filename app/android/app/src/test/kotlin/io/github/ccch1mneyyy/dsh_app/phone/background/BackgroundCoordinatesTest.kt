@@ -238,6 +238,24 @@ class BackgroundCoordinatesTest {
         assertEquals("unavailable", result(wire + (Proto.VISUAL_CHANGE to "PRIVATE_TEXT"))!!.change)
     }
 
+    @Test fun anEmptyImageNeedsAcceptedCoordinatesWithoutDiscardingItsAppScope() {
+        val state = BackgroundCoordinateImage()
+        state.publishScope("b1", true, "resource", PhoneAppIdentity("example.app", 10123))
+        val scope = checkNotNull(state.scope("b1"))
+        state.candidate("b1", null); state.accept("b1")
+        assertNull(state.acceptedScope("b1"))
+        state.candidate("b1", BackgroundCoordinateImage.Receipt("nonce", 40, 40))
+        assertNull(state.acceptedScope("b1"))
+        state.accept("b1")
+        assertEquals(scope, state.acceptedScope("b1"))
+        assertNull(state.acceptedScope("other"))
+        assertNotNull(state.take("b1"))
+        assertNull(state.acceptedScope("b1"))
+        assertEquals(scope, state.scope("b1"))
+        state.accept("b1")
+        assertNull(state.acceptedScope("b1"))
+    }
+
     @Test fun optionalNativeTargetsAreBoundedAndNeedTheAcceptedImage() {
         val state = BackgroundCoordinateImage()
         val target = PhoneAppIdentity("example.app", 10123)
