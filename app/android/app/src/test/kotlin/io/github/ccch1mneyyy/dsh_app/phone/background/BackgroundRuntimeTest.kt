@@ -1,12 +1,66 @@
 package io.github.ccch1mneyyy.dsh_app.phone.background
 
 import io.github.ccch1mneyyy.dsh_app.phone.ActionResult
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneCore
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class BackgroundRuntimeTest {
+    @Test fun aPartialPostreadGetsOneFreshSampleWithoutAnotherPollingWindow() {
+        for (recovers in listOf(false, true)) {
+            var time = 0L
+            var reads = 0
+            val partial = frame(listOf(fact(1)), complete = false)
+            val complete = frame(listOf(fact(1), fact(2)), id = "b2")
+            val result = BackgroundRuntime.poll(partial, 3_000, { 10_000 - time }, { time },
+                sleep = { time += it }, cancelled = { false },
+                read = { reads++; if (recovers && reads == 2) complete else partial },
+                ready = { it.complete && it.formatted.hidden == 0 },
+                same = BackgroundRuntime::same, changed = { true }, refreshIncomplete = true)
+            assertEquals(if (recovers) complete else partial, result.value)
+            assertEquals(2, reads)
+            assertEquals(250L, time)
+            assertEquals(250L, result.waitMs)
+            assertEquals(WaitedFor.TIMEOUT, result.waitedFor)
+        }
+    }
+
+    @Test fun aPartialPostreadDoesNotReadAgainAtTheOriginalDeadline() {
+        var time = 0L
+        var reads = 0
+        val partial = frame(listOf(fact(1)), complete = false)
+        val result = BackgroundRuntime.poll(partial, 250, { 10_000 - time }, { time },
+            sleep = { time += it }, cancelled = { false }, read = { reads++; partial },
+            ready = { false }, same = BackgroundRuntime::same, changed = { true }, refreshIncomplete = true)
+        assertSame(partial, result.value)
+        assertEquals(0, reads)
+        assertEquals(250L, result.waitMs)
+    }
+
+    @Test fun repairTargetIdentityIgnoresOnlyTheOptionalBackgroundDismissalPermission() {
+        val node = Element(2, "按钮", "Continue", Region.MIDDLE, packageName = "example.app",
+            viewId = "example.app:id/continue", bounds = ElementBounds(10, 20, 100, 70))
+        fun captured(element: Element = node, descriptionSafe: Boolean) = frame(listOf(
+            BackgroundRuntime.Fact(element, true, false, false, dismissDescriptionSafe = descriptionSafe)))
+            .formatted.elements.single()
+        // Normal screen() keeps this positive permission in a safe single-window context.
+        // detailedElements() for the same dispatch tree omits it by default.
+        val published = captured(descriptionSafe = true)
+        val dispatch = captured(descriptionSafe = false)
+        assertNotEquals(published.fingerprint, dispatch.fingerprint)
+        assertEquals(published.observationKey, dispatch.observationKey)
+        assertTrue(PhoneCore.sameRepairDispatchTarget(PhoneScreen.BACKGROUND, published, dispatch))
+        assertFalse(PhoneCore.sameRepairDispatchTarget(PhoneScreen.MAIN, published, dispatch))
+        for (other in listOf(node.copy(viewId = "example.app:id/other"), node.copy(label = "Other"),
+            node.copy(role = "文本"), node.copy(bounds = ElementBounds(10, 120, 100, 170)))) {
+            assertFalse(PhoneCore.sameRepairDispatchTarget(PhoneScreen.BACKGROUND, published,
+                captured(other, descriptionSafe = false)))
+        }
+    }
+
     private fun fact(id: Int, label: String = "item", indent: Int = 0, list: Boolean = false,
                      input: Boolean = false, focused: Boolean = false, password: Boolean = false,
                      secret: Boolean = false, marked: Boolean = false, sensitive: Boolean = false) = BackgroundRuntime.Fact(

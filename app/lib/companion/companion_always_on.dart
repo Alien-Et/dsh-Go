@@ -8,6 +8,7 @@ import '../l10n/l10n.dart';
 import '../pets/overlay_channel.dart';
 import '../speech/speech_settings.dart' show companionEffectiveVoiceProvider;
 
+import '../state/android_features.dart' show operatingSystemProvider;
 import '../state/companion_agent_state.dart';
 import '../state/models_state.dart' show modelSelectionScopeProvider;
 import '../state/phone_state.dart' show phoneChannelProvider;
@@ -37,8 +38,13 @@ final companionAlwaysOnOwnerProvider = Provider<CompanionAlwaysOnOwner>((ref) {
     if (value?.on != true || previous?.source != value?.source) owner._hush();
   });
   ref.listen(petOverlayProvider, (previous, value) {
-    // Her phone work hides her floating self; what she says meanwhile goes on.
-    if (previous?.showing == true && !value.showing && !owner._onPhone) owner._hush();
+    // A paused Android window remains attached when the screen is off or locked.
+    if (ref.read(operatingSystemProvider) == 'android' && value.interactive == false) {
+      owner._hush();
+    } else if (previous?.showing == true && !value.showing && !owner._onPhone) {
+      // Her phone work hides her floating self; what she says meanwhile goes on.
+      owner._hush();
+    }
   });
   ref.listen(companionNameProvider, (_, value) => owner._rename(value));
   ref.onDispose(owner.close);
@@ -468,6 +474,11 @@ class CompanionAlwaysOnOwner {
     return shown;
   }
 
+  // Older native sides may omit interactive; only a known Android pause
+  // prevents new speech while the existing listener cancels speech in flight.
+  bool get _screenInactive =>
+      ref.read(operatingSystemProvider) == 'android' && ref.read(petOverlayProvider).interactive == false;
+
   /// Reads [words] aloud in her voice when it is on; her mouth moves along in
   /// [bubble] while that shows. [keepUp]: on the phone, a line that would wait
   /// behind two others replaces them, so she never falls behind what she does.
@@ -475,10 +486,16 @@ class CompanionAlwaysOnOwner {
   /// still being read instead of queueing behind it; her replies are not cut.
   Future<void> _speak(String bubble, String words, int generation, {bool keepUp = false, bool ambient = false}) async {
     final settings = ref.read(companionEffectiveVoiceProvider);
-    if (settings?.on != true) return;
+    if (settings?.on != true || _screenInactive) return;
     if (ambient && generation == _voiceGeneration) _latestAmbientBubble = bubble;
     final ready = await _speaker.ready(settings!);
-    if (!ready || !active || generation != _voiceGeneration || (ambient && _latestAmbientBubble != bubble)) return;
+    if (!ready ||
+        !active ||
+        generation != _voiceGeneration ||
+        _screenInactive ||
+        (ambient && _latestAmbientBubble != bubble)) {
+      return;
+    }
     // A screen line never waits behind her reply; it only replaces another screen line.
     if (ambient && _voices.values.any((line) => !line.ambient)) return;
     // Counted in sentences: a long one split into parts is still one.
