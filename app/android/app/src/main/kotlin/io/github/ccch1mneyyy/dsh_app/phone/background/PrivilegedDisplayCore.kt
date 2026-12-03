@@ -2062,6 +2062,7 @@ class PrivilegedDisplayCore internal constructor(
         injectTap(cx, cy, long, actionDeadline, beforeDown = if (request.containsKey(Proto.PERMISSION_PACKAGE)) ({
             val current = resolveElement(pkg, request)
             if (current.bounds != e.bounds) throw Fault("permissionChanged")
+            requireShown(pkg, null)
         }) else null)
     }
 
