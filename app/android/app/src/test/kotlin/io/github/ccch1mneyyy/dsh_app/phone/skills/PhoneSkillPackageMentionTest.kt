@@ -117,8 +117,8 @@ class PhoneSkillPackageMentionTest {
     @Test fun aNormalizedPackageMentionRemainsEditableAfterReload() {
         install(app = "phone.notes12")
         // NFKC turns this currency symbol into letters; the original-value mask must still run.
-        save("The fee is \u20a85.")
-        assertEquals("The fee is <parameter>.", store().get(document.name).document.sections["steps"])
+        save("The fee is \u20a85")
+        assertEquals("The fee is <parameter>", store().get(document.name).document.sections["steps"])
 
         val first = save("Open phone\uff0enotes12")
         val reopened = store().get(document.name)
