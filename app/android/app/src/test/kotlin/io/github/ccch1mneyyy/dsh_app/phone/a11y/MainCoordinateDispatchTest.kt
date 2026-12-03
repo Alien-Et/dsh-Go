@@ -159,12 +159,15 @@ class MainCoordinateDispatchTest {
         val run = Run()
         val pool = Executors.newSingleThreadExecutor()
         try {
+            var stoppedDuringRead = false
             val ticket = run.ticket {
                 pool.submit { run.tasks.stop("during local recheck") }.get(5, TimeUnit.SECONDS)
+                stoppedDuringRead = true
                 true
             }
             run.state.windowChanged()
             ticket.run()
+            assertTrue(stoppedDuringRead)
             assertFalse(ticket.awaitStart(0))
             assertEquals(1, run.reads)
             assertEquals(0, run.writes)
