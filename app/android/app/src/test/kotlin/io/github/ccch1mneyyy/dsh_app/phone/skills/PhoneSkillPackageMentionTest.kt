@@ -48,10 +48,11 @@ class PhoneSkillPackageMentionTest {
         return request.parse(body)!!
     }
 
-    private fun install(steps: String = document.sections.getValue("steps"), app: String = packageName): PhoneSkillSaved {
+    private fun install(steps: String = document.sections.getValue("steps"), app: String = packageName,
+        script: Map<String, Any?>? = null): PhoneSkillSaved {
         val proposed = proposal(steps, app)
         val store = store()
-        return store.accept(store.putDraft(proposed.document, from, proposed.target).id)
+        return store.accept(store.putDraft(proposed.document, from, proposed.target, script = script).id)
     }
 
     private fun save(steps: String): Map<String, Any?> = service.ui("skills.save",
@@ -133,6 +134,32 @@ class PhoneSkillPackageMentionTest {
         assertEquals(reopened.document.sections, reloaded.document.sections)
         assertEquals("Updated notes", reloaded.document.display)
         assertEquals(reloaded.body, second["body"])
+    }
+
+    @Test fun aCurrencyMaskCannotLeaveAnUnsaveableToolReference() {
+        val currency = PhoneSkillValidation.clean(document.copy(apps = listOf("com.Rs5"),
+            sections = document.sections + ("steps" to "Open com.\u20a85")))
+        assertEquals("Open com.<parameter>", currency.sections["steps"])
+
+        val app = "phone.notes12Rs5"
+        val script = PhoneSkillScript.parse(mapOf("version" to 1, "revision" to 1,
+            "parameters" to emptyList<Any>(), "steps" to List(3) {
+                mapOf("do" to "tap", "on" to mapOf("view_id" to "$app:id/next"), "expect" to mapOf("app" to app))
+            })).toMap()
+        val before = install(app = app, script = script)
+        assertNotNull(before.script)
+        try {
+            save("Open phone.notes12\u20a85")
+            val written = store().get(document.name)
+            fail("Expected invalid steps before publication; saved=${written.document.sections["steps"]}, hasScript=${written.script != null}")
+        } catch (problem: PhoneSkillProblem) {
+            assertEquals("invalid", problem.code)
+            assertEquals("steps", problem.detail)
+        }
+        val reloaded = store().get(document.name)
+        assertEquals(before.body, reloaded.body)
+        assertEquals(before.script, reloaded.script)
+        assertEquals(before.status, reloaded.status)
     }
 
     @Test fun actualToolsRemainValidAndUndeclaredNamesRemainRejected() {
