@@ -187,7 +187,7 @@ void main() {
       expect(remembered.applied, isTrue, reason: remembered.code);
       store.closeAgentTurn(creating);
       final target = actualCard(remembered.targetId!);
-      final repeated = say('unserved-repeat', '我喝咖啡不加糖，早餐也一样。');
+      final repeated = say('unserved-repeat', '我喝咖啡不加糖。');
       final waiting = say('independent-waiting', '我开始学长笛。');
       final keywordOnly = say('keyword-only', '我想去咖啡馆听音乐。');
       expect(target['evidence'], everyElement(containsPair('message_id', original['id'])));
@@ -249,6 +249,220 @@ void main() {
     });
   }
 
+  for (final action in ['delete_card', 'forget', 'agent_forget']) {
+    for (final fixture in [
+      (linked: false, separator: '，'),
+      (linked: true, separator: '，'),
+      (linked: false, separator: '。'),
+      (linked: true, separator: '。'),
+    ]) {
+      test('$action keeps independent pending facts around a forgotten fact ($fixture)', () {
+        const forgottenText = '我喝咖啡不加糖';
+        const firstFact = '我开始学长笛';
+        const secondFact = '周末我会去爬山';
+        final mixedText = '$firstFact${fixture.separator}$forgottenText${fixture.separator}$secondFact。';
+        final original = say('original', fixture.linked ? mixedText : '$forgottenText。');
+        final creating = begin(original);
+        final remembered = call(creating, 'remember-original', 'remember', {'text': forgottenText});
+        expect(remembered.applied, isTrue, reason: remembered.code);
+        store.closeAgentTurn(creating);
+        final target = actualCard(remembered.targetId!);
+        final mixed = fixture.linked ? original : say('mixed-pending', mixedText);
+        final oldBatch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+
+        if (action == 'delete_card') {
+          store.deleteCard(id: remembered.targetId!, expectedRowRev: target['row_rev']! as int);
+        } else if (action == 'forget') {
+          store.applyControl(topicIds: [target['topic_id']! as String], kind: 'forget');
+        } else {
+          final controlling = begin(say('forget-command', '这条咖啡偏好不用记了，原话保留。'), [target]);
+          final forgotten = call(controlling, 'forget-original', 'forget', {'card': remembered.targetId});
+          expect(forgotten.applied, isTrue, reason: forgotten.code);
+          store.closeAgentTurn(controlling);
+        }
+        expect(store.cards(), isEmpty);
+        expect(store.isBatchCurrent(oldBatch), isFalse);
+        expect(store.messages().singleWhere((row) => row['id'] == mixed['id']), allOf(
+          containsPair('text', mixedText),
+          containsPair('source_rev', 1),
+          containsPair('extraction_state', 'pending'),
+        ));
+
+        reopen();
+        final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+        final remaining = batch.sources.singleWhere((row) => row['id'] == mixed['id'])['text'] as String;
+        expect(remaining, allOf(contains(firstFact), contains(secondFact), isNot(contains(forgottenText))));
+        final claim = store.nextAgentMaintenance(
+          kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+        )!;
+        expect(claim['source_revisions'], containsPair(mixed['id'], 1));
+        final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+        final turn = extracting['id']! as String;
+        final source = (extracting['sources'] as List<MemoryRow>).singleWhere((row) => row['id'] == mixed['id']);
+        expect(source['text'], remaining);
+        final recreated = call(turn, 'recreate-forgotten', 'remember', {
+          'text': forgottenText, 'source': mixed['id'],
+        });
+        expect(recreated.applied, isFalse, reason: 'retaining a source does not restore its forgotten fact');
+        expect(store.cards(), isEmpty);
+        for (final fact in [firstFact, secondFact]) {
+          final kept = call(turn, 'remember-$fact', 'remember', {'text': fact, 'source': mixed['id']});
+          expect(kept.applied, isTrue, reason: kept.code);
+          final replayed = call(turn, 'remember-$fact', 'remember', {'text': fact, 'source': mixed['id']});
+          expect(replayed.replayed, isTrue);
+          expect(replayed.targetId, kept.targetId);
+          final card = actualCard(kept.targetId!);
+          expect(card['eligible'], isTrue);
+          for (final proof in card['evidence'] as List<MemoryRow>) {
+            final quote = proof['quote'] as String;
+            expect(mixedText.contains(quote), isTrue, reason: 'each proof remains an original contiguous quote');
+            expect(quote, isNot(contains(forgottenText)));
+          }
+        }
+        store.finishAgentMaintenance(turnId: turn, complete: true);
+        expect(store.cards().map((row) => row['text']), unorderedEquals([firstFact, secondFact]));
+        expect(store.messages().singleWhere((row) => row['id'] == mixed['id']), allOf(
+          containsPair('text', mixedText), containsPair('extraction_state', 'done'),
+        ));
+        expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
+      });
+    }
+  }
+
+  for (final equivalent in [false, true]) {
+    test('a ${equivalent ? "formatting" : "changed"} edit keeps the forgotten part out of retained pending facts', () {
+      const forgottenText = '我喝咖啡不加糖';
+      final original = say('original', '$forgottenText。');
+      final creating = begin(original);
+      final remembered = call(creating, 'remember-original', 'remember', {'text': forgottenText});
+      expect(remembered.applied, isTrue, reason: remembered.code);
+      store.closeAgentTurn(creating);
+      final target = actualCard(remembered.targetId!);
+      final mixed = say('mixed-pending', '$forgottenText。我开始学长笛。');
+      store.deleteCard(id: remembered.targetId!, expectedRowRev: target['row_rev']! as int);
+      final newFact = equivalent ? '我开始学长笛。' : '我改成学小提琴。';
+      const changedPreference = '我现在改喝加糖咖啡。';
+      final editedText = equivalent ? '${mixed['text']} ' : '$changedPreference$newFact';
+      final edited = store.editMessage(id: mixed['id']! as String, expectedSourceRev: 1, text: editedText);
+      expect(edited['source_rev'], 2);
+      expect(store.messages().singleWhere((row) => row['id'] == mixed['id'])['extraction_state'], 'pending');
+      reopen();
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      )!;
+      expect(claim['source_revisions'], {mixed['id']: 2});
+      final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+      final source = (extracting['sources'] as List<MemoryRow>).single;
+      expect(source['text'], allOf(contains(newFact), isNot(contains(forgottenText))));
+      final turn = extracting['id']! as String;
+      if (equivalent) {
+        expect(call(turn, 'recreate-forgotten', 'remember', {
+          'text': forgottenText, 'source': mixed['id'],
+        }).applied, isFalse);
+      } else {
+        expect(source['text'], contains(changedPreference));
+        final changed = call(turn, 'remember-changed-preference', 'remember', {
+          'text': changedPreference, 'source': mixed['id'],
+        });
+        expect(changed.applied, isTrue, reason: changed.code);
+      }
+      final kept = call(turn, 'remember-edited-fact', 'remember', {'text': newFact, 'source': mixed['id']});
+      expect(kept.applied, isTrue, reason: kept.code);
+      store.finishAgentMaintenance(turnId: turn, complete: true);
+      expect(store.cards().map((row) => row['text']), unorderedEquals([
+        newFact, if (!equivalent) changedPreference,
+      ]));
+      expect(store.messages().singleWhere((row) => row['id'] == mixed['id'])['text'], editedText);
+
+      final reaffirming = begin(say('new-confirmation', '$forgottenText。'));
+      final fresh = call(reaffirming, 'remember-new-confirmation', 'remember', {'text': forgottenText});
+      expect(fresh.applied, isTrue, reason: 'a later original is outside the old source withdrawal');
+      store.closeAgentTurn(reaffirming);
+    });
+  }
+
+  test('structured extraction keeps a fresh fact but cannot reuse its quote for a forgotten fact', () {
+    const forgottenText = '我喝咖啡不加糖';
+    const newFact = '我开始学长笛。';
+    final original = say('original', '$forgottenText。');
+    final creating = begin(original);
+    final remembered = call(creating, 'remember-original', 'remember', {'text': forgottenText});
+    expect(remembered.applied, isTrue, reason: remembered.code);
+    store.closeAgentTurn(creating);
+    final target = actualCard(remembered.targetId!);
+    final mixed = say('mixed-pending', '$forgottenText。$newFact');
+    store.deleteCard(id: remembered.targetId!, expectedRowRev: target['row_rev']! as int);
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
+    expect(batch, isNotNull, reason: 'the independent new fact still needs extraction');
+    final current = batch!;
+    final proposal = parseExtractionProposal(jsonEncode({
+      'schema_version': 2, 'batch_id': current.id,
+      'covered_message_ids': [for (final source in current.sources) source['id']],
+      'completion': 'complete',
+      'operations': [
+        for (final text in [newFact, forgottenText]) {
+          'op': 'create', 'kind': 'fact', 'text': text,
+          'evidence': [{'message_id': mixed['id'], 'quote': newFact}],
+        },
+      ],
+    }), current);
+    expect(store.commitExtraction(current, proposal), isTrue);
+    expect(store.cards().single['text'], newFact);
+    expect(store.messages().singleWhere((row) => row['id'] == mixed['id'])['extraction_state'], 'done');
+  });
+
+  test('schema18 pending originals retain independent facts after upgrade and local forgetting', () {
+    const forgottenText = '我喝咖啡不加糖';
+    const newFact = '我开始学长笛。';
+    final original = say('original', '$forgottenText。');
+    final creating = begin(original);
+    final remembered = call(creating, 'remember-original', 'remember', {'text': forgottenText});
+    expect(remembered.applied, isTrue, reason: remembered.code);
+    store.closeAgentTurn(creating);
+    final mixed = say('mixed-pending', '$forgottenText，$newFact');
+    final beforeCards = store.cards();
+    final beforeMessages = store.messages();
+    final archiveId = store.archive['id'];
+    restoreOldMemorySchema(database, 18);
+    reopen();
+    expect(store.archive['id'], archiveId);
+    expect(store.cards(), beforeCards);
+    expect(store.messages(), beforeMessages);
+    final target = actualCard(remembered.targetId!);
+    store.deleteCard(id: remembered.targetId!, expectedRowRev: target['row_rev']! as int);
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
+    expect(batch, isNotNull, reason: 'upgraded pending originals use the same partial withdrawal');
+    expect(batch!.sources.single['id'], mixed['id']);
+    expect(batch.sources.single['text'], allOf(contains(newFact), isNot(contains(forgottenText))));
+    expect(database.select('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('a residual clause stays pending without restoring the forgotten literal', () {
+    const forgottenText = '我喝咖啡不加糖';
+    final original = say('original', '$forgottenText。');
+    final creating = begin(original);
+    final remembered = call(creating, 'remember-original', 'remember', {'text': forgottenText});
+    expect(remembered.applied, isTrue, reason: remembered.code);
+    store.closeAgentTurn(creating);
+    final target = actualCard(remembered.targetId!);
+    final mixed = say('residual-pending', '$forgottenText，早餐也一样。');
+    store.deleteCard(id: remembered.targetId!, expectedRowRev: target['row_rev']! as int);
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    );
+    expect(claim, isNotNull, reason: 'the model decides whether the residual clause is worth a card');
+    final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim!['id']! as String);
+    final source = (extracting['sources'] as List<MemoryRow>).single;
+    expect(source['id'], mixed['id']);
+    expect(source['text'], allOf(contains('早餐也一样'), isNot(contains(forgottenText))));
+    expect(call(extracting['id']! as String, 'recreate-forgotten', 'remember', {
+      'text': forgottenText, 'source': mixed['id'],
+    }).applied, isFalse);
+    store.finishAgentMaintenance(turnId: extracting['id']! as String, complete: true);
+    expect(store.cards(), isEmpty);
+    expect(store.messages().singleWhere((row) => row['id'] == mixed['id'])['text'], mixed['text']);
+  });
+
   test('forgetting a private fact keeps another character literal duplicate pending', () {
     final firstRole = character('first-role');
     final otherRole = character('other-role');
@@ -259,7 +473,7 @@ void main() {
     });
     expect(remembered.applied, isTrue, reason: remembered.code);
     store.closeAgentTurn(creating);
-    final sameRole = sayAs('private-repeat', '我们一起练过长笛，那天很开心。', firstRole);
+    final sameRole = sayAs('private-repeat', '我们一起练过长笛。', firstRole);
     final other = sayAs('other-private-repeat', '我们一起练过长笛，那天很开心。', otherRole);
     final target = actualCard(remembered.targetId!);
     store.deleteCard(id: remembered.targetId!, expectedRowRev: target['row_rev']! as int);
