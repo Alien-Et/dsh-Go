@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FocusInputObservationTest {
-    private val editor = FocusInputObservation.Editor("example.editor", 4, 1)
+    private val editor = FocusInputObservation.Editor("example.editor", 4, 1, windowId = 7)
 
     @Test fun imeActionBelongsToItsFieldNotAnotherEditorInTheSameApp() {
         val state = FocusInputObservation()
@@ -14,20 +14,41 @@ class FocusInputObservationTest {
         val messageId = "example.editor:id/message"
         val names = mapOf(4 to searchId, 5 to messageId)
         state.start(token, search, 0, 0)
-        assertEquals(search, state.editorFor(editor.packageName, searchId) { _, id -> names[id] })
+        assertEquals(search, state.editorFor(editor.packageName, searchId, 7) { _, id -> names[id] })
         // The node changed before the new startInput callback: old SEARCH cannot authorize it.
-        assertNull(state.editorFor(editor.packageName, messageId) { _, id -> names[id] })
-        assertNull(state.editorFor("another.editor", searchId) { _, id -> names[id] })
+        assertNull(state.editorFor(editor.packageName, messageId, 7) { _, id -> names[id] })
+        assertNull(state.editorFor("another.editor", searchId, 7) { _, id -> names[id] })
         state.start(token, editor.copy(fieldId = 5, imeOptions = 4), 0, 0)
-        assertEquals(4, state.editorFor(editor.packageName, messageId) { _, id -> names[id] }!!.imeOptions)
-        assertNull(state.editorFor(editor.packageName, searchId) { _, id -> names[id] })
+        assertEquals(4, state.editorFor(editor.packageName, messageId, 7) { _, id -> names[id] }!!.imeOptions)
+        assertNull(state.editorFor(editor.packageName, searchId, 7) { _, id -> names[id] })
+    }
+
+    @Test fun repeatedFieldIdInAnotherWindowDoesNotReuseThePreviousImeAction() {
+        val state = FocusInputObservation()
+        val token = state.replaceAdapter()
+        val searchId = "example.editor:id/query"
+        state.start(token, editor.copy(imeOptions = 3), 0, 0)
+        assertEquals(3, state.editorFor(editor.packageName, searchId, 7) { _, _ -> searchId }!!.imeOptions)
+        assertNull(state.editorFor(editor.packageName, searchId, 8) { _, _ -> searchId })
+        state.start(token, editor.copy(imeOptions = 4, windowId = 8), 0, 0)
+        assertEquals(4, state.editorFor(editor.packageName, searchId, 8) { _, _ -> searchId }!!.imeOptions)
+        assertNull(state.editorFor(editor.packageName, searchId, 7) { _, _ -> searchId })
+    }
+
+    @Test fun absentInputWindowDoesNotSupplyASearchAction() {
+        val state = FocusInputObservation()
+        val token = state.replaceAdapter()
+        state.start(token, editor.copy(imeOptions = 3, windowId = null), 0, 0)
+        assertNull(state.editorFor(editor.packageName, "example.editor:id/query", 7) { _, _ ->
+            "example.editor:id/query"
+        })
     }
 
     @Test fun editorReplacementDuringResourceLookupDoesNotReturnOldImeAction() {
         val state = FocusInputObservation()
         val token = state.replaceAdapter()
         state.start(token, editor.copy(imeOptions = 3), 0, 0)
-        assertNull(state.editorFor(editor.packageName, "example.editor:id/query") { _, _ ->
+        assertNull(state.editorFor(editor.packageName, "example.editor:id/query", 7) { _, _ ->
             state.start(token, editor.copy(imeOptions = 4), 0, 0)
             "example.editor:id/query"
         })
@@ -37,7 +58,7 @@ class FocusInputObservationTest {
         val state = FocusInputObservation()
         val token = state.replaceAdapter()
         state.start(token, editor.copy(imeOptions = 3), 0, 0)
-        assertEquals(3, state.editorFor(editor.packageName, "example.editor:id/query") { _, _ ->
+        assertEquals(3, state.editorFor(editor.packageName, "example.editor:id/query", 7) { _, _ ->
             state.selection(token, 1, 1, -1, -1)
             "example.editor:id/query"
         }!!.imeOptions)

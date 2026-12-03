@@ -3,7 +3,8 @@ package io.github.ccch1mneyyy.dsh_app.phone.a11y
 /** Callback facts only, never authority to write or proof of window identity. */
 internal class FocusInputObservation {
     enum class Composition { UNKNOWN, PRESENT }
-    data class Editor(val packageName: String?, val fieldId: Int, val inputType: Int, val imeOptions: Int = 0)
+    data class Editor(val packageName: String?, val fieldId: Int, val inputType: Int,
+                      val imeOptions: Int = 0, val windowId: Int? = null)
     data class Snapshot(
         val editorGeneration: Long,
         val selectionRevision: Long,
@@ -56,10 +57,11 @@ internal class FocusInputObservation {
     @Synchronized fun isCurrent(snapshot: Snapshot): Boolean = current === snapshot
 
     /** A pending startInput callback for another field must not supply its IME action. */
-    fun editorFor(packageName: String?, viewId: String?, fieldName: (String, Int) -> String?): Editor? {
+    fun editorFor(packageName: String?, viewId: String?, windowId: Int,
+                  fieldName: (String, Int) -> String?): Editor? {
         val observed = snapshot() ?: return null
         val editor = observed.editor
-        if (packageName == null || editor.packageName != packageName || viewId == null ||
+        if (packageName == null || editor.packageName != packageName || editor.windowId != windowId || viewId == null ||
             fieldName(packageName, editor.fieldId) != viewId) return null
         return editor.takeIf { synchronized(this) { current?.editorGeneration == observed.editorGeneration } }
     }

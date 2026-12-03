@@ -789,7 +789,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     /** Uses the already captured/refreshed node and the existing same-editor IME observation. */
     private fun isSearchInput(node: AccessibilityNodeInfo, packageName: String?): Boolean {
         val editor = if (node.isFocused) service.focusInputObservation.editorFor(packageName,
-            node.viewIdResourceName) { pkg, field ->
+            node.viewIdResourceName, node.windowId) { pkg, field ->
             try { service.packageManager.getResourcesForApplication(pkg).getResourceName(field) }
             catch (_: Exception) { null }
         } else null
