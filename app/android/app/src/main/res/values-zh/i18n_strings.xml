@@ -203,7 +203,6 @@
     <string name="phone_confirm_tap">在「%1$s」点「%2$s」</string>
     <string name="phone_confirm_long_tap">在「%1$s」长按「%2$s」</string>
     <string name="phone_confirm_type">在「%1$s」的「%2$s」输入：\"%3$s\"</string>
-    <string name="phone_confirm_existing_submit">文字已输入到「%1$s」的「%2$s」：\"%3$s\"。仅发送 / 提交这些现有文字。</string>
     <string name="phone_confirm_submit">，然后发送 / 提交</string>
     <string name="phone_confirm_tap_xy">在「%1$s」点截图上的位置 (%2$s, %3$s)</string>
     <string name="phone_confirm_scroll">在「%1$s」滚动</string>
