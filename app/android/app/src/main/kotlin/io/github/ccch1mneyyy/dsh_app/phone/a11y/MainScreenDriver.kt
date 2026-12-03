@@ -1092,7 +1092,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         if (literal != null) {
             val frame = runtimeCapture(cap, observation(cap))
             val current = frame.formatted
-            val complete = frame.complete && current.hidden == 0
+            val complete = frame.complete && frame.targetComplete && current.hidden == 0
             return when (val found = PhoneSelector.resolve(literal, current, complete = complete)) {
                 SelectorResolution.NotFound -> DispatchTargetMatch.Result.Missing
                 is SelectorResolution.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(found.candidates.size,
