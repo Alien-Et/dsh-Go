@@ -171,13 +171,16 @@ void main() {
       },
     });
     expect(jsonEncode(source), original);
-    expect(command.warnings, contains('plan.steps[0]：已忽略 2 个未知字段；timeout_ms 从 0 调整为 1（范围 1..60000）'));
+    expect(command.warnings, contains('plan.steps[0]：已忽略 2 个未知字段（["text","until"]）；timeout_ms 从 0 调整为 1（范围 1..60000）'));
     expect(
       command.warnings,
-      contains('plan.steps[0].expect.all[0].exists：已忽略 1 个未知字段；index 从 -1 调整为 0（范围 0..2147483647）'),
+      contains('plan.steps[0].expect.all[0].exists：已忽略 1 个未知字段（["regex"]）；index 从 -1 调整为 0（范围 0..2147483647）'),
     );
-    for (final hidden in ['unknown predicate', 'private value', 'secret key', 'secret value', 'regex']) {
+    for (final hidden in ['private value', 'secret value']) {
       expect(command.warnings.join(), isNot(contains(hidden)));
+    }
+    for (final name in ['unknown predicate', 'secret key', 'regex']) {
+      expect(command.warnings.join(), contains(name));
     }
     final conditions = (command.json['expect'] as Map)['all'] as List;
     expect((conditions[1] as Map)['text_equals'], isA<Map<String, Object?>>());
@@ -240,13 +243,13 @@ void main() {
     }
     final done = parse('{"done":true,"evidence":["  [1] Saved"],"extra":"not evidence"}') as PhoneOperatorFinish;
     expect(done.evidence, ['  [1] Saved']);
-    expect(done.warnings, ['plan：已忽略 1 个未知字段']);
+    expect(done.warnings, ['plan：已忽略 1 个未知字段（["extra"]）']);
     final handoff = parse('{"handoff":"Stop","extra":true}') as PhoneOperatorHandoff;
     expect(handoff.reason, 'Stop');
-    expect(handoff.warnings, ['plan：已忽略 1 个未知字段']);
+    expect(handoff.warnings, ['plan：已忽略 1 个未知字段（["extra"]）']);
   });
 
-  test('warning display limits never truncate normalization or expose unknown keys and values', () {
+  test('warning display limits never truncate normalization or expose unknown values', () {
     final command = PhoneOperatorCommand.parse({
       'do': 'wait',
       'until': {
@@ -267,11 +270,32 @@ void main() {
     }
     expect(command.warnings, hasLength(13));
     expect(command.warnings.last, '另有 8 处路径的 24 项调整，详情已省略。');
-    expect(command.warnings.join(), isNot(contains('private')));
+    expect(command.warnings.join(), contains('private key 0'));
+    expect(command.warnings.join(), isNot(contains('private value')));
     final reader = PhoneOperatorPlanReader();
     final first = reader.read({'do': 'read', 'timeout_ms': 0});
     expect(reader.read({'do': 'read'}).warnings, isEmpty);
     expect(first.warnings, ['plan.steps[0]：timeout_ms 从 0 调整为 1（范围 1..60000）']);
+  });
+
+  test('unknown field names are JSON escaped and bounded by Unicode code points', () {
+    final exact = '🐈' * 64;
+    final command = PhoneOperatorCommand.parse({
+      'do': 'read',
+      'quote"\\\n\t': 'private-value',
+      exact: null,
+      '🐈' * 65: null,
+      'four': null,
+      'five': null,
+      'six': null,
+      'hidden-seven': null,
+    }) as PhoneOperatorStep;
+    final names = ['quote"\\\n\t', exact, '${'🐈' * 63}…', 'four', 'five', 'six'];
+    expect(command.warnings, ['plan.steps[0]：已忽略 7 个未知字段（${jsonEncode(names)}，另有 1 个）']);
+    expect(command.json, {'do': 'read'});
+    expect(command.warnings.single, isNot(contains('private-value')));
+    expect(command.warnings.single, isNot(contains('hidden-seven')));
+    expect(command.warnings.single, isNot(contains('\n')));
   });
 
   test('refuses excessively nested external predicates before dispatch', () {

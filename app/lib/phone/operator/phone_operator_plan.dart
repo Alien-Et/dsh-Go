@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// One validated record from a phone model response.
 sealed class PhoneOperatorCommand {
   const PhoneOperatorCommand({this.warnings = const []});
@@ -214,8 +216,15 @@ final class PhoneOperatorPlanReader {
   }
 
   Map<String, Object?> _fields(Map<String, Object?> value, Set<String> allowed, String path) {
-    final ignored = value.keys.where((key) => !allowed.contains(key)).length;
-    if (ignored > 0) _warnings.at(path).ignored += ignored;
+    final ignored = value.keys.where((key) => !allowed.contains(key)).toList();
+    if (ignored.isNotEmpty) {
+      final adjustment = _warnings.at(path);
+      adjustment.ignored += ignored.length;
+      for (final key in ignored.take(6)) {
+        final points = key.runes.take(65).toList();
+        adjustment.names.add(points.length <= 64 ? key : '${String.fromCharCodes(points.take(63))}…');
+      }
+    }
     return {
       for (final entry in value.entries)
         if (allowed.contains(entry.key)) entry.key: entry.value,
@@ -240,11 +249,16 @@ Map<String, Object?> _object(Object? value) {
 
 final class _PlanAdjustment {
   var ignored = 0;
+  final names = <String>[];
   final numbers = <String>[];
   int get count => ignored + numbers.length;
 
   // l10n:keep parser adjustment for the calling model
-  String get message => [if (ignored > 0) '已忽略 $ignored 个未知字段', ...numbers].join('；');
+  String get message => [
+    if (ignored > 0)
+      '已忽略 $ignored 个未知字段（${jsonEncode(names)}${ignored > names.length ? '，另有 ${ignored - names.length} 个' : ''}）',
+    ...numbers,
+  ].join('；');
 }
 
 final class _PlanWarnings {
