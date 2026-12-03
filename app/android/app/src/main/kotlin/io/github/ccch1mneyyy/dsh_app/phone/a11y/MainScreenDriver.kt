@@ -522,6 +522,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         if (node != candidate.node || !focusNodeMatches(cap, candidate.element, node) ||
             node.inputType != candidate.inputType || sameSelection &&
             (node.textSelectionStart != candidate.selectionStart || node.textSelectionEnd != candidate.selectionEnd)) return null
+        if (ownNotification(cap, matching.bounds.centerX, matching.bounds.centerY)) return null
         val classified = ScreenFormat.format(ScreenInput("focus-check", candidate.snapshot.appLabel,
             cap.packageName, cap.screen.width, cap.screen.height, cap.keyboardShown, cap.windows))
             .elements.singleOrNull { it.ref == matching.ref } ?: return null
