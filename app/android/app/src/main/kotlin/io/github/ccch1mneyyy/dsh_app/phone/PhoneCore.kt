@@ -159,8 +159,8 @@ class PhoneCore(
         // A MAIN observation has no trustworthy window UID. BG open only queries the
         // selected package on MAIN before moving it; its actual target is checked by T1a.
         val unknownApp: Boolean get() = PhoneScreen.MAIN in screens && !borrowsMainForBackgroundOpen
-        internal fun closePlan(outcome: PlanOutcome = PlanOutcome.STOPPED) {
-            planCompletion?.closeOnce(PhonePlanResult(outcome, stoppedAt = 1))
+        internal fun closePlan(outcome: PlanOutcome = PlanOutcome.STOPPED, warnings: List<String> = runtimePlan?.warnings.orEmpty()) {
+            planCompletion?.closeOnce(PhonePlanResult(outcome, stoppedAt = 1, warnings = warnings))
         }
     }
 
@@ -543,7 +543,7 @@ class PhoneCore(
             if (local.isNotEmpty()) { if (isNotEmpty() && last() != '\n') append('\n'); append(local) }
             if (result.warnings.isNotEmpty()) {
                 if (isNotEmpty() && last() != '\n') append('\n')
-                append("计划参数已调整：").append(result.warnings.joinToString("；"))
+                append(planWarningText(result.warnings))
             }
         }.trimEnd()
         if (result.outcome == PlanOutcome.DONE) return buildString {
