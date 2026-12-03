@@ -745,6 +745,7 @@ class PhoneCore(
         var lastOut: Out? = null
         var latestShown: ScreenSnapshot? = null
         var latestProgress: RuntimeProgress? = null
+        var inputPreparationReceipt: Pair<Int, String>? = null
         val localHistory = mutableMapOf<Int, List<LocalActionResult>>()
         val localReceipts = mutableMapOf<Int, PlanStepResult>()
         fun localSteps(steps: List<PlanStepResult>) = steps.map { step ->
@@ -1165,7 +1166,9 @@ class PhoneCore(
                     if (tapped.value.error)
                         return stopped("输入前的点击未完成，没有继续输入；请核对新屏幕。") // l10n:keep
                     // Preserve a confirmed preparation if the following input loses its receipt.
-                    systemReceipt?.invoke(Out("输入前的点击已获系统确认。", summary = PhoneToolCatalog.TYPE)) // l10n:keep
+                    val receipt = "输入前的点击已获系统确认。" // l10n:keep
+                    inputPreparationReceipt = checkNotNull(latestProgress).currentStep to receipt
+                    systemReceipt?.invoke(Out(receipt, summary = PhoneToolCatalog.TYPE))
                     val fresh = outFrame(tapped.value)
                         ?: return stopped("点击后没有取得可定位的新屏幕，没有输入；请先看新屏幕。") // l10n:keep
                     val focused = fresh.formatted.elements.filter { it.kind == ElementKind.INPUT && it.focused }
@@ -1347,13 +1350,18 @@ class PhoneCore(
                 message = finalSourceRefusal!!.message,
                 sourceReadDenied = true,
                 steps = readable.steps.map { step -> step.copy(output = null, inputLabel = null, expectMetAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(), inputLabelSources = emptyList()) })
-            when {
+            val final = when {
                 !legacy && !current(owner) -> it.copy(outcome = if (it.outcome == PlanOutcome.TIMEOUT) PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                     stoppedAt = it.stoppedAt ?: latestProgress?.currentStep, screen = null, candidates = emptyList(),
                     steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null, expectMetAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(), inputLabelSources = emptyList()) }, message = PhoneTasks.STOPPED_MESSAGE)
                 latestShown != null -> it.copy(screen = latestShown!!.text)
                 else -> it
             }
+            val preparation = inputPreparationReceipt?.takeIf { (number, _) ->
+                raw.stoppedAt == number && raw.steps.lastOrNull { it.step == number }?.completed == false
+            }
+            if (preparation == null) final else final.copy(
+                message = joinReceipts(listOfNotNull(final.message, preparation.second).distinct()))
         }
         if (legacy) {
             val out = lastOut ?: stoppedOut(call.name)

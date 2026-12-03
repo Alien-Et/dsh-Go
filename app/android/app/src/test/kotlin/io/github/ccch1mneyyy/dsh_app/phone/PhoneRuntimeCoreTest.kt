@@ -2063,6 +2063,84 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun preparationDoesNotSupplyTheChangedBaselineForTyping() {
+        for (changes in listOf(false, true)) Fixture().use { f ->
+            f.main.nodes = listOf(button("搜索"))
+            f.afterAction = { action ->
+                f.main.nodes = listOf(input(text = if (action is PhoneAction.Type && changes) "replacement" else "old"))
+            }
+            val result = f.run(mapOf("do" to "type", "on" to mapOf("text" to "搜索"),
+                "text" to "replacement", "expect" to mapOf("changed" to true)))
+            assertEquals(if (changes) "done" else "expect_failed", result["outcome"])
+            assertEquals(2, f.actions.size)
+            assertEquals(1, f.main.baselineCalls)
+        }
+    }
+
+    @Test fun interruptedInputKeepsItsConfirmedPreparationWithoutPrivateLabels() {
+        for (legacy in listOf(false, true)) Fixture().use { f ->
+            f.main.nodes = listOf(button("private_search_label"))
+            f.afterAction = { action ->
+                if (action is PhoneAction.Tap) f.main.nodes = listOf(input())
+                else throw InterruptedException("input interrupted")
+            }
+            val out = if (legacy) {
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+                f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to "s1", "id" to 1, "text" to "private_value"))
+            } else {
+                f.run(mapOf("do" to "type", "on" to mapOf("text" to "private_search_label"), "text" to "private_value"))
+                f.lastOutput!!
+            }
+            assertTrue(out.text, out.isError)
+            assertTrue(out.text, out.text.contains("输入前的点击已获系统确认"))
+            assertFalse(out.text.contains("private_search_label"))
+            assertFalse(out.text.contains("private_value"))
+            assertEquals(2, f.actions.size)
+            assertFalse(out.nativePlanResult!!.steps.single().completed)
+        }
+    }
+
+    @Test fun preparationAndSubmittingInputKeepTheirSeparateExistingConfirmations() {
+        for (denyInput in listOf(false, true)) Fixture().use { f ->
+            f.main.nodes = listOf(button("发送"))
+            f.afterAction = { if (it is PhoneAction.Tap) f.main.nodes = listOf(input(hint = "评论")) }
+            f.answer = { request ->
+                if (request.appPackages.isNotEmpty()) Decision.ALLOW_APP_FOR_TASK
+                else if (denyInput && "输入" in request.sentence) Decision.DENY else Decision.ALLOW_ONCE
+            }
+            val result = f.run(mapOf("do" to "type", "on" to mapOf("text" to "发送"),
+                "text" to "replacement", "submit" to true))
+            assertEquals(if (denyInput) "denied" else "done", result["outcome"])
+            assertEquals(if (denyInput) 1 else 2, f.actions.size)
+            assertEquals(2, f.prompts.size)
+            assertTrue(f.prompts[0].sentence.contains("点「发送」"))
+            assertTrue(f.prompts[1].sentence.contains("输入"))
+        }
+    }
+
+    @Test fun automaticInputPreparationKeepsTheSameDeviceWorkAsTwoExplicitCalls() {
+        fun measure(automatic: Boolean): Map<String, Any?> = Fixture().use { f ->
+            f.main.nodes = listOf(button("搜索"))
+            f.afterAction = { if (it is PhoneAction.Tap) f.main.nodes = listOf(input(hint = "关键字")) }
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+            val outputs = mutableListOf<ToolOutput>()
+            if (!automatic) outputs += f.core.call(PhoneToolCatalog.TAP, mapOf("screen" to "s1", "id" to 1))
+            outputs += f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to f.main.latest!!.snapshot.id,
+                "id" to 1, "text" to "replacement"))
+            assertTrue(outputs.none { it.isError })
+            mapOf("tool_calls_after_screen" to outputs.size, "reads" to f.main.reads,
+                "actions" to f.actions.size, "wait_ms" to outputs.sumOf { it.nativePlanResult!!.steps.single().waitMs!! },
+                "confirmations" to f.prompts.size, "result_chars" to outputs.sumOf { it.text.length })
+        }
+        val explicit = measure(false)
+        val automatic = measure(true)
+        for (key in listOf("reads", "actions", "wait_ms", "confirmations")) assertEquals(key, explicit[key], automatic[key])
+        assertEquals(2, explicit["tool_calls_after_screen"])
+        assertEquals(1, automatic["tool_calls_after_screen"])
+        println("R5_INPUT " + Json.write(mapOf("explicit_two_calls" to explicit, "automatic" to automatic,
+            "model_requests" to null, "device_elapsed_ms" to null)))
+    }
+
     @Test fun focusedTypeUsesTheExistingWholeFieldActionAndDoesNotRecordInputTextInSteps() {
         Fixture().use { f ->
             f.main.nodes = listOf(input())
