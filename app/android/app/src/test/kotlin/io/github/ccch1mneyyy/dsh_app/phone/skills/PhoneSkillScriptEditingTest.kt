@@ -1,8 +1,15 @@
 package io.github.ccch1mneyyy.dsh_app.phone.skills
 
 import io.github.ccch1mneyyy.dsh_app.phone.Json
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlan
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlanResult
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanAction
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanCondition
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanSelector
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanStep
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanStepResult
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
@@ -95,6 +102,44 @@ class PhoneSkillScriptEditingTest {
         call("skills.renameScriptParameter", s, mapOf("parameter" to "搜索_2", "newName" to "搜索_2"))
         assertEquals(persisted.history, store().get(name).history)
         assertEquals(Json.write(before.script), Json.write(call("skills.restore", s)["script"]))
+    }
+
+    @Test fun renameKeepsACompiledFallbackLabelWithItsParameter() {
+        val input = PlanSelector.Literal(viewId = "example:id/input", role = "input")
+        val submit = PlanSelector.Literal(text = "Search", role = "button")
+        val entered = PlanCondition.Exists(input)
+        val done = PlanCondition.Exists(PlanSelector.Literal(text = "Done", role = "text"))
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Tap(input), entered),
+            PlanStep(PlanAction.Type("fixture query", input), entered), PlanStep(PlanAction.Tap(submit), done)))
+        val result = PhonePlanResult(PlanOutcome.DONE, steps = listOf(
+            PlanStepResult(1, "tap", input, packageAfter = "example.app", satisfiedExpect = entered),
+            PlanStepResult(2, "type", input, "text_2", packageAfter = "example.app", satisfiedExpect = entered,
+                inputLabel = null),
+            PlanStepResult(3, "tap", submit, packageAfter = "example.app", satisfiedExpect = done)))
+        val trace = PhoneTaskTrace.Snapshot(PhoneTaskTrace.OwnerKey(7, 1),
+            listOf(PhoneTaskTrace.Action.TAP, PhoneTaskTrace.Action.TYPE, PhoneTaskTrace.Action.TAP).map {
+                PhoneTaskTrace.Step(it, PhoneScreen.MAIN, PhoneTaskTrace.Role.UNKNOWN, null,
+                    PhoneTaskTrace.Receipt.RETURNED_OK, postObservationAvailable = true, packageName = "example.app")
+            }, ended = true, eligible = true, gap = null)
+        assertTrue(trace.canLearn)
+        val records = PhoneSkillScriptCompiler.appendPrepared(emptyList(), PhoneSkillScriptCompiler.prepareRun(plan, result))
+        val compiled = PhoneSkillScriptCompiler.compilePrepared(trace, records.map { it.record })
+        assertTrue(compiled.toString(), compiled is PhoneSkillScriptCompiler.Result.Ready)
+        val original = (compiled as PhoneSkillScriptCompiler.Result.Ready).script
+        val parameter = original.parameters.single()
+        assertEquals(parameter.name, parameter.label)
+
+        val s = store()
+        val before = install(s, original.toMap())
+        val reply = call("skills.renameScriptParameter", s, mapOf("parameter" to parameter.name, "newName" to "query"))
+        val saved = store().get(name)
+        val changed = PhoneSkillScript.parse(checkNotNull(saved.script))
+        assertEquals("query", changed.parameters.single().name)
+        assertEquals(original.bind(mapOf(parameter.name to "replacement")), changed.bind(mapOf("query" to "replacement")))
+        assertEquals(before.body, saved.body)
+        assertEquals(before.status, saved.status)
+        assertEquals(Json.write(saved.script), Json.write(reply["script"]))
+        assertEquals(changed.parameters.single().name, changed.parameters.single().label)
     }
 
     @Test fun invalidDuplicateAndMissingParameterNamesLeaveTheSavedPairUntouched() {
