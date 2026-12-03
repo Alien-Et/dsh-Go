@@ -524,6 +524,7 @@ MemorySelection selectMemoryContext(
   required int controlRevision,
   Set<String> explicitTopicIds = const {},
   int limit = memoryContextLimit,
+  bool includePinnedPreferences = true,
 }) {
   if (limit < 1 || limit > memoryContextHardLimit) throw ArgumentError.value(limit, 'limit');
   final query = normalizeMemoryText(input);
@@ -550,10 +551,12 @@ MemorySelection selectMemoryContext(
   }
 
   var preferences = 0;
-  for (final card in eligible) {
-    if (preferences == 2) break;
-    if (card['pinned'] == true && card['topic_mode'] == 'normal' && isMemoryResponsePreference(card) && add(card)) {
-      preferences++;
+  if (includePinnedPreferences) {
+    for (final card in eligible) {
+      if (preferences == 2) break;
+      if (card['pinned'] == true && card['topic_mode'] == 'normal' && isMemoryResponsePreference(card) && add(card)) {
+        preferences++;
+      }
     }
   }
   for (final card in eligible) {
