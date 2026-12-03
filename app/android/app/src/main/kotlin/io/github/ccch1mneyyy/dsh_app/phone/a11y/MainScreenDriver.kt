@@ -126,6 +126,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val runtimeKeys: List<String>,
         val runtimeComplete: Boolean,
         val treeNodeVisits: Long,
+        val coordinateElements: List<ScreenElement>,
     ) {
         var focus: FocusObservation? = null
         @Volatile var ocrScreen: FormattedScreen? = null
@@ -181,16 +182,27 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     override fun coordinateTarget(action: PhoneAction.TapXY): VisualTarget? = synchronized(lock) {
         val snap = latest ?: return null
-        if (snap.id != action.screenId || action.gesture != PhoneAction.CoordinateGesture.TAP ||
+        if (snap.id != action.screenId ||
             !visual.imageAccepted(snap.id) || !coordinateEpochCurrent(snap) || !availability().ok) return null
         val image = snap.image ?: return null
         if (!image.isFresh(SystemClock.uptimeMillis())) return null
-        val scope = visual.scope(snap.id) ?: return null
         val point = image.geometry.toScreen(action.x, action.y) ?: return null
-        val node = snap.visualEvidence?.target(point.first, point.second) ?: return null
-        VisualTarget(scope, TargetInfo(snap.id, 0, "按钮", ScreenFormat.clip(ScreenMask.mask(node.text?.takeIf { it.isNotBlank() }
-            ?: node.description.orEmpty()), 160), scope.packageName, snap.appLabel,
-            isPassword = false, isSecretField = false, isEditable = false, viewId = node.viewId))
+        val pkg = snap.observation.packageAt(point.first, point.second)
+        mainCoordinateSafetyTarget(snap.id, snap.coordinateElements, point.first, point.second, snap.ocrScreen)?.let {
+            return VisualTarget(null, it.copy(packageName = pkg, appLabel = label(pkg)))
+        }
+        if (action.gesture == PhoneAction.CoordinateGesture.TAP) {
+            val scope = visual.scope(snap.id)
+            val node = snap.visualEvidence?.target(point.first, point.second)
+            if (scope != null && node != null) return VisualTarget(scope, TargetInfo(snap.id, 0, "按钮",
+                ScreenFormat.clip(ScreenMask.mask(node.text?.takeIf { it.isNotBlank() }
+                    ?: node.description.orEmpty()), 160), scope.packageName, snap.appLabel,
+                isPassword = false, isSecretField = false, isEditable = false, viewId = node.viewId))
+        }
+        // A point's app comes from its own captured window, including a usable empty canvas.
+        // Null is an explicit unknown app; Core must not replace it with the foreground app.
+        VisualTarget(null, TargetInfo(snap.id, 0, "坐标", "", pkg, label(pkg),
+            isPassword = false, isSecretField = false, isEditable = false)) // l10n:keep native role
     }
 
     override fun runtimeFrame(screenId: String): RuntimeFrame? {
@@ -1668,11 +1680,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         var condition: ConditionCheck? = null
         var privateFrame: RuntimeFrame? = null
         val scope = runtimeWaits.current()
-        val limit = scope?.limit(timeoutMs) ?: timeoutMs
+        val expected = scope?.request?.condition?.takeIf { runtimeCondition }
+        val limit = scope?.limit(if (expected != null) RuntimeDriverWait.DEFAULT_CONDITION_MS else timeoutMs) ?: timeoutMs
         val extra = if (scope == null) unfinishedMs else if (scope.request.timeoutMs != null) 0L
             else minOf(unfinishedMs, (scope.request.remainingMs() - limit).coerceAtLeast(0))
         val end = clock.nowMs() + limit + extra
-        val expected = scope?.request?.condition?.takeIf { runtimeCondition }
         val localAction = scope?.request?.onLocalAction?.takeIf { runtimeCondition }
         fun frame(observed: ScreenObservation): RuntimeFrame =
             privateFrame ?: runtimeCapture(cap!!, observed).also { privateFrame = it }
@@ -1704,6 +1716,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     }
                 }, unfinishedMs = extra, fixedFallback = fixedFallback,
                 yieldForLocalAction = localAction?.let { detect -> { observed -> detect(frame(observed)) } },
+                refreshIncomplete = scope != null && runtimeCondition,
             )
             scope?.record(waited.waitMs, waited.waitedFor, (condition as? ConditionCheck.Ambiguous)?.candidates.orEmpty())
             if (waited.yieldedForLocalAction) scope?.recordLocalActionYield()
@@ -1961,6 +1974,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             cap.hiddenWindowTitle != null, cap.unreadableWindowTitle != null, observed, noteKeys,
             visualEvidence(cap), cap.windows.mapNotNull { it.packageName }.toSet(),
             runtimeKeys(cap, observed), runtimeComplete(cap), cap.visitedNodes.toLong(),
+            ScreenFormat.index(cap.windows).map { it.element },
         )
     }
 
