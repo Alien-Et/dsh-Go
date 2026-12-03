@@ -131,7 +131,7 @@ final class PhoneOperatorPlanReader {
         }
         if (json.containsKey('until')) _string(json['until'], 2000, empty: true);
     }
-    return PhoneOperatorStep._(action, Map.unmodifiable(json), warnings: _warnings.messages());
+    return PhoneOperatorStep._(action, Map<String, Object?>.unmodifiable(json), warnings: _warnings.messages());
   }
 
   String _string(Object? value, int max, {bool empty = false}) {
@@ -160,7 +160,7 @@ final class PhoneOperatorPlanReader {
         throw const FormatException('invalid selector screen');
       }
       sel['id'] = _integer(sel['id'], 1, _maxInt32, path, 'id');
-      return Map.unmodifiable(sel);
+      return Map<String, Object?>.unmodifiable(sel);
     }
     final sel = _fields(object, const {...literals, 'in', 'index'}, path);
     if (!literals.any(sel.containsKey)) throw const FormatException('expected a literal selector');
@@ -169,7 +169,7 @@ final class PhoneOperatorPlanReader {
     }
     if (sel.containsKey('index')) sel['index'] = _integer(sel['index'], 0, _maxInt32, path, 'index');
     if (sel.containsKey('in')) sel['in'] = _selector(sel['in'], '$path.in', depth + 1);
-    return Map.unmodifiable(sel);
+    return Map<String, Object?>.unmodifiable(sel);
   }
 
   Map<String, Object?> _condition(Object? value, String path, [int depth = 1]) {
@@ -199,18 +199,18 @@ final class PhoneOperatorPlanReader {
         if (children is! List || children.isEmpty || children.length > 30) {
           throw const FormatException('invalid condition list');
         }
-        condition[entry.key] = List.unmodifiable([
+        condition[entry.key] = List<Map<String, Object?>>.unmodifiable([
           for (var i = 0; i < children.length; i++) _condition(children[i], '$path.${entry.key}[$i]', depth + 1),
         ]);
       case 'text_equals':
         final equals = _fields(_object(entry.value), const {'on', 'text'}, '$path.text_equals');
         equals['on'] = _selector(equals['on'], '$path.text_equals.on');
         _string(equals['text'], 2000, empty: true);
-        condition[entry.key] = Map.unmodifiable(equals);
+        condition[entry.key] = Map<String, Object?>.unmodifiable(equals);
       default:
         throw const FormatException('unknown phone condition');
     }
-    return Map.unmodifiable(condition);
+    return Map<String, Object?>.unmodifiable(condition);
   }
 
   Map<String, Object?> _fields(Map<String, Object?> value, Set<String> allowed, String path) {

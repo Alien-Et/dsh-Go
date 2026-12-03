@@ -180,8 +180,9 @@ void main() {
       expect(command.warnings.join(), isNot(contains(hidden)));
     }
     final conditions = (command.json['expect'] as Map)['all'] as List;
+    expect((conditions[1] as Map)['text_equals'], isA<Map<String, Object?>>());
     expect(() => (conditions.first as Map)['exists'] = {}, throwsUnsupportedError);
-    expect(() => conditions.add({}), throwsUnsupportedError);
+    expect(() => conditions.add(<String, Object?>{}), throwsUnsupportedError);
     expect(() => command.warnings.add('changed'), throwsUnsupportedError);
   });
 
