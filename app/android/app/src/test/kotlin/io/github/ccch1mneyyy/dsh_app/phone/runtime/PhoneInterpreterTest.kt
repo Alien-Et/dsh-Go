@@ -1082,7 +1082,10 @@ class PhoneInterpreterTest {
 
     private fun incompleteCompletion(receipt: String?, hidden: Boolean, retained: Boolean): PhonePlanResult {
         val before = frame(complete = hidden).let {
-            if (hidden) it.copy(formatted = it.formatted.copy(hidden = 1)) else it
+            if (hidden) it.copy(formatted = it.formatted.let { formatted ->
+                FormattedScreen(formatted.text, formatted.elements, formatted.textNodes,
+                    formatted.poorTree, formatted.keys, hidden = 1)
+            }) else it
         }
         val host = Host(before).apply {
             dispatchMessage = receipt
