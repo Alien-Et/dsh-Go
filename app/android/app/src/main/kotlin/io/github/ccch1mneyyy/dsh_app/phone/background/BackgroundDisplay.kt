@@ -10,6 +10,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.CollectRejection
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAppIdentity
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
 import io.github.ccch1mneyyy.dsh_app.phone.PendingSearchSubmit
+import io.github.ccch1mneyyy.dsh_app.phone.NativeReference
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneDriver
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneRegistry
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
@@ -76,7 +77,7 @@ class BackgroundDisplay internal constructor(
     private val coordinateImage = BackgroundCoordinateImage()
     private var coordinateOcrEpoch: Long? = null
     private var counter = 0
-    private var lastScreenId: String? = null
+    @Volatile private var lastScreenId: String? = null
     private var lastElements: List<Element> = emptyList()
     private var previousLabels: Set<String> = emptySet()
     private val runtimeWaits = RuntimeDriverWait()
@@ -87,9 +88,56 @@ class BackgroundDisplay internal constructor(
     private val collecting = ThreadLocal<Boolean>()
     @Volatile private var lastRuntime: RuntimeFrame? = null
     private var lastRuntimeResponse: Bundle? = null
+    private data class NativeScreen(val frame: RuntimeFrame, val elements: List<Element>, val target: PhoneAppIdentity) {
+        val id get() = frame.snapshot.id
+    }
+    @Volatile private var numberedScreens = emptyList<NativeScreen>()
+    @Volatile private var nativeContext = Any()
+    private class NativeScreenReference(val issuer: BackgroundDisplay, val context: Any,
+                                        val screen: NativeScreen, val allowed: () -> Boolean) : NativeReference {
+        override val screenId get() = screen.id
+    }
 
-    override fun runtimeFrame(screenId: String): RuntimeFrame? =
-        lastRuntime?.takeIf { it.snapshot.id == screenId && lastScreenId == screenId && !resourceIo.previewClosed() }
+    private fun referenceAllowed(reference: NativeReference?): Boolean = reference == null ||
+        reference is NativeScreenReference && reference.issuer === this && reference.context === nativeContext &&
+            !resourceIo.previewClosed() && reference.allowed()
+
+    private fun nativeScreen(screenId: String, forAction: Boolean = true): NativeScreen? {
+        if (resourceIo.previewClosed()) return null
+        val reference = runtimeWaits.current()?.request?.nativeReference
+        if (reference != null) {
+            if (reference.screenId == screenId)
+                return (reference as? NativeScreenReference)?.takeIf { referenceAllowed(it) }?.screen
+            if (forAction) return null
+        }
+        return numberedScreens.firstOrNull { it.id == screenId }
+    }
+
+    private fun numberedElements(screenId: String): List<Element>? {
+        if (runtimeWaits.current()?.request?.nativeReference != null) return nativeScreen(screenId)?.elements
+        if (resourceIo.previewClosed()) return null
+        return if (screenId == lastScreenId) lastElements else nativeScreen(screenId)?.elements
+    }
+
+    override fun nativeReference(screenId: String, allowed: () -> Boolean): NativeReference? {
+        val context = nativeContext
+        val screen = numberedScreens.firstOrNull { it.id == screenId } ?: return null
+        if (resourceIo.previewClosed() || !allowed()) return null
+        return NativeScreenReference(this, context, screen, allowed)
+    }
+
+    private fun clearNativeScreens() {
+        numberedScreens = emptyList()
+        nativeContext = Any()
+    }
+
+    override fun runtimeFrame(screenId: String): RuntimeFrame? {
+        if (resourceIo.previewClosed()) return null
+        val reference = runtimeWaits.current()?.request?.nativeReference
+        if (reference?.screenId == screenId) return nativeScreen(screenId, forAction = false)?.frame
+        return lastRuntime?.takeIf { it.snapshot.id == screenId && lastScreenId == screenId }
+            ?: nativeScreen(screenId, forAction = false)?.frame
+    }
 
     override fun runtimeBaseline(): RuntimeFrame? = baselineCapture()?.second
 
@@ -442,14 +490,14 @@ class BackgroundDisplay internal constructor(
     }
 
     override fun target(screenId: String, elementId: Int): TargetInfo? {
-        if (screenId != lastScreenId) return null
-        runtimeFrame(screenId)?.formatted?.element(elementId)?.takeIf { it.coordinate != null }?.let { region ->
+        if (screenId == lastScreenId && runtimeWaits.current()?.request?.nativeReference == null)
+            runtimeFrame(screenId)?.formatted?.element(elementId)?.takeIf { it.coordinate != null }?.let { region ->
             if (!coordinateEpochCurrent()) return null
             return TargetInfo(screenId, region.id, region.role, region.ocrText ?: region.label,
                 region.packageName, lastRuntime?.snapshot?.appLabel, false, false, false,
                 coordinate = region.coordinate)
         }
-        val e = lastElements.getOrNull(elementId - 1) ?: return null
+        val e = numberedElements(screenId)?.getOrNull(elementId - 1) ?: return null
         return TargetInfo(
             screenId = screenId,
             elementId = elementId,
@@ -584,8 +632,24 @@ class BackgroundDisplay internal constructor(
         val deadlineElapsedMs = runtimeWaits.current()?.request?.deadlineElapsedMs
         val started = if (afterVisualSupported) SystemClock.uptimeMillis() else 0L
         val epoch = localOcr?.enabledEpoch()
+        val reference = runtimeWaits.current()?.request?.nativeReference
+        val activeAllowed = { allowed() && referenceAllowed(reference) }
+        val elementId = when (action) {
+            is PhoneAction.Tap -> action.elementId
+            is PhoneAction.Type -> action.elementId
+            is PhoneAction.Scroll -> action.elementId
+            else -> null
+        }
+        val original = if (elementId != null) numberedElements(action.screenId)
+            ?: return ActionResult(false, Reasons.of("staleSnapshot"), staleSnapshot = true) else null
+        if (original != null && original.getOrNull(checkNotNull(elementId) - 1) == null)
+            return ActionResult(false, Reasons.of("elementMissing"))
+        val native = if (original != null) nativeScreen(action.screenId) else null
+        // An old number keeps its original package and UID even if another app was observed later.
+        val target = if (original != null) native?.target ?: currentTarget.takeIf { action.screenId == lastScreenId }
+            else currentTarget
         // l10n:keep agent screen protocol
-        val target = currentTarget ?: return ActionResult(false, "后台屏还没有打开应用")
+        if (target == null) return ActionResult(false, "后台屏还没有打开应用")
         if (action is PhoneAction.Key && action.key != PhoneAction.GlobalKey.BACK) {
             // l10n:keep agent screen protocol
             return ActionResult(false, "后台屏不支持该系统键，未执行；请用返回或打开指定应用")
@@ -611,12 +675,12 @@ class BackgroundDisplay internal constructor(
                 request.putBoolean(Proto.LOCAL_VISUAL, true)
                 request.putInt(Proto.ELEMENT, action.elementId)
                 request.putBoolean(Proto.LONG, action.long)
-                fingerprint(action.elementId, request)
+                fingerprint(action.elementId, request, checkNotNull(original))
             }
             is PhoneAction.Type -> {
                 request.putString(Proto.OP, Proto.OP_TEXT)
                 request.putInt(Proto.ELEMENT, action.elementId)
-                fingerprint(action.elementId, request)
+                fingerprint(action.elementId, request, checkNotNull(original))
                 request.putString(Proto.TEXT, action.text)
                 request.putBoolean(Proto.SUBMIT, action.submit)
                 // 解除限制 › 密码和验证码: the privileged side refuses such inputs unless told so.
@@ -628,17 +692,17 @@ class BackgroundDisplay internal constructor(
                 request.putString(Proto.DIR, action.direction.name.lowercase())
                 action.elementId?.let { id ->
                     request.putInt(Proto.ELEMENT, id)
-                    fingerprint(id, request)
+                    fingerprint(id, request, checkNotNull(original))
                 }
             }
             is PhoneAction.Key -> {
                 request.putString(Proto.OP, Proto.OP_KEY)
                 request.putString(Proto.DIR, "back")
             }
-            is PhoneAction.TapXY -> return performCoordinates(action, target, allowed, after, deadlineElapsedMs)
+            is PhoneAction.TapXY -> return performCoordinates(action, target, activeAllowed, after, deadlineElapsedMs)
         }
         // l10n:keep agent screen protocol
-        if (allowed()) runtimeBeforeDispatch(checkNotNull(request.getString(Proto.OP)))?.let { return it }
+        if (activeAllowed()) runtimeBeforeDispatch(checkNotNull(request.getString(Proto.OP)))?.let { return it }
         requestRuntimeWait(request)
         val passive = runtimeWaits.current()?.request?.takeIf { collecting.get() != true }
         val captureDispatch = passive?.onDispatchObservation != null && BackgroundDispatchObservation.requested(
@@ -655,7 +719,7 @@ class BackgroundDisplay internal constructor(
                 request.putBoolean(Proto.ALLOW_SECRET, PhoneRegistry.unlocks().secretFields)
             }
             response = try {
-                dispatch(allowed) { beforeSend ->
+                dispatch(activeAllowed) { beforeSend ->
                     val admittedRequest = OwnerScopeProtocol.request(request)
                     val reply = channel().execute(admittedRequest) {
                         beforeSend()
@@ -681,10 +745,10 @@ class BackgroundDisplay internal constructor(
             val actual = response.getString(Proto.DISPATCH_TARGET_FACTS)?.let(BackgroundDispatchTarget::target)
                 ?.takeIf { it.screenId == action.screenId && it.elementId == response.get(Proto.DISPATCH_TARGET_INDEX) }
                 ?: break
-            if (!allowed()) break
+            if (!activeAllowed()) break
             val admission = passive?.onDispatchTarget?.invoke(actual) ?: break
             if (admission == DispatchTargetAdmission.REFUSE) break
-            if (admission == DispatchTargetAdmission.RECHECK && allowed())
+            if (admission == DispatchTargetAdmission.RECHECK && activeAllowed())
                 runtimeBeforeDispatch(checkNotNull(request.getString(Proto.OP)))?.let { return it }
             // Nothing was sent: confirmation returns to normal admission and a new native capture.
             // No ACK, failed input, focus action, or unclassified reply enters this loop.
@@ -714,7 +778,7 @@ class BackgroundDisplay internal constructor(
                 if (inputApplied) "文字已输入，搜索焦点已变化，等待确认原输入框的提交。" // l10n:keep agent input receipt
                 else "搜索输入状态已变化，等待确认原输入框的输入和提交。", // l10n:keep agent input receipt
                 pendingSearchSubmit = BackgroundSearchSubmit(peer, target, actual, token, inputApplied,
-                    deadlineElapsedMs, after, publicationId, allowed))
+                    deadlineElapsedMs, after, publicationId, activeAllowed))
         }
         BackgroundDispatchObservation.attach(encode = {
             response.getString(Proto.DISPATCH_TARGET_FACTS)?.let(BackgroundDispatchTarget::target)
@@ -785,9 +849,9 @@ class BackgroundDisplay internal constructor(
         override fun perform(allowed: () -> Boolean): ActionResult = synchronized(this) {
             if (closed || used) return ActionResult(false, Reasons.of("textTargetChanged"))
             used = true
-            val activeAllowed = { originalAllowed() && allowed() }
-            if (!activeAllowed() || lastScreenId != publicationId || currentTarget != app ||
-                !resourceIo.existingResource { it === peer })
+            val activeAllowed = { originalAllowed() && allowed() && lastScreenId == publicationId &&
+                currentTarget == app && resourceIo.existingResource { it === peer } }
+            if (!activeAllowed())
                 return ActionResult(false, Reasons.of("textTargetChanged", null, textAccepted = inputApplied))
             val request = request(submit = true)
             val reply = try {
@@ -914,12 +978,13 @@ class BackgroundDisplay internal constructor(
         previousLabels = emptySet()
         lastRuntime = null
         lastRuntimeResponse = null
+        clearNativeScreens()
         return true
     }
 
-    private fun fingerprint(elementId: Int, request: Bundle) {
-        val e = lastElements.getOrNull(elementId - 1) ?: return
-        for ((key, value) in BackgroundTargetMatch.request(e, lastElements)) when (value) {
+    private fun fingerprint(elementId: Int, request: Bundle, original: List<Element>) {
+        val e = original.getOrNull(elementId - 1) ?: return
+        for ((key, value) in BackgroundTargetMatch.request(e, original)) when (value) {
             is String -> request.putString(key, value)
             is Int -> request.putInt(key, value)
             is IntArray -> request.putIntArray(key, value)
@@ -946,6 +1011,7 @@ class BackgroundDisplay internal constructor(
         previousLabels = emptySet()
         lastRuntime = null
         lastRuntimeResponse = null
+        clearNativeScreens()
     }
 
     private data class AfterRead(val started: Long, val epoch: Long?, val target: PhoneAppIdentity, val requested: Boolean)
@@ -1137,6 +1203,7 @@ class BackgroundDisplay internal constructor(
                 io.github.ccch1mneyyy.dsh_app.phone.a11y.Box(bounds.left, bounds.top, bounds.right, bounds.bottom))
         } else emptyList()
         val shownLocal = if (coordinate != null) localText?.numbered(elements.size + 1, 0, pkg, nativeOcrTargets) else localText
+        val nativeText = text
         if (shownLocal != null) text += "\n" + shownLocal.text
         val shownImage = image.takeIf { publishImage }
         val targetReadSources = if (response.get(Proto.ACTION_ATTEMPTED) == false &&
@@ -1144,7 +1211,7 @@ class BackgroundDisplay internal constructor(
             BackgroundDispatchObservation.readPackages(pkg, response.get(Proto.DISPATCH_READ_PACKAGES)) else null
         return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = false, poorTree = poor,
             image = shownImage, imageMime = if (shownImage == null) null else response.getString("imageMime"),
-            readPackages = targetReadSources ?: setOf(pkg)).also { rememberRuntime(it, response, elements, shownLocal) }
+            readPackages = targetReadSources ?: setOf(pkg)).also { rememberRuntime(it, response, elements, shownLocal, nativeText) }
     }
 
     private fun runtimeCondition() = collecting.get() != true && runtimeWaits.current()?.request?.condition != null
@@ -1276,10 +1343,18 @@ class BackgroundDisplay internal constructor(
     }
 
     private fun rememberRuntime(snapshot: ScreenSnapshot, response: Bundle, elements: List<Element>,
-                                ocr: LocalOcrVisual.Output? = null) {
-        val native = runtimeMetadata(snapshot, response, elements)
-        lastRuntime = if (ocr != null)
-            native.copy(formatted = ocr.appendTo(native.formatted, snapshot.text)) else native
+                                ocr: LocalOcrVisual.Output? = null, nativeText: String = snapshot.text) {
+        val native = runtimeMetadata(snapshot.copy(text = nativeText, image = null, imageMime = null, focus = null),
+            response, elements)
+        val target = if (TargetIdentity.supported(response.get(Proto.TARGET_IDENTITY_VERSION)))
+            TargetIdentity.shown(response.get(Proto.PKG), response.get(Proto.TARGET_UID)) else null
+        if (snapshot.hidden || target == null || response.get(Proto.FRAME_NOT_READY) == true) clearNativeScreens()
+        else {
+            val retained = NativeScreen(native, elements, target)
+            numberedScreens = listOf(retained) + numberedScreens.filter { it.id != snapshot.id }.take(1)
+        }
+        lastRuntime = native.copy(snapshot = snapshot,
+            formatted = if (ocr != null) ocr.appendTo(native.formatted, snapshot.text) else native.formatted)
         lastRuntimeResponse = response
     }
 
@@ -1396,6 +1471,7 @@ class BackgroundDisplay internal constructor(
     }
 
     private fun idleSnapshot(): ScreenSnapshot {
+        clearNativeScreens()
         coordinateImage.invalidateScope()
         coordinateImage.clear()
         val id = "b${++counter}"
