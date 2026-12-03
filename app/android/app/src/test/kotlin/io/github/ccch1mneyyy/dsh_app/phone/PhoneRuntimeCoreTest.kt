@@ -72,6 +72,7 @@ class PhoneRuntimeCoreTest {
             var reads = 0
             var observeCalls = 0
             var completeRead = true
+            var targetCompleteRead: Boolean? = null
             var settleTimedOut = false
             var baselineCalls = 0
             var afterBaseline: () -> Unit = {}
@@ -131,13 +132,14 @@ class PhoneRuntimeCoreTest {
                 if (reportReadCounters) waiting.current()?.recordNodes(count)
                 val windows = listOf(UiWindow(1, WindowKind.APP, packageName, null, bounds, root))
                 val native = ScreenFormat.format(ScreenInput(id, "Sample", packageName, 400, 800, false,
-                    windows, captureComplete = completeRead))
+                    windows, captureComplete = completeRead && (targetCompleteRead ?: completeRead)))
                 val ocr = localOcr?.numbered((native.elements.maxOfOrNull { it.id } ?: 0) + 1, 1, packageName)
                 val formatted = ocr?.appendTo(native) ?: native
                 val snapshot = ScreenSnapshot(id, formatted.text, "Sample", packageName,
                     secure = secureRead, hidden = hiddenRead, readPackages = setOf(packageName) + additionalReadPackages)
                 val frame = RuntimeFrame(snapshot, formatted, formatted.elements.map { it.observationKey }, completeRead,
-                    hasSecretFields = formatted.elements.any { it.password || it.secret }, treeNodeVisits = count)
+                    hasSecretFields = formatted.elements.any { it.password || it.secret }, treeNodeVisits = count,
+                    targetComplete = targetCompleteRead ?: completeRead)
                 nativeFrames[id] = frame.copy(snapshot = snapshot.copy(text = native.text), formatted = native,
                     observationKeys = native.elements.map { it.observationKey }) to ScreenFormat.index(windows)
                 return frame
@@ -219,7 +221,8 @@ class PhoneRuntimeCoreTest {
                 val matched = if (original == null || !reference.allowed()) DispatchTargetMatch.Result.Missing else
                     DispatchTargetMatch.resolve(original.dispatchIdentity, original.bounds, current,
                         reference.nodes.count { it.element.dispatchIdentity == original.dispatchIdentity },
-                        reference.frame.complete, fresh.complete, { it.element.dispatchIdentity }, { it.bounds },
+                        reference.frame.complete && reference.frame.targetComplete,
+                        fresh.complete && fresh.targetComplete, { it.element.dispatchIdentity }, { it.bounds },
                         { it.fingerprint == original.fingerprint })
                 return fresh to matched
             }
@@ -261,7 +264,7 @@ class PhoneRuntimeCoreTest {
                         ?: return nativeRefusal(fresh, matched)
                     nativeCapture = fresh
                     val shown = fresh.formatted.elements.singleOrNull { it.ref == found.ref && it.windowId == found.windowId }
-                    val canonical = shown?.takeIf { fresh.complete && fresh.formatted.hidden == 0 }?.let {
+                    val canonical = shown?.takeIf { fresh.complete && fresh.targetComplete && fresh.formatted.hidden == 0 }?.let {
                         PhoneSelector.resolve(PlanSelector.Id(fresh.snapshot.id, it.id), fresh.formatted, fresh.snapshot.id)
                             as? SelectorResolution.Found
                     }
@@ -318,13 +321,14 @@ class PhoneRuntimeCoreTest {
                     val matched = if (original == null || !reference.allowed()) DispatchTargetMatch.Result.Missing else
                         DispatchTargetMatch.resolve(original.dispatchIdentity, original.bounds, current,
                             reference.nodes.count { it.element.dispatchIdentity == original.dispatchIdentity },
-                            reference.frame.complete, latest!!.complete, { it.element.dispatchIdentity }, { it.bounds },
+                            reference.frame.complete && reference.frame.targetComplete,
+                            latest!!.complete && latest!!.targetComplete, { it.element.dispatchIdentity }, { it.bounds },
                             { it.fingerprint == original.fingerprint })
                     val found = (matched as? DispatchTargetMatch.Result.Found)?.target
                         ?: return CollectResult(emptyList(), 0, DispatchTargetMatch.refusal(matched, "list"), snapshot,
                             rejection = CollectRejection.INVALID_TARGET)
                     val shown = latest!!.formatted.elements.singleOrNull { it.ref == found.ref && it.windowId == found.windowId }
-                    val canonical = shown?.takeIf { latest!!.complete && latest!!.formatted.hidden == 0 }?.let {
+                    val canonical = shown?.takeIf { latest!!.complete && latest!!.targetComplete && latest!!.formatted.hidden == 0 }?.let {
                         PhoneSelector.resolve(PlanSelector.Id(snapshot.id, it.id), latest!!.formatted, snapshot.id) as? SelectorResolution.Found
                     }
                     waiting.current()?.request?.onDispatchTargetObserved?.invoke(nativeInfo(screenId,
@@ -2555,21 +2559,24 @@ class PhoneRuntimeCoreTest {
     }
 
     @Test fun aBoundNativeIdUsesOriginalMultiplicityAndCoverageWithoutOrdinalSubstitution() {
-        for (screen in PhoneScreen.entries) for (scenario in listOf("unique", "duplicate", "replaced", "partial_exact", "partial_moved")) Fixture().use { f ->
+        for (screen in PhoneScreen.entries) for (scenario in listOf("unique", "duplicate", "replaced", "partial_exact", "partial_moved",
+            "target_partial_exact", "target_partial_moved")) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             driver.keepRecentRuntime = true
             driver.completeRead = !scenario.startsWith("partial")
+            driver.targetCompleteRead = !scenario.startsWith("target_partial")
             driver.nodes = if (scenario == "duplicate") listOf(button("Target", 10), button("Target", 100))
                 else listOf(button("Target", 10))
             repeat(2) { f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND))) }
             driver.completeRead = true
+            driver.targetCompleteRead = true
             driver.nodes = when (scenario) {
                 "replaced" -> listOf(button("Replacement", 10), button("Target", 100))
-                "partial_exact" -> listOf(button("Target", 10))
+                "partial_exact", "target_partial_exact" -> listOf(button("Target", 10))
                 else -> listOf(button("Target", 100))
             }
             val result = f.runOn(screen, mapOf("do" to "tap", "on" to mapOf("screen" to "${screen.prefix}1", "id" to 1)))
-            val accepted = scenario in listOf("unique", "partial_exact")
+            val accepted = scenario in listOf("unique", "partial_exact", "target_partial_exact")
             assertEquals(scenario, if (accepted) "done" else if (scenario == "replaced") "not_found" else "ambiguous", result["outcome"])
             assertEquals(scenario, if (accepted) 1 else 0, f.actions.size)
             assertEquals(scenario, if (accepted) 6 else 4, driver.reads)

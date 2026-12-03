@@ -106,7 +106,8 @@ class PhoneInterpreterTest {
                 val expected = identity(target)
                 val matched = DispatchTargetMatch.resolve(expected, target.bounds, current.formatted.elements,
                     reference.frame.formatted.elements.count { identity(it) == expected },
-                    reference.frame.complete, current.complete, ::identity, { it.bounds },
+                    reference.frame.complete && reference.frame.targetComplete,
+                    current.complete && current.targetComplete, ::identity, { it.bounds },
                     { it.fingerprint == target.fingerprint })
                 actual = when (matched) {
                     is DispatchTargetMatch.Result.Found -> matched.target
@@ -928,6 +929,98 @@ class PhoneInterpreterTest {
         assertEquals(PlanOutcome.AMBIGUOUS, result.outcome)
         assertEquals(1, host.actions.size)
         assertNull(result.steps.single().satisfiedExpect)
+    }
+
+    @Test fun incompleteSourceIdsCannotProveConditionsOnACompleteNewFrame() {
+        val original = frame("s1", nodes = listOf(button("next", 20), button("next", 100)))
+        val visible = original.formatted
+        val sources = listOf(original.copy(targetComplete = false),
+            original.copy(complete = false, targetComplete = true),
+            original.copy(formatted = FormattedScreen(visible.text, visible.elements, visible.textNodes,
+                visible.poorTree, visible.keys, 1)))
+        val current = frame("s2", nodes = listOf(button("next", 100)))
+        val a = PlanSelector.Id("s1", 1)
+        val b = PlanSelector.Id("s1", 2)
+        val exists = PlanCondition.Exists(a)
+        val gone = PlanCondition.Gone(b)
+        val conditions = listOf(exists, gone, PlanCondition.TextEquals(a, "next"),
+            PlanCondition.AnyOf(listOf(gone, PlanCondition.App("example.app"))),
+            PlanCondition.AllOf(listOf(exists, PlanCondition.App("example.app"))))
+        for (source in sources) for (condition in conditions) for (until in listOf(false, true)) {
+            val host = Host(source).apply { this.current = current }
+            val step = if (until) PlanStep(PlanAction.Wait(condition), optional = true)
+                else tap(expect = condition, optional = true)
+            val result = execute(host, step)
+            assertEquals(PlanOutcome.AMBIGUOUS, result.outcome)
+            assertTrue(result.candidates.isEmpty()) // Source labels are not current-screen candidates.
+            assertEquals(current.snapshot.text, result.screen)
+            assertEquals(0, host.actions.size)
+            assertEquals(1, host.observes)
+            assertEquals(2L, host.now)
+            assertFalse(result.steps.single().skipped)
+            assertNull(result.steps.single().satisfiedExpect)
+            assertNull(result.steps.single().satisfiedUntil)
+        }
+    }
+
+    @Test fun sourceEligibilityChecksGeneratedParentAndWireAliasOrdinals() {
+        fun list(ref: Int, top: Int, child: UiNode) = UiNode(ref = ref, text = "same list",
+            scrollable = true, bounds = Box(0, top, 400, top + 300), children = listOf(child))
+        val parentSource = frame("s1", nodes = listOf(
+            list(30, 0, UiNode(ref = 31, text = "next", clickable = true, bounds = Box(20, 40, 380, 90))),
+            list(40, 350, UiNode(ref = 41, text = "next", clickable = true, bounds = Box(20, 390, 380, 440)))))
+            .copy(targetComplete = false)
+        val child = parentSource.formatted.elements.single { it.ref == 41 }
+        val parentId = PlanSelector.Id("s1", child.id)
+        val parentBound = PhoneSelector.bind(parentId, "s1", parentSource.formatted)!!
+        assertEquals(1, (parentBound.within as PlanSelector.Literal).index)
+        val raw = "x".repeat(47) + "1234567890123"
+        val short = BackgroundTree.cap(BackgroundTree.label(raw, "", filled = false, password = false, secret = false))
+        val aliasSource = backgroundFrame("b1", listOf(short, raw, short))
+            .copy(targetComplete = false)
+        val aliasId = PlanSelector.Id("b1", 4)
+        val aliasBound = PhoneSelector.bind(aliasId, "b1", aliasSource.formatted)!!
+        assertNotNull(aliasBound.bound)
+        assertNotNull(aliasBound.index)
+        for ((source, id) in listOf(parentSource to parentId, aliasSource to aliasId)) {
+            val host = Host(source).apply { current = source.copy(complete = true, targetComplete = true) }
+            val result = execute(host, PlanStep(PlanAction.Wait(PlanCondition.Exists(id)), optional = true))
+            assertEquals(PlanOutcome.AMBIGUOUS, result.outcome)
+            assertEquals(0, host.actions.size)
+            assertEquals(1, host.observes)
+            assertTrue(result.candidates.isEmpty())
+            assertFalse(result.steps.single().skipped)
+        }
+    }
+
+    @Test fun anEligibleSourceParentDoesNotRequireItsFutureOuterTargetToExist() {
+        fun list(children: List<UiNode>) = UiNode(ref = 10, desc = "list", scrollable = true,
+            bounds = bounds, children = children)
+        val oldList = list(listOf(button("old")))
+        val source = frame("s1", nodes = listOf(oldList)).copy(targetComplete = false)
+        val parent = source.formatted.elements.single { it.ref == 10 }
+        val future = PlanSelector.Literal(text = "future", index = 0,
+            within = PlanSelector.Id("s1", parent.id))
+        assertSame(SelectorResolution.NotFound, PhoneSelector.resolve(future, source.formatted, "s1"))
+        val current = frame("s2", nodes = listOf(list(listOf(button("future")))))
+        assertTrue(PhoneSelector.resolve(future, current.formatted, "s1", source.formatted) is SelectorResolution.Found)
+        val host = Host(source).apply { this.current = current }
+        val result = execute(host, PlanStep(PlanAction.Tap(future)))
+        assertEquals("source=${source.snapshot.text}\ncurrent=${current.snapshot.text}\n${result.message}",
+            PlanOutcome.DONE, result.outcome)
+        assertEquals(1, host.actions.size)
+        assertEquals(1, host.observes)
+    }
+
+    @Test fun aUniqueSourcePredicateRemainsUsableWithPartialTargetCoverage() {
+        val source = frame("s1").copy(targetComplete = false)
+        val current = frame("s2")
+        val host = Host(source).apply { this.current = current }
+        val result = execute(host, PlanStep(PlanAction.Wait(PlanCondition.Exists(PlanSelector.Id("s1", 1)))))
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(0, host.actions.size)
+        assertEquals(1, host.observes)
+        assertNotNull(result.steps.single().satisfiedUntil)
     }
 
     @Test fun anUnmetSecondExpectationPreventsTheThirdDispatch() {

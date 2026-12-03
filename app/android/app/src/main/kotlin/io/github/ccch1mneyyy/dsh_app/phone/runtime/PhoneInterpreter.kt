@@ -430,13 +430,19 @@ internal class PhoneInterpreter(
     }
 
     private fun bindSelector(selector: PlanSelector, actionScope: Boolean = false): Bound<PlanSelector.Literal> {
-        fun referenceId(value: PlanSelector): String? = when (value) {
-            is PlanSelector.Id -> value.screen
+        fun referenceId(value: PlanSelector): PlanSelector.Id? = when (value) {
+            is PlanSelector.Id -> value
             is PlanSelector.Literal -> value.within?.let(::referenceId)
         }
         val id = referenceId(selector) ?: return Bound.Value(selector as PlanSelector.Literal)
-        val reference = (if (actionScope && selector is PlanSelector.Literal) host.latestReference(id)
-            else host.reference(id)) ?: return Bound.Failed(PlanOutcome.NOT_FOUND)
+        val reference = (if (actionScope && selector is PlanSelector.Literal) host.latestReference(id.screen)
+            else host.reference(id.screen)) ?: return Bound.Failed(PlanOutcome.NOT_FOUND)
+        if (!reference.complete || !reference.targetComplete || reference.formatted.hidden != 0) {
+            // Only the source id must be eligible; an outer literal may appear in a later frame.
+            if (PhoneSelector.resolve(id, reference.formatted, reference.snapshot.id,
+                    complete = false) is SelectorResolution.Ambiguous)
+                return Bound.Failed(PlanOutcome.AMBIGUOUS)
+        }
         val literal = PhoneSelector.bind(selector, reference.snapshot.id, reference.formatted)
             ?: return Bound.Failed(PlanOutcome.NOT_FOUND)
         return Bound.Value(literal)
