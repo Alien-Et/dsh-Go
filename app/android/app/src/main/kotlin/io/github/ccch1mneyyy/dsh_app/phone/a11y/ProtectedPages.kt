@@ -68,8 +68,11 @@ object ProtectedPages {
 
     private fun namesRecipient(message: String, label: String): Boolean {
         // AOSP's English template has an explicit app-name slot before "to".
-        Regex("^(?:Always )?Allow\\s+(.+?)\\s+to\\b", RegexOption.IGNORE_CASE)
-            .find(message)?.let { return it.groupValues[1].trim() == label }
+        Regex("^(?:Always )?Allow\\s+", RegexOption.IGNORE_CASE).find(message)?.let { prefix ->
+            val rest = message.substring(prefix.range.last + 1)
+            return rest.startsWith(label) && Regex("^\\s+to\\b", RegexOption.IGNORE_CASE)
+                .containsMatchIn(rest.substring(label.length))
+        }
         // Chinese controller strings use quoted names or put the name immediately after 允许.
         // Require the following permission verb as well: a label occurring in the permission
         // description (e.g. 相机), or a prefix of another app's name, is not the recipient.

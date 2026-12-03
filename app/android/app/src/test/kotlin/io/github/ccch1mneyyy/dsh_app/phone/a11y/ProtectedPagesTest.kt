@@ -76,6 +76,36 @@ class ProtectedPagesTest {
             mapOf("weather.app" to "天气", "camera.app" to "相机")))
     }
 
+    @Test fun englishAppLabelsMayContainThePermissionDelimiter() {
+        val apps = mapOf("drawing.app" to "How to Draw")
+        for (message in listOf("Allow How to Draw to use the camera?",
+            "Always Allow How to Draw to use location?")) {
+            val request = ProtectedPages.runtimePermission(window(message), 2, apps)
+            assertEquals("drawing.app", request?.packageName)
+            assertEquals("How to Draw", request?.appLabel)
+            assertEquals(message, request?.description)
+            assertEquals(request, ProtectedPages.runtimePermission(controller, message, apps))
+        }
+    }
+
+    @Test fun englishRecipientLabelsAreLiteralAndCaseSensitive() {
+        val apps = mapOf("drawing.app" to "Draw [to].*")
+        assertEquals("drawing.app", ProtectedPages.runtimePermission(
+            window("ALLOW Draw [to].* TO use the camera?"), 2, apps)?.packageName)
+        assertNull(ProtectedPages.runtimePermission(window("Allow Draw to anything to use the camera?"), 2, apps))
+        assertNull(ProtectedPages.runtimePermission(window("Allow DRAW [to].* to use the camera?"), 2, apps))
+    }
+
+    @Test fun completeEnglishLabelsDoNotMatchLongerNamesOrResolveAmbiguity() {
+        val message = "Allow How to Draw to use the camera?"
+        assertNull(ProtectedPages.runtimePermission(window("Allow How to Draw Pro to use the camera?"), 2,
+            mapOf("drawing.app" to "How to Draw")))
+        assertNull(ProtectedPages.runtimePermission(window(message), 2,
+            mapOf("one.app" to "How to Draw", "two.app" to "How to Draw")))
+        assertNull(ProtectedPages.runtimePermission(window(message), 2,
+            mapOf("short.app" to "How", "drawing.app" to "How to Draw")))
+    }
+
     @Test fun oneTimeAndAlwaysButtonsAreStillBoundToTheSameActualRequest() {
         for (button in listOf("permission_allow_button", "permission_allow_always_button",
             "permission_allow_foreground_only_button", "permission_allow_one_time_button"))
