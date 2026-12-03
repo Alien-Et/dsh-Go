@@ -42,6 +42,38 @@ class _Run {
 }
 
 void main() {
+  test('a literal completion substring needs a complete native observation', () async {
+    for (final partial in [false, true]) {
+      final native = PhoneOperatorLegacy(call: (_, _) => throw StateError('unexpected read'));
+      final initial = await native.initial(
+        PhoneOperatorToolOutput(
+          '屏幕 s1 · App · 竖屏 · 键盘收起 · 共 1 项\n[1] 文本 Order 123 saved'
+          '${partial ? '\n提示：部分窗口或元素读不到' : ''}',
+        ),
+        PhoneOperatorCancellation(),
+      );
+      for (final evidence in ['"evidence":["123 saved"]', '"evidence_rows":["[9] 文本 Order 123 saved"]']) {
+        var requests = 0;
+        final result = await runPhoneOperator(
+          goal: 'Save order',
+          initialScreen: initial.screen,
+          cancellation: PhoneOperatorCancellation(),
+          maxSteps: 2,
+          timeBudget: const Duration(seconds: 2),
+          request: (_, _, _) {
+            requests++;
+            return Stream.value('{"done":true,$evidence}\n');
+          },
+          execute: (_, _, _) => throw StateError('unexpected action'),
+        );
+        expect(result.completed, !partial, reason: '$partial $evidence');
+        expect(requests, 1);
+        expect(result.confirmedActions, isEmpty);
+        expect(result.evidence, partial ? isEmpty : ['[1] 文本 Order 123 saved']);
+      }
+    }
+  });
+
   test('a predicted row completes in the action response after its first number changes', () async {
     final run = _Run();
     const actual = '    [2] 文本 Saved';

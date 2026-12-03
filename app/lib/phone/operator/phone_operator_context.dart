@@ -13,7 +13,7 @@ const phoneOperatorRules =
     '条件用 exists/gone/changed/text_equals/any/all；可带 expect/optional/timeout_ms。'
     '编号只用于刚看到的屏幕；后续步骤用明确的字面选择器。不确定就等新屏，不猜。'
     '发送、提交、支付等动作结果不明时不要重试。'
-    '完成时单独一行 {"done":true,"evidence":["当前屏幕能证明目标达成的完整元素行原文"]}。'
+    '完成时单独一行 {"done":true,"evidence":["当前屏幕能证明目标达成的元素行原文片段"]}。'
     '预拟完整行仅首编号不确定时，可用 evidence_rows 代替 evidence；沿用首尾空白规则，只忽略行首方括号内数字，'
     '其余字符不变且须唯一匹配当前一整行。'
     '无法继续时用 {"handoff":"原因"}。';
@@ -54,13 +54,12 @@ class PhoneOperatorScreen {
 
   /// Return the source rows, retaining their actual indentation.
   List<String>? verifyEvidence(List<String> quotes) {
-    final rows = {
-      for (final line in const LineSplitter().convert(text))
-        if (_element.hasMatch(line)) line.trim(): line,
-    };
+    final rows = const LineSplitter().convert(text).where(_element.hasMatch).toList();
     final evidence = <String>[];
     for (final quote in quotes) {
-      final row = rows[quote.trim()];
+      final literal = quote.trim();
+      if (literal.isEmpty) return null;
+      final row = rows.where((line) => line.contains(literal)).firstOrNull;
       if (row == null) return null;
       evidence.add(row);
     }

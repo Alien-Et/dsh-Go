@@ -222,6 +222,9 @@ class _Frame extends PhoneOperatorScreen {
   final bool partial, fromRead, quotedLabels;
   final _OcrAppendix? ocr;
 
+  @override
+  List<String>? verifyEvidence(List<String> quotes) => partial ? null : super.verifyEvidence(quotes);
+
   static _Frame? parse(String text, {bool fromRead = false}) {
     final lines = const LineSplitter().convert(text);
     if (_ambiguousHeaders(lines)) return null;
