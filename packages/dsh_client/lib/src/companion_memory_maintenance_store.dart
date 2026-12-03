@@ -882,7 +882,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
                 ? (source['role'] == 'user' || isCompanionScreenMemorySource(source)) &&
                       (kind == 'organize' ? _agentSourceOnDay(source, localDay!) : source['character_id'] == null)
                 : source['character_id'] == characterId))
-          source,
+          _memorySourceView(source),
     ];
   }
 

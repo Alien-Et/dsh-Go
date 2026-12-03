@@ -1420,7 +1420,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       throw const _AgentMemoryRejected('invalid_sources');
     }
     final available = turn['origin_kind'] == 'chat'
-        ? <MemoryRow>[_agentCurrentSource(turn)]
+        ? <MemoryRow>[_memorySourceView(_agentCurrentSource(turn))]
         : _agentMaintenanceSources(_agentClaim(turn['claim_id'] as String), turn['character_id'] as String?);
     final wanted = rawSources == null
         ? !preserve && turn['origin_kind'] == 'chat'
@@ -1439,11 +1439,16 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       basis = math.max(basis, source['first_seq'] as int);
       sourceAt = math.max(sourceAt, (source['edited_at_utc'] ?? source['said_at_utc']) as int);
     }
+    if (_sourcesExcludeFact(text, [
+      ...sources,
+      ..._agentProofSources({...references.keys, if (retained != null) id}),
+    ])) throw const _AgentMemoryRejected('source_fact_forgotten');
     final proofGroups = <List<MemoryRow>>[
       if (sources.isNotEmpty)
         [
           for (final source in sources)
-            {'message_id': source['id'], 'source_rev': source['source_rev'], 'quote': source['text']},
+            for (final quote in source['quote_parts'] as List<String>? ?? [source['text'] as String])
+              {'message_id': source['id'], 'source_rev': source['source_rev'], 'quote': quote},
         ],
     ];
     final cleanupSources = <MemoryRow>[
@@ -1587,6 +1592,21 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     return const ['our_story', 'impression'].contains(collection)
         ? source['character_id'] == character
         : source['role'] == 'user';
+  }
+
+  List<MemoryRow> _agentProofSources(Set<String> cards) {
+    if (cards.isEmpty) return const [];
+    return [
+      for (final source in _db.select('''
+        WITH RECURSIVE proofs(id) AS (
+          SELECT value FROM json_each(?)
+          UNION SELECT r.parent_card_id FROM memory_card_references r JOIN proofs p ON p.id=r.card_id
+        )
+        SELECT DISTINCT m.* FROM proofs p JOIN memory_card_sources s ON s.card_id=p.id
+          JOIN memory_messages m ON m.id=s.message_id AND m.source_rev=s.source_rev
+      ''', [jsonEncode(cards.toList())]))
+        Map<String, Object?>.from(source),
+    ];
   }
 
   void _agentValidateReferencePlan(Map<String, Map<String, int>> planned, Set<String> deleted) {
@@ -1819,6 +1839,9 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     final referencePlan = {targetId: targetRefs, for (final write in writes.values) write.id: write.references};
     _agentValidateReferencePlan(referencePlan, fromIds);
     final text = input['text'] == null ? target['text'] as String : _agentText(input, 'text');
+    if (_sourcesExcludeFact(text, _agentProofSources({targetId, ...fromIds}))) {
+      throw const _AgentMemoryRejected('source_fact_forgotten');
+    }
     if (text != target['text']) {
       final controlled = _bodyControlledTopics(text, characterId: target['character_id'] as String?);
       final participants = mergedTopics.map((row) => row['id']).toSet();
