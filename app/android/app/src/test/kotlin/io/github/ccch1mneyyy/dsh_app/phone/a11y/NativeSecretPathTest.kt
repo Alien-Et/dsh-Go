@@ -58,6 +58,15 @@ class NativeSecretPathTest {
         }
     }
 
+    @Test fun reversedNativeExtentsRemainUnknownWhenIntegerSubtractionOverflows() {
+        for (bounds in listOf(Box(Int.MAX_VALUE,620,Int.MIN_VALUE,680),
+                              Box(250,Int.MAX_VALUE,390,Int.MIN_VALUE))) {
+            val observed = observe(windows(password(bounds)))
+            assertFalse(point(observed))
+            assertTrue(point(observed, unlocked = true))
+        }
+    }
+
     @Test fun fieldsOutsideTheVisibleTextBudgetStillProtectTheirNativePath() {
         val filler = (0 until 40).map { UiNode(bounds = Box(0, it * 10, 200, it * 10 + 9),
             text = "Ordinary listing item $it with enough description to use the page budget") }

@@ -61,7 +61,9 @@ internal class ScreenObservation(
 
     fun secretFieldsOnPath(previous: ScreenObservation, x: Int, y: Int, x2: Int, y2: Int): Boolean {
         // The old image may mask a field that moved; an unreadable extent cannot prove separation.
-        fun intersects(bounds: List<Box>) = bounds.any { it.isEmpty || it.intersectsSegment(x, y, x2, y2) }
+        fun intersects(bounds: List<Box>) = bounds.any {
+            it.right <= it.left || it.bottom <= it.top || it.isEmpty || it.intersectsSegment(x, y, x2, y2)
+        }
         return intersects(secretBounds) || intersects(previous.secretBounds)
     }
 
