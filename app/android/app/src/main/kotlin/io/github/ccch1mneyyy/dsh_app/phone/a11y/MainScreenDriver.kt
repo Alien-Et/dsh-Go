@@ -853,7 +853,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             refuseHalted(allowed)?.let { return it }
             actionBeforeImage = null
             val previous = latest
-            if (action !is PhoneAction.TapXY && previous?.screen?.poorTree == true) {
+            if (action !is PhoneAction.TapXY && previous?.screen?.poorTree == true &&
+                (action is PhoneAction.Key || action.screenId == previous.id)) {
                 val remaining = actionDeadline - SystemClock.uptimeMillis()
                 if (remaining > 0) {
                     val beforeCap = capture(minOf(CAPTURE_MS, remaining))
