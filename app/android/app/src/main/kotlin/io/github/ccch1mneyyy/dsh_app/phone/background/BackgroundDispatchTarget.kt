@@ -59,6 +59,13 @@ internal object BackgroundDispatchTarget {
         value(Proto.ACTION_ATTEMPTED) == false && value(Proto.ACCEPTED) == null &&
         (value(Proto.DISPATCH_TARGET_INDEX) as? Int)?.let { it > 0 } == true
 
+    /** A successful response must acknowledge the requested dispatch-target check. */
+    fun acknowledged(value: (String) -> Any?, screenId: String): Boolean {
+        if (value(Proto.DISPATCH_TARGET_RECHECK) != 0) return false
+        val actual = (value(Proto.DISPATCH_TARGET_FACTS) as? String)?.let(::target) ?: return false
+        return actual.screenId == screenId && actual.elementId == value(Proto.DISPATCH_TARGET_INDEX)
+    }
+
     fun selector(value: PlanSelector.Literal): String {
         val bindings = mutableListOf<Any?>()
         var current: PlanSelector.Literal? = value

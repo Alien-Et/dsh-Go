@@ -656,6 +656,12 @@ class BackgroundDisplay internal constructor(
                 dispatch(allowed) { OwnerScopeProtocol.execute(channel(), ownerToken, request, it) }
             } catch (error: Exception) { clearSnapshot(); throw error }
                 ?: return ActionResult(false, PhoneTasks.STOPPED_MESSAGE)
+            if ((request.containsKey(Proto.DISPATCH_TARGET_AUTHORIZATION) || request.containsKey(Proto.DISPATCH_SELECTOR)) &&
+                response.get(Proto.OK) == true && !BackgroundDispatchTarget.acknowledged(response::get, action.screenId)) {
+                response.putBoolean(Proto.OK, false)
+                response.putString(Proto.ERROR, "dispatchTargetUnverified")
+                response.remove(Proto.DISPATCH_TARGET_FACTS)
+            }
             val actualUid = response.get(Proto.TARGET_UID)
             if (!BackgroundDispatchTarget.recheck(response::get) ||
                 !TargetIdentity.supported(response.get(Proto.TARGET_IDENTITY_VERSION)) ||
@@ -1224,6 +1230,7 @@ class BackgroundDisplay internal constructor(
                     nativeChecked = native?.get(i)?.checked,
                     nativeLabelHash = native?.get(i)?.labelHash,
                     nativeIdentityCount = native?.get(i)?.identityCount,
+                    nativeCaptureComplete = native?.get(i)?.complete == true,
                 ),
             )
         }

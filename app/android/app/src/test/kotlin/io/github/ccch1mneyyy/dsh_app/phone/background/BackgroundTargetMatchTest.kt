@@ -12,9 +12,29 @@ class BackgroundTargetMatchTest {
                         window: Int = 41, checked: Boolean? = null, viewId: String? = "example:id/target") =
         Element(id, "按钮", BackgroundTree.label(label, "", false, false, false), Region.MIDDLE, viewId = viewId,
             nativeWindowId = window, nativeBounds = bounds, nativeChecked = checked,
-            nativeLabelHash = BackgroundTree.labelHash(label, "", false, false, false))
-    private fun match(old: Element, current: List<Element>, original: List<Element> = listOf(old)) =
-        BackgroundTargetMatch.resolve(BackgroundTargetMatch.request(old, original)::get, current)
+            nativeLabelHash = BackgroundTree.labelHash(label, "", false, false, false), nativeCaptureComplete = true)
+    private fun match(old: Element, current: List<Element>, original: List<Element> = listOf(old), complete: Boolean = true) =
+        BackgroundTargetMatch.resolve(BackgroundTargetMatch.request(old, original)::get, current, complete)
+
+    @Test fun anIncompletePublishedFrameCannotFollowAMovedTarget() {
+        val old = element().copy(nativeCaptureComplete = false)
+        assertEquals(0, BackgroundTargetMatch.request(old, listOf(old))[Proto.EXPECT_CAPTURE_COMPLETE])
+        assertEquals(DispatchTargetMatch.Result.Ambiguous(1, incomplete = true), match(old, listOf(element(bounds = right))))
+    }
+
+    @Test fun anIncompleteDispatchFrameCannotFollowAMovedTarget() {
+        assertEquals(DispatchTargetMatch.Result.Ambiguous(1, incomplete = true),
+            match(element(), listOf(element(bounds = right)), complete = false))
+    }
+
+    @Test fun incompleteFramesStillPermitAnExactTargetButMissingCompletenessDoesNotPermitFallback() {
+        val old = element().copy(nativeCaptureComplete = false)
+        val exact = element()
+        assertSame(exact, (match(old, listOf(exact), complete = false) as DispatchTargetMatch.Result.Found<Element>).target)
+        val request = BackgroundTargetMatch.request(element(), listOf(element())) - Proto.EXPECT_CAPTURE_COMPLETE
+        assertEquals(DispatchTargetMatch.Result.Ambiguous(1, incomplete = true),
+            BackgroundTargetMatch.resolve(request::get, listOf(element(bounds = right)), true))
+    }
 
     @Test fun aMovedUniqueNativeTargetUsesItsNewIndexAndBounds() {
         val old = element()
@@ -118,14 +138,14 @@ class BackgroundTargetMatchTest {
     }
 
     @Test fun nativeIdentitySurvivesTheActualRequestCodecWithoutChangingPublicText() {
-        val native = mapOf<String, Any?>(Proto.ELEMENT_MATCH_VERSION to 1,
+        val native = mapOf<String, Any?>(Proto.ELEMENT_MATCH_VERSION to 1, Proto.TREE_COMPLETE to true,
             Proto.A_WINDOW_ID to intArrayOf(73), Proto.A_NATIVE_BOUNDS to intArrayOf(10, 20, 90, 60),
             Proto.A_CHECKED to intArrayOf(0), Proto.A_MATCH_COUNT to intArrayOf(2),
             Proto.A_LABEL_HASH to arrayOf(BackgroundTree.labelHash("选项|c=false", "", false, false, false)))
         val decoded = checkNotNull(BackgroundTargetMatch.native(1, native::get)).single()
         val ordinary = Element(1, "勾选框", "选项|c=false", Region.MIDDLE, viewId = null,
             nativeWindowId = decoded.windowId, nativeBounds = decoded.bounds, nativeChecked = decoded.checked,
-            nativeLabelHash = decoded.labelHash, nativeIdentityCount = decoded.identityCount)
+            nativeLabelHash = decoded.labelHash, nativeIdentityCount = decoded.identityCount, nativeCaptureComplete = decoded.complete)
         val expected = checkNotNull(BackgroundTargetMatch.expected(BackgroundTargetMatch.request(ordinary, listOf(ordinary))::get))
         assertEquals(73, expected.identity.windowId)
         assertEquals(false, expected.identity.checked)
@@ -133,6 +153,8 @@ class BackgroundTargetMatchTest {
         assertEquals("选项|c=false", expected.identity.label)
         assertEquals(ordinary.nativeLabelHash, expected.identity.labelHash)
         assertEquals(2, BackgroundTargetMatch.request(ordinary, listOf(ordinary))[Proto.EXPECT_MATCH_COUNT])
+        assertEquals(1, BackgroundTargetMatch.request(ordinary, listOf(ordinary))[Proto.EXPECT_CAPTURE_COMPLETE])
+        assertFalse(checkNotNull(BackgroundTargetMatch.native(1, (native - Proto.TREE_COMPLETE)::get)).single().complete)
         assertNull(ordinary.bounds)
         val plain = BackgroundTree.render("b1", "Example", true, false, listOf(ordinary), true, false)
         val before = BackgroundTree.render("b1", "Example", true, false, listOf(ordinary.copy(
@@ -147,9 +169,9 @@ class BackgroundTargetMatchTest {
         assertNull(BackgroundTargetMatch.expected(request::get))
         assertFalse(request.containsKey(Proto.ELEMENT_MATCH_VERSION))
         val same = element(bounds = right)
-        assertSame(same, (BackgroundTargetMatch.resolve(request::get, listOf(same)) as DispatchTargetMatch.Result.Found<Element>).target)
+        assertSame(same, (BackgroundTargetMatch.resolve(request::get, listOf(same), true) as DispatchTargetMatch.Result.Found<Element>).target)
         assertEquals(DispatchTargetMatch.Result.Missing,
-            BackgroundTargetMatch.resolve(request::get, listOf(same.copy(label = "其他"))))
+            BackgroundTargetMatch.resolve(request::get, listOf(same.copy(label = "其他")), true))
     }
 
     @Test fun absentOrInconsistentNativeArraysDoNotInventAWindow() {

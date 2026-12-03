@@ -14,23 +14,45 @@ class DispatchTargetMatchTest {
     private fun window(vararg nodes: UiNode, id: Int = 7) = listOf(UiWindow(id, WindowKind.APP, "example.app", null,
         display, UiNode(bounds = display, children = nodes.toList())))
     private fun target(windows: List<UiWindow>) = ScreenFormat.format(ScreenInput("s1", "Example", "example.app",
-        400, 800, false, windows)).elements.first()
+        400, 800, false, windows, captureComplete = windows.all { it.root != null })).elements.first()
     private fun match(old: ScreenElement, current: List<UiWindow>) = DispatchTargetMatch.resolve(
         old.dispatchIdentity, old.bounds, ScreenFormat.index(current),
-        previousMatchCount = old.dispatchIdentityCount, identity = { it.target?.dispatchIdentity },
+        previousMatchCount = old.dispatchIdentityCount, previousComplete = old.dispatchCaptureComplete,
+        currentComplete = current.all { it.root != null }, identity = { it.element.dispatchIdentity },
         bounds = { it.bounds }, exact = { it.fingerprint == old.fingerprint })
+
+    @Test fun anIncompletePublishedFrameCannotFollowAMovedTarget() {
+        val incomplete = window(button()) + UiWindow(8, WindowKind.APP, "example.app", null, display, null)
+        val old = target(incomplete)
+        assertFalse(old.dispatchCaptureComplete)
+        val result = match(old, window(button(bounds = moved)))
+        assertEquals(DispatchTargetMatch.Result.Ambiguous(1, incomplete = true), result)
+        assertTrue(DispatchTargetMatch.refusal(result, old.label).contains("当前屏幕不完整"))
+    }
+
+    @Test fun anIncompleteDispatchFrameCannotFollowAMovedTarget() {
+        val current = window(button(bounds = moved)) + UiWindow(8, WindowKind.APP, "example.app", null, display, null)
+        assertEquals(DispatchTargetMatch.Result.Ambiguous(1, incomplete = true), match(target(window(button())), current))
+    }
+
+    @Test fun incompleteFramesStillPermitAnExactTargetAndRefuseAnUnseenOne() {
+        val gap = UiWindow(8, WindowKind.APP, "example.app", null, display, null)
+        val old = target(window(button()) + gap)
+        assertTrue(match(old, window(button()) + gap) is DispatchTargetMatch.Result.Found)
+        assertEquals(DispatchTargetMatch.Result.Ambiguous(0, incomplete = true), match(old, listOf(gap)))
+    }
 
     @Test fun aUniqueNativeIdentityUsesTheNewBounds() {
         val old = target(window(button()))
         val result = match(old, window(button(bounds = moved))) as DispatchTargetMatch.Result.Found
         assertEquals(moved, result.target.bounds)
-        assertEquals(moved, result.target.target!!.bounds)
-        assertEquals(old.dispatchIdentity, result.target.target!!.dispatchIdentity)
+        assertEquals(moved, result.target.element.bounds)
+        assertEquals(old.dispatchIdentity, result.target.element.dispatchIdentity)
     }
 
     @Test fun theExactTargetWinsEvenWhenAnotherIdenticalTargetMoved() {
         val previous = ScreenFormat.format(ScreenInput("s1", "Example", "example.app", 400, 800, false,
-            window(button(), button(bounds = other, ref = 2)))).elements
+            window(button(), button(bounds = other, ref = 2)), captureComplete = true)).elements
         val old = previous.first()
         val result = match(old, window(button(), button(bounds = moved, ref = 2))) as DispatchTargetMatch.Result.Found
         assertEquals(1, result.target.ref)
@@ -39,7 +61,7 @@ class DispatchTargetMatchTest {
 
     @Test fun aRemainingMovedDuplicateCannotStandInForTheMissingOriginal() {
         val original = ScreenFormat.format(ScreenInput("s1", "Example", "example.app", 400, 800, false,
-            window(button(), button(bounds = other, ref = 2)))).elements
+            window(button(), button(bounds = other, ref = 2)), captureComplete = true)).elements
         val result = match(original.first(), window(button(bounds = moved, ref = 2)))
         assertEquals(DispatchTargetMatch.Result.Ambiguous(1, previousCount = 2), result)
         assertTrue(DispatchTargetMatch.refusal(result, "Continue").contains("原屏有 2 个"))
@@ -82,8 +104,8 @@ class DispatchTargetMatchTest {
             hint = "Search", text = value, viewId = "query", editable = true, bounds = bounds)
         val old = target(window(field("old contents", original)))
         val result = match(old, window(field("new contents", moved))) as DispatchTargetMatch.Result.Found
-        assertEquals("new contents", result.target.target!!.value)
-        assertEquals(old.dispatchIdentity, result.target.target!!.dispatchIdentity)
+        assertEquals("new contents", result.target.element.value)
+        assertEquals(old.dispatchIdentity, result.target.element.dispatchIdentity)
         assertNotEquals(old.fullText, result.target.fullText)
     }
 }

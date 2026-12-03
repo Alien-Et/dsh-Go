@@ -55,6 +55,8 @@ data class Element(
     val nativeLabelHash: String? = null,
     /** Same-capture multiplicity before the emitted prefix is capped. */
     val nativeIdentityCount: Int? = null,
+    /** Native capture completeness, before the wire prefix is capped. */
+    val nativeCaptureComplete: Boolean = false,
     /** Same-dispatch literal projection only; never part of ordinary screen arrays or identity. */
     internal val selectorRecordable: Boolean? = null,
     /** Public canonical target from this same selection, separate from the requested predicate. */

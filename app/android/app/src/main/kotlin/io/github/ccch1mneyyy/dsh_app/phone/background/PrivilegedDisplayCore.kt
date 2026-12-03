@@ -370,7 +370,11 @@ class PrivilegedDisplayCore internal constructor(
             if (captureBefore) beforeTree = DispatchTree(read.elements, read.complete, read.hasSecrets, read.dispatchTargetId)
             read.dispatchTarget?.let { actual ->
                 BackgroundDispatchObservation.attach(encode = { BackgroundDispatchTarget.target(actual) },
-                    publish = { response.putString(Proto.DISPATCH_TARGET_FACTS, it) })
+                    publish = {
+                        response.putInt(Proto.DISPATCH_TARGET_RECHECK, 0)
+                        response.putInt(Proto.DISPATCH_TARGET_INDEX, actual.elementId)
+                        response.putString(Proto.DISPATCH_TARGET_FACTS, it)
+                    })
             }
         } else null
         when (op) {
@@ -1895,7 +1899,7 @@ class PrivilegedDisplayCore internal constructor(
         val literal = if (request.containsKey(Proto.DISPATCH_SELECTOR))
             (request.get(Proto.DISPATCH_SELECTOR) as? String)?.let(BackgroundDispatchTarget::selector)
                 ?: throw Fault("invalidArguments") else null
-        val matched = if (literal == null) BackgroundTargetMatch.resolve(request::get, elements) else {
+        val matched = if (literal == null) BackgroundTargetMatch.resolve(request::get, elements, tree.complete) else {
             // The selector sees the same bounded native prefix that its dispatch observation carries.
             val count = detailedElements(tree.elements, tree.complete).getInt(Proto.COUNT)
             val facts = elements.take(count).mapIndexed { index, element ->

@@ -10,7 +10,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.SelectorResolution
 
 /** Ordinary native element identities. These fields never grant screenshot coordinates. */
 internal object BackgroundTargetMatch {
-    data class Native(val windowId: Int, val bounds: ElementBounds, val checked: Boolean?, val labelHash: String, val identityCount: Int)
+    data class Native(val windowId: Int, val bounds: ElementBounds, val checked: Boolean?, val labelHash: String,
+                      val identityCount: Int, val complete: Boolean)
     data class Reference(val identity: DispatchTargetMatch.Identity, val bounds: Box)
 
     fun native(count: Int, value: (String) -> Any?): List<Native>? {
@@ -22,7 +23,8 @@ internal object BackgroundTargetMatch {
         val counts = (value(Proto.A_MATCH_COUNT) as? IntArray)?.takeIf { it.size == count && it.all { matches -> matches > 0 } } ?: return null
         return List(count) { index -> Native(windows[index],
             ElementBounds(bounds[index * 4], bounds[index * 4 + 1], bounds[index * 4 + 2], bounds[index * 4 + 3]),
-            checked[index].takeUnless { it == -1 }?.let { it == 1 }, labels[index] as String, counts[index]) }
+            checked[index].takeUnless { it == -1 }?.let { it == 1 }, labels[index] as String, counts[index],
+            value(Proto.TREE_COMPLETE) == true) }
     }
 
     fun identityCounts(elements: List<Element>): IntArray {
@@ -53,6 +55,7 @@ internal object BackgroundTargetMatch {
             put(Proto.EXPECT_CHECKED, native.identity.checked?.let { if (it) 1 else 0 } ?: -1)
             put(Proto.EXPECT_MATCH_COUNT, element.nativeIdentityCount ?: original.count { reference(it)?.identity == native.identity })
             put(Proto.EXPECT_LABEL_HASH, native.identity.labelHash)
+            put(Proto.EXPECT_CAPTURE_COMPLETE, if (element.nativeCaptureComplete) 1 else 0)
             put(Proto.EXPECT_BOUNDS, with(native.bounds) { intArrayOf(left, top, right, bottom) })
         }
     }
@@ -70,12 +73,13 @@ internal object BackgroundTargetMatch {
             label, checked.takeUnless { it == -1 }?.let { it == 1 }, labelHash), Box(bounds[0], bounds[1], bounds[2], bounds[3]))
     }
 
-    fun resolve(value: (String) -> Any?, current: List<Element>): DispatchTargetMatch.Result<Element> {
+    fun resolve(value: (String) -> Any?, current: List<Element>, complete: Boolean): DispatchTargetMatch.Result<Element> {
         if (value(Proto.ELEMENT_MATCH_VERSION) == 1) {
             val previous = expected(value) ?: return DispatchTargetMatch.Result.Missing
             val native = current.filter { reference(it) != null }
             return DispatchTargetMatch.resolve(previous.identity, previous.bounds, native,
                 previousMatchCount = value(Proto.EXPECT_MATCH_COUNT) as? Int ?: 0,
+                previousComplete = value(Proto.EXPECT_CAPTURE_COMPLETE) == 1, currentComplete = complete,
                 identity = { reference(it)?.identity }, bounds = { checkNotNull(reference(it)).bounds },
                 exact = { reference(it) == previous })
         }

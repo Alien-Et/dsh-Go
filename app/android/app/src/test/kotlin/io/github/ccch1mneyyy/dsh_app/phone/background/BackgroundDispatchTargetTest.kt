@@ -182,6 +182,24 @@ class BackgroundDispatchTargetTest {
         }
     }
 
+    @Test fun aSuccessfulTargetedReplyRequiresBothTheCheckMarkerAndMatchingFacts() {
+        val actual = target().copy(elementId = 2)
+        val reply = mapOf<String, Any?>(Proto.DISPATCH_TARGET_RECHECK to 0,
+            Proto.DISPATCH_TARGET_INDEX to 2, Proto.DISPATCH_TARGET_FACTS to BackgroundDispatchTarget.target(actual))
+        assertTrue(BackgroundDispatchTarget.acknowledged(reply::get, "b1"))
+        for (key in reply.keys) assertFalse(key, BackgroundDispatchTarget.acknowledged((reply - key)::get, "b1"))
+        for (changed in listOf(reply + (Proto.DISPATCH_TARGET_RECHECK to 1),
+            reply + (Proto.DISPATCH_TARGET_RECHECK to false), reply + (Proto.DISPATCH_TARGET_INDEX to 1),
+            reply + (Proto.DISPATCH_TARGET_FACTS to "{}"), reply + (Proto.DISPATCH_TARGET_FACTS to 1))) {
+            assertFalse(changed.toString(), BackgroundDispatchTarget.acknowledged(changed::get, "b1"))
+        }
+        assertFalse(BackgroundDispatchTarget.acknowledged(reply::get, "b2"))
+        val message = Reasons.of("dispatchTargetUnverified", null)
+        assertTrue(message.contains("无法确认"))
+        assertTrue(message.contains("不要自动重复动作"))
+        assertFalse(message.contains("没有执行"))
+    }
+
     @Test fun aMatchingRefusalPreservesItsSpecificMaskedReasonOnlyBeforeInput() {
         val detail = DispatchTargetMatch.refusal(DispatchTargetMatch.Result.Replaced("另一个人"), "原目标")
         assertEquals(detail, Reasons.of("targetMatchRefused", detail, actionAttempted = false))

@@ -19,7 +19,7 @@ object Proto {
     const val OP_REPLAY_NAVIGATION = "replayNavigation"
     const val NAVIGATION = "navigation"
     // A running service whose revision differs is refused at connect and replaced (see the starters).
-    const val REVISION = "dsh-vdisplay-5"
+    const val REVISION = "dsh-vdisplay-6"
 
     // request keys
     const val OP = "op"
@@ -52,6 +52,7 @@ object Proto {
     const val EXPECT_KIND = "expectKind"
     const val EXPECT_CHECKED = "expectChecked"
     const val EXPECT_MATCH_COUNT = "expectMatchCount"
+    const val EXPECT_CAPTURE_COMPLETE = "expectCaptureComplete"
     const val EXPECT_LABEL_HASH = "expectLabelHash"
     const val DISPATCH_SELECTOR = "dispatchSelector"
     const val DISPATCH_TARGET_AUTHORIZATION = "dispatchTargetAuthorization"
@@ -324,6 +325,8 @@ object Reasons {
         "targetMatchRefused" -> "目标已改变，这次没有执行；看新屏幕再选。"
         // l10n:keep native target receipt
         "dispatchTargetRecheck" -> "当前目标需要重新核对原有授权，这次尚未执行。"
+        // l10n:keep native target receipt
+        "dispatchTargetUnverified" -> "后台通道未返回目标核对结果，无法确认这次动作；请更新并重新连接后观察，不要自动重复动作。"
         // l10n:keep privileged protocol
         "elementMissing" -> "该元素已不在后台屏当前界面上"
         // l10n:keep privileged protocol

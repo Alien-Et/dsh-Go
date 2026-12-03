@@ -1112,6 +1112,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         }
         return when (val matched = DispatchTargetMatch.resolve(previous.dispatchIdentity, previous.bounds, indexed,
             previousMatchCount = previous.dispatchIdentityCount,
+            previousComplete = previous.dispatchCaptureComplete, currentComplete = cap.targetComplete && runtimeComplete(cap),
             identity = { it.element.dispatchIdentity }, bounds = { it.bounds }, exact = { it.fingerprint == previous.fingerprint })) {
             is DispatchTargetMatch.Result.Found -> DispatchTargetMatch.Result.Found(
                 SelectedTarget(matched.target.element, matched.target))
@@ -1908,6 +1909,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 screenWidth = cap.screen.width, screenHeight = cap.screen.height, keyboardShown = cap.keyboardShown,
                 windows = cap.windows, detail = detail, previousKeys = previous, notes = notes.map { it.second },
                 unreadable = cap.unreadableWindowTitle != null,
+                captureComplete = cap.targetComplete && runtimeComplete(cap),
             ),
         )
         var formatted = format(notes)

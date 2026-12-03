@@ -28,6 +28,8 @@ object DispatchTargetMatch {
         previousBounds: Box,
         candidates: List<T>,
         previousMatchCount: Int,
+        previousComplete: Boolean,
+        currentComplete: Boolean,
         identity: (T) -> Identity?,
         bounds: (T) -> Box,
         exact: (T) -> Boolean,
@@ -35,6 +37,8 @@ object DispatchTargetMatch {
         val exactMatches = candidates.filter(exact)
         if (exactMatches.size == 1) return Result.Found(exactMatches.single())
         if (exactMatches.size > 1) return Result.Ambiguous(exactMatches.size)
+        if (!previousComplete || !currentComplete)
+            return Result.Ambiguous(candidates.count { expected != null && identity(it) == expected }, incomplete = true)
         // Older captures without native identity retain their exact-match behavior.
         if (expected == null) return Result.Missing
         candidates.firstOrNull { candidate ->

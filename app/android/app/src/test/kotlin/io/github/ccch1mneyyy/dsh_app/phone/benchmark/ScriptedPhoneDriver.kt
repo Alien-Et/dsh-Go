@@ -116,7 +116,8 @@ internal class ScriptedPhoneDriver(
     private fun format(id: String, frame: DeviceFrame, detail: Boolean = false,
                        previousKeys: Set<String>? = null): FormattedScreen {
         val formatted = ScreenFormat.format(ScreenInput(id, DeviceFrame.LABEL, DeviceFrame.PACKAGE,
-            400, 800, frame.keyboard, frame.windows, detail, previousKeys = previousKeys))
+            400, 800, frame.keyboard, frame.windows, detail, previousKeys = previousKeys,
+            captureComplete = frame.windows.isNotEmpty() && frame.windows.all { it.root != null }))
         if (screen != PhoneScreen.BACKGROUND) return formatted
         // BackgroundTree retains spaced header separators and the background marker.
         // Only this header follows that contract; the fixture's body remains ScreenFormat output.
@@ -250,9 +251,10 @@ internal class ScriptedPhoneDriver(
         }
         val current = ScreenFormat.index(frame.windows)
         return when (val matched = DispatchTargetMatch.resolve(element.dispatchIdentity, element.bounds, current,
-            previousMatchCount = element.dispatchIdentityCount,
-            identity = { it.target?.dispatchIdentity }, bounds = { it.bounds }, exact = { it.fingerprint == element.fingerprint })) {
-            is DispatchTargetMatch.Result.Found -> DispatchTargetMatch.Result.Found(checkNotNull(matched.target.target))
+            previousMatchCount = element.dispatchIdentityCount, previousComplete = element.dispatchCaptureComplete,
+            currentComplete = frame.windows.isNotEmpty() && frame.windows.all { it.root != null },
+            identity = { it.element.dispatchIdentity }, bounds = { it.bounds }, exact = { it.fingerprint == element.fingerprint })) {
+            is DispatchTargetMatch.Result.Found -> DispatchTargetMatch.Result.Found(matched.target.element)
             is DispatchTargetMatch.Result.Ambiguous -> matched
             is DispatchTargetMatch.Result.Replaced -> DispatchTargetMatch.Result.Replaced(matched.label)
             DispatchTargetMatch.Result.Missing -> DispatchTargetMatch.Result.Missing

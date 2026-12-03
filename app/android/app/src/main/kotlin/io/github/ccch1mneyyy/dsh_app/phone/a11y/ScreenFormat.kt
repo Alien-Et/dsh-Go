@@ -39,6 +39,8 @@ class ScreenInput(
     /** The front window gave us no content at all (probably filtered): not the same as a poor tree. */
     val unreadable: Boolean = false,
     val charBudget: Int = 3000,
+    /** All native content windows and nodes were read; independent of the text budget. */
+    internal val captureComplete: Boolean = false,
 )
 
 enum class ElementKind { ITEM, INPUT, LIST }
@@ -102,6 +104,7 @@ class ScreenElement(
     internal val dispatchIdentity: DispatchTargetMatch.Identity? = null,
     /** Same-capture multiplicity before the page budget hides any native elements. */
     internal val dispatchIdentityCount: Int = 0,
+    internal val dispatchCaptureComplete: Boolean = false,
 )
 
 class FormattedScreen(
@@ -235,7 +238,7 @@ object ScreenFormat {
             val listItem = item.list
             val parentItem = item.parent
             item.toElement(id, listItem?.let { ids[it] }, parentItem?.let { ids[it] }, keyOf[item]!!,
-                identityCounts.getValue(item.dispatchIdentity()))
+                identityCounts.getValue(item.dispatchIdentity()), input.captureComplete)
         }
         return FormattedScreen(header.toString(), elements, textNodes, poor, keyOf.values.toSet(), hidden)
     }
@@ -341,7 +344,8 @@ object ScreenFormat {
 
         fun dispatchIdentity() = DispatchTargetMatch.Identity(window.id, kind, role, node.viewId, label, checkedState)
 
-        fun toElement(id: Int, listId: Int?, parentId: Int?, key: String, identityCount: Int = 0): ScreenElement {
+        fun toElement(id: Int, listId: Int?, parentId: Int?, key: String, identityCount: Int = 0,
+                      captureComplete: Boolean = false): ScreenElement {
             val description = clean(node.desc)
             return ScreenElement(
                 id = id, windowId = window.id, packageName = window.packageName, ref = node.ref, kind = kind, role = role,
@@ -365,6 +369,7 @@ object ScreenFormat {
                 enabled = node.enabled,
                 dispatchIdentity = dispatchIdentity(),
                 dispatchIdentityCount = identityCount,
+                dispatchCaptureComplete = captureComplete,
             )
         }
     }
