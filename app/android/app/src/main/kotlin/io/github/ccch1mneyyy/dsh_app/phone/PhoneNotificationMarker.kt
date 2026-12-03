@@ -6,5 +6,5 @@ internal object PhoneNotificationMarker {
 
     fun label(text: CharSequence): String = "$PREFIX $text"
 
-    fun present(text: CharSequence?): Boolean = text?.contains(PREFIX) == true
+    fun present(text: CharSequence?): Boolean = text?.contains(PREFIX, ignoreCase = true) == true
 }

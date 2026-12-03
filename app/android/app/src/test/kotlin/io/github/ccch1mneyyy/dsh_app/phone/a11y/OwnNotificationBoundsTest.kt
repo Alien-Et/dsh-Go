@@ -29,6 +29,13 @@ class OwnNotificationBoundsTest {
         assertEquals(listOf(rowBounds), bounds(row(marker("Allow once", buttonBounds))))
     }
 
+    @Test fun systemAllCapsActionKeepsTheOwnershipMarker() {
+        val text = PhoneNotificationMarker.label("Allow once").uppercase(java.util.Locale.ROOT)
+        val action = UiNode(bounds = buttonBounds, text = text,
+            notificationMarker = PhoneNotificationMarker.present(text))
+        assertEquals(listOf(rowBounds), bounds(row(action)))
+    }
+
     @Test fun titleMarkerProtectsAnUnmarkedSiblingAction() {
         val protected = bounds(row(marker("Confirmation", Box(20, 110, 380, 150)),
             UiNode(text = "Allow once", bounds = buttonBounds, clickable = true)))
