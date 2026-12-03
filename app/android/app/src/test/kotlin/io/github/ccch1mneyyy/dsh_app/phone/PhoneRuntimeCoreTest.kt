@@ -59,6 +59,9 @@ class PhoneRuntimeCoreTest {
             var packageName = "sample.app"
             var available = true
             var reads = 0
+            var observeCalls = 0
+            var completeRead = true
+            var settleTimedOut = false
             var baselineCalls = 0
             var afterBaseline: () -> Unit = {}
             var counter = 0
@@ -83,13 +86,13 @@ class PhoneRuntimeCoreTest {
             var resolvedTarget: (TargetInfo) -> TargetInfo = { it }
             var actionOk = true
             var actionReceipt: ActionResult? = null
+            var settleDurationMs: Long? = null
             var dispatchCapture: (() -> RuntimeFrame?)? = null
             var reportDispatchObservation = true
             var localOcr: LocalOcrVisual.Output? = null
             var nativeVisualScope: VisualScope? = null
             var digestActionScreens = false
             var actionScreenSuffix: (String) -> String = { "" }
-            var settlingMs: Long? = null
             val waiting = RuntimeDriverWait()
             override fun availability() = Availability(available, "driver unavailable")
             override fun foregroundPackage() = packageName
@@ -124,6 +127,7 @@ class PhoneRuntimeCoreTest {
                 return frame
             }
             override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
+                observeCalls++
                 beforeObserve()
                 return if (available) publish() else ScreenSnapshot("${screen.prefix}0", "screen unavailable", null, null)
             }
@@ -133,19 +137,19 @@ class PhoneRuntimeCoreTest {
                 block()
             }.also { observationCounters += it.waitEventCount to it.treeNodeVisits }
             private fun settle(scope: RuntimeDriverWait.Scope) {
-                val available = scope.limit(if (settlingMs != null && scope.request.condition != null) 8_000 else 7)
-                val ms = minOf(settlingMs ?: 7L, available)
+                val limit = scope.limit(if (settleDurationMs == null) 7L else RuntimeDriverWait.DEFAULT_CONDITION_MS)
+                val ms = minOf(settleDurationMs ?: 7L, limit)
                 time.addAndGet(ms)
                 scope.recordEvents(2)
                 val check = scope.request.condition?.invoke(checkNotNull(latest))
-                if (settlingMs != null && check == ConditionCheck.Pending && ms < available &&
+                if (settleDurationMs != null && check == ConditionCheck.Pending && ms < limit &&
                     scope.request.onLocalAction?.invoke(checkNotNull(latest)) == true) {
                     scope.record(ms, WaitedFor.NONE)
                     scope.recordLocalActionYield()
                     return
                 }
                 when (check) {
-                    null -> scope.record(ms, WaitedFor.STABLE)
+                    null -> scope.record(ms, if (settleTimedOut) WaitedFor.TIMEOUT else WaitedFor.STABLE)
                     ConditionCheck.Met -> scope.record(ms, WaitedFor.EXPECT)
                     ConditionCheck.Pending -> scope.record(ms, WaitedFor.TIMEOUT)
                     is ConditionCheck.Ambiguous -> scope.record(ms, WaitedFor.EXPECT, check.candidates)
@@ -272,6 +276,89 @@ class PhoneRuntimeCoreTest {
 
     private fun tap(text: String, vararg extra: Pair<String, Any?>) = mapOf("do" to "tap", "on" to mapOf("text" to text)) + extra
     private fun steps(result: Map<*, *>) = (result["steps"] as List<*>).map { it as Map<*, *> }
+
+    @Test fun aMissingPostreadKeepsTheRetainedFramesCompletionLimit() {
+        for (screen in PhoneScreen.entries) for (complete in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.completeRead = complete
+            driver.actionReceipt = ActionResult(true, "key accepted without a postread")
+            val result = f.runOn(screen, mapOf("do" to "read"), mapOf("do" to "key", "key" to "back"))
+            val plan = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(if (complete) PlanOutcome.DONE else PlanOutcome.STOPPED, plan.outcome)
+            assertEquals(if (complete) null else 2, plan.stoppedAt)
+            assertEquals(driver.latest!!.snapshot.text, result["screen"])
+            assertTrue(plan.steps.all { it.completed })
+            assertEquals(1, f.actions.size)
+            assertEquals(1, driver.observeCalls)
+            assertEquals(1, driver.reads)
+            assertEquals(0L, plan.steps.sumOf { it.waitMs ?: 0L })
+            assertEquals(!complete, f.lastOutput!!.isError)
+            assertEquals(complete, f.lastOutput!!.text.contains("完成 2 步"))
+            if (!complete) assertTrue(f.lastOutput!!.text.contains("尚不能确认计划完成"))
+        }
+    }
+
+    @Test fun aMissingPostreadWithoutARetainedFrameKeepsTheActionReceipt() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.actionReceipt = ActionResult(true, "key accepted without a postread")
+            f.runOn(screen, mapOf("do" to "key", "key" to "back"))
+            val plan = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, plan.outcome)
+            assertTrue(plan.steps.single().completed)
+            assertNull(plan.screen)
+            assertEquals(1, f.actions.size)
+            assertEquals(0, driver.observeCalls)
+            assertEquals(0, driver.reads)
+            assertFalse(f.lastOutput!!.isError)
+        }
+    }
+
+    @Test fun unsettledStepReplayCounts() {
+        val results = mutableListOf<Pair<String, String?>>()
+        for (screen in PhoneScreen.entries) {
+            for (scenario in listOf("complete", "partial", "explicit_expect", "stable")) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                assertFalse(f.core.call("screen", mapOf("background" to (screen == PhoneScreen.BACKGROUND),
+                    "image" to false)).isError)
+                f.afterAction = {
+                    val first = f.actions.size == 1
+                    driver.nodes = listOf(button(if (first) "下一步" else "完成"))
+                    driver.settleTimedOut = first && scenario != "stable"
+                    driver.completeRead = !first || scenario != "partial"
+                }
+                val first = if (scenario == "explicit_expect") tap("继续",
+                    "expect" to mapOf("exists" to mapOf("text" to "尚未出现"))) else tap("继续")
+                val result = f.runOn(screen, first, tap("下一步"))
+                val plan = checkNotNull(f.lastOutput!!.nativePlanResult)
+                val output = f.lastOutput!!.text
+                val expectedStop = scenario == "explicit_expect"
+                val expectedHint = !expectedStop && scenario != "stable"
+                val row = linkedMapOf<String, Any?>(
+                    "screen" to screen.name, "scenario" to scenario, "outcome" to result["outcome"],
+                    "run_stops" to if (plan.outcome == PlanOutcome.DONE) 0 else 1,
+                    "fixture_reads" to driver.reads, "observe_calls" to driver.observeCalls,
+                    "fixture_actions" to f.actions.size, "extra_reads" to driver.reads - driver.observeCalls - f.actions.size,
+                    "confirmations" to f.prompts.size, "fake_wait_ms" to plan.steps.sumOf { it.waitMs ?: 0 },
+                    "fake_elapsed_ms" to f.time.get() - 1000,
+                    "hint_visible" to output.contains("屏幕还在变化"), "scripted_tool_requests" to 2,
+                    "model_requests" to null, "device_elapsed_ms" to null)
+                println("R1_SETTLE " + Json.write(row))
+                val problem = when {
+                    plan.outcome != if (expectedStop) PlanOutcome.EXPECT_FAILED else PlanOutcome.DONE -> "unexpected outcome"
+                    f.actions.size != if (expectedStop) 1 else 2 -> "unexpected actions"
+                    output.contains("屏幕还在变化") != expectedHint -> "missing or spurious visible hint"
+                    driver.observeCalls != 2 -> "returned frame caused another observation"
+                    driver.reads != driver.observeCalls + f.actions.size -> "unexpected additional read"
+                    !expectedStop && !plan.screen.orEmpty().contains("完成") -> "final returned frame missing"
+                    !expectedStop && plan.steps.last().resolved?.text != "下一步" -> "next target not selected from returned frame"
+                    else -> null
+                }
+                results += "${screen.name}/$scenario" to problem
+            }
+        }
+        assertTrue(results.toString(), results.all { it.second == null })
+    }
 
     @Test fun textOnlyScreenReplayCounts() {
         val results = mutableListOf<Pair<String, String?>>()
@@ -1582,6 +1669,41 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun localDismissalKeepsTheOriginalDefaultOrExplicitConditionBudget() {
+        for (screen in PhoneScreen.entries) for (condition in listOf(true, false))
+            for (timeout in listOf<Long?>(null, 8_000L)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                val limits = mutableListOf<Long>()
+                val timeouts = mutableListOf<Long?>()
+                val firstWait = if (condition) 7_997L else 7L
+                f.afterAction = {
+                    val scope = checkNotNull(driver.waiting.current())
+                    limits += scope.limit(8_000L)
+                    timeouts += scope.request.timeoutMs
+                    driver.settleDurationMs = if (f.actions.size == 1) firstWait else 7L
+                    driver.nodes = if (f.actions.size == 1)
+                        listOf(button("Skip", viewId = "sample.app:id/skip"))
+                    else listOf(button("Ready"))
+                }
+                val step = tap("继续").toMutableMap()
+                if (condition) step["expect"] = mapOf("exists" to mapOf("text" to "Ready"))
+                if (timeout != null) step["timeout_ms"] = timeout
+                val result = f.runOn(screen, step)
+                val childTimeout = if (condition || timeout != null) 8_000L - firstWait else null
+                assertEquals("done", result["outcome"])
+                assertEquals(listOf(8_000L, childTimeout ?: 8_000L), limits)
+                assertEquals(listOf(timeout, childTimeout), timeouts)
+                val completed = checkNotNull(f.lastOutput!!.nativePlanResult).steps.single()
+                assertEquals(if (condition) 8_000L else 14L, completed.waitMs)
+                assertEquals(2, f.actions.size)
+                assertTrue(f.actions.all { it is PhoneAction.Tap })
+                assertEquals(3, driver.reads)
+                assertEquals(1, driver.observeCalls)
+                assertTrue(completed.completed)
+                assertEquals(true, completed.localActions.single().closed)
+            }
+    }
+
     @Test fun aDismissalCannotReplaceTheOriginalActionsLearningBaseline() {
         Fixture().use { f ->
             f.main.dispatchCapture = { f.main.runtimeBaseline() }
@@ -2232,11 +2354,11 @@ class PhoneRuntimeCoreTest {
                 when (action) {
                     is PhoneAction.Tap -> {
                         taps++
-                        driver.settlingMs = 7
+                        driver.settleDurationMs = 7
                         driver.nodes = if (taps == 1) listOf(input()) else listOf(input(), button("Ready", 220))
                     }
                     is PhoneAction.Type -> {
-                        driver.settlingMs = 7_990
+                        driver.settleDurationMs = 7_990
                         driver.nodes = listOf(input(), button("Skip", 220, "sample.app:id/skip"))
                     }
                     else -> error("unexpected action")
