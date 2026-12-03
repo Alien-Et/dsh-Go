@@ -1028,6 +1028,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         stop = "这一屏读不到内容（可能受敏感视图策略限制）"
                         break
                     }
+                    var initialTarget: SelectedTarget? = null
                     val list = if (!targetMatched) {
                         // The first required read also verifies the original native container.
                         // Area overlap is only useful for following that container after a scroll.
@@ -1045,6 +1046,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         el = chosen.element
                         direction = if (el.horizontal) PhoneAction.Direction.RIGHT else PhoneAction.Direction.DOWN
                         targetMatched = true
+                        initialTarget = chosen
                         chosen.indexed
                     } else ScreenFormat.followList(ScreenFormat.index(cap.windows), el.fingerprint, lastBounds)
                     if (list == null) {
@@ -1064,6 +1066,15 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         break
                     }
                     source?.let(readPackages::add)
+                    initialTarget?.let { chosen ->
+                        // Literal collect may have selected a child first; record the actual container.
+                        val actual = if (waitScope?.request?.dispatchSelector != null)
+                            canonicalTarget(cap, chosen.indexed) else chosen
+                        if (actual.resolved != null) waitScope?.request?.onDispatchTargetObserved?.invoke(
+                            info(screenId, actual.element).copy(selectorRecordable = actual.recordable,
+                                selectorResolved = actual.resolved, selectorResolvedRecordable = actual.resolvedRecordable,
+                                selectorReadPackages = actual.readPackages))
+                    }
                     val page = items.readPage(list.itemTexts, wanted, cap.truncated || cap.partial)
                     if (list.itemTexts.isNotEmpty()) read++
                     if (page.stopReason != null) { stop = page.stopReason; break }
@@ -1143,6 +1154,22 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                                  val resolved: PlanSelector.Literal? = null, val resolvedRecordable: Boolean? = null,
                                  val readPackages: Set<String> = emptySet())
 
+    /** A public selector from this same capture is metadata, not another native target match. */
+    private fun canonicalTarget(cap: Capture, selected: IndexedElement): SelectedTarget {
+        val native = SelectedTarget(selected.element, selected)
+        if (!cap.targetComplete || !runtimeComplete(cap)) return native
+        val frame = runtimeCapture(cap, observation(cap))
+        val current = frame.formatted
+        if (!frame.complete || !frame.targetComplete || current.hidden != 0) return native
+        val emitted = current.elements.singleOrNull { it.ref == selected.ref && it.windowId == selected.windowId }
+            ?: return native
+        val bound = PhoneSelector.resolve(PlanSelector.Id(frame.snapshot.id, emitted.id), current, frame.snapshot.id)
+            as? SelectorResolution.Found ?: return native
+        if (bound.element.id != emitted.id) return native
+        return SelectedTarget(selected.element, selected, bound.recordable, bound.resolved, bound.recordable,
+            frame.snapshot.readPackages + listOfNotNull(frame.snapshot.packageName))
+    }
+
     /** Literal actions use the real selector grammar on this capture; numbered actions retain identity. */
     private fun selectTarget(cap: Capture, previous: ScreenElement, scrollToList: Boolean = false): DispatchTargetMatch.Result<SelectedTarget> {
         val indexed = ScreenFormat.index(cap.windows)
@@ -1173,8 +1200,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             previousMatchCount = previous.dispatchIdentityCount,
             previousComplete = previous.dispatchCaptureComplete, currentComplete = cap.targetComplete && runtimeComplete(cap),
             identity = { it.element.dispatchIdentity }, bounds = { it.bounds }, exact = { it.fingerprint == previous.fingerprint })) {
-            is DispatchTargetMatch.Result.Found -> DispatchTargetMatch.Result.Found(
-                SelectedTarget(matched.target.element, matched.target))
+            is DispatchTargetMatch.Result.Found -> DispatchTargetMatch.Result.Found(canonicalTarget(cap, matched.target))
             is DispatchTargetMatch.Result.Ambiguous -> matched
             is DispatchTargetMatch.Result.Replaced -> DispatchTargetMatch.Result.Replaced(matched.label)
             DispatchTargetMatch.Result.Missing -> DispatchTargetMatch.Result.Missing

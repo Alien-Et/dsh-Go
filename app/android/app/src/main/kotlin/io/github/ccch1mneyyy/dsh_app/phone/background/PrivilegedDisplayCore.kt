@@ -1942,15 +1942,18 @@ class PrivilegedDisplayCore internal constructor(
         val literal = if (request.containsKey(Proto.DISPATCH_SELECTOR))
             (request.get(Proto.DISPATCH_SELECTOR) as? String)?.let(BackgroundDispatchTarget::selector)
                 ?: throw Fault("invalidArguments") else null
-        val matched = if (literal == null) BackgroundTargetMatch.resolve(request::get, elements, tree.complete) else {
+        fun outputFacts(): List<BackgroundRuntime.Fact> {
             // The selector sees the same bounded native prefix that its dispatch observation carries.
             val count = detailedElements(tree.elements, tree.complete).getInt(Proto.COUNT)
-            val facts = elements.take(count).mapIndexed { index, element ->
+            return elements.take(count).mapIndexed { index, element ->
                 val flags = tree.elements[index].flags
                 BackgroundRuntime.Fact(element, flags and Proto.FLAG_CLICKABLE != 0,
                     flags and Proto.FLAG_LONGCLICK != 0, flags and Proto.FLAG_FOCUSED != 0)
             }
-            BackgroundTargetMatch.literal(literal, facts, pkg, tree.complete, elements.size - count)
+        }
+        val matched = if (literal == null) BackgroundTargetMatch.resolve(request::get, elements, tree.complete) else {
+            val facts = outputFacts()
+            BackgroundTargetMatch.literal(literal, facts, pkg, tree.complete, elements.size - facts.size)
         }
         val selected = (matched as? DispatchTargetMatch.Result.Found<Element>)?.target ?: throw TargetReply(
             "targetMatchRefused", DispatchTargetMatch.refusal(matched,
@@ -1962,10 +1965,14 @@ class PrivilegedDisplayCore internal constructor(
                         putString(Proto.DISPATCH_TARGET_CANDIDATES, BackgroundDispatchTarget.candidates(matched.candidates))
                 }
             })
+        val observed = if (literal == null && tree.complete) {
+            val facts = outputFacts()
+            BackgroundTargetMatch.canonical(selected, facts, pkg, tree.complete, elements.size - facts.size)
+        } else selected
         tree.dispatchTargetId = selected.id
-        tree.dispatchSelectorRecordable = selected.selectorRecordable
-        tree.dispatchSelectorResolved = selected.selectorResolved
-        tree.dispatchSelectorResolvedRecordable = selected.selectorResolvedRecordable
+        tree.dispatchSelectorRecordable = observed.selectorRecordable
+        tree.dispatchSelectorResolved = observed.selectorResolved
+        tree.dispatchSelectorResolvedRecordable = observed.selectorResolvedRecordable
         return selected.id
     }
 
