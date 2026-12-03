@@ -118,6 +118,22 @@ class PhoneInterpreterTest {
     }
     private fun execute(host: Host, vararg steps: PlanStep, budget: Long = 1_000, legacy: Boolean = false) =
         PhoneInterpreter(host).run(PhonePlan(steps.toList()), { budget - host.now }, legacy)
+    @Test fun parserWarningsSurviveSuccessfulAndEarlyTerminalResultsWithoutChangingExecution() {
+        val plan = PhonePlanParser.parse("""{"steps":[{"do":"tap","on":{"text":"next"},"extra":true}]}""")
+        for (outcome in listOf(PlanOutcome.DONE, PlanOutcome.STOPPED, PlanOutcome.TIMEOUT)) {
+            val host = Host(frame()).apply { if (outcome == PlanOutcome.STOPPED) haltAtCheck = 1 }
+            val result = PhoneInterpreter(host).run(plan, { if (outcome == PlanOutcome.TIMEOUT) 0 else 1_000 - host.now })
+            assertEquals(outcome, result.outcome)
+            assertEquals(plan.warnings, result.warnings)
+            assertEquals(plan.warnings, result.toJson()["warnings"])
+            assertEquals(if (outcome == PlanOutcome.DONE) 1 else 0, host.actions.size)
+            assertEquals(if (outcome == PlanOutcome.DONE) 1 else 0, host.observes)
+            if (outcome == PlanOutcome.STOPPED) assertEquals("paused", result.message)
+            assertTrue(result.steps.all { it.completed })
+        }
+        assertFalse(PhonePlanResult(PlanOutcome.DONE).toJson().containsKey("warnings"))
+    }
+
     @Test fun numberedBackgroundRowsKeepTheirWireIdentityAfterReordering() =
         reorderedBackgroundNumber(shortWireEqualsDisplay = false)
 

@@ -90,11 +90,16 @@ data class PhonePlanResult(
     val message: String? = null,
     /** Final collected-source check denied disclosure; false is not a disclosure grant. */
     internal val sourceReadDenied: Boolean = false,
+    /** Parser adjustments, separate from execution evidence and action messages. */
+    val warnings: List<String> = emptyList(),
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "outcome" to outcome.wire, "stopped_at" to stoppedAt, "candidates" to candidates.map { it.toJson() },
         "screen" to screen, "steps" to steps.map { it.toJson() },
-    ).apply { if (message != null) put("message", message) }
+    ).apply {
+        if (message != null) put("message", message)
+        if (warnings.isNotEmpty()) put("warnings", warnings)
+    }
 }
 
 fun PlanSelector.toJson(): Map<String, Any?> = when (this) {
