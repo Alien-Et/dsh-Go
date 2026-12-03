@@ -877,7 +877,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 is PhoneAction.Tap -> tap(action, gen, allowed, actionSourcesAllowed, deadline)
                 is PhoneAction.Type -> type(action, gen, allowed, deadline)
                 is PhoneAction.Scroll -> scroll(action, gen, allowed, actionSourcesAllowed, deadline)
-                is PhoneAction.TapXY -> tapXY(action, gen, allowed, coordinateAdmission, deadline)
+                is PhoneAction.TapXY -> tapXY(action, gen, allowed, actionSourcesAllowed, coordinateAdmission, deadline)
             }
         }
     }
@@ -1522,7 +1522,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     }
 
     private fun tapXY(a: PhoneAction.TapXY, gen: Long, allowed: () -> Boolean,
-                      coordinateAdmission: ((() -> Boolean) -> Boolean)?, deadline: ActionDeadline): ActionResult {
+                      actionSourcesAllowed: (Set<String>) -> Boolean, coordinateAdmission: ((() -> Boolean) -> Boolean)?, deadline: ActionDeadline): ActionResult {
         val snap = latest
         if (snap == null || snap.id != a.screenId) {
             val now = observeQuiet()
@@ -1560,6 +1560,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         // Events after this read trigger one fresh local check on main, outside the Tasks lock.
         var transitions = visual.transitions()
         val cap = capture()
+        var sources = cap.windows.mapNotNull { it.packageName }.toSet()
         try {
             // l10n:keep agent screen result
             if (cap.hiddenWindowTitle != null) return ActionResult(false, "这一屏读不到内容（可能受敏感视图策略限制），不盲点。请 handoff。", toSnapshot(publish(cap, false)))
@@ -1602,6 +1603,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         try {
                             // The worker's invocation scope is captured before posting; main has no thread-local scope.
                             waitScope?.recordNodes(fresh.visitedNodes.toLong())
+                            sources = fresh.windows.mapNotNull { it.packageName }.toSet()
                             coordinatePageAllowed(fresh) &&
                                 observation(fresh).reusableCoordinates(snap.observation, point, end)
                         } finally { fresh.recycle() }
@@ -1615,7 +1617,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val start: (() -> Boolean) -> Boolean = { send ->
             actuator.coordinateStart({ published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
                 image.isFresh(SystemClock.uptimeMillis()) && (!secretPath || lifted.secretFields) &&
-                visual.isCurrent(dispatchScope, transitions) }, admission, deadline, revalidate) {
+                visual.isCurrent(dispatchScope, transitions) && actionSourcesAllowed(sources) }, admission, deadline, revalidate) {
                 gestureAttempted = true
                 send()
             }
