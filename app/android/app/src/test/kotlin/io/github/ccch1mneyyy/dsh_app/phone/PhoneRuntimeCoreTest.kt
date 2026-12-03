@@ -20,9 +20,10 @@ class PhoneRuntimeCoreTest {
     private fun button(text: String, y: Int = 10, viewId: String? = null) = UiNode(ref = y, className = "android.widget.Button",
         text = text, clickable = true, viewId = viewId, bounds = Box(0, y, 300, y + 40))
     private fun input(text: String = "old", secret: Boolean = false, focused: Boolean = true,
-        hint: String = if (secret) "密码" else "搜索", desc: String? = null) = UiNode(
-        ref = 90, className = "android.widget.EditText", text = text, hint = hint, desc = desc,
-        editable = true, focused = focused, password = secret, viewId = "sample.app:id/query", bounds = Box(0, 100, 300, 140))
+        hint: String = if (secret) "密码" else "搜索", desc: String? = null, offset: Int = 0) = UiNode(
+        ref = 90 + offset, className = "android.widget.EditText", text = text, hint = hint, desc = desc,
+        editable = true, focused = focused, password = secret, viewId = "sample.app:id/query",
+        bounds = Box(0, 100 + offset * 100, 300, 140 + offset * 100))
 
     private inner class Fixture : AutoCloseable {
         val time = AtomicLong(1000)
@@ -1962,6 +1963,103 @@ class PhoneRuntimeCoreTest {
             val id = snapshot.formatted.elements.single { it.label == "继续" }.id
             assertFalse(f.core.call(PhoneToolCatalog.TAP, mapOf("screen" to snapshot.snapshot.id, "id" to id)).isError)
             assertEquals(2, f.actions.size)
+        }
+    }
+
+    @Test fun typeOpensTheTargetAndUsesOnlyTheNewFocusedInput() {
+        for (screen in PhoneScreen.entries) for (legacy in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(button("搜索"))
+            f.afterAction = { action ->
+                if (action is PhoneAction.Tap) driver.nodes = listOf(input(hint = "关键字"))
+            }
+            val out = if (legacy) {
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false, "background" to (screen == PhoneScreen.BACKGROUND)))
+                f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to driver.latest!!.snapshot.id,
+                    "id" to 1, "text" to "replacement"))
+            } else {
+                f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+                f.lastOutput!!
+            }
+            assertFalse(out.text, out.isError)
+            assertEquals(2, f.actions.size)
+            val tapped = f.actions[0] as PhoneAction.Tap
+            val typed = f.actions[1] as PhoneAction.Type
+            assertNotEquals(tapped.screenId, typed.screenId)
+            assertEquals("replacement", typed.text)
+            assertEquals(3, driver.reads)
+            assertEquals(14L, out.nativePlanResult!!.steps.single().waitMs)
+            assertEquals("关键字", out.nativePlanResult!!.steps.single().inputLabel)
+            assertNull(out.nativePlanResult!!.steps.single().resolved)
+            assertFalse(out.nativePlanResult!!.steps.single().targetRecordable)
+            assertEquals(2, f.core.skillTrace.snapshot(f.tasks.activeOwner()!!)!!.steps.size)
+        }
+    }
+
+    @Test fun inputPreparationDoesNotWaitForTheFinalExpectationOrRestartItsBudget() {
+        for (timeout in listOf(10L, null)) Fixture().use { f ->
+            val limits = mutableListOf<Long>()
+            f.main.nodes = listOf(button("搜索"))
+            f.afterAction = { action ->
+                limits += f.main.waiting.current()!!.limit(10_000)
+                f.main.nodes = if (action is PhoneAction.Tap) listOf(input())
+                    else listOf(input(), button("输入完成", 200))
+            }
+            val request = mutableMapOf<String, Any?>("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement",
+                "expect" to mapOf("exists" to mapOf("text" to "输入完成")))
+            if (timeout != null) request["timeout_ms"] = timeout
+            val result = f.run(request)
+            assertEquals("done", result["outcome"])
+            assertEquals(listOf(timeout ?: 8_000L, (timeout ?: 8_000L) - 7), limits)
+            assertEquals(if (timeout == null) 14L else 10L, steps(result).single()["wait_ms"])
+            assertEquals(2, f.actions.size)
+        }
+    }
+
+    @Test fun missingOrAmbiguousFocusAfterPreparationNeverTypes() {
+        for (count in listOf(0, 2)) Fixture().use { f ->
+            f.main.nodes = listOf(button("搜索"))
+            f.afterAction = {
+                f.main.nodes = (0 until count).map { n -> input(hint = "输入$n", offset = n) }
+            }
+            val result = f.run(mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+            assertEquals("stopped", result["outcome"])
+            assertTrue(f.actions.single() is PhoneAction.Tap)
+            assertTrue(result["message"].toString().contains("没有输入"))
+            assertEquals(f.main.latest!!.snapshot.text, result["screen"])
+        }
+    }
+
+    @Test fun inputPreparationKeepsBothActionsOnTheExistingPolicyPath() {
+        for (secret in listOf(false, true)) Fixture().use { f ->
+            f.main.nodes = listOf(button("搜索"))
+            f.afterAction = {
+                f.main.nodes = listOf(input(secret = secret))
+                if (!secret) f.locked = true
+            }
+            val result = f.run(mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "private"))
+            assertNotEquals("done", result["outcome"])
+            assertTrue(f.actions.single() is PhoneAction.Tap)
+            assertTrue(result["message"].toString().contains("Tap done"))
+        }
+        Fixture().use { f ->
+            f.main.nodes = listOf(button("搜索"))
+            f.answer = { Decision.DENY }
+            val result = f.run(mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "private"))
+            assertEquals("denied", result["outcome"])
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
+    @Test fun aPreparationWithoutANewFrameNeverReusesTheOldTargetForTyping() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(button("搜索"))
+            f.main.actionReceipt = ActionResult(true, "Tap confirmed")
+            val result = f.run(mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+            assertEquals("stopped", result["outcome"])
+            assertTrue(f.actions.single() is PhoneAction.Tap)
+            assertTrue(result["message"].toString().contains("Tap confirmed"))
+            assertTrue(result["message"].toString().contains("没有输入"))
         }
     }
 

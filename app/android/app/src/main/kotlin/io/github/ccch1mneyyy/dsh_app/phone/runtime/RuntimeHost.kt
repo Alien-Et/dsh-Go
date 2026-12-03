@@ -75,6 +75,8 @@ data class RuntimeDispatch(
     internal val localActions: List<LocalActionResult> = emptyList(),
     /** Audit decision of a refused auxiliary action; never serialized into a model selector. */
     internal val localDecision: String? = null,
+    /** A preparatory click and input cannot be projected as one target-only script step. */
+    internal val targetRecordable: Boolean = true,
 )
 
 /** Platform failures return an explicit dispatch; interruption may throw and stops the plan. */

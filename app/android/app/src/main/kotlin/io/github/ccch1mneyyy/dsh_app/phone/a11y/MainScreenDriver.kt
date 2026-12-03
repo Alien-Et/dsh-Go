@@ -1111,6 +1111,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 ?.takeIf { typedCurrent(r.cap) } else null
             val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = true)
             val before = clock.count
+            var refusalScreen: ScreenSnapshot? = null
             val admission = MainTapAdmission(
                 localDismiss = runtimeWaits.current()?.request?.localDismissAction == true,
                 target = r.el, nativeTarget = r.node, originalSources = sources,
@@ -1119,7 +1120,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     try {
                         val frame = runtimeCapture(fresh, observation(fresh))
                         val target = LocalDismissCandidates.find(frame)
-                        accept(frame, target?.let { fresh.native(it.ref) })
+                        accept(frame, target?.let { fresh.native(it.ref) }).also { accepted ->
+                            if (!accepted) refusalScreen = toSnapshot(publish(fresh, false))
+                        }
                     } finally { fresh.recycle() }
                 },
                 allowed = { currentSources -> !cancelled(gen) && allowed() && actionSourcesAllowed(currentSources) },
@@ -1133,7 +1136,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (!out.accepted && !out.attempted && !deadline.blocked) {
                 // l10n:keep agent screen result
                 return ActionResult(false, "没有发出这次${if (a.long) "长按" else "点击"}「$what」，可以按新屏幕重新选择后重试。",
-                    toSnapshot(publish(r.cap, false)))
+                    refusalScreen ?: toSnapshot(publish(r.cap, false)))
             }
             // l10n:keep agent screen result
             if (!out.accepted) return after(before, r.snap, gen,

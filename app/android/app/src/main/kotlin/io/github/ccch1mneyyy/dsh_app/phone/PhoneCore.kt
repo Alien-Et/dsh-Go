@@ -5,6 +5,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneTaskTrace
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillReplaySelections
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillOutcomes
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.ElementKind
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import java.time.ZoneId
 import java.time.LocalDate
@@ -621,9 +622,9 @@ class PhoneCore(
                 PhoneToolCatalog.SCREEN -> screen(a, owner)
                 PhoneToolCatalog.COLLECT -> if (call.runtimePlan != null) runPlan(call, scope, owner, deadline, deadlineElapsedMs, legacy = true, progress = progress) else collect(a, owner, deadline = deadline)
                 FOCUS_TEXT -> focusText(a, scope, owner)
-                PhoneToolCatalog.RUN -> runPlan(call, scope, owner, deadline, deadlineElapsedMs, progress = progress)
+                PhoneToolCatalog.RUN -> runPlan(call, scope, owner, deadline, deadlineElapsedMs, progress = progress, systemReceipt = systemReceipt)
                 PhoneToolCatalog.TAP, PhoneToolCatalog.TYPE, PhoneToolCatalog.SCROLL ->
-                    if (call.runtimePlan != null) runPlan(call, scope, owner, deadline, deadlineElapsedMs, legacy = !a.provided(literalParameter(name)), progress = progress) else act(name, a, scope, owner, deadline = deadline)
+                    if (call.runtimePlan != null) runPlan(call, scope, owner, deadline, deadlineElapsedMs, legacy = !a.provided(literalParameter(name)), progress = progress, systemReceipt = systemReceipt) else act(name, a, scope, owner, deadline = deadline)
                 PhoneToolCatalog.TAP_XY -> act(name, a, scope, owner, deadline = deadline)
                 PhoneToolCatalog.KEY -> if (call.runtimePlan != null) runPlan(call, scope, owner, deadline, deadlineElapsedMs, legacy = true, progress = progress) else key(a, owner, deadline = deadline)
                 PhoneToolCatalog.HANDOFF -> handoff(a, scope, owner)
@@ -1139,11 +1140,54 @@ class PhoneCore(
                     else guarded(detected, refused, candidateSources, inputLabelSource = action is PlanAction.Type)
                 // Preserve the existing recovery lookup, then use that exact driver for the whole dispatch.
                 val driver = env.driver(plan.screen, owner) ?: env.driver(plan.screen, owner)
+                var preparedInput = false
+                fun type(args: Args): Out {
+                    fun send(args: Args) = act(PhoneToolCatalog.TYPE, args, scope, owner,
+                        deadline = deadline, selectedDriver = { driver })
+                    val sid = args.str("screen") ?: return send(args)
+                    val id = args.int("id") ?: return send(args)
+                    val initial = driver?.target(sid, id) ?: return send(args)
+                    // Recognized text still follows its existing coordinate-only restrictions.
+                    if (initial.isEditable || initial.coordinate != null) return send(args)
+                    preparedInput = true
+                    val waitBudget = request.timeoutMs ?: if (request.condition != null) RuntimeDriverWait.DEFAULT_CONDITION_MS else null
+                    val tapped = driver.withRuntimeWait(request.copy(timeoutMs = waitBudget, condition = null, onBeforeDispatch = null,
+                        onDispatchObservation = null, onExistingDispatchCapture = null,
+                        onLocalAction = null, fullResultScreen = true)) {
+                        act(PhoneToolCatalog.TAP, Args(mapOf("screen" to sid, "id" to id)), scope, owner,
+                            deadline = deadline, selectedDriver = { driver })
+                    }
+                    rememberStep(PlanAction.Tap(PlanSelector.Id(sid, id)), tapped.value)
+                    rememberReceipt(tapped.value)
+                    fun stopped(reason: String) = tapped.value.copy(
+                        text = joinReceipts(listOf(tapped.value.text, reason)), error = true,
+                        decision = tapped.value.decision.takeIf { tapped.value.error } ?: "failed")
+                    if (tapped.value.error)
+                        return stopped("输入前的点击未完成，没有继续输入；请核对新屏幕。") // l10n:keep
+                    // Preserve a confirmed preparation if the following input loses its receipt.
+                    systemReceipt?.invoke(Out("输入前的点击已获系统确认。", summary = PhoneToolCatalog.TYPE)) // l10n:keep
+                    val fresh = outFrame(tapped.value)
+                        ?: return stopped("点击后没有取得可定位的新屏幕，没有输入；请先看新屏幕。") // l10n:keep
+                    val focused = fresh.formatted.elements.filter { it.kind == ElementKind.INPUT && it.focused }
+                    if (focused.size != 1)
+                        return stopped("点击后没有唯一的焦点输入框，没有输入；请核对新屏幕后指定输入框。") // l10n:keep
+                    val focus = focused.single()
+                    val next = Args(mapOf("screen" to fresh.snapshot.id, "id" to focus.id,
+                        "text" to args.text("text"), "submit" to (args.bool("submit") == true)))
+                    val typed = driver.withRuntimeWait(request.copy(
+                        timeoutMs = waitBudget?.let { (it - tapped.waitMs).coerceAtLeast(0) },
+                        onDispatchObservation = null, onExistingDispatchCapture = null,
+                        fullResultScreen = true)) { send(next) }.value
+                    return typed.copy(text = joinReceipts(listOf(tapped.value.text, typed.text)),
+                        acknowledgementSources = typed.acknowledgementSources?.plus(tapped.value.acknowledgementSources.orEmpty())
+                            ?: tapped.value.acknowledgementSources)
+                }
                 fun invoke(): Out {
                     if (legacy) return when (call.name) {
                         PhoneToolCatalog.OPEN -> open(call, scope, owner, systemReceipt = systemReceipt, deadline = deadline, selectedDriver = { driver })
                         PhoneToolCatalog.COLLECT -> collect(call.args, owner, deadline = deadline, selectedDriver = { driver })
                         PhoneToolCatalog.KEY -> key(call.args, owner, deadline = deadline, selectedDriver = { driver })
+                        PhoneToolCatalog.TYPE -> type(call.args)
                         else -> act(call.name, call.args, scope, owner, deadline = deadline, selectedDriver = { driver })
                     }
                     val sid = frame?.snapshot?.id ?: "${plan.screen.prefix}0"
@@ -1190,7 +1234,7 @@ class PhoneCore(
                             out
                         }
                         is PlanAction.Tap -> { args["long"] = action.long; act(PhoneToolCatalog.TAP, Args(args), scope, owner, deadline = deadline, selectedDriver = { driver }) }
-                        is PlanAction.Type -> { args["text"] = action.text; args["submit"] = action.submit; act(PhoneToolCatalog.TYPE, Args(args), scope, owner, deadline = deadline, selectedDriver = { driver }) }
+                        is PlanAction.Type -> { args["text"] = action.text; args["submit"] = action.submit; type(Args(args)) }
                         is PlanAction.Scroll -> { args["direction"] = action.direction.name.lowercase(); act(PhoneToolCatalog.SCROLL, Args(args), scope, owner, deadline = deadline, selectedDriver = { driver }) }
                         is PlanAction.Key -> { args["key"] = action.key.name.lowercase(); key(Args(args), owner, deadline = deadline, selectedDriver = { driver }) }
                         is PlanAction.Collect -> {
@@ -1224,7 +1268,7 @@ class PhoneCore(
                         output = out.text.takeIf { action is PlanAction.Collect && !out.error && readRefused == null },
                         waitEventCount = observed.waitEventCount, treeNodeVisits = observed.treeNodeVisits,
                         targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && inputReadable },
-                        yieldedForLocalAction = observed.yieldedForLocalAction)
+                        yieldedForLocalAction = observed.yieldedForLocalAction, targetRecordable = !preparedInput)
                     val completed = preserveReceipt(out, initial, completeLocalWait(driver, initial, request, attempted, refused,
                         acknowledgedAction = true), input = action is PlanAction.Type, mainOpenReceipt = mainOpenReceipt)
                     candidateReadSources = candidateSources.get().takeIf { completed.candidates.isNotEmpty() }
@@ -1257,7 +1301,7 @@ class PhoneCore(
                     candidates,
                     observed.waitEventCount, observed.treeNodeVisits,
                     targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && inputReadable && !sensitiveResult },
-                    yieldedForLocalAction = observed.yieldedForLocalAction)
+                    yieldedForLocalAction = observed.yieldedForLocalAction, targetRecordable = !preparedInput)
                 val completed = preserveReceipt(out, initial, completeLocalWait(driver, initial, request, attempted, refused,
                     acknowledgedAction = true), input = action is PlanAction.Type, mainOpenReceipt = mainOpenReceipt)
                 // Auxiliary waits can produce candidates after the parent action returned.
