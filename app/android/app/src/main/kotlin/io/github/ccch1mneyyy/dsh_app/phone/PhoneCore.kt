@@ -89,8 +89,11 @@ class PhoneCore(
 
     /** The screen of the last screen-based call, for `handoff`. */
     @Volatile private var lastScreen: PhoneScreen = PhoneScreen.MAIN
-    private class SeenFrame(val owner: PhoneTasks.Owner, val frame: RuntimeFrame) {
+    private class SeenFrame(val owner: PhoneTasks.Owner, val driver: PhoneDriver, val id: String,
+                            val frame: RuntimeFrame?, val previous: RuntimeFrame? = null) {
         fun belongsTo(value: PhoneTasks.Owner) = owner.taskId == value.taskId && owner.lifecycle == value.lifecycle
+        fun frames() = listOfNotNull(frame, previous)
+        fun contains(value: String) = id == value || previous?.snapshot?.id == value
     }
     private val runtimeFrames = mutableMapOf<PhoneScreen, SeenFrame>()
     @Volatile private var observedScreen: Pair<PhoneTasks.Owner, PhoneScreen>? = null
@@ -738,7 +741,24 @@ class PhoneCore(
     }
 
     private fun cachedFrame(owner: PhoneTasks.Owner, id: String): RuntimeFrame? = synchronized(runtimeFrames) {
-        runtimeFrames[PhoneScreen.ofScreenId(id)]?.takeIf { it.belongsTo(owner) && it.frame.snapshot.id == id }?.frame
+        runtimeFrames[PhoneScreen.ofScreenId(id)]?.takeIf { it.belongsTo(owner) }?.frames()
+            ?.firstOrNull { it.snapshot.id == id }
+    }
+
+    private fun forgetFrames(owner: PhoneTasks.Owner, screen: PhoneScreen, sourceId: String? = null,
+                             driver: PhoneDriver? = null) {
+        var remembered: PhoneDriver? = null
+        tasks.runIfCurrent(owner) {
+            synchronized(runtimeFrames) {
+                runtimeFrames[screen]?.takeIf { it.belongsTo(owner) && (sourceId == null || it.contains(sourceId)) }?.let {
+                    remembered = it.driver
+                    runtimeFrames.remove(screen)
+                }
+            }
+        }
+        // Never enter the observation ledger while holding the Core cache lock.
+        remembered?.forgetObservations()
+        if (driver !== remembered) driver?.forgetObservations()
     }
 
     private fun runPlan(call: PreparedCall, scope: SerialWorker.Scope, owner: PhoneTasks.Owner,
@@ -822,7 +842,7 @@ class PhoneCore(
         var opened = false
         var allOpensConfirmed = true
         val references = synchronized(runtimeFrames) {
-            runtimeFrames.values.filter { it.belongsTo(owner) }.associate { it.frame.snapshot.id to it.frame }
+            runtimeFrames.values.filter { it.belongsTo(owner) }.flatMap { it.frames() }.associateBy { it.snapshot.id }
         }
         fun interrupted(): RuntimeStop? = when {
             !current(owner) || !env.enabled() -> RuntimeStop(PlanOutcome.STOPPED, PhoneTasks.STOPPED_MESSAGE)
@@ -867,7 +887,7 @@ class PhoneCore(
             val shown = safety.filterScreen(source, policy)
             latestShown = shown
             if (source.hidden || safety.checkReadSources(policy, source.readPackages + listOfNotNull(source.packageName)) != null) {
-                synchronized(runtimeFrames) { runtimeFrames.remove(plan.screen) }
+                forgetFrames(owner, plan.screen, source.id)
                 return null
             }
             postconditionSources += source.readPackages + listOfNotNull(source.packageName)
@@ -1939,9 +1959,26 @@ class PhoneCore(
         if (shown === snapshot) driver.acceptVisualObservation(shown.id)
         val readable = !snapshot.hidden && safety.checkReadSources(policy,
             snapshot.readPackages + listOfNotNull(snapshot.packageName)) == null
-        synchronized(runtimeFrames) {
-            if (!readable || frame == null) runtimeFrames.remove(driver.screen)
-            else runtimeFrames[driver.screen] = SeenFrame(owner, frame.copy(snapshot = shown))
+        if (!readable) {
+            forgetFrames(owner, driver.screen, driver = driver)
+        } else {
+            val previousId = synchronized(runtimeFrames) {
+                runtimeFrames[driver.screen]?.takeIf { it.belongsTo(owner) }?.let {
+                    if (it.id == snapshot.id) it.previous?.snapshot?.id else it.id
+                }
+            }
+            // The owned driver's memory view verifies the physical driver and strips old visual targets.
+            val previous = previousId?.let(driver::runtimeFrame)
+            val previousReadable = previous == null || !previous.snapshot.hidden && safety.checkReadSources(policy,
+                previous.snapshot.readPackages + listOfNotNull(previous.snapshot.packageName)) == null
+            if (!previousReadable) {
+                forgetFrames(owner, driver.screen, driver = driver)
+            } else if (!tasks.runIfCurrent(owner) {
+                synchronized(runtimeFrames) {
+                    runtimeFrames[driver.screen] = SeenFrame(owner, driver, snapshot.id, frame?.copy(snapshot = shown),
+                        previous?.copy(snapshot = previous.snapshot.copy(image = null, imageMime = null, focus = null)))
+                }
+            }) throw InterruptedException()
         }
         observedScreen = owner to driver.screen
         return shown
@@ -1996,7 +2033,10 @@ class PhoneCore(
         if (env.isLocked()) return locked(summary)
         lastScreen = which
         val pkg = driver.foregroundPackage()
-        safety.checkRead(pkg, null)?.let { return Out(it.message, error = true, app = pkg, summary = summary, decision = "refused:${it.rule}") }
+        safety.checkRead(pkg, null)?.let {
+            forgetFrames(owner, which, driver = driver)
+            return Out(it.message, error = true, app = pkg, summary = summary, decision = "refused:${it.rule}")
+        }
         if (driver.runtimeFrame(sid!!)?.formatted?.element(list)?.coordinate != null)
             return Out("文字区域只支持 tap 或长按，不能用于输入、滚动或收集。", error = true, summary = summary) // l10n:keep
         say(owner, ui.get("phone_reading_list", "DSH 正在滚动读取列表")) // l10n:keep test default
@@ -2032,11 +2072,14 @@ class PhoneCore(
         fun publish(snapshot: ScreenSnapshot) = publishReturnedScreen(driver, snapshot, owner, readPolicy, collectedFrame)
         safety.checkReadSources(readPolicy, sources)?.let { readRefusal.compareAndSet(null, it) }
         readRefusal.get()?.let {
+            forgetFrames(owner, which, driver = driver)
+            // A safe final page may still be shown, but the refused batch grants no usable ids.
             return Out(it.message, error = true, app = pkg, summary = summary, decision = "refused:${it.rule}",
-                screen = if (runtime) collectedScreen?.let(::publish) else null, readPolicy = readPolicy)
+                screen = if (runtime) collectedScreen?.let { safety.filterScreen(it, readPolicy) } else null, readPolicy = readPolicy)
         }
         if (collectedScreen?.hidden == true) {
-            val shown = if (runtime) publish(collectedScreen) else safety.filterScreen(collectedScreen, readPolicy)
+            forgetFrames(owner, which, driver = driver)
+            val shown = safety.filterScreen(collectedScreen, readPolicy)
             return Out(shown.text, error = true, app = pkg, summary = summary,
                 decision = if (runtime) "refused:secure" else "refused:read", screen = shown.takeIf { runtime }, readPolicy = readPolicy)
         }

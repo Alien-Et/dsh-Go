@@ -78,6 +78,8 @@ class PhoneRuntimeCoreTest {
             var exposeRuntimeFrame = true
             val observationCounters = mutableListOf<Pair<Long?, Long?>>()
             var latest: RuntimeFrame? = null
+            var keepRecentRuntime = false
+            var previousRuntime: RuntimeFrame? = null
             var collectStop: RuntimeStop? = null
             var collectDeadlineReached = false
             var collectScreen = true
@@ -124,6 +126,7 @@ class PhoneRuntimeCoreTest {
                     hasSecretFields = formatted.elements.any { it.password || it.secret }, treeNodeVisits = count)
             }
             private fun publish(): ScreenSnapshot {
+                if (keepRecentRuntime) previousRuntime = latest
                 latest = capture("${screen.prefix}${++counter}")
                 return latest!!.snapshot
             }
@@ -138,7 +141,9 @@ class PhoneRuntimeCoreTest {
                 beforeObserve()
                 return if (available) publish() else ScreenSnapshot("${screen.prefix}0", "screen unavailable", null, null)
             }
-            override fun runtimeFrame(screenId: String) = latest?.takeIf { exposeRuntimeFrame && it.snapshot.id == screenId }?.also { afterRuntimeFrame() }
+            override fun runtimeFrame(screenId: String) = if (!exposeRuntimeFrame) null else
+                (latest?.takeIf { it.snapshot.id == screenId } ?: previousRuntime?.takeIf { it.snapshot.id == screenId })
+                    ?.also { afterRuntimeFrame() }
             override fun <T> withRuntimeWait(wait: RuntimeWait, block: () -> T) = waiting.within(wait) {
                 if (reportReadCounters) waiting.current()!!.apply { recordEvents(0); recordNodes(0) }
                 block()
@@ -1236,6 +1241,80 @@ class PhoneRuntimeCoreTest {
             assertTrue(f.lastOutput!!.text.startsWith("完成 2 步"))
             assertFalse(f.lastOutput!!.text.contains("act_ms"))
             assertFalse(f.lastOutput!!.text.contains("resolved"))
+        }
+    }
+
+    @Test fun aConditionMayBindThePreviousReturnedScreenButNotTheThirdOldest() {
+        for (screen in PhoneScreen.entries) for (observations in listOf(2, 3)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.keepRecentRuntime = true
+            repeat(observations) {
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false))
+            }
+            val before = driver.reads
+            val result = f.runOn(screen, mapOf("do" to "wait", "until" to mapOf("exists" to
+                mapOf("screen" to "${screen.prefix}1", "id" to 1))))
+            assertEquals(if (observations == 2) "done" else "not_found", result["outcome"])
+            assertEquals(if (observations == 2) 2 else 1, driver.reads - before)
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
+    @Test fun aReadRefusalDropsBothReturnedIdsUntilAnotherScreenIsRead() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.keepRecentRuntime = true
+            repeat(2) { f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND))) }
+            f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+            assertTrue(f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND))).isError)
+            f.policies = PhonePolicies()
+            val bound = f.ledger.bind(driver, checkNotNull(f.tasks.activeOwner()))
+            for (id in 1..3) assertNull(bound.target("${screen.prefix}$id", 1))
+            val result = f.runOn(screen, mapOf("do" to "wait", "until" to mapOf("exists" to
+                mapOf("screen" to "${screen.prefix}2", "id" to 1))))
+            assertEquals("not_found", result["outcome"])
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND)))
+            assertNotNull(bound.target(checkNotNull(driver.latest).snapshot.id, 1))
+            assertNull(bound.target("${screen.prefix}2", 1))
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
+    @Test fun collectReadRefusalsClearIdsEvenWhenTheFinalPageAloneIsReadable() {
+        for (duringCollection in listOf(false, true)) for (runtime in listOf(false, true)) Fixture().use { f ->
+            f.main.keepRecentRuntime = true
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("public row"))))
+            f.core.call(PhoneToolCatalog.SCREEN, emptyMap())
+            val first = checkNotNull(f.main.latest).snapshot.id
+            if (duringCollection) {
+                f.main.collectSources = setOf("earlier.app")
+                f.main.afterCollect = { f.policies = f.policies.copy(denyPackages = listOf("earlier.app")) }
+            } else f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+            val out = if (runtime) {
+                f.run(mapOf("do" to "collect", "on" to mapOf("role" to "列表"), "max_pages" to 1))
+                checkNotNull(f.lastOutput)
+            } else f.core.call(PhoneToolCatalog.COLLECT, mapOf("screen" to first, "list" to 1, "max_pages" to 1))
+            assertTrue(out.text, out.isError)
+            val last = checkNotNull(f.main.latest).snapshot.id
+            f.policies = PhonePolicies()
+            val bound = f.ledger.bind(f.main, checkNotNull(f.tasks.activeOwner()))
+            assertNull(bound.target(first, 1))
+            assertNull(bound.target(last, 1))
+            assertEquals(if (duringCollection) 1 else 0, f.main.collectRequests.size)
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
+    @Test fun screenshotProtectionDoesNotRevokeReadableNativeIds() {
+        Fixture().use { f ->
+            f.main.keepRecentRuntime = true
+            f.main.secureRead = true
+            repeat(2) { assertFalse(f.core.call(PhoneToolCatalog.SCREEN, emptyMap()).isError) }
+            val bound = f.ledger.bind(f.main, checkNotNull(f.tasks.activeOwner()))
+            assertNotNull(bound.target("s1", 1))
+            assertNotNull(bound.target("s2", 1))
+            assertTrue(f.actions.isEmpty())
         }
     }
 
@@ -2383,6 +2462,9 @@ class PhoneRuntimeCoreTest {
             assertFalse(checkNotNull(result.screen).contains("private-candidate"))
             assertTrue(result.candidates.isEmpty())
             assertFalse(out.text.contains("private-candidate"))
+            val id = checkNotNull(f.main.latest).snapshot.id
+            f.policies = PhonePolicies()
+            assertNull(f.ledger.bind(f.main, checkNotNull(f.tasks.activeOwner())).target(id, 1))
         }
     }
 
