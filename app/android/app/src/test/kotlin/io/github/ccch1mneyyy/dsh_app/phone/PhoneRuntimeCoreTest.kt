@@ -68,7 +68,6 @@ class PhoneRuntimeCoreTest {
             var reportReadCounters = true
             var secureRead = false
             var hiddenRead = false
-            var completeRead = true
             var exposeRuntimeFrame = true
             val observationCounters = mutableListOf<Pair<Long?, Long?>>()
             var latest: RuntimeFrame? = null
