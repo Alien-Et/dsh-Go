@@ -1342,10 +1342,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     @Suppress("DEPRECATION")
     private fun pendingSearchSubmit(a: PhoneAction.Type, r: Resolved, gen: Long,
-                                    deadline: ActionDeadline, inputApplied: Boolean): ActionResult {
+                                    deadline: ActionDeadline, allowed: () -> Boolean, inputApplied: Boolean): ActionResult {
+        val publicationId = latest?.id ?: return ActionResult(false,
+            (if (inputApplied) "文字已输入，尚未提交。" else "尚未输入或提交。") + SUBMIT_CHANGED) // l10n:keep agent input receipt
         val pending = MainSearchSubmit(a.copy(requiresSearchSubmit = null), r.snap, r.el,
             AccessibilityNodeInfo.obtain(r.node), r.node.inputType, gen,
-            (actionDeadline - SystemClock.uptimeMillis()).coerceAtLeast(0L), deadline, inputApplied)
+            (actionDeadline - SystemClock.uptimeMillis()).coerceAtLeast(0L), deadline, publicationId, allowed, inputApplied)
         return ActionResult(false,
             if (inputApplied) "文字已输入，搜索焦点已变化，等待确认原输入框的提交。" // l10n:keep agent input receipt
             else "搜索输入状态已变化，等待确认原输入框的输入和提交。", // l10n:keep agent input receipt
@@ -1361,6 +1363,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         private val generation: Long,
         private val remainingBudget: Long,
         private val deadline: ActionDeadline,
+        private val publicationId: String,
+        private val originalAllowed: () -> Boolean,
         override val inputApplied: Boolean,
     ) : PendingSearchSubmit {
         private var closed = false
@@ -1376,7 +1380,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (closed || used) return refused(SUBMIT_CHANGED)
             used = true
             synchronized(lock) {
-                if (!allowed() || cancelled(generation) || latest !== snapshot || !availability().ok)
+                val activeAllowed = { originalAllowed() && allowed() }
+                if (!activeAllowed() || cancelled(generation) || latest?.id != publicationId || !availability().ok)
                     return refused(SUBMIT_CHANGED)
                 // Core's userWait pauses the active budget; the original absolute deadline still applies.
                 actionDeadline = SystemClock.uptimeMillis() + remainingBudget
@@ -1386,7 +1391,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     ?: return refused(SUBMIT_CHANGED)
                 try {
                     if (fresh.node.inputType != inputType) return refused(SUBMIT_CHANGED)
-                    typeResolved(action, fresh, generation, allowed, deadline, inputApplied)
+                    typeResolved(action, fresh, generation, activeAllowed, deadline, inputApplied)
                 } finally { fresh.cap.recycle() }
             }
         }
@@ -1404,7 +1409,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         // l10n:keep agent screen result
         if (a.text.length > 2_000) return ActionResult(false, "一次最多输入 2000 字。")
         if (a.submit && a.requiresSearchSubmit?.invoke() == true && !isSearchInput(r.node, r.el.packageName))
-            return pendingSearchSubmit(a, r, gen, deadline, inputApplied = false)
+            return pendingSearchSubmit(a, r, gen, deadline, allowed, inputApplied = false)
         refuseHalted(allowed)?.let { return it }
         val inputType = r.node.inputType
         val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = !a.submit && r.node.isFocused)
@@ -1451,7 +1456,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     focusNodeMatches(fresh.cap, fresh.el, fresh.node) && !isSecretField(fresh.node) &&
                     isSearchInput(fresh.node, fresh.el.packageName)
                 if (a.requiresSearchSubmit?.invoke() == true && !sameSearch)
-                    return pendingSearchSubmit(a, fresh, gen, deadline, inputApplied = true)
+                    return pendingSearchSubmit(a, fresh, gen, deadline, allowed, inputApplied = true)
                 val id = if (Build.VERSION.SDK_INT >= 30) AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id else -1
                 val submitted = sameInput && id >= 0 && fresh.node.actionList.any { it.id == id } &&
                     !cancelled(gen) && allowed() && deadline.permits() && fresh.node.performAction(id)
