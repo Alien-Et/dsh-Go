@@ -513,6 +513,8 @@ class PhoneTaskObservationsTest {
             "observe(boolean,boolean)",
             "observe(boolean,boolean,boolean)",
             "runtimeFrame(String)",
+            "forgetObservations()",
+            "nativeReference(String,Function0)",
             "runtimeBaseline()",
             "withRuntimeWait(RuntimeWait,Function0)",
             "awaitRuntime(RuntimeWait)",

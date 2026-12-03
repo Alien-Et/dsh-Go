@@ -7,20 +7,49 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWait
 
 /** Only ids actually returned to this task lifetime may be used by its model. No image is retained. */
 class PhoneTaskObservations(private val tasks: PhoneTasks) {
-    private data class Seen(val driver: PhoneDriver, val id: String, val owner: PhoneTasks.Owner,
-                            val previousId: String? = null)
+    private data class Seen(val driver: PhoneDriver, val id: String?, val owner: PhoneTasks.Owner,
+                            val previousId: String? = null, val context: Any = Any())
+    private class Reference(val driver: PhoneDriver, val owner: PhoneTasks.Owner,
+                            val native: NativeReference, val allowed: () -> Boolean) : NativeReference {
+        override val screenId get() = native.screenId
+    }
     private val seen = mutableMapOf<PhoneScreen, Seen>()
 
     fun bind(driver: PhoneDriver, owner: PhoneTasks.Owner): PhoneDriver = object : PhoneDriver by driver {
+        init {
+            tasks.runIfCurrent(owner) {
+                synchronized(seen) {
+                    val value = seen[driver.screen]
+                    if (value == null || value.driver !== driver || value.owner.taskId != owner.taskId ||
+                            value.owner.lifecycle != owner.lifecycle) {
+                        seen[driver.screen] = Seen(driver, null, owner)
+                        tasks.syncVisualScope(owner, driver.screen, null)
+                    }
+                }
+            }
+        }
+        private val reference = ThreadLocal<Reference?>()
         private fun current() {
             if (!tasks.isCurrent(owner) || Thread.currentThread().isInterrupted) throw InterruptedException()
         }
-        private fun taskAllowed(): Boolean {
+        private fun taskAllowed(bound: Reference? = reference.get()): Boolean {
             var accepted = false
-            tasks.runIfCurrent(owner) { accepted = !tasks.isPaused }
-            return accepted
+            tasks.runIfCurrent(owner) {
+                synchronized(seen) {
+                    val value = seen[driver.screen]
+                    accepted = !tasks.isPaused && value != null && value.driver === driver &&
+                        value.owner.taskId == owner.taskId && value.owner.lifecycle == owner.lifecycle
+                }
+            }
+            return accepted && (bound == null || referenceAllowed(bound))
         }
-        private fun owns(id: String, recent: Boolean = false): Boolean {
+        private fun referenceAllowed(bound: Reference): Boolean = bound.driver === driver &&
+            bound.owner.taskId == owner.taskId && bound.owner.lifecycle == owner.lifecycle && bound.allowed()
+
+        private fun owns(id: String, recent: Boolean = false, action: Boolean = false): Boolean {
+            val bound = reference.get()
+            if (recent && bound != null && (action || bound.screenId == id))
+                return bound.screenId == id && referenceAllowed(bound)
             var matched = false
             tasks.runIfCurrent(owner) {
                 synchronized(seen) {
@@ -35,18 +64,23 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
         private fun remember(snapshot: ScreenSnapshot): ScreenSnapshot {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             // Same order as reads: Tasks -> observation ledger, with owner check and write together.
-            if (!tasks.runIfCurrent(owner) {
+            var accepted = false
+            tasks.runIfCurrent(owner) {
                 synchronized(seen) {
-                    if (snapshot.hidden) seen.remove(driver.screen)
-                    else {
-                        val previous = seen[driver.screen]?.takeIf { it.driver === driver &&
-                            it.owner.taskId == owner.taskId && it.owner.lifecycle == owner.lifecycle }
-                        val previousId = if (previous?.id == snapshot.id) previous.previousId else previous?.id
-                        seen[driver.screen] = Seen(driver, snapshot.id, owner, previousId)
+                    val previous = seen[driver.screen]?.takeIf { it.driver === driver &&
+                        it.owner.taskId == owner.taskId && it.owner.lifecycle == owner.lifecycle }
+                    if (previous != null) {
+                        if (snapshot.hidden) seen[driver.screen] = Seen(driver, null, owner)
+                        else {
+                            val previousId = if (previous.id == snapshot.id) previous.previousId else previous.id
+                            seen[driver.screen] = Seen(driver, snapshot.id, owner, previousId, previous.context)
+                        }
+                        tasks.syncVisualScope(owner, driver.screen, if (snapshot.hidden) null else driver.visualScope(snapshot.id))
+                        accepted = true
                     }
-                    tasks.syncVisualScope(owner, driver.screen, if (snapshot.hidden) null else driver.visualScope(snapshot.id))
                 }
-            }) throw InterruptedException()
+            }
+            if (!accepted) throw InterruptedException()
             return snapshot
         }
         private fun result(result: ActionResult): ActionResult {
@@ -70,36 +104,87 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
             current()
             return frame?.takeIf { it.snapshot.id == screenId && owns(screenId, recent = true) }
         }
+        override fun nativeReference(screenId: String, allowed: () -> Boolean): NativeReference? {
+            current()
+            var context: Any? = null
+            tasks.runIfCurrent(owner) {
+                synchronized(seen) {
+                    val value = seen[driver.screen]
+                    if (value != null && value.driver === driver && value.owner.taskId == owner.taskId &&
+                        value.owner.lifecycle == owner.lifecycle && (value.id == screenId || value.previousId == screenId))
+                        context = value.context
+                }
+            }
+            val original = context ?: return null
+            fun live(): Boolean {
+                var matched = false
+                tasks.runIfCurrent(owner) {
+                    synchronized(seen) {
+                        val value = seen[driver.screen]
+                        matched = !tasks.isPaused && value != null && value.driver === driver &&
+                            value.owner.taskId == owner.taskId && value.owner.lifecycle == owner.lifecycle &&
+                            value.context === original
+                    }
+                }
+                return matched && !Thread.currentThread().isInterrupted && allowed()
+            }
+            if (!live()) return null
+            val native = driver.nativeReference(screenId, ::live) ?: return null
+            current()
+            return if (native.screenId == screenId && live()) Reference(driver, owner, native, ::live) else null
+        }
+        override fun forgetObservations() {
+            // A retired wrapper cannot revoke a replacement driver's or owner's observation.
+            tasks.runIfCurrent(owner) {
+                synchronized(seen) {
+                    val value = seen[driver.screen]
+                    if (value != null && value.driver === driver && value.owner.taskId == owner.taskId &&
+                        value.owner.lifecycle == owner.lifecycle) {
+                        seen[driver.screen] = Seen(driver, null, owner)
+                        tasks.syncVisualScope(owner, driver.screen, null)
+                    }
+                }
+            }
+        }
         override fun runtimeBaseline(): RuntimeFrame? {
             current()
             if (!taskAllowed()) throw InterruptedException()
             return try { driver.runtimeBaseline().also { current(); if (!taskAllowed()) throw InterruptedException() } }
             finally { syncCurrentScope() }
         }
-        private fun ownedWait(wait: RuntimeWait) = wait.copy(
-            remainingMs = { if (taskAllowed() && !Thread.currentThread().isInterrupted) wait.remainingMs() else 0L },
+        private fun ownedWait(wait: RuntimeWait, bound: Reference? = null) = wait.copy(
+            nativeReference = bound?.native,
+            remainingMs = { if (taskAllowed(bound) && !Thread.currentThread().isInterrupted) wait.remainingMs() else 0L },
             condition = wait.condition?.let { condition -> { frame: RuntimeFrame ->
                 current()
-                if (!taskAllowed()) throw InterruptedException()
+                if (!taskAllowed(bound)) throw InterruptedException()
                 condition(frame)
             } },
             onBeforeDispatch = wait.onBeforeDispatch?.let { accept -> { frame: RuntimeFrame? ->
                 current()
-                if (!taskAllowed()) throw InterruptedException()
+                if (!taskAllowed(bound)) throw InterruptedException()
                 accept(frame)
             } },
             onLocalAction = wait.onLocalAction?.let { detect -> { frame: RuntimeFrame ->
                 current()
-                if (!taskAllowed()) throw InterruptedException()
-                detect(frame).also { current(); if (!taskAllowed()) throw InterruptedException() }
+                if (!taskAllowed(bound)) throw InterruptedException()
+                detect(frame).also { current(); if (!taskAllowed(bound)) throw InterruptedException() }
             } },
         )
         override fun <T> withRuntimeWait(wait: RuntimeWait, block: () -> T): RuntimeDriverResult<T> {
             current()
             if (!taskAllowed()) throw InterruptedException()
+            val bound = wait.nativeReference?.let { it as? Reference
+                ?: throw InterruptedException() }
+            if (bound != null && !referenceAllowed(bound)) throw InterruptedException()
+            val previous = reference.get()
+            if (bound == null) reference.remove() else reference.set(bound)
             return try {
-                driver.withRuntimeWait(ownedWait(wait), block).also { current() }
-            } finally { syncCurrentScope() }
+                driver.withRuntimeWait(ownedWait(wait, bound), block).also { current() }
+            } finally {
+                if (previous == null) reference.remove() else reference.set(previous)
+                syncCurrentScope()
+            }
         }
         override fun awaitRuntime(wait: RuntimeWait): RuntimeDispatch? {
             current()
@@ -128,9 +213,10 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
             tasks.runIfCurrent(owner) {
                 synchronized(seen) {
                     val value = seen[driver.screen]
-                    val scope = if (value != null && value.driver === driver && value.owner.taskId == owner.taskId && value.owner.lifecycle == owner.lifecycle)
-                        driver.visualScope(value.id) else null
-                    tasks.syncVisualScope(owner, driver.screen, scope)
+                    if (value == null || value.driver === driver && value.owner.taskId == owner.taskId &&
+                            value.owner.lifecycle == owner.lifecycle) {
+                        tasks.syncVisualScope(owner, driver.screen, value?.id?.let(driver::visualScope))
+                    }
                 }
             }
         }
@@ -147,12 +233,12 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
         }
         override fun target(screenId: String, elementId: Int): TargetInfo? {
             current()
-            return try { if (owns(screenId, recent = true)) driver.target(screenId, elementId) else null } finally { syncCurrentScope() }
+            return try { if (owns(screenId, recent = true, action = true)) driver.target(screenId, elementId) else null } finally { syncCurrentScope() }
         }
         override fun resolveTarget(screenId: String, elementId: Int): Either<ActionResult, TargetInfo> {
             current()
             return try {
-                if (!owns(screenId, recent = true)) Either.Left(ActionResult(false, "", staleSnapshot = true))
+                if (!owns(screenId, recent = true, action = true)) Either.Left(ActionResult(false, "", staleSnapshot = true))
                 else when (val resolved = driver.resolveTarget(screenId, elementId)) {
                     is Either.Left -> Either.Left(result(resolved.value))
                     is Either.Right -> resolved.also { current() }
@@ -225,19 +311,20 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
             current()
             val recent = action is PhoneAction.Tap || action is PhoneAction.Type ||
                 action is PhoneAction.Scroll && action.elementId != null
-            if (action !is PhoneAction.Key && !owns(action.screenId, recent)) {
+            val bound = reference.get()
+            if (bound != null && !recent || action !is PhoneAction.Key && !owns(action.screenId, recent, action = true)) {
                 // l10n:keep agent observation ownership result
                 return ActionResult(false, "这个屏幕编号不属于本任务的当前观察。请本任务重新 screen，不要使用另一对话的编号。")
             }
             return try {
-                result(driver.perform(action, { taskAllowed() && allowed() }, { claim ->
+                result(driver.perform(action, { taskAllowed(bound) && allowed() }, { claim ->
                     var committed = false
                     tasks.runIfCurrent(owner) {
-                        if (!tasks.isPaused && allowed())
+                        if (!tasks.isPaused && taskAllowed(bound) && allowed())
                             committed = coordinateAdmission?.invoke(claim) ?: claim()
                     }
                     committed
-                }, { sources -> taskAllowed() && actionSourcesAllowed(sources) }))
+                }, { sources -> taskAllowed(bound) && actionSourcesAllowed(sources) }))
             } finally { syncCurrentScope() }
         }
         override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?): CollectResult =
@@ -251,11 +338,12 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
                              allowed: () -> Boolean, canRead: (String?) -> Boolean,
                              scrollSourcesAllowed: (Set<String>) -> Boolean): CollectResult {
             current()
-            if (!owns(screenId, recent = true)) return CollectResult(emptyList(), 0, "屏幕编号不属于本任务，请重新 screen", null, rejection = CollectRejection.INVALID_TARGET) // l10n:keep agent observation ownership result
+            if (!owns(screenId, recent = true, action = true)) return CollectResult(emptyList(), 0, "屏幕编号不属于本任务，请重新 screen", null, rejection = CollectRejection.INVALID_TARGET) // l10n:keep agent observation ownership result
+            val bound = reference.get()
             return try {
                 val result = driver.collect(screenId, listElementId, maxPages, until,
-                    { taskAllowed() && allowed() }, { pkg -> taskAllowed() && canRead(pkg) },
-                    { sources -> taskAllowed() && scrollSourcesAllowed(sources) })
+                    { taskAllowed(bound) && allowed() }, { pkg -> taskAllowed(bound) && canRead(pkg) },
+                    { sources -> taskAllowed(bound) && scrollSourcesAllowed(sources) })
                 current()
                 result.screen?.let(::remember)
                 result

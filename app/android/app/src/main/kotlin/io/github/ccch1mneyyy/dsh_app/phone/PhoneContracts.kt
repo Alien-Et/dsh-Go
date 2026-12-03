@@ -166,6 +166,11 @@ data class CollectResult(
 /** Whether a driver can work right now, and if not, a sentence the model can relay. */
 data class Availability(val ok: Boolean, val reason: String? = null, val userReason: String? = null)
 
+/** Native metadata issued by one driver for one active plan; never a model or stored-skill value. */
+interface NativeReference {
+    val screenId: String
+}
+
 /**
  * A screen the agent can read and drive. Implemented by the accessibility service
  * (MAIN) and by the virtual-display module (BACKGROUND). All calls block and must
@@ -180,6 +185,12 @@ interface PhoneDriver {
 
     /** Pure memory from this exact published capture. Callers still apply their usual read filter. */
     fun runtimeFrame(screenId: String): RuntimeFrame? = null
+
+    /** Freezes native identity from a recent returned screen for this call's existing lifetime. Memory only. */
+    fun nativeReference(screenId: String, allowed: () -> Boolean): NativeReference? = null
+
+    /** Revokes this task binding's returned ids and visual scope after a read refusal. Memory only. */
+    fun forgetObservations() {}
 
     /** Fresh private capture for a changed condition before an external launch; publishes no screen id. */
     fun runtimeBaseline(): RuntimeFrame? = null

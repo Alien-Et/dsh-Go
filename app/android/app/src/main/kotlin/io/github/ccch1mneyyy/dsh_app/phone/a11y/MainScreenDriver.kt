@@ -40,6 +40,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.CollectResult
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneControl
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneDriver
+import io.github.ccch1mneyyy.dsh_app.phone.NativeReference
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneRegistry
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneUnlocks
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
@@ -140,6 +141,15 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         @Volatile var ocrOnlyEpoch: Long? = null
     }
 
+    private class NativeSnapshotReference(
+        val issuer: MainScreenDriver,
+        val generation: Long,
+        val snapshot: Snapshot,
+        val allowed: () -> Boolean,
+    ) : NativeReference {
+        override val screenId: String = snapshot.id
+    }
+
     fun close() {
         abort()
         actuator.close()
@@ -209,9 +219,17 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             isPassword = false, isSecretField = false, isEditable = false)) // l10n:keep native role
     }
 
+    override fun nativeReference(screenId: String, allowed: () -> Boolean): NativeReference? = synchronized(lock) {
+        val generation = abortGen
+        if (!published() || !allowed()) return null
+        // Issue only from the ordinary two-screen window, never renew a retained run reference.
+        val snap = numberedScreens.firstOrNull { it.id == screenId } ?: return null
+        NativeSnapshotReference(this, generation, snap, allowed)
+    }
+
     override fun runtimeFrame(screenId: String): RuntimeFrame? {
         if (!published()) return null
-        val snap = numberedSnapshot(screenId) ?: return null
+        val snap = numberedSnapshot(screenId, forAction = false) ?: return null
         return RuntimeFrame(toSnapshot(snap), snap.ocrConditionScreen ?: snap.ocrScreen ?: snap.screen, snap.runtimeKeys, snap.runtimeComplete,
             snap.observation.hasSecretFields, snap.treeNodeVisits)
     }
@@ -1317,7 +1335,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     private fun scroll(a: PhoneAction.Scroll, gen: Long, allowed: () -> Boolean,
                        actionSourcesAllowed: (Set<String>) -> Boolean, deadline: ActionDeadline): ActionResult {
-        val snap = numberedSnapshot(a.screenId)
+        val snap = numberedSnapshot(a.screenId)?.takeIf { a.elementId != null || latest?.id == a.screenId }
         val dirWord = when (a.direction) {
             // l10n:keep agent screen result
             PhoneAction.Direction.DOWN -> "向下"; PhoneAction.Direction.UP -> "向上"
@@ -1959,7 +1977,18 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         s.runtimeComplete, s.treeNodeVisits, emptyList(),
     )
 
-    private fun numberedSnapshot(screenId: String): Snapshot? {
+    private fun numberedSnapshot(screenId: String, forAction: Boolean = true): Snapshot? {
+        val reference = runtimeWaits.current()?.request?.nativeReference
+        if (reference != null) {
+            if (reference.screenId == screenId) {
+                val retained = reference as? NativeSnapshotReference ?: return null
+                if (retained.issuer !== this || retained.generation != abortGen || !published() || !retained.allowed())
+                    return null
+                return retained.snapshot
+            }
+            // A supplied action reference is exclusive; new readback frames use the ordinary cache.
+            if (forAction) return null
+        }
         val native = numberedScreens.firstOrNull { it.id == screenId } ?: return null
         return latest?.takeIf { it.id == screenId } ?: native
     }
