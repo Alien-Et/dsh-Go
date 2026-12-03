@@ -87,6 +87,13 @@ data class TargetInfo(
     internal val coordinate: Pair<Int, Int>? = null,
     /** Search action or field metadata observed by the native driver, never entered content. */
     val isSearchField: Boolean = false,
+    /** Actual literal-selection fact from the dispatch capture; absent for numbered targets. */
+    internal val selectorRecordable: Boolean? = null,
+    /** Public canonical target from this same selection, separate from the requested predicate. */
+    internal val selectorResolved: io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanSelector.Literal? = null,
+    internal val selectorResolvedRecordable: Boolean? = null,
+    /** Known packages in the capture that supplied the canonical selector, including its scope. */
+    internal val selectorReadPackages: Set<String> = emptySet(),
 )
 
 sealed interface PhoneAction {
@@ -138,6 +145,12 @@ data class ActionResult(
     internal val deadlineReached: Boolean = false,
     /** Native search consent expired before submit; the Core may ask once outside driver locks. */
     internal val pendingSearchSubmit: PendingSearchSubmit? = null,
+    /** A no-input target mismatch whose diagnostic is derived from the attached fresh screen. */
+    internal val targetMatchRefused: Boolean = false,
+    /** Literal ambiguity from that same no-input capture; its screen owns the read sources. */
+    internal val targetMatchCandidates: List<io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanCandidate> = emptyList(),
+    /** An incomplete ordinal remains ambiguous even when this capture exposes no candidates. */
+    internal val targetMatchAmbiguous: Boolean = false,
 )
 
 /** One original input awaiting ordinary submit consent. Never changes target or replays applied text.
@@ -225,6 +238,11 @@ interface PhoneDriver {
      * (window, bounds, text); the bridge then refuses and re-observes.
      */
     fun target(screenId: String, elementId: Int): TargetInfo?
+
+    /** A fresh target refusal may already contain its capture; do not read it a second time. */
+    fun resolveTarget(screenId: String, elementId: Int): Either<ActionResult, TargetInfo> =
+        target(screenId, elementId)?.let { Either.Right(it) }
+            ?: Either.Left(ActionResult(false, "", staleSnapshot = true))
 
     /** Captures only the original committed observation's editor. */
     fun prepareFocusInput(screenId: String): Either<String, FocusInput> =
