@@ -1116,7 +1116,7 @@ MemoryRow _rememberScreenStory(_Visit visit, String role, int serial, String wor
   final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String, characterId: role);
   final saved = store.applyAgentMemoryTool(turnId: turn['id']! as String, callId: 'story-$serial',
       toolName: 'remember', input: {'collection': 'our_story', 'kind': 'episode', 'text': words,
-        if (keywords != null) 'keywords': keywords, 'sources': [screen['id'], reply['id']]});
+        'keywords': ?keywords, 'sources': [screen['id'], reply['id']]});
   expect(saved.applied, isTrue, reason: saved.code);
   store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true);
   return store.cards().singleWhere((row) => row['id'] == saved.targetId);
@@ -1127,7 +1127,9 @@ List<Map> _screenStoryRequestItems(Map<String, Object?> request) {
   void read(String text) {
     if (text.startsWith('{"type":"companion_memory"')) blocks.add(jsonDecode(text) as Map);
   }
-  for (final line in (request['system'] as String).split('\n')) read(line);
+  for (final line in (request['system'] as String).split('\n')) {
+    read(line);
+  }
   for (final message in (request['messages']! as List).cast<Map>()) {
     if (message['content'] case final List content) {
       for (final part in content.cast<Map>()) {
@@ -1315,7 +1317,7 @@ void main() {
               '一起在星河视频看阿舟的灯塔视频，你吐槽过他那个结尾。', keywords);
           final unrelated = _rememberScreenStory(visit, resident.characterId!, 2,
               '一起在纸舟阅读看登山小说，我们聊过山谷。', keywords);
-          expect(story['keywords'], keywords ?? [story['text']], reason: 'these are supported persisted card shapes');
+          expect(story['keywords'], keywords ?? [story['text']! as String], reason: 'these are supported persisted card shapes');
           visit.memory.changed();
           await pumpEventQueue();
           final context = <String, Object?>{
