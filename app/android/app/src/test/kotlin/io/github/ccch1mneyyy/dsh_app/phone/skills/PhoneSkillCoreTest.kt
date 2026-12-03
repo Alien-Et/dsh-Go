@@ -540,7 +540,7 @@ class PhoneSkillCoreTest {
                         "globalFacts=${sourceFacts.size} labelFacts=${labelFacts.size} " +
                         "work=${labelFacts.sumOf { it.work.toLong() }} retained=${labelFacts.sumOf { it.retainedBytes.toLong() }}")
                     assertTrue(sourceFacts.isEmpty())
-                    assertEquals(if (clippedInputName) parameterName else displayedInputName, savedParameter.label)
+                    assertEquals(if (clippedInputName) "" else displayedInputName, savedParameter.label)
 
                     val replayDevice = device(newInput)
                     f.mainDriver = replayDevice
