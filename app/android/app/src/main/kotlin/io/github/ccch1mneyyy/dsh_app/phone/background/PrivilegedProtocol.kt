@@ -70,6 +70,7 @@ object Proto {
     const val DISPATCH_TARGET_FACTS = "dispatchTargetFacts"
     const val DISPATCH_TARGET_CANDIDATES = "dispatchTargetCandidates"
     const val DISPATCH_TARGET_AMBIGUOUS = "dispatchTargetAmbiguous"
+    const val DISPATCH_TARGET_MISSING = "dispatchTargetMissing"
     const val TEXT = "text"
     const val SUBMIT = "submit"
     /** `text` only: submit consent depended on this same field remaining search. */

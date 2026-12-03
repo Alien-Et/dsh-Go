@@ -1959,6 +1959,9 @@ class PrivilegedDisplayCore internal constructor(
             "targetMatchRefused", DispatchTargetMatch.refusal(matched,
                 literal?.text ?: request.getString(Proto.EXPECT_LABEL).orEmpty().ifEmpty { request.getString(Proto.EXPECT_ROLE).orEmpty() }),
             targetFrame(pkg, request, tree).apply {
+                putBoolean(Proto.DISPATCH_TARGET_MISSING, literal == null && matched == DispatchTargetMatch.Result.Missing &&
+                    BackgroundTargetMatch.expected(request::get) != null &&
+                    (request.get(Proto.EXPECT_MATCH_COUNT) as? Int)?.let { it > 0 } == true)
                 if (matched is DispatchTargetMatch.Result.Ambiguous) {
                     putBoolean(Proto.DISPATCH_TARGET_AMBIGUOUS, true)
                     if (matched.candidates.isNotEmpty())

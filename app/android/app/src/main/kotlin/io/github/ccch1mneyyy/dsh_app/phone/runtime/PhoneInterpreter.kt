@@ -253,6 +253,7 @@ internal class PhoneInterpreter(
                         targetRecordable = false
                     }
                 }
+                var nativeTargetMissing = false
                 val wait = RuntimeWait(remainingMs, step.timeoutMs,
                     condition?.let { expected -> { current: RuntimeFrame ->
                         rememberOcr(current)
@@ -293,6 +294,8 @@ internal class PhoneInterpreter(
                     } else null,
                     dispatchSelector = dispatchSelector,
                     nativeReference = item.native?.reference,
+                    onNativeTargetMissing = if (item.native != null && step.optional)
+                        ({ nativeTargetMissing = true }) else null,
                     onDispatchTargetObserved = if (item.native != null) { actual ->
                         // Only the actual native selection may produce a new public canonical target.
                         dispatchRecordable = actual.selectorResolvedRecordable == true
@@ -346,10 +349,13 @@ internal class PhoneInterpreter(
                 frame = dispatch.frame ?: frame
                 frameCurrent = dispatch.frame != null
                 rememberOcr(dispatch.frame)
-                message = dispatch.message
-                record(resolveMs, dispatch, host.nowMs() - dispatchedAt)
-                if (dispatch.outcome != PlanOutcome.DONE) return finish(dispatch.outcome, number, dispatch.candidates)
+                val skipped = item.native != null && step.optional && nativeTargetMissing &&
+                    dispatch.outcome == PlanOutcome.NOT_FOUND
+                if (!skipped) message = dispatch.message
+                record(resolveMs, dispatch, host.nowMs() - dispatchedAt, skipped = skipped)
+                if (!skipped && dispatch.outcome != PlanOutcome.DONE) return finish(dispatch.outcome, number, dispatch.candidates)
                 check()?.let { return finish(it.outcome, number, reason = it.message) }
+                if (skipped) continue
                 if (dispatch.waitedFor == WaitedFor.TIMEOUT && condition != null) {
                     return finish(PlanOutcome.EXPECT_FAILED, number)
                 }

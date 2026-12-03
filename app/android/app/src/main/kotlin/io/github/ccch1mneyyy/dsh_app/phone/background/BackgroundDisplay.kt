@@ -492,7 +492,7 @@ class BackgroundDisplay internal constructor(
                         selectorRecordable = canonical.recordable, selectorResolved = canonical.resolved,
                         selectorResolvedRecordable = canonical.recordable,
                         selectorReadPackages = page.snapshot.readPackages + listOfNotNull(page.snapshot.packageName)))
-            })
+            }, nativeTargetMissing = { scope?.request?.onNativeTargetMissing?.invoke() })
     }
 
     override fun target(screenId: String, elementId: Int): TargetInfo? {
@@ -786,6 +786,8 @@ class BackgroundDisplay internal constructor(
                 pendingSearchSubmit = BackgroundSearchSubmit(peer, target, actual, token, inputApplied,
                     deadlineElapsedMs, after, publicationId, activeAllowed))
         }
+        if (BackgroundDispatchTarget.missing(response::get) && BackgroundObserveTarget.sourceMatches(target, response::get))
+            passive?.onNativeTargetMissing?.invoke()
         BackgroundDispatchObservation.attach(encode = {
             response.getString(Proto.DISPATCH_TARGET_FACTS)?.let(BackgroundDispatchTarget::target)
                 ?.takeIf { it.screenId == action.screenId }

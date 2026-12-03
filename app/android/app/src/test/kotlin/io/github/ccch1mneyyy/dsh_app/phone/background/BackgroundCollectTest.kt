@@ -37,6 +37,7 @@ class BackgroundCollectTest {
         val matched = mutableListOf<Int>()
         var allowed = true
         var beforeReads = 0
+        var missing = 0
         var onBefore: () -> Unit = {}
         var onMatch: () -> Unit = {}
         var scrollResult = ActionResult(true, "scrolled")
@@ -69,7 +70,7 @@ class BackgroundCollectTest {
                 assertSame(snapshots.last(), page.snapshot)
                 matched += actual.id
                 onMatch()
-            })
+            }, nativeTargetMissing = { missing++ })
     }
 
     @Test fun aSinglePageReadsOnceAndCollectsTheActuallyMovedContainer() {
@@ -283,13 +284,36 @@ class BackgroundCollectTest {
         assertSame(h.snapshots.single(), result.screen)
     }
 
+    @Test fun onlyProvenMissingFromTheReadableOriginalAppMarksTheNativeTargetAbsent() {
+        val missing = Harness(Capture(emptyList()))
+        assertEquals(CollectRejection.TARGET_NOT_FOUND, missing.run().rejection)
+        assertEquals(1, missing.missing)
+        assertEquals(1, missing.requests.size)
+        val outside = listOf(list(label = "other", bounds = ElementBounds(0, 720, 400, 780)),
+            list(2, bounds = movedBounds))
+        val cases = listOf(Capture(listOf(list(label = "replaced"))), Capture(listOf(list(), list(2))),
+            Capture(outside, emitted = 1), Capture(emptyList(), uid = app.uid + 1), Capture(emptyList(), hidden = true),
+            Capture(emptyList(), mutate = { it.remove(Proto.OBSERVE_TARGET_VERSION) }))
+        for (capture in cases) {
+            val h = Harness(capture)
+            assertNotNull(h.run().rejection)
+            assertEquals(0, h.missing)
+            assertEquals(1, h.requests.size)
+            assertTrue(h.scrolls.isEmpty())
+        }
+        val invalid = Harness(Capture(emptyList()))
+        assertEquals(CollectRejection.INVALID_TARGET, invalid.run(listOf(list().copy(nativeBounds = null))).rejection)
+        assertEquals(0, invalid.missing)
+    }
+
     @Test fun followingPageWaitDropsOnlyTheOriginalTargetBindings() {
         var remaining = 500L
         val original = RuntimeWait({ remaining }, timeoutMs = 100L, condition = { ConditionCheck.Pending },
             nativeReference = object : NativeReference { override val screenId = "b1" },
             dispatchSelector = PlanSelector.Literal(text = "old"), onBeforeDispatch = {}, onDispatchObservation = {},
             onExistingDispatchCapture = {}, onDispatchTarget = { DispatchTargetAdmission.ALLOW },
-            dispatchTargetAuthorization = { null }, onDispatchTargetObserved = {}, deadlineElapsedMs = 900L)
+            dispatchTargetAuthorization = { null }, onDispatchTargetObserved = {}, onNativeTargetMissing = {},
+            deadlineElapsedMs = 900L)
         val next = BackgroundCollect.followingWait(original)
         assertNull(next.nativeReference)
         assertNull(next.dispatchSelector)
@@ -299,6 +323,7 @@ class BackgroundCollectTest {
         assertNull(next.onDispatchTarget)
         assertNull(next.dispatchTargetAuthorization)
         assertNull(next.onDispatchTargetObserved)
+        assertNull(next.onNativeTargetMissing)
         assertSame(original.condition, next.condition)
         assertEquals(original.deadlineElapsedMs, next.deadlineElapsedMs)
         remaining = 0

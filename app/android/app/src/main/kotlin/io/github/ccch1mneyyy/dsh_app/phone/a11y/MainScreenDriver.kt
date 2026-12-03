@@ -1204,7 +1204,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             is DispatchTargetMatch.Result.Found -> DispatchTargetMatch.Result.Found(canonicalTarget(cap, matched.target))
             is DispatchTargetMatch.Result.Ambiguous -> matched
             is DispatchTargetMatch.Result.Replaced -> DispatchTargetMatch.Result.Replaced(matched.label)
-            DispatchTargetMatch.Result.Missing -> DispatchTargetMatch.Result.Missing
+            DispatchTargetMatch.Result.Missing -> {
+                if (previous.dispatchIdentity != null && previous.dispatchIdentityCount > 0)
+                    runtimeWaits.current()?.request?.onNativeTargetMissing?.invoke()
+                DispatchTargetMatch.Result.Missing
+            }
         }
     }
 

@@ -60,6 +60,8 @@ data class RuntimeWait(
     internal val onExistingDispatchCapture: ((RuntimeFrame?) -> Unit)? = null,
     /** This plan's previously owned native identity; its driver still performs the normal fresh G1 check. */
     internal val nativeReference: io.github.ccch1mneyyy.dsh_app.phone.NativeReference? = null,
+    /** A complete native match found no original target before any input; carries no page content. */
+    internal val onNativeTargetMissing: (() -> Unit)? = null,
     /** Only an explicitly literal action may select again on its final native capture. */
     internal val dispatchSelector: PlanSelector.Literal? = null,
     /** Apply the existing host policy to the actual native target, before input. */

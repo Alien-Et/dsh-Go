@@ -15,7 +15,8 @@ internal object BackgroundCollect {
     /** Following-page scrolls use their new screen; the caller retains the original allowed closure. */
     fun followingWait(wait: RuntimeWait): RuntimeWait = wait.copy(nativeReference = null, dispatchSelector = null,
         onBeforeDispatch = null, onDispatchObservation = null, onExistingDispatchCapture = null,
-        onDispatchTarget = null, dispatchTargetAuthorization = null, onDispatchTargetObserved = null)
+        onDispatchTarget = null, dispatchTargetAuthorization = null, onDispatchTargetObserved = null,
+        onNativeTargetMissing = null)
 
     private fun container(elements: List<Element>, id: Int): Element? {
         val lists = mutableListOf<Element>()
@@ -31,7 +32,8 @@ internal object BackgroundCollect {
                 allowed: () -> Boolean, canRead: (String?) -> Boolean,
                 observe: (Map<String, Any?>?) -> Page, scroll: (ScreenSnapshot) -> ActionResult,
                 beforeFirst: (Page) -> ActionResult? = { null },
-                targetObserved: (Page, Element) -> Unit = { _, _ -> }): CollectResult {
+                targetObserved: (Page, Element) -> Unit = { _, _ -> },
+                nativeTargetMissing: () -> Unit = {}): CollectResult {
         if (!allowed()) return CollectResult(emptyList(), 0, PhoneTasks.STOPPED_MESSAGE, null)
         if (!canRead(target.packageName)) return CollectResult(emptyList(), 0,
             "本页内容不允许读取", null, rejection = CollectRejection.READ_REFUSED) // l10n:keep agent collect result
@@ -77,6 +79,7 @@ internal object BackgroundCollect {
                 val result = if (decoded is BackgroundObserveTarget.Result.Found && matched == null)
                     BackgroundObserveTarget.Result.Omitted(decoded.index) else decoded
                 if (!allowed()) return refused(PhoneTasks.STOPPED_MESSAGE)
+                if (result == BackgroundObserveTarget.Result.Missing) nativeTargetMissing()
                 if (result !is BackgroundObserveTarget.Result.Found)
                     return refused(BackgroundObserveTarget.refusal(result, checkNotNull(selected).label),
                         if (result is BackgroundObserveTarget.Result.Ambiguous) CollectRejection.TARGET_AMBIGUOUS
