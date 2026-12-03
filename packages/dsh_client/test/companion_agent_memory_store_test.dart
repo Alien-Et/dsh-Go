@@ -735,6 +735,122 @@ void main() {
     });
   }
 
+  for (final survivingProof in ['none', 'or', 'and']) {
+    test('a raw source refresh checks complete surviving proofs before rewriting (survivor: $survivingProof)', () {
+      const forgottenText = '我喝咖啡不加糖';
+      const parentText = '我开始学长笛';
+      final original = say('old-original', '$forgottenText。$parentText。周末我会去爬山。');
+      final creating = begin(original);
+      final forgotten = call(creating, 'old-fact', 'remember', {'text': forgottenText});
+      final parent = call(creating, 'parent', 'remember', {'text': parentText});
+      final child = call(creating, 'child', 'remember', {'text': '周末我会去爬山'});
+      for (final result in [forgotten, parent, child]) {
+        expect(result.applied, isTrue, reason: result.code);
+      }
+      store.closeAgentTurn(creating);
+      store.deleteCard(id: forgotten.targetId!, expectedRowRev: actualCard(forgotten.targetId!)['row_rev']! as int);
+
+      final erased = say('new-but-erased', '$forgottenText。$parentText。我开始集邮。');
+      final nextTurn = begin(erased);
+      final root = call(nextTurn, 'erase-root', 'remember', {'text': '我开始集邮'});
+      expect(root.applied, isTrue, reason: root.code);
+      final fromIds = <String>[];
+      if (survivingProof != 'and') {
+        final duplicate = call(nextTurn, 'duplicate', 'remember', {'text': parentText});
+        expect(duplicate.applied, isTrue, reason: duplicate.code);
+        fromIds.add(duplicate.targetId!);
+      }
+      store.closeAgentTurn(nextTurn);
+      MemoryRow? fresh;
+      if (survivingProof != 'none') {
+        fresh = say('new-survivor', '$forgottenText。$parentText。');
+        if (survivingProof == 'or') {
+          final renewing = begin(fresh);
+          final duplicate = call(renewing, 'independent-duplicate', 'remember', {'text': parentText});
+          expect(duplicate.applied, isTrue, reason: duplicate.code);
+          fromIds.add(duplicate.targetId!);
+          store.closeAgentTurn(renewing);
+        } else {
+          final claim = store.nextAgentMaintenance(
+            kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+          )!;
+          final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+          final duplicate = call(extracting['id']! as String, 'combined-duplicate', 'remember', {
+            'text': parentText, 'sources': [erased['id'], fresh['id']],
+          });
+          expect(duplicate.applied, isTrue, reason: duplicate.code);
+          fromIds.add(duplicate.targetId!);
+          store.finishAgentMaintenance(turnId: extracting['id']! as String, complete: true);
+        }
+      }
+      final merging = begin(say('merge-command', '长笛的几条手记是同一件事。'), [
+        actualCard(parent.targetId!), for (final id in fromIds) actualCard(id),
+      ]);
+      final merged = call(merging, 'merge-parent', 'merge', {'card': parent.targetId, 'from': fromIds});
+      expect(merged.applied, isTrue, reason: merged.code);
+      store.closeAgentTurn(merging);
+      final parentBefore = actualCard(parent.targetId!);
+      final childBefore = actualCard(child.targetId!);
+      final proof = (parentBefore['evidence'] as List).cast<MemoryRow>();
+      expect(proof.map((row) => row['support_group']).toSet(), hasLength(survivingProof == 'or' ? 3 : 2));
+      final erasedGroup = proof.singleWhere((row) => row['message_id'] == erased['id'])['support_group'];
+      expect(proof.where((row) => row['support_group'] == erasedGroup).map((row) => row['message_id']),
+          unorderedEquals([erased['id'], if (survivingProof == 'and') fresh!['id']]));
+      expect(childBefore['current_basis_seq'], original['first_seq']);
+      expect((childBefore['evidence'] as List).single, containsPair('message_id', original['id']));
+
+      final deleting = begin(say('delete-command', '忘掉集邮并删除对应原话，重新整理另一条手记。'), [
+        parentBefore, childBefore, actualCard(root.targetId!),
+      ]);
+      final beforeCards = store.cards(), beforeMessages = store.messages(), beforeArchive = store.archive;
+      final input = {
+        'card': root.targetId, 'deleteChat': true,
+        'changes': [
+          {'card': root.targetId, 'forget': true},
+          {'card': child.targetId, 'text': forgottenText, 'sources': <String>[], 'references': [parent.targetId]},
+        ],
+      };
+      final proposed = call(deleting, 'forget-and-rewrite', 'forget', input);
+      if (survivingProof != 'or') {
+        expect(proposed.applied, isFalse,
+            reason: 'a removed proof or one member of its withdrawn AND group cannot restore the old fact');
+        expect(proposed.code, 'source_fact_forgotten');
+        expect(store.pendingRawErase(characterId: null), isNull);
+        expect(store.cards(), beforeCards);
+        expect(store.messages(), beforeMessages);
+        expect(store.archive, beforeArchive);
+      } else {
+        final survivor = fresh!;
+        expect(proposed.applied, isTrue, reason: proposed.code);
+        expect(proposed.changedCardIds, unorderedEquals([root.targetId, child.targetId]));
+        expect(proposed.rawEraseState, 'pending');
+        expect(actualCard(parent.targetId!), parentBefore);
+        expect(_captured(store, erased), erased);
+        final pending = proposed.pendingRawEraseId!;
+        expect(store.markRawEraseOffered(pending, characterId: null).state, 'awaiting');
+        final confirmed = store.confirmRawErase(pending, characterId: null);
+        expect(confirmed.state, 'confirmed');
+        expect(confirmed.changedCardIds, unorderedEquals([parent.targetId, child.targetId]));
+        expect(store.messages().any((row) => row['id'] == erased['id']), isFalse);
+        expect(_captured(store, survivor), survivor);
+        final parentAfter = actualCard(parent.targetId!);
+        final childAfter = actualCard(child.targetId!);
+        expect((parentAfter['evidence'] as List).cast<MemoryRow>().map((row) => row['message_id']),
+            unorderedEquals([original['id'], survivor['id']]));
+        expect(childAfter['text'], forgottenText);
+        expect(childAfter['evidence'], isEmpty);
+        expect(childAfter['current_basis_seq'], survivor['first_seq']);
+        expect(store.memoryRetrievalCandidates(characterId: null).map((row) => row['id']),
+            containsAll([parent.targetId, child.targetId]));
+        expect(store.confirmRawErase(pending, characterId: null).changedCardIds, isEmpty);
+        expect(call(deleting, 'forget-and-rewrite', 'forget', input).replayed, isTrue);
+        expect(actualCard(parent.targetId!)['row_rev'], parentAfter['row_rev']);
+        expect(actualCard(child.targetId!)['row_rev'], childAfter['row_rev']);
+      }
+      store.closeAgentTurn(deleting);
+    });
+  }
+
   test('repeated retained fragments produce one proof without changing the original', () {
     const forgottenText = '我喝咖啡不加糖';
     const retainedText = '我喜欢爬山';
