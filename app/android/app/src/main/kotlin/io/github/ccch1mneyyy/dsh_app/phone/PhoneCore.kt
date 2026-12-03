@@ -762,8 +762,10 @@ class PhoneCore(
             // Unknown total timings/counts and unchecked postconditions remain unknown.
             if (receipt?.outcome == PlanOutcome.DONE && state.currentStep !in localReceipts) {
                 state.steps.lastOrNull { it.step == state.currentStep && !it.completed }?.let { step ->
+                    val recordable = step.targetRecordable && receipt.targetRecordable
                     localReceipts[state.currentStep] = step.copy(completed = true, output = receipt.output,
-                        targetSensitive = receipt.targetSensitive, inputLabel = receipt.inputLabel)
+                        targetSensitive = receipt.targetSensitive, inputLabel = receipt.inputLabel,
+                        targetRecordable = recordable, resolved = step.resolved.takeIf { recordable })
                 }
             }
             localHistory[state.currentStep] = actions.toList()

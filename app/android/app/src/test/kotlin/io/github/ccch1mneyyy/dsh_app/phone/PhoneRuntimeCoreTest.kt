@@ -2168,6 +2168,32 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun interruptedAutomaticClosingKeepsPreparedInputUnrecordable() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(button("搜索", viewId = "sample.app:id/fake_search"))
+            f.afterAction = { action ->
+                when {
+                    f.actions.size == 1 -> driver.nodes = listOf(input(hint = "关键字"))
+                    action is PhoneAction.Type -> driver.nodes = listOf(input(text = "replacement", hint = "关键字"),
+                        button("Skip", 220, "sample.app:id/skip"))
+                    else -> throw InterruptedException("auxiliary dismissal interrupted")
+                }
+            }
+            f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            val row = result.steps.single()
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertEquals(listOf("Tap", "Type", "Tap"), f.actions.map { it.javaClass.simpleName })
+            assertTrue("The primary input acknowledgement survives the auxiliary interruption", row.completed)
+            assertEquals(1, row.localActions.size)
+            assertNull(row.localActions.single().closed)
+            assertFalse(row.targetRecordable)
+            assertNull(row.resolved)
+            assertTrue(row.observedPostconditions.isEmpty())
+        }
+    }
+
     @Test fun automaticClosingUsesThePreparedInputConditionsRemainingBudget() {
         for (screen in PhoneScreen.entries) for (explicit in listOf(false, true)) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
