@@ -544,6 +544,107 @@ void main() {
     });
   }
 
+  for (final reverse in [false, true]) {
+    test('a grouped rewrite checks the planned parent new proof after forgetting (reverse: $reverse)', () {
+      const forgottenText = '我喝咖啡不加糖';
+      final mixed = say('mixed-original', '$forgottenText。我开始学长笛。周末我会去爬山。');
+      final creating = begin(mixed);
+      final forgotten = call(creating, 'remember-preference', 'remember', {'text': forgottenText});
+      final parent = call(creating, 'remember-parent', 'remember', {'text': '我开始学长笛'});
+      final child = call(creating, 'remember-child', 'remember', {
+        'text': '学长笛之外周末也会爬山', 'references': [parent.targetId],
+      });
+      for (final result in [forgotten, parent, child]) {
+        expect(result.applied, isTrue, reason: result.code);
+      }
+      store.closeAgentTurn(creating);
+      store.deleteCard(id: forgotten.targetId!, expectedRowRev: actualCard(forgotten.targetId!)['row_rev']! as int);
+      final fresh = say('new-confirmation', '$forgottenText。这条偏好现在可以重新记下。');
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      )!;
+      final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+      grantMaintenance(extracting);
+      final turn = extracting['id']! as String;
+      List<MemoryRow> changes(String source) {
+        final values = <MemoryRow>[
+          {'card': parent.targetId, 'text': forgottenText, 'source': source},
+          {
+            'card': child.targetId, 'text': '$forgottenText，这条偏好已经重新确认',
+            'sources': <String>[], 'references': [parent.targetId],
+          },
+        ];
+        return reverse ? values.reversed.toList() : values;
+      }
+      final before = store.cards();
+      final old = call(turn, 'old-proof-group', 'revise', {'changes': changes(mixed['id']! as String)});
+      expect(old.applied, isFalse);
+      expect(old.code, 'source_fact_forgotten');
+      expect(store.cards(), before);
+      final input = {'changes': changes(fresh['id']! as String)};
+      final renewed = call(turn, 'fresh-proof-group', 'revise', input);
+      expect(renewed.applied, isTrue, reason: 'the child inherits the same plan\'s genuinely new parent proof');
+      expect(renewed.changedCardIds, unorderedEquals([parent.targetId, child.targetId]));
+      final parentAfter = actualCard(parent.targetId!);
+      final childAfter = actualCard(child.targetId!);
+      expect((parentAfter['evidence'] as List).cast<MemoryRow>().single['message_id'], fresh['id']);
+      expect(childAfter['evidence'], isEmpty);
+      expect(childAfter['current_basis_seq'], fresh['first_seq']);
+      expect(store.memoryRetrievalCandidates(characterId: null).map((row) => row['id']),
+          containsAll([parent.targetId, child.targetId]));
+      expect(call(turn, 'fresh-proof-group', 'revise', input).replayed, isTrue);
+      expect(actualCard(parent.targetId!)['row_rev'], parentAfter['row_rev']);
+      expect(actualCard(child.targetId!)['row_rev'], childAfter['row_rev']);
+      store.finishAgentMaintenance(turnId: turn, complete: true);
+    });
+  }
+
+  for (final lane in ['structured', 'agent']) {
+    test('$lane can still take a long pending original after removing one fact', () {
+      const forgottenText = '我喝咖啡不加糖';
+      const newFact = '我会在周末练长笛。';
+      final original = say('original', '$forgottenText。');
+      final creating = begin(original);
+      final forgotten = call(creating, 'remember-preference', 'remember', {'text': forgottenText});
+      expect(forgotten.applied, isTrue, reason: forgotten.code);
+      store.closeAgentTurn(creating);
+      final repetitions = memoryBatchInputTokens ~/ (2 * newFact.length) + 1;
+      final mixed = say('long-pending', '$forgottenText。${List.filled(repetitions, newFact).join()}');
+      final before = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
+      expect(before, isNotNull);
+      expect(before!.sources.map((row) => row['id']), contains(mixed['id']), reason: 'the original fits before forgetting');
+      store.deleteCard(id: forgotten.targetId!, expectedRowRev: actualCard(forgotten.targetId!)['row_rev']! as int);
+      if (lane == 'structured') {
+        final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
+        expect(batch, isNotNull, reason: 'removing text must not double the remaining text in the token estimate');
+        final current = batch!;
+        expect(store.commitExtraction(current, parseExtractionProposal(jsonEncode({
+          'schema_version': 2, 'batch_id': current.id,
+          'covered_message_ids': [mixed['id']], 'completion': 'complete',
+          'operations': [{
+            'op': 'create', 'kind': 'fact', 'text': newFact,
+            'evidence': [{'message_id': mixed['id'], 'quote': newFact}],
+          }],
+        }), current)), isTrue);
+      } else {
+        final claim = store.nextAgentMaintenance(
+          kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+        );
+        expect(claim, isNotNull, reason: 'the default SDK context budget counts each remaining phrase once');
+        final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim!['id']! as String);
+        final kept = call(extracting['id']! as String, 'remember-flute', 'remember', {
+          'text': newFact, 'source': mixed['id'],
+        });
+        expect(kept.applied, isTrue, reason: kept.code);
+        store.finishAgentMaintenance(turnId: extracting['id']! as String, complete: true);
+      }
+      expect(store.cards().single['text'], newFact);
+      expect(store.messages().singleWhere((row) => row['id'] == mixed['id']), allOf(
+        containsPair('text', mixed['text']), containsPair('extraction_state', 'done'),
+      ));
+    });
+  }
+
   test('schema18 pending originals retain independent facts after upgrade and local forgetting', () {
     const forgottenText = '我喝咖啡不加糖';
     const newFact = '我开始学长笛。';
