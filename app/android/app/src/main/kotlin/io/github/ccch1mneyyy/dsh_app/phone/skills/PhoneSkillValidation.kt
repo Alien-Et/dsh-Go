@@ -33,6 +33,16 @@ internal object PhoneSkillValidation {
         val body = document.render("trial", "learned", null).substringAfter("\n---\n")
         if (body.codePointCount(0, body.length) > 4000) invalid("sections")
         val param = if (document.english) "<parameter>" else PARAM
+        fun checkTools(key: String, value: String) {
+            for (mention in tool.findAll(value)) {
+                if (mention.groupValues[1] !in PhoneToolCatalog.names) {
+                    // A declared package may start with phone.; match its whole token, not a prefix.
+                    val app = toolPackageToken.find(value, mention.range.first)
+                    if (!mention.value.startsWith("phone.", ignoreCase = true) || app == null ||
+                        app.range.first != mention.range.first || app.value !in document.apps) invalid(key)
+                }
+            }
+        }
         fun field(key: String, value: String, multiline: Boolean = false): String {
             val text = value.replace("\r\n", "\n").trim()
             val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC)
@@ -41,15 +51,11 @@ internal object PhoneSkillValidation {
                 multiline && normalized.lineSequence().any { it.trimStart().startsWith("## ") }) invalid(key)
             if (SensitiveWords.secretHit(normalized, null, null) != null || secretMarker.containsMatchIn(normalized))
                 throw PhoneSkillProblem("sensitive", key)
-            for (mention in tool.findAll(normalized)) {
-                if (mention.groupValues[1] !in PhoneToolCatalog.names) {
-                    // A declared package may start with phone.; match its whole token, not a prefix.
-                    val app = toolPackageToken.find(normalized, mention.range.first)
-                    if (!mention.value.startsWith("phone.", ignoreCase = true) || app == null ||
-                        app.range.first != mention.range.first || app.value !in document.apps) invalid(key)
-                }
-            }
-            return redact(text, document.apps, param)
+            checkTools(key, normalized)
+            val redacted = redact(text, document.apps, param)
+            // Keep the stored representation valid for the same check on its next edit.
+            if (redacted != text) checkTools(key, Normalizer.normalize(redacted, Normalizer.Form.NFKC))
+            return redacted
         }
         val clean = document.copy(
             display = field("display", document.display),
