@@ -665,6 +665,76 @@ void main() {
     });
   }
 
+  for (final removeNewProof in [false, true]) {
+    test('a merged target uses its updated ancestor final proof (remove new proof: $removeNewProof)', () {
+      const forgottenText = '我喝咖啡不加糖';
+      final mixed = say('mixed-original', '$forgottenText。我开始学长笛。');
+      final creating = begin(mixed);
+      final forgotten = call(creating, 'remember-preference', 'remember', {'text': forgottenText});
+      final parent = call(creating, 'remember-parent', 'remember', {'text': '我开始学长笛'});
+      final target = call(creating, 'remember-target', 'remember', {
+        'text': '长笛是我新开始的兴趣', 'references': [parent.targetId],
+      });
+      for (final result in [forgotten, parent, target]) {
+        expect(result.applied, isTrue, reason: result.code);
+      }
+      store.closeAgentTurn(creating);
+      final other = begin(say('other-original', '$forgottenText。我也会练习长笛。'));
+      final from = call(other, 'remember-from', 'remember', {'text': '我也会练习长笛'});
+      expect(from.applied, isTrue, reason: from.code);
+      store.closeAgentTurn(other);
+      store.deleteCard(id: forgotten.targetId!, expectedRowRev: actualCard(forgotten.targetId!)['row_rev']! as int);
+      final fresh = say('new-confirmation', '$forgottenText。我仍在学长笛。');
+      if (removeNewProof) {
+        final reaffirming = begin(fresh, [actualCard(parent.targetId!), actualCard(target.targetId!)]);
+        final renewed = call(reaffirming, 'renew-parent-proof', 'revise', {
+          'changes': [
+            {'card': parent.targetId, 'text': '我仍在学长笛'},
+            {
+              'card': target.targetId, 'text': '长笛是我新开始的兴趣',
+              'sources': <String>[], 'references': [parent.targetId],
+            },
+          ],
+        });
+        expect(renewed.applied, isTrue, reason: renewed.code);
+        store.closeAgentTurn(reaffirming);
+      }
+      final source = removeNewProof ? say('later-source', '我今天继续练习长笛。') : fresh;
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      )!;
+      final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+      grantMaintenance(extracting);
+      final turn = extracting['id']! as String;
+      final before = store.cards();
+      final input = {
+        'card': target.targetId, 'from': [from.targetId], 'text': forgottenText,
+        'updates': [{
+          'card': parent.targetId, 'text': '我继续练习长笛', 'source': source['id'],
+        }],
+      };
+      final merged = call(turn, 'merge-updated-ancestor', 'merge', input);
+      if (removeNewProof) {
+        expect(merged.applied, isFalse, reason: 'a proof removed by this plan cannot authorize the merged body');
+        expect(merged.code, 'source_fact_forgotten');
+        expect(store.cards(), before);
+      } else {
+        expect(merged.applied, isTrue, reason: 'the target inherits the updated ancestor\'s final proof');
+        expect(merged.changedCardIds, unorderedEquals([target.targetId, from.targetId, parent.targetId]));
+        final parentAfter = actualCard(parent.targetId!);
+        final targetAfter = actualCard(target.targetId!);
+        expect((parentAfter['evidence'] as List).cast<MemoryRow>().single['message_id'], fresh['id']);
+        expect(targetAfter['current_basis_seq'], fresh['first_seq']);
+        expect(store.memoryRetrievalCandidates(characterId: null).map((row) => row['id']),
+            containsAll([parent.targetId, target.targetId]));
+        expect(call(turn, 'merge-updated-ancestor', 'merge', input).replayed, isTrue);
+        expect(actualCard(parent.targetId!)['row_rev'], parentAfter['row_rev']);
+        expect(actualCard(target.targetId!)['row_rev'], targetAfter['row_rev']);
+      }
+      store.finishAgentMaintenance(turnId: turn, complete: true);
+    });
+  }
+
   test('repeated retained fragments produce one proof without changing the original', () {
     const forgottenText = '我喝咖啡不加糖';
     const retainedText = '我喜欢爬山';
