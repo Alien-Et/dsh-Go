@@ -43,7 +43,9 @@ internal class PhoneSkillScript private constructor(
             else -> value
         }
         return parse(document + mapOf("steps" to rename(steps), "parameters" to parameters.map {
-            mapOf("name" to if (it.name == parameter) newName else it.name, "label" to it.label)
+            // The parameter name also serves as the fallback for an unknown input label.
+            mapOf("name" to if (it.name == parameter) newName else it.name,
+                "label" to if (it.name == parameter && it.label == parameter) newName else it.label)
         }))
     }
 
