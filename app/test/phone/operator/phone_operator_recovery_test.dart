@@ -27,7 +27,7 @@ PhoneOperatorToolOutput _reply(
     'stopped_at': outcome == 'done' ? null : 1,
     'screen': screen,
     'candidates': <Object?>[],
-    if (warnings != null) 'warnings': warnings,
+    'warnings': ?warnings,
     'steps': [
       {
         'step': 1,
