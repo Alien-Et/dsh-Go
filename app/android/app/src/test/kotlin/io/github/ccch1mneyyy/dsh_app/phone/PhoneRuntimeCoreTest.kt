@@ -323,6 +323,67 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun pendingSubmitKeepsItsActualSelectorThroughConsentAndReadFiltering() {
+        val privateScope = "PRIVATE_PENDING_SCOPE"
+        val canonical = PlanSelector.Literal(viewId = "actual", role = "input",
+            within = PlanSelector.Literal(text = privateScope, role = "list"))
+        for (answer in listOf(Decision.ALLOW_ONCE, Decision.DENY))
+            for (revoke in listOf(false, true)) Fixture().use { f ->
+                f.tasks.begin()
+                f.tasks.approve("sample.app")
+                val driver = f.background
+                driver.nodes = listOf(input(hint = "Search", desc = "Search"))
+                driver.resolvedTarget = { it.copy(isSearchField = true) }
+                driver.reportDispatchObservation = false
+                var completed = 0
+                var observed = 0
+                var closed = 0
+                f.answer = {
+                    assertEquals(1, f.actions.size)
+                    assertEquals(0, observed)
+                    if (revoke) f.policies = f.policies.copy(denyPackages = listOf("capture.app"))
+                    answer
+                }
+                driver.beforeAction = { action, wait ->
+                    val typing = action as PhoneAction.Type
+                    assertTrue(typing.requiresSearchSubmit?.invoke() == true)
+                    val actual = checkNotNull(driver.target(action.screenId, typing.elementId)).copy(
+                        isSearchField = false, selectorRecordable = true, selectorResolved = canonical,
+                        selectorResolvedRecordable = true, selectorReadPackages = setOf("sample.app", "capture.app"))
+                    driver.actionReceipt = ActionResult(false, "search changed after input", pendingSearchSubmit = object : PendingSearchSubmit {
+                        override val target = actual
+                        override val inputApplied = true
+                        override fun perform(allowed: () -> Boolean): ActionResult {
+                            assertTrue(allowed())
+                            completed++
+                            return ActionResult(true, "submitted existing text")
+                        }
+                        override fun close() {
+                            assertEquals(1, f.prompts.size)
+                            closed++
+                            BackgroundDispatchObservation.attach(encode = { target }, publish = {
+                                observed++
+                                wait?.onDispatchTargetObserved?.invoke(it)
+                            })
+                        }
+                    })
+                }
+                f.runOn(PhoneScreen.BACKGROUND, mapOf("do" to "type", "on" to mapOf("role" to "input"),
+                    "text" to "coffee", "submit" to true))
+                val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+                assertEquals(if (answer == Decision.ALLOW_ONCE) PlanOutcome.DONE else PlanOutcome.DENIED, result.outcome)
+                val step = result.steps.single()
+                assertEquals(!revoke, step.targetRecordable)
+                assertEquals(if (revoke) null else canonical, step.resolved)
+                assertEquals(!revoke, Json.write(result.toJson()).contains(privateScope))
+                assertEquals(if (answer == Decision.ALLOW_ONCE) 1 else 0, completed)
+                assertEquals(1, observed)
+                assertEquals(1, closed)
+                assertEquals(1, f.actions.size)
+                assertEquals(1, f.prompts.size)
+            }
+    }
+
     @Test fun aMissingPostreadKeepsTheRetainedFramesCompletionLimit() {
         for (screen in PhoneScreen.entries) for (complete in listOf(false, true)) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background

@@ -768,8 +768,13 @@ class BackgroundDisplay internal constructor(
         }
         override fun close() {
             val discard = synchronized(this) {
-                if (closed) false else { closed = true; !consumed }
+                if (closed) return
+                closed = true
+                !consumed
             }
+            // Core has finished the ordinary confirmation, including denial after text entry.
+            BackgroundDispatchObservation.attach(encode = { target },
+                publish = { runtimeWaits.current()?.request?.onDispatchTargetObserved?.invoke(it) })
             // Discard has no input action. A busy/lost channel leaves a single unusable witness
             // until the next owner operation or release; it can never replay an admitted result.
             if (discard) discardSearchSubmit(peer, app, token)
