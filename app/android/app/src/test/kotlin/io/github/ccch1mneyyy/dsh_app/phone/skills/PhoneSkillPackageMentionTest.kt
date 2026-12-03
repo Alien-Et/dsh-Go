@@ -1,0 +1,104 @@
+package io.github.ccch1mneyyy.dsh_app.phone.skills
+
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class PhoneSkillPackageMentionTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val owner = PhoneTasks.Owner(7, 1, true)
+    private val from = PhoneSkillOrigin("package-fixture", owner.taskId)
+    private val packageName = "phone.notes"
+    private val document = PhoneSkillDocument("phone-find-notes", "Find notes", "Find a note",
+        "When reading a note", listOf(packageName), linkedMapOf(
+            "entry" to "Open the app.", "steps" to "Select the note.",
+            "pitfalls" to "Check the selected account.", "success" to "Verify the note is visible.",
+            "handoff" to "Ask the user if the note is ambiguous."), true)
+    private val service = PhoneSkillService(PhoneSkillRuns(PhoneTaskTrace()),
+        { true }, {}, { true }, { "Draft a procedure" }, {})
+
+    private fun store(): PhoneSkillStore {
+        val root = File(folder.root, "rootfs")
+        File(root, "root/.dsh").mkdirs()
+        return PhoneSkillStore(root, File(folder.root, "native"),
+            PhoneSkillValidation::clean, PhoneSkillValidation::redactLegacy) { 1000L }
+    }
+
+    private fun proposal(steps: String): PhoneSkillDrafter.Proposal {
+        val trace = PhoneTaskTrace()
+        trace.start(owner)
+        repeat(3) {
+            val ticket = trace.beginAction(owner, PhoneAction.Tap("s1", 1), null, packageName)
+            assertNotNull(ticket)
+            trace.finish(ticket, true, false, true)
+        }
+        trace.complete(owner, true)
+        val snapshot = trace.snapshot(owner)!!
+        assertEquals(listOf(packageName), snapshot.steps.mapNotNull { it.packageName }.distinct())
+        val request = PhoneSkillDrafter.prepare("Draft a procedure", true, snapshot, emptyList())!!
+        val body = document.copy(sections = document.sections + ("steps" to steps))
+            .render("trial", "learned", null)
+            .replace("source: learned\nstate: trial\ndisable-model-invocation: true\nuser-invocable: false\n", "")
+        return request.parse(body)!!
+    }
+
+    private fun install(steps: String = document.sections.getValue("steps")): PhoneSkillSaved {
+        val proposed = proposal(steps)
+        val store = store()
+        return store.accept(store.putDraft(proposed.document, from, proposed.target).id)
+    }
+
+    private fun save(steps: String): Map<String, Any?> = service.ui("skills.save",
+        mapOf("name" to document.name, "sections" to (document.sections + ("steps" to steps))), store())
+
+    @Test fun declaredPackageInAProposalSurvivesAcceptanceAndReload() {
+        val steps = "Open phone.notes."
+        val saved = install(steps)
+        val reloaded = store().get(document.name)
+        assertEquals(listOf(packageName), reloaded.document.apps)
+        assertEquals(steps, reloaded.document.sections["steps"])
+        assertEquals(saved.body, reloaded.body)
+    }
+
+    @Test fun declaredPackageInAnEditSurvivesSaveAndReload() {
+        install()
+        val steps = "Open phone.notes."
+        val reply = save(steps)
+        val reloaded = store().get(document.name)
+        assertEquals(listOf(packageName), reloaded.document.apps)
+        assertEquals(steps, reloaded.document.sections["steps"])
+        assertEquals(reloaded.document.sections, reply["sections"])
+        assertEquals(reloaded.body, reply["body"])
+    }
+
+    @Test fun actualToolsRemainValidAndUndeclaredNamesRemainRejected() {
+        install()
+        for (tool in listOf("phone.tap", "mcp__phone__tap")) {
+            val steps = "Use $tool to select the note."
+            assertEquals(steps, proposal(steps).document.sections["steps"])
+            save(steps)
+            assertEquals(steps, store().get(document.name).document.sections["steps"])
+        }
+        val before = store().get(document.name).body
+        for (token in listOf("phone.invented", "mcp__phone__invented", "phone.notes.unlisted", "phone.notes-other")) {
+            val steps = "Use $token to select the note."
+            invalidSteps { proposal(steps) }
+            invalidSteps { save(steps) }
+            assertEquals(before, store().get(document.name).body)
+        }
+    }
+
+    private fun invalidSteps(action: () -> Unit) {
+        try {
+            action()
+            fail("Expected an invalid tool reference.")
+        } catch (problem: PhoneSkillProblem) {
+            assertEquals("invalid", problem.code)
+            assertEquals("steps", problem.detail)
+        }
+    }
+}
