@@ -53,6 +53,28 @@ class RuntimeWaiterTest {
             }))), bounds, false, false, false, listOf(content))
     }
 
+    @Test fun anExplicitConditionSamplesEventsAndTheDeadlineWithoutTestingForStability() {
+        for (matches in listOf(true, false)) {
+            val clock = Clock(listOf(Event(20, "drawing"), Event(70, "ready")))
+            val samples = mutableListOf<String>()
+            var readyCalls = 0
+            var sameCalls = 0
+            var changedCalls = 0
+            val result = RuntimeWaiter(clock).await(since = 0, firstMs = 30, quietMs = 10, timeoutMs = 90,
+                cancelled = { false }, read = clock::read, ready = { readyCalls++; true },
+                same = { a, b -> sameCalls++; a == b }, changed = { changedCalls++; true },
+                expect = { samples += it; matches && it == "ready" })
+            assertEquals(if (matches) WaitedFor.EXPECT else WaitedFor.TIMEOUT, result.waitedFor)
+            assertEquals(if (matches) 70L else 90L, result.waitMs)
+            assertEquals(if (matches) listOf("old", "drawing", "ready") else
+                listOf("old", "drawing", "ready", "ready"), samples)
+            assertEquals(samples.size, clock.reads)
+            assertEquals(0, readyCalls)
+            assertEquals(0, sameCalls)
+            assertEquals(0, changedCalls)
+        }
+    }
+
     @Test fun aPageChangedBeforeDispatchDoesNotMasqueradeAsTheActionsResponse() {
         val published = observation("published page")
         val dispatch = observation("page before click")
