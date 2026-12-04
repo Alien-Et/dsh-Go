@@ -20,6 +20,8 @@ class PhoneRecentObservationsTest {
         var nativeForgetCalls = 0
         var beforeCommit: () -> Unit = {}
         var capturedAllowed: (() -> Boolean)? = null
+        var capturedReadAllowed: ((String?) -> Boolean)? = null
+        var capturedSourcesAllowed: ((Set<String>) -> Boolean)? = null
         var collects = 0
         private val nativeIds = mutableListOf<String>()
         private val waits = RuntimeDriverWait()
@@ -44,6 +46,7 @@ class PhoneRecentObservationsTest {
                              coordinateAdmission: ((() -> Boolean) -> Boolean)?,
                              actionSourcesAllowed: (Set<String>) -> Boolean): ActionResult {
             capturedAllowed = allowed
+            capturedSourcesAllowed = actionSourcesAllowed
             beforeCommit()
             val supplied = waits.current()?.request?.nativeReference
             val native = supplied as? Native
@@ -57,6 +60,8 @@ class PhoneRecentObservationsTest {
                              allowed: () -> Boolean, canRead: (String?) -> Boolean,
                              scrollSourcesAllowed: (Set<String>) -> Boolean): CollectResult {
             capturedAllowed = allowed
+            capturedReadAllowed = canRead
+            capturedSourcesAllowed = scrollSourcesAllowed
             beforeCommit()
             if (!allowed()) return CollectResult(emptyList(), 0, "stopped", null, rejection = CollectRejection.READ_REFUSED)
             collects++
@@ -305,5 +310,56 @@ class PhoneRecentObservationsTest {
             }
             assertEquals(0, physical.actions)
         }
+    }
+
+    @Test fun legacyNumberedAdmissionsSurviveRefreshButNotReadRevocation() {
+        for (screen in PhoneScreen.entries) for (operation in listOf("tap", "type", "scroll", "collect"))
+            for (change in listOf("refresh", "forget", "forgetAndRefresh", "hiddenAndRefresh")) {
+                val tasks = PhoneTasks(); val physical = Driver(screen)
+                val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
+                val first = "${screen.prefix}1"
+                physical.observationId = first
+                bound.observe(false, false)
+                physical.beforeCommit = {
+                    when (change) {
+                        "forget", "forgetAndRefresh" -> bound.forgetObservations()
+                        "hiddenAndRefresh" -> {
+                            physical.observationHidden = true
+                            bound.observe(false, false)
+                            physical.observationHidden = false
+                        }
+                    }
+                    if (change != "forget") {
+                        physical.observationId = if (change == "refresh") "${screen.prefix}2" else first
+                        bound.observe(false, false)
+                    }
+                }
+                val allowed = change == "refresh"
+                val label = "$screen/$operation/$change"
+                if (operation == "collect") {
+                    val result = bound.collect(first, 1, 1, null)
+                    assertEquals(label, if (allowed) null else CollectRejection.READ_REFUSED, result.rejection)
+                } else {
+                    val action = when (operation) {
+                        "tap" -> PhoneAction.Tap(first, 1)
+                        "type" -> PhoneAction.Type(first, 1, "value")
+                        else -> PhoneAction.Scroll(first, 1, PhoneAction.Direction.DOWN)
+                    }
+                    assertEquals(label, allowed, bound.perform(action).ok)
+                }
+                assertEquals(label, if (allowed && operation != "collect") 1 else 0, physical.actions)
+                assertEquals(label, if (allowed && operation == "collect") 1 else 0, physical.collects)
+                val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+                try {
+                    val checks = worker.submit<List<Boolean>> {
+                        buildList {
+                            add(checkNotNull(physical.capturedAllowed)())
+                            add(checkNotNull(physical.capturedSourcesAllowed)(setOf("app")))
+                            if (operation == "collect") add(checkNotNull(physical.capturedReadAllowed)("app"))
+                        }
+                    }.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                    assertEquals(label, List(if (operation == "collect") 3 else 2) { allowed }, checks)
+                } finally { worker.shutdownNow() }
+            }
     }
 }
