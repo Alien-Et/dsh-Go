@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -54,6 +56,7 @@ class CompanionScreenObserver {
   int _generation = 0;
   String? _inFlightSample;
   String? _lastReadPackage;
+  ({String digest, int at})? _emptyText;
   int _visionFailures = 0;
   int _enabledCommand = 0;
   int _muteCommand = 0;
@@ -338,6 +341,7 @@ class CompanionScreenObserver {
   void _retireSample() {
     _generation++;
     _inFlightSample = null;
+    _emptyText = null;
     _captureRetry?.cancel();
     _captureRetry = null;
     _captureRetrySeconds = 0;
@@ -563,6 +567,19 @@ class CompanionScreenObserver {
         'text': sample['text'],
         'element_texts': sample['element_texts'],
       };
+      // Re-sample the tree on every due tick. Only the paid classification
+      // waits, and only while its visible input is unchanged.
+      late final String? textDigest = sample['capture_method'] == 'tree' && sample['image'] == null && vision?.available != true
+          ? sha256.convert(utf8.encode(jsonEncode([
+              app, sample['app_label'], sample['window_title'], sample['text'], sample['element_texts'],
+            ]))).toString()
+          : null;
+      final empty = _emptyText;
+      if (empty != null && empty.digest == textDigest) {
+        final now = agent.screenElapsedMs;
+        if (now >= empty.at && !_pace.glanceDueSince(now, empty.at)) return;
+      }
+      _emptyText = null;
       if (!await _permit('cheap', token) || !_enabled || generation != _generation) return;
       if (!await _valid(token, generation)) return;
       String? failure;
@@ -573,6 +590,11 @@ class CompanionScreenObserver {
         isCurrentObservation: () => _valid(token, generation),
         onFailure: (reason) {
           failure = reason;
+        },
+        onEmptyText: () {
+          if (textDigest != null && _enabled && generation == _generation) {
+            _emptyText = (digest: textDigest, at: agent.screenElapsedMs);
+          }
         },
       );
       if (classification == null) {
