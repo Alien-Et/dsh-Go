@@ -536,8 +536,8 @@ void main() {
   }
 
   for (final (words, op) in [('别看了', 'pause'), ('先别吵', 'mute')]) {
-    for (final applied in [false, true]) {
-      testWidgets('a failed $op reconciles native state after the command (applied: $applied)', (tester) async {
+    for (final (applied, manual) in [(false, false), (true, false), (false, true), (true, true)]) {
+      testWidgets('a failed $op reconciles native state (applied: $applied, manual refresh: $manual)', (tester) async {
         const phone = MethodChannel('dsh/phone');
         const states = MethodChannel('dsh/companion_screen/state');
         final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -594,20 +594,29 @@ void main() {
           await tester.pump(const Duration(seconds: 2));
           expect(quiet(), isTrue);
           expect(captures, 0);
-          // The first read failed. A native event can trigger a new ordered
-          // read, but cannot establish by itself what happened to the command.
           generation++;
-          await event(snapshot(cost: 4));
+          Future<void>? refresh;
+          if (manual) {
+            // No event follows the failure. Opening settings reads native state.
+            refresh = observer.refresh();
+            await tester.pump();
+          } else {
+            await event(snapshot(cost: 4));
+          }
           expect(reads, hasLength(2));
           expect(quiet(), isTrue);
           final ordered = snapshot(quiet: applied, cost: 5);
-          generation++;
-          await event(snapshot(quiet: applied, cost: 6));
-          expect(reads, hasLength(2), reason: 'coalesce reads for the same failed command');
+          if (!manual) {
+            generation++;
+            await event(snapshot(quiet: applied, cost: 6));
+            expect(reads, hasLength(2), reason: 'coalesce reads for the same failed command');
+          }
           reads.last.complete(ordered);
+          if (refresh != null) await refresh;
           await tester.pump(const Duration(seconds: 2));
+          expect(reads, hasLength(2), reason: 'one native get serves the refresh');
           expect(quiet(), applied);
-          expect(observer.state.value['today_estimated_cny'], 6);
+          expect(observer.state.value['today_estimated_cny'], manual ? 5 : 6);
           expect(captures, applied ? 0 : 1);
           if (applied) {
             generation++;
