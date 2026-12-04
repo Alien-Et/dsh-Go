@@ -1385,21 +1385,24 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         // the scroll area; elsewhere the cached list may be stale, so always read the tree.
         val target = Rect(area.left, area.top, area.right, area.bottom)
         val liveWindows = clearScrollWindowCache()
-        val covered = !liveWindows || try {
+        val systemOver = try {
             val bounds = Rect()
             service.windows.any { window ->
                 window.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
                     run { window.getBoundsInScreen(bounds); Rect.intersects(bounds, target) }
             }
         } catch (_: Throwable) { true }
-        if (!covered) return !verifyList
+        if (liveWindows && !systemOver) return !verifyList
         var treeCacheCleared = false
         val fresh = capture(onCacheStatus = { treeCacheCleared = it })
         try {
-            // System UI may contain a notification that this capture did not reach.
-            if (!fresh.targetComplete && fresh.windows.any { it.packageName == ProtectedPages.SYSTEM_UI }) return false
-            if (!verifyList && !ProtectedPages.ownNotificationIn(fresh.windows, ownPackage, area)) return true
-            return liveWindows && treeCacheCleared && nativeNotificationListAllowsScroll(fresh, native, area)
+            if (verifyList || ProtectedPages.ownNotificationIn(fresh.windows, ownPackage, area)) {
+                return liveWindows && treeCacheCleared && nativeNotificationListAllowsScroll(fresh, native, area)
+            }
+            // Notifications live in System UI. An incomplete read there may have missed one, also
+            // when its root could not be read at all; an app's own truncated tree cannot hide one.
+            return fresh.targetComplete ||
+                !systemOver && fresh.windows.none { it.packageName == ProtectedPages.SYSTEM_UI }
         } finally { fresh.recycle() }
     }
 
