@@ -89,17 +89,19 @@ class CompanionScreenPace {
       text.toLowerCase().replaceAll(RegExp(r'[\s，。！？、；：,.!?;:“”「」『』（）()【】\[\]—…]+'), '');
 
   static final _number = RegExp(r'[-−]?[0-9]+(?:[.,:][0-9]+)*');
-  // A score, decimal amount or point count is not a clock merely because it
-  // contains a colon or 点. Only explicit time wording joins ticking times.
+  // Fold a bounded time phrase, not a number inside a price, score or unit.
+  // Unclear wording keeps its numbers and stays for the model to interpret.
   static final _clockTime = RegExp(
-    r'((?:现在|已经|都|到了|凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜)\s*)'
+    r'(^|[，。！？；,.!?;\n])(\s*(?:现在|已经|都|到了|凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜)\s*)'
     r'(?:(?:[01]?[0-9]|2[0-3])[:：][0-5][0-9](?:[:：][0-5][0-9])?'
-    r'|(?:[01]?[0-9]|2[0-3]|[一二两三四五六七八九十零〇]{1,3})点'
-    r'(?:[0-5]?[0-9](?:分(?!\s*钟))?|[一二两三四五六七八九十零〇]{1,3}分(?!\s*钟)|钟|半|一刻|三刻)?)'
-    r'(?!\s*(?:[0-9:：%％一二两三四五六七八九十零〇]|\.[0-9]|小\s*时|分\s*钟|秒\s*钟))',
+    r'|(?:[01]?[0-9]|2[0-3]|[零〇一二两三四五六七八九]|十[一二三四五六七八九]?|二十[一二三]?)点'
+    r'(?:[0-5]?[0-9]分|[0-5][0-9]|(?:[零〇]|[零〇]?[一二两三四五六七八九]|十[一二三四五六七八九]?'
+    r'|[二三四五]十[一二三四五六七八九]?)分|钟|半|一刻|三刻)?)'
+    r'(?=\s*(?:$|[，。！？；!?;”」』）)\]]|[.,](?![0-9])|了|还|该|就|才|也|呢))',
   );
 
-  static String _withoutClockTimes(String text) => text.replaceAllMapped(_clockTime, (match) => '${match[1]}时刻');
+  static String _withoutClockTimes(String text) =>
+      text.replaceAllMapped(_clockTime, (match) => '${match[1]}${match[2]}时刻');
 
   /// The words of [text] with every number as one mark, so 18 and 1.8 read alike here.
   static String _words(String text) => _normalize(_withoutClockTimes(text).replaceAll(_number, '#'));
