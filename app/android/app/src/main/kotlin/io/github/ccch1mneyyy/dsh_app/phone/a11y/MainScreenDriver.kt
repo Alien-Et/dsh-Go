@@ -1349,10 +1349,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     }
 
     private fun notificationScrollAllowed(area: Box): Boolean {
-        // A shade or heads-up can appear after the capture. Check the live windows (cheap) and
-        // read the tree only when a system window covers the scroll area.
+        // A shade or heads-up can appear after the capture. Where the window cache can be cleared,
+        // check the fresh window list (cheap) and read the tree only when a system window covers
+        // the scroll area; elsewhere the cached list may be stale, so always read the tree.
         val target = Rect(area.left, area.top, area.right, area.bottom)
-        val covered = try {
+        val liveWindows = Build.VERSION.SDK_INT in 34..37 && runCatching { service.clearCache() }.getOrDefault(false)
+        val covered = !liveWindows || try {
             val bounds = Rect()
             service.windows.any { window ->
                 window.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
