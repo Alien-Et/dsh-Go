@@ -2852,8 +2852,27 @@ class PhoneRuntimeCoreTest {
             }
             f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
             assertTrue(f.lastOutput!!.isError)
-            assertTrue(f.actions.single() is PhoneAction.Tap)
-            assertEquals(2, driver.reads)
+            if (partialOriginal) assertTrue(f.actions.isEmpty())
+            else assertTrue(f.actions.single() is PhoneAction.Tap)
+            assertEquals(if (partialOriginal) 1 else 2, driver.reads)
+        }
+    }
+
+    @Test fun identicalNonEditableTargetsNeverTriggerAnInputPreparationTap() {
+        for (screen in PhoneScreen.entries) for (legacy in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(button("搜索"), button("搜索", 60))
+            val out = if (legacy) {
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false, "background" to (screen == PhoneScreen.BACKGROUND)))
+                f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to driver.latest!!.snapshot.id, "id" to 1, "text" to "query"))
+            } else {
+                f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索", "index" to 0), "text" to "query"))
+                f.lastOutput!!
+            }
+            assertTrue(out.text, out.isError)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.prompts.isEmpty())
+            assertEquals(1, driver.reads)
         }
     }
 
@@ -2886,13 +2905,13 @@ class PhoneRuntimeCoreTest {
                 }
                 assertEquals(out.text, phase != "recovers", out.isError)
                 assertTrue(driver.completeRead)
-                assertEquals(if (phase == "recovers") 2 else 1, f.actions.size)
-                assertTrue(f.actions.first() is PhoneAction.Tap)
-                assertEquals(when (phase) { "dispatch", "after" -> 3; "recovers" -> 4; else -> 2 }, driver.reads)
+                assertEquals(when (phase) { "original" -> 0; "recovers" -> 2; else -> 1 }, f.actions.size)
+                if (phase != "original") assertTrue(f.actions.first() is PhoneAction.Tap)
+                assertEquals(when (phase) { "dispatch", "after" -> 3; "recovers" -> 4; else -> 1 }, driver.reads)
                 assertEquals(if (phase == "after" || phase == "recovers") 2 else 1, driver.observeCalls)
                 if (phase != "recovers") {
-                    assertTrue(out.text, out.text.contains("Tap done"))
-                    assertTrue(out.text, out.text.contains("没有输入"))
+                    assertEquals(phase != "original", out.text.contains("Tap done"))
+                    assertTrue(out.text, out.text.contains(if (phase == "original") "未点击，未输入" else "没有输入"))
                     assertEquals(driver.latest!!.snapshot.text, out.nativePlanResult!!.screen)
                 } else assertTrue(f.actions.last() is PhoneAction.Type)
                 println("R5_TARGET_COVERAGE " + Json.write(mapOf("phase" to phase, "legacy" to legacy,
