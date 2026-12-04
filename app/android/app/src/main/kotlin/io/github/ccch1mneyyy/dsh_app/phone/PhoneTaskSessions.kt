@@ -281,6 +281,26 @@ class PhoneTaskSessions(
         selections: PhoneSkillReplaySelections, outcomes: PhoneSkillOutcomes): ToolOutput =
         run(admission, PhoneCore.REPLAY, emptyMap(), selection, selections, outcomes)
 
+    internal fun nativeToolWork(call: McpServer.Dispatch.Call, exactPackage: Boolean = false,
+                               onEncoded: ((String, ToolOutput) -> Unit)? = null): PhoneCallWork {
+        val admission = admit(call.caller)
+        if (onEncoded != null) admission.task?.takeIf { it.sessionId != null && it.runId != null }?.core?.debugProbeDiagnostics = true
+        val commit = PhoneReplyCommit()
+        return PhoneCallWork(
+            invoke = {
+                var output: ToolOutput? = null
+                val line = call.runWithCommit(commit) { name, args, _ ->
+                    run(admission, name, args, exactPackage).also { if (onEncoded != null) output = it }
+                }
+                output?.let { onEncoded?.invoke(line, it) }
+                line
+            },
+            remainingMs = { remainingMs(admission) },
+            expiredReply = { call.run { _, _, _ -> expire(admission) } },
+            nativeReplyCommit = commit,
+        )
+    }
+
     fun run(admission: Admission, name: String, args: Map<String, Any?>, exactOpenPackage: Boolean = false): ToolOutput =
         run(admission, name, args, null, null, null, exactOpenPackage)
 
@@ -479,7 +499,9 @@ class PhoneTaskSessions(
                         traceDrained?.invoke()
                     }
                 }
-                if (original == null) drained() else original.afterDrained(task.tasks, drained)
+                // A later same-task capture must not replace the one awaiting its reply decision.
+                val release = PhoneCallWork.holdUntilReply(drained)
+                if (original == null) release() else original.afterDrained(task.tasks, release)
             } else settled(task)
             changed()
         }

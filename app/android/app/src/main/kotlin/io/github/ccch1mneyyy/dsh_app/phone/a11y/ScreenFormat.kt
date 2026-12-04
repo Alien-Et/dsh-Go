@@ -286,6 +286,9 @@ object ScreenFormat {
                 nativeRead.element(id, node, item.observedValue())
                 for (source in item.directSources)
                     nativeRead.value(checkNotNull(nativeIds[source]), observedOwnValue(source))
+                item.labelSource?.takeUnless { it === item.node }?.let { source ->
+                    observedLabelValue(source)?.let { value -> nativeRead.value(checkNotNull(nativeIds[source]), value) }
+                }
             }
         }
         return FormattedScreen(header.toString(), elements, textNodes, poor, keyOf.values.toSet(), hidden,
@@ -357,6 +360,8 @@ object ScreenFormat {
         val horizontal: Boolean = false,
         /** Actual nodes supplying this row's aggregated text or absorbed check state. */
         val directSources: List<UiNode> = emptyList(),
+        /** Own label or a child's label absorbed independently of its checked state. */
+        val labelSource: UiNode? = null,
         val labelParts: List<String> = emptyList(),
     ) {
         var list: Item? = null
@@ -435,6 +440,14 @@ object ScreenFormat {
     }
 
     private fun actionable(n: UiNode) = n.clickable || n.longClickable || n.checkable
+
+    private fun observedLabelValue(node: UiNode): NativeReadObservation.Value? {
+        if (node.editable) return null
+        val text = clean(node.text)
+        if (node.password && text != null) return null
+        val label = text ?: clean(node.desc) ?: clean(node.hint) ?: idTail(node.viewId) ?: return null
+        return NativeReadObservation.Value("main-absorbed-label-v1", NativeReadObservation.digestFields(listOf(label)))
+    }
 
     private fun observedOwnValue(node: UiNode, secret: Boolean = false): NativeReadObservation.Value {
         // Direct facts stay separate from values assembled from a possibly incomplete subtree.
@@ -548,6 +561,7 @@ object ScreenFormat {
         // A row with one non-clickable switch / checkbox inside reads as that switch (Settings rows).
         var checkNode: UiNode? = if (node.checkable) node else null
         var checkRole: String? = null
+        var absorbedLabelSource: UiNode? = null
         val checks = subs.filter { it.kind == ElementKind.ITEM && it.node.checkable && !it.node.clickable && it.subs.isEmpty() }
         var checkParts = emptyList<String>()
         if (checks.size == 1) {
@@ -558,6 +572,7 @@ object ScreenFormat {
             if (check.label.isNotEmpty() && check.label !in texts) {
                 texts += check.label
                 textSources += check.directSources
+                absorbedLabelSource = check.labelSource?.takeUnless { it === checkNode }
                 checkParts = check.labelParts
             }
         }
@@ -606,7 +621,8 @@ object ScreenFormat {
             else -> emptyList()
         }
         val item = Item(node, window, ElementKind.ITEM, role, label ?: "", states, null, subs, check?.checked, false,
-            directSources = sources, labelParts = parts)
+            directSources = sources, labelSource = if (own != null || merged.isEmpty()) node else absorbedLabelSource,
+            labelParts = parts)
         return listOf(item)
     }
 
