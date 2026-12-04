@@ -1365,10 +1365,15 @@ class PhoneCore(
             val postconditionsReadable = dispatchReadable && safety.checkReadSources(policy, postconditionSources) == null
             val localReadable = current(owner) && latestShown?.hidden != true && readRefusal(latestShown, policy) == null &&
                 safety.checkReadSources(policy, localSources) == null
+            val checkedPublication = latestShown?.ocrPublication
             finalFrame(null, policy)
+            val verificationWithheld = call.operatorObservationOnly && (!postconditionsReadable || raw.screen == null ||
+                raw.screen != latestShown?.text || checkedPublication !== latestShown?.ocrPublication)
             finalSourceRefusal = safety.checkReadSources(policy, collectedSources)
             if (finalSourceRefusal != null) call.planCompletion?.markSourceReadDenied()
-            val traced = raw.copy(steps = localSteps(raw.steps).map { step ->
+            val traced = raw.copy(steps = localSteps(raw.steps).map { original ->
+                // A new public projection cannot attest the condition checked on the previous one.
+                val step = if (verificationWithheld) original.copy(packageAfter = null) else original
                 val public = if (step.resolvedReadPackages != null && (!screenReadable ||
                     safety.checkReadSources(policy, step.resolvedReadPackages) != null))
                     step.copy(resolved = null, targetRecordable = false) else step
