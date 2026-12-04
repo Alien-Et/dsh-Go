@@ -287,7 +287,9 @@ for (const source of ['tool', 'slash']) {
         event.data.source.form === 'instructions');
     assert(current);
     const original = source === 'tool' ? current.data.message : current.data;
-    const visible = request => request.messages.find(message => message.id === original.id);
+    const visible = request => request.messages.find(message => source === 'tool'
+      ? message.role === 'tool' && message.toolCallId === call.id
+      : message.role === 'user' && message.id === original.id);
     assert(f.requests.some(request => visible(request)?.content[0]?.text === original.content[0].text));
     const nextTurn = async () => {
       const first = f.requests.length, finishes = f.calls.filter(call => call.op === 'finish').length;
