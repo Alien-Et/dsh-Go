@@ -748,6 +748,7 @@ void main() {
         '{"done":true,"evidence":["已到达"]}\n',
       );
       f.release.complete(PhoneOperatorToolOutput(page, openedPackage: 'com.tencent.mm'));
+      await f.server.close();
       final result = await work;
       expect(f.calls, ['openPackage', if (release) 'run'], reason: '$label / $condition');
       expect(f.inputs, hasLength(release ? 1 : 2));
