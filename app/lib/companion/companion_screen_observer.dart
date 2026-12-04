@@ -556,7 +556,7 @@ class CompanionScreenObserver {
           _quipHistoryScope = currentScope;
         }
       }
-      var attempted = false;
+      var attemptedQuip = false;
       if (_pace.quipDue(agent.screenElapsedMs, reading, userBusy: sample['busy'] != false) &&
           isNewLine(reading.quip)) {
         if (!await _permit('serious', token)) {
@@ -566,7 +566,7 @@ class CompanionScreenObserver {
         if (!await _valid(token, generation, requireIdle: _pace.waitsForIdle(reading))) return;
         if (await isPresenting?.call() ?? false) return;
         if (!_enabled || generation != _generation || agent.running) return;
-        attempted = true;
+        attemptedQuip = true;
         await agent.presentScreenQuip(
           text: reading.quip,
           emotion: reading.emotion,
@@ -580,12 +580,12 @@ class CompanionScreenObserver {
       }
       if (_pace.seriousDue(agent.screenElapsedMs, reading, userBusy: sample['busy'] != false)) {
         // A rejected presentation can reuse this observation's line slot.
-        if (!attempted && !await _permit('serious', token)) {
+        if (!attemptedQuip && !await _permit('serious', token)) {
           if (await _valid(token, generation)) outcome = 'skipped';
           return;
         }
         if (!_enabled || generation != _generation) return;
-        attempted = true;
+        var repeatedAside = false;
         failure = null;
         final shown = await agent.observeScreen(
           context: {
@@ -602,7 +602,7 @@ class CompanionScreenObserver {
               !(await isPresenting?.call() ?? false) &&
               _enabled &&
               generation == _generation,
-          lineRepeats: (text) => !isNewLine(text),
+          lineRepeats: (text) => repeatedAside = !isNewLine(text),
           onShown: presented,
           onFailure: (reason) {
             failure = reason;
@@ -610,10 +610,10 @@ class CompanionScreenObserver {
         );
         // onShown already counts a presented line for the pace.
         if (!shown && failure != null) await _noteFailure(failure!, generation);
+        if (!repeatedAside) return;
       }
-      // No line was attempted: a current, usable reading was deliberately
-      // skipped by the speaking policy. A failed presentation is not a skip.
-      if (!attempted && await _valid(token, generation)) outcome = 'skipped';
+      // A repeat is a deliberate skip. A failed display still leaves the sample available.
+      if (!attemptedQuip && await _valid(token, generation)) outcome = 'skipped';
     } on Object {
       // Physical receipts stay with the Agent. Its presentation callback
       // already counted any visible line before a later storage failure.
