@@ -64,3 +64,8 @@ internal object ScreenVerdict {
         else -> false
     }
 }
+
+/** No completed-request receipt: unchanged content is not evidence that scrolling reached its end. */
+internal fun unconfirmedActionNote(comparable: Boolean, changed: Boolean, keyboard: String?): String =
+    keyboard ?: if (comparable && changed) "" else
+        "（本次结果仍未确认，请先核对屏幕，不要自动重试。）" // l10n:keep agent result

@@ -2502,11 +2502,6 @@ internal fun typedNote(name: String, match: ReadBackMatch): String = when (match
     else -> "已在「$name」输入，但读回来是空的：这个应用可能不把框里的字交给读屏（比如计算器的显示屏），无法确认内容。不要重复输入，能截图就截图核对。"
 }
 
-/** No completed-request receipt: unchanged content is not evidence that scrolling reached its end. */
-internal fun unconfirmedActionNote(comparable: Boolean, changed: Boolean, keyboard: String?): String =
-    keyboard ?: if (comparable && changed) "" else
-        "（本次结果仍未确认，请先核对屏幕，不要自动重试。）" // l10n:keep agent result
-
 /** Bind the bounded original-wrapper sample to the observed absolute node/F1 selection. */
 internal fun focusSampleMatchesSelection(sample: FocusReadback.Sample?, start: Int, end: Int): Boolean {
     if (sample == null || sample.offset < 0 || start < 0 || end < 0 || sample.text.length > 4096 ||
