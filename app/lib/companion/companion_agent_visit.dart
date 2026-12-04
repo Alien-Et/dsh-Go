@@ -792,7 +792,10 @@ class _CompanionAgentVisit {
               offsetSeconds: sourceClock?.offsetSeconds,
               characterId: characterId,
             );
-      if (!reuse) lastUserReplyElapsedMs = agent.screenElapsedMs;
+      if (!reuse) {
+        lastUserReplyElapsedMs = agent.screenElapsedMs;
+        agent.onScreenUserText?.call(raw);
+      }
       recordInteraction('chat', source: source);
       onCommitted?.call(source);
       // A resident can keep this Visit overnight. New committed words replace

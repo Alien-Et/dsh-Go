@@ -229,7 +229,6 @@ class CompanionAgent extends ChangeNotifier {
   }) async {
     if (_disposed) throw const DshClosedException('Companion agent closed');
     stop();
-    if (source['role'] == 'user') onScreenUserText?.call(source['text']! as String);
     final run = _CompanionAgentRun(
       replyId: 'companion-${++_replies}',
       memory: memory,
