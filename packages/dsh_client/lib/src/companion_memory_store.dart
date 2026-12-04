@@ -944,7 +944,7 @@ class CompanionMemoryStore {
         retiredRevision: retiredRevision,
         excludedFacts: jsonEncode([
           for (final fact in (jsonDecode(rows.single['excluded_facts'] as String) as List).cast<MemoryRow>())
-            if (_containsCardText(text, fact)) fact,
+            if (_containsCardText(text, fact) || _screenDetailContainsFact(previous, fact)) fact,
         ]),
         at: at,
       );
@@ -1687,7 +1687,7 @@ class CompanionMemoryStore {
         if (rootCards.any((card) =>
             card['collection'] != 'recent' &&
             _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?) &&
-            _containsCardText(source['text'] as String, card))) {
+            (_containsCardText(source['text'] as String, card) || _screenDetailContainsFact(source, card)))) {
           sources.add(source['id'] as String);
         }
       }
@@ -1725,9 +1725,10 @@ class CompanionMemoryStore {
         SELECT m.*,e.state,e.excluded_facts FROM memory_messages m JOIN memory_events e ON e.seq=m.event_seq
         WHERE m.id IN (SELECT value FROM json_each(?))
       ''', [jsonEncode(sources.toList())])) {
-        final matched = rootCards.where((card) =>
-            _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?) &&
-            _containsCardText(source['text'] as String, card)).toList();
+        final scoped = rootCards.where((card) =>
+            _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?)).toList();
+        final spoken = scoped.where((card) => _containsCardText(source['text'] as String, card)).toSet();
+        final matched = scoped.where((card) => spoken.contains(card) || _screenDetailContainsFact(source, card));
         if (matched.isEmpty) continue;
         final excluded = {
           for (final fact in (jsonDecode(source['excluded_facts'] as String) as List).cast<MemoryRow>())
@@ -1738,7 +1739,7 @@ class CompanionMemoryStore {
         _db.execute('UPDATE memory_events SET excluded_facts=? WHERE seq=?', [
           jsonEncode(excluded.values.toList()), source['event_seq'],
         ]);
-        final unmappedRoot = rootCards.any((card) => !matched.contains(card) &&
+        final unmappedRoot = rootCards.any((card) => !spoken.contains(card) &&
             ((card['evidence'] as List).cast<MemoryRow>().any((proof) =>
                 proof['message_id'] == source['id'] && proof['source_rev'] == source['source_rev']) ||
               _db.select('''
@@ -1766,6 +1767,9 @@ class CompanionMemoryStore {
     }
     return groups;
   }
+
+  bool _screenDetailContainsFact(MemoryRow source, MemoryRow fact) =>
+      [source['screen_saw'], source['screen_app_label']].whereType<String>().any((detail) => _containsCardText(detail, fact));
 
   bool _containsCardText(String text, MemoryRow card) {
     final original = normalizeMemoryText(card['text'] as String);
@@ -1840,7 +1844,12 @@ class CompanionMemoryStore {
       source['id'], source['source_rev'],
     ]).single['text'] as String;
     final quotes = _remainingSourceQuotes(raw, excluded.map((fact) => fact['text'] as String));
-    return {...source, 'text': quotes.join('\n'), 'quote_parts': quotes};
+    final view = {...source, 'text': quotes.join('\n'), 'quote_parts': quotes};
+    for (final key in ['screen_saw', 'screen_app_label']) {
+      final detail = source[key];
+      if (detail is String && excluded.any((fact) => _containsCardText(detail, fact))) view.remove(key);
+    }
+    return view;
   }
 
   bool _sourcesExcludeFact(String text, Iterable<MemoryRow> sources) {
