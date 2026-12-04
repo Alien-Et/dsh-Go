@@ -21,6 +21,7 @@ import 'harness.dart' show containerOf;
 import 'support.dart';
 
 const _io = <String, Object?>{'error': 'io', 'detail': 'The local skill home is not ready.'};
+const _remoteHost = HostRef.ssh('remote');
 const _remoteSession = 'remote-session';
 const _localSession = 'local-session';
 
@@ -160,7 +161,7 @@ Future<_Harness> _pump(
   _Runtime? runtime,
   bool showBanner = true,
 }) async {
-  SharedPreferences.setMockInitialValues({ActiveHostController.prefsKey: const HostRef.ssh('remote').encode()});
+  SharedPreferences.setMockInitialValues({ActiveHostController.prefsKey: _remoteHost.encode()});
   native.install();
   final bridge = runtime ?? _Runtime();
   final visible = ValueNotifier(false);
@@ -180,7 +181,7 @@ Future<_Harness> _pump(
   );
   final container = containerOf(tester);
   container.read(localRuntimeProvider);
-  container.read(activeHostProvider.notifier).select(const HostRef.ssh('remote'));
+  container.read(activeHostProvider.notifier).select(_remoteHost);
   container.read(currentSessionProvider.notifier).select(_remoteSession);
   await _flush(tester);
   visible.value = showBanner;
@@ -314,6 +315,7 @@ void main() {
     );
     try {
       final reads = native.reads;
+      expect(reads, 1);
       h.runtime.report(const RuntimeStatus(phase: RuntimePhase.installing, installedVersion: 'v1'));
       final old = native.holdRead();
       final oldDraft = _draft('old', '旧草稿', session: _remoteSession);
