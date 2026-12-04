@@ -585,6 +585,7 @@ void main() {
       final old = native.holdRead();
       final oldDraft = _draft('old', '旧草稿', session: _remoteSession);
       native.pushSkill({'type': 'skillDraft', 'draft': oldDraft});
+      native.pushSkill({'type': 'skillDraft', 'draft': _draft('another-old', 'Earlier draft')});
       await _flush(tester);
       expect(native.reads, reads + 1);
 
@@ -608,6 +609,44 @@ void main() {
       await _flush(tester);
       expect(native.reads, reads + 3);
       expect(tester.takeException(), isNull);
+    } finally {
+      await h.close(tester);
+    }
+  });
+
+  testWidgets('a burst of skill events catches up once while a manual reload keeps its own reply', (tester) async {
+    final native = _Native();
+    final h = await _pump(tester, native: native);
+    try {
+      final baseline = native.reads;
+      expect(baseline, 1);
+      final first = native.holdRead();
+      final explicit = native.holdRead();
+      final catchUp = native.holdRead();
+      final drafts = [
+        for (final id in ['a', 'b', 'c', 'd']) _draft(id, 'Draft $id'),
+      ];
+      for (final draft in drafts) {
+        native.pushSkill({'type': 'skillDraft', 'draft': draft});
+      }
+      final latest = _listing(drafts.reversed.toList());
+      await _flush(tester);
+      expect(native.reads, baseline + 1);
+
+      final manual = h.container.read(phoneSkillsProvider.notifier).reload();
+      await _flush(tester);
+      expect(native.reads, baseline + 2);
+      first.complete(latest);
+      await _flush(tester);
+      expect(native.reads, baseline + 3);
+      explicit.complete(_io);
+      await manual;
+      final error = h.container.read(phoneSkillsProvider).error as PhoneSkillException;
+      expect(error.code, 'io');
+      catchUp.complete(latest);
+      await _flush(tester);
+      expect(h.container.read(phoneSkillsProvider).requireValue.drafts.map((d) => d.id), ['d', 'c', 'b', 'a']);
+      expect(native.reads, baseline + 3);
     } finally {
       await h.close(tester);
     }

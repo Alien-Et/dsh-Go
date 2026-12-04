@@ -30,11 +30,21 @@ class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
     final outcomes = owner.read(_skillOutcomesProvider);
     var initialRead = true;
     var changed = false;
-    void refresh() {
-      if (initialRead) {
+    var refreshing = false;
+    Future<void> refresh() async {
+      if (initialRead || refreshing) {
         changed = true;
-      } else {
-        unawaited(reload());
+        return;
+      }
+      refreshing = true;
+      try {
+        // Events received during one read need one more snapshot after it.
+        do {
+          changed = false;
+          await reload();
+        } while (changed && owner.mounted);
+      } finally {
+        refreshing = false;
       }
     }
 
