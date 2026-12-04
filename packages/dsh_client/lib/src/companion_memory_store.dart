@@ -1802,7 +1802,20 @@ class CompanionMemoryStore {
   bool _screenDetailContainsFact(MemoryRow source, MemoryRow fact) =>
       [source['screen_saw'], source['screen_app_label']].whereType<String>().any((detail) => _screenDetailHas(detail, fact));
 
-  bool _screenDetailHas(String detail, MemoryRow fact) => _excludedFactSpans(detail, fact['text'] as String).isNotEmpty;
+  static final _quotedScreenSentence = RegExp(
+    r'“[^“”\r\n]*[。.!！?？]”|「[^「」\r\n]*[。.!！?？]」|"[^"\r\n]*[。.!！?？]"',
+  );
+
+  bool _screenDetailHas(String detail, MemoryRow fact) {
+    final text = fact['text'] as String;
+    if (_excludedFactSpans(detail, text).isNotEmpty) return true;
+    // Give a complete quoted sentence its own clause boundaries, keeping titles and decimals intact.
+    final clauses = detail.replaceAllMapped(_quotedScreenSentence, (match) {
+      final quote = match[0]!;
+      return '，${quote.substring(1, quote.length - 1)}，';
+    });
+    return clauses != detail && _excludedFactSpans(clauses, text).isNotEmpty;
+  }
 
   bool _containsCardText(String text, MemoryRow card) {
     final original = normalizeMemoryText(card['text'] as String);
