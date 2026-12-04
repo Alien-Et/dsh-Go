@@ -138,6 +138,9 @@ class PhoneOcrPublicationTest {
             mapOf("screen" to which.name.lowercase(), "steps" to listOf(
                 mapOf("do" to "read", "expect" to condition, "timeout_ms" to 1),
                 mapOf("do" to "read"))))
+        fun cachedFrame(): RuntimeFrame? = PhoneCore::class.java.getDeclaredMethod(
+            "cachedFrame", PhoneTasks.Owner::class.java, String::class.java).apply { isAccessible = true }
+            .invoke(core, checkNotNull(tasks.activeOwner()), id) as RuntimeFrame?
         override fun close() { core.worker.shutdown() }
     }
 
@@ -441,6 +444,57 @@ class PhoneOcrPublicationTest {
             assertEquals(0, f.waits)
             assertEquals(0, f.sends)
             assertFalse(f.candidateAccepted())
+        }
+    }
+
+    @Test fun repeatedSecureFilteringKeepsAlreadyPublishedReadOnlyText() {
+        for (which in PhoneScreen.entries) for (candidate in listOf(false, true))
+            Fixture(which, candidate = candidate, nativeComplete = true).use { f ->
+                f.next = f.next.copy(secure = true)
+                val output = f.runCondition(mapOf("gone" to mapOf("text" to "Continue")))
+                val result = checkNotNull(output.nativePlanResult)
+                println("secure-repeat $which candidate=$candidate gone: ${result.outcome} " +
+                    "steps=${result.steps.size} reads=${f.reads} waits=${f.waits}")
+                assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+                assertEquals(1, result.steps.size)
+                assertEquals(1, f.reads)
+                assertEquals(1, f.waits)
+                assertTrue(result.screen.orEmpty().contains("Continue"))
+                assertReadOnly(result.screen.orEmpty())
+
+                val cached = checkNotNull(f.cachedFrame())
+                assertEquals(result.screen, cached.snapshot.text)
+                assertTrue(cached.formatted.readOnlyOcrTexts.contains("Continue"))
+                assertTrue(cached.unpublishedOcrTexts.isEmpty())
+
+                val gate = SafetyGate({ f.policy }, f.tasks, { null })
+                val original = checkNotNull(f.physical.runtimeFrame(f.id))
+                val first = original.withoutOcrTargets(gate.filterScreen(original.snapshot))
+                val shownAgain = gate.filterScreen(first.snapshot)
+                assertNotSame(first.snapshot, shownAgain)
+                assertEquals(first.snapshot.id, shownAgain.id)
+                assertEquals(first.snapshot.text, shownAgain.text)
+                val second = first.withoutOcrTargets(shownAgain)
+                assertTrue(first.formatted.readOnlyOcrTexts.contains("Continue"))
+                assertEquals(first.formatted.readOnlyOcrTexts, second.formatted.readOnlyOcrTexts)
+                assertTrue(second.unpublishedOcrTexts.isEmpty())
+                assertTrue(second.formatted.elements.none { it.coordinate != null })
+            }
+    }
+
+    @Test fun absentPublicationCannotPromoteNumberedOcrToPublicText() {
+        Fixture(PhoneScreen.MAIN, nativeComplete = true).use { f ->
+            val original = checkNotNull(f.physical.runtimeFrame(f.id))
+            val withoutPublication = original.copy(snapshot = original.snapshot.copy(ocrPublication = null))
+            val withdrawn = withoutPublication.withoutOcrTargets()
+            assertEquals(original.formatted.readOnlyOcrTexts, withdrawn.formatted.readOnlyOcrTexts)
+            assertFalse(withdrawn.formatted.readOnlyOcrTexts.contains("Continue"))
+            assertTrue(withdrawn.unpublishedOcrTexts.contains("Continue"))
+            val selector = PlanSelector.Literal(text = "Continue")
+            for (condition in listOf(PlanCondition.Exists(selector),
+                PlanCondition.TextEquals(selector, "Continue"), PlanCondition.Gone(selector))) {
+                assertEquals(ConditionCheck.Pending, RuntimeConditions.check(condition, withdrawn, null))
+            }
         }
     }
 
