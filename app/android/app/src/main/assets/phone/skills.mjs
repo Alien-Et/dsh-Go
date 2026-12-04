@@ -13,6 +13,8 @@ const PROVIDER = 'dsh-go-phone';
 const CONTEXT = 'dsh-go:phone-skills';
 const MAX_INDEX = 40;
 const MAX_RESPONSE = 32 * 1024;
+// A known draft release may drain within one relay connection window during shutdown.
+const RELEASE_GRACE_MS = 3000;
 
 const hostPath = path => globalThis[Symbol.for('dsh.go.direct')]?.toHost(path) ?? path;
 
@@ -202,13 +204,9 @@ export function indexText(state) {
 // The renderer is supplied by the installed dsh-skill package, not a second implementation.
 export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = guestPhoneNames,
   isAgentLoopRequest = () => false) {
-  const states = new Map(), sessions = new Map(), runs = new Map(), jobs = new Set();
+  const states = new Map(), sessions = new Map(), runs = new Map();
   let disposed = false, adapterRevision = 0;
   const warn = code => ctx.logger.warn('phone skills: ' + code);
-  const track = promise => {
-    jobs.add(promise);
-    promise.catch(() => warn('INTEGRATION_FAILED')).finally(() => jobs.delete(promise));
-  };
   const lookup = agent => states.get(agent);
   ctx.on('llm/adapters-updated', () => { adapterRevision++; });
   const key = caller => JSON.stringify([caller.sessionId, caller.runId]);
@@ -225,6 +223,7 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
     return state.turn;
   }
   function addAgent(agent) {
+    if (disposed) return;
     if (states.has(agent)) return states.get(agent).ready;
     const state = { agent, enabled: false, catalog: [], quarantine: [], selected: new Set(),
       loaded: new Map(), proofs: new Map(), instructions: new Map(), pendingResults: new Map(), invalidate: () => {}, closed: false,
@@ -236,7 +235,7 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
     state.ready = (async () => {
       try { state.quarantine = await guestNames(); }
       catch { warn('NAMESPACE_UNAVAILABLE'); }
-      if (state.closed) return;
+      if (disposed || state.closed) return;
       // An agent-local registration outranks the preset's filesystem provider.
       state.mount = agent.ctx.plugin({ name: 'phone-skill-provider', inject: ['skills', 'llm'], apply(local) {
         state.llm = local.llm;
@@ -273,6 +272,7 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
         });
       } });
       await state.mount;
+      if (disposed || state.closed) return;
       state.off = agent.ctx.on('session/event', (session, event) => {
         if (session !== agent.session) return;
         if (event.type === 'tool/result') {
@@ -434,10 +434,38 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
     }
     return next();
   });
+  async function draftResponse(state, run, proposal, signal) {
+    const prepared = await state.llm.prepareCompanionAuxiliaryCall(
+      { ...run.route, maxTokens: 3000 }, signal,
+      { guard: () => {
+        if (disposed || state.closed || run.adapterRevision !== adapterRevision)
+          throw new Error('PHONE_SKILLS_RETIRED');
+      },
+        observe: () => {} });
+    const textBlocks = new Map();
+    let length = 0, completed = false;
+    for await (const chunk of prepared.stream({ system: proposal.prompt,
+      input: JSON.stringify({ goal: [...run.goals.values()].join('\n'), finalAnswer: run.finalAnswer }) })) {
+      signal.throwIfAborted();
+      if (chunk.type === 'text-delta' || chunk.type === 'block-end' && chunk.block.type === 'text') {
+        const previous = textBlocks.get(chunk.index) ?? '';
+        const text = chunk.type === 'text-delta' ? previous + chunk.text : chunk.block.text;
+        length += text.length - previous.length;
+        if (length > MAX_RESPONSE) throw new Error('PHONE_SKILLS_RESPONSE_LIMIT');
+        textBlocks.set(chunk.index, text);
+      } else if (chunk.type === 'tool-call-delta' ||
+        chunk.type === 'block-end' && chunk.block.type === 'tool-call')
+        throw new Error('PHONE_SKILLS_TOOL_REJECTED');
+      else if (chunk.type === 'finish') {
+        completed = chunk.reason.kind === 'stop';
+      }
+    }
+    if (!completed) throw new Error('PHONE_SKILLS_DRAFT_INCOMPLETE');
+    return [...textBlocks].sort(([a], [b]) => a - b).map(([, text]) => text).join('');
+  }
   async function finish(state, run, completion) {
-    if (run.ending) return;
     run.ending = true;
-    let prepared, proposal;
+    let proposal;
     const signal = run.controller.signal;
     try {
       const skipped = completion !== 'completed' ? 'completion'
@@ -458,37 +486,16 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
       if (proposal.draftSkipped) warn('DRAFT_SKIPPED: ' + proposal.draftSkipped + ' phase=finish');
       if (proposal.error) { warn('FINISH_REFUSED'); return; }
       if (!proposal.ticket) return;
+      run.hasDraftTicket = true;
       if (!canDraft || typeof proposal.prompt !== 'string') throw new Error('PHONE_SKILLS_INVALID_PROPOSAL');
-      prepared = await state.llm.prepareCompanionAuxiliaryCall(
-        { ...run.route, maxTokens: 3000 }, signal,
-        { guard: () => {
-          if (disposed || state.closed || run.adapterRevision !== adapterRevision)
-            throw new Error('PHONE_SKILLS_RETIRED');
-        },
-          observe: () => {} });
-      const textBlocks = new Map();
-      let length = 0, completed = false;
-      for await (const chunk of prepared.stream({ system: proposal.prompt,
-        input: JSON.stringify({ goal: [...run.goals.values()].join('\n'), finalAnswer: run.finalAnswer }) })) {
-        signal.throwIfAborted();
-        if (chunk.type === 'text-delta' || chunk.type === 'block-end' && chunk.block.type === 'text') {
-          const previous = textBlocks.get(chunk.index) ?? '';
-          const text = chunk.type === 'text-delta' ? previous + chunk.text : chunk.block.text;
-          length += text.length - previous.length;
-          if (length > MAX_RESPONSE) throw new Error('PHONE_SKILLS_RESPONSE_LIMIT');
-          textBlocks.set(chunk.index, text);
-        } else if (chunk.type === 'tool-call-delta' ||
-          chunk.type === 'block-end' && chunk.block.type === 'tool-call')
-          throw new Error('PHONE_SKILLS_TOOL_REJECTED');
-        else if (chunk.type === 'finish') {
-          completed = chunk.reason.kind === 'stop';
-        }
-      }
-      if (!completed) throw new Error('PHONE_SKILLS_DRAFT_INCOMPLETE');
+      signal.throwIfAborted();
+      // A provider may ignore its signal. Only the finish job owns offer and cleanup.
+      const aborted = Promise.withResolvers();
+      signal.addEventListener('abort', aborted.resolve, { once: true });
+      const response = await Promise.race([draftResponse(state, run, proposal, signal), aborted.promise]);
       signal.throwIfAborted();
       if (state.closed || disposed) throw new Error('PHONE_SKILLS_RETIRED');
       const ticket = proposal.ticket;
-      const response = [...textBlocks].sort(([a], [b]) => a - b).map(([, text]) => text).join('');
       const accepted = await bridge.call({ op: 'offer', ticket, response });
       proposal = undefined;
       if (accepted.draftSkipped) warn('DRAFT_SKIPPED: ' + accepted.draftSkipped + ' phase=offer');
@@ -509,14 +516,38 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
   }
   ctx.on('dsh-go/phone-run-end', ({ sessionId, runId, completion }) => {
     const record = runs.get(key({ sessionId, runId }));
-    if (record) track(finish(record.state, record.run, completion));
+    if (record && !record.run.ending) {
+      record.run.job = finish(record.state, record.run, completion);
+      record.run.job.catch(() => warn('INTEGRATION_FAILED'));
+    }
   });
-  ctx.on('dispose', () => {
+  ctx.effect(() => async () => {
     disposed = true;
-    for (const { state, run } of runs.values()) { state.closed = true; run.controller.abort(); }
-    for (const state of states.values()) { state.release(); state.off(); state.mount?.dispose(); }
+    for (const { state, run } of runs.values()) {
+      state.closed = true;
+      run.controller.abort();
+    }
+    const unmounts = Array.from(states.values(), state => {
+      state.release();
+      state.off();
+      return state.mount?.dispose();
+    });
+    const pendingTickets = () => [...runs.values()].filter(({ run }) => run.hasDraftTicket).map(({ run }) => run.job);
+    let releasing = pendingTickets();
+    if (releasing.length) {
+      let timer;
+      const deadline = new Promise(resolve => { timer = setTimeout(resolve, RELEASE_GRACE_MS); });
+      try {
+        while (releasing.length) {
+          if (await Promise.race([Promise.allSettled(releasing), deadline]) === undefined) break;
+          // Another finish may have returned a ticket while earlier releases were in flight.
+          releasing = pendingTickets();
+        }
+      } finally { clearTimeout(timer); }
+    }
     bridge.close();
-  });
+    await Promise.all(unmounts);
+  }, 'phone skills cleanup');
   return Promise.all(ctx.agents.list().map(addAgent)).then(() => undefined);
 }
 
