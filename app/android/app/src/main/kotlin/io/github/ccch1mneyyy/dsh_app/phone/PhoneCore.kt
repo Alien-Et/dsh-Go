@@ -1275,8 +1275,7 @@ class PhoneCore(
                 val mainOpenReceipt = action is PlanAction.Open && plan.screen == PhoneScreen.MAIN && !out.error
                 collectedSources += out.readSources
                 out.inputPackage?.let(inputSources::add)
-                if (action is PlanAction.Type || out.decision == "timeout" || out.decision == "stopped")
-                    rememberReceipt(out, input = action is PlanAction.Type)
+                rememberReceipt(out, input = action is PlanAction.Type)
                 returnedCollectionPolicy = out.readPolicy.takeIf { legacy && action is PlanAction.Collect }
                 val policy = returnedCollectionPolicy ?: env.policies()
                 val actual = finalFrame(out.screen, policy)
@@ -1341,7 +1340,7 @@ class PhoneCore(
                 })
             }
         }
-        val result = PhoneInterpreter(host, ::updateProgress).run(plan, ::remaining, legacy).let { raw ->
+        val result = PhoneInterpreter(host, ::updateProgress, ::joinReceipts).run(plan, ::remaining, legacy).let { raw ->
             val policy = returnedCollectionPolicy ?: env.policies()
             val screenReadable = latestShown?.hidden != true && readRefusal(latestShown, policy) == null
             val candidatesReadable = candidateReadSources?.let { safety.checkReadSources(policy, it) == null } ?: screenReadable
