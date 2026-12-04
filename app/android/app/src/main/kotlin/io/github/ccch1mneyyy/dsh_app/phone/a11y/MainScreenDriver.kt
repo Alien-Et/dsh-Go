@@ -529,7 +529,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val titles = cap.windows.mapNotNull { it.title } +
             ProtectedPages.titleTexts(cap.windows.firstOrNull()?.root, cap.screen.height)
         if ((cap.ownAppInFront || cap.packageName == ownPackage) && !lifted.ownApp ||
-            ProtectedPages.isProtected(cap.packageName, titles) && !lifted.systemPages) return null
+            isProtectedPage(service, cap.packageName, titles) && !lifted.systemPages) return null
         val matching = ScreenFormat.index(cap.windows).filter { it.kind == ElementKind.INPUT &&
             it.windowId == candidate.element.windowId && it.fingerprint == candidate.element.fingerprint }
             .singleOrNull() ?: return null
@@ -1220,7 +1220,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             // l10n:keep agent screen result
             (r.el.packageName == ownPackage || r.cap.ownAppInFront) && !lifted.ownApp -> ActionResult(false, "这是 DSH 自己的界面，不操作。")
             // l10n:keep agent screen result
-            ProtectedPages.isProtected(r.cap.packageName, r.cap.windows.mapNotNull { it.title } +
+            isProtectedPage(service, r.cap.packageName, r.cap.windows.mapNotNull { it.title } +
                 ProtectedPages.titleTexts(r.cap.windows.firstOrNull()?.root, r.cap.screen.height)) && !lifted.systemPages -> ActionResult(false, "这是系统权限 / 安全相关页面，DSH 不在这里点击或输入。需要的话请用 handoff 交给用户。")
             // l10n:keep agent screen result
             (r.el.password || r.el.secret || nativeSecret) && !lifted.secretFields -> ActionResult(false, "这是密码 / 验证码一类的输入框，DSH 不替用户点或填。请用 handoff 让用户自己来。")
@@ -1305,7 +1305,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (sameFingerprint && current.fingerprint != original.fingerprint) return null
             val titles = cap.windows.mapNotNull { it.title } +
                 ProtectedPages.titleTexts(cap.windows.firstOrNull()?.root, cap.screen.height)
-            if (ProtectedPages.isProtected(cap.packageName, titles) && !lifted.systemPages) return null
+            if (isProtectedPage(service, cap.packageName, titles) && !lifted.systemPages) return null
             kept = true
             return Resolved(snap, current, cap, node, hit)
         } finally { if (!kept) cap.recycle() }
@@ -1729,7 +1729,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         if (cap.hiddenWindowTitle != null) return false
         if (cap.ownAppInFront && !lifted.ownApp) return false
         val titles = cap.windows.mapNotNull { it.title } + ProtectedPages.titleTexts(cap.windows.firstOrNull()?.root, cap.screen.height)
-        return lifted.systemPages || !ProtectedPages.isProtected(cap.packageName, titles)
+        return lifted.systemPages || !isProtectedPage(service, cap.packageName, titles)
     }
 
     /** Waits for the UI to settle, reads the new screen (`+` marks) and says whether anything changed. */
@@ -2097,7 +2097,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 val known = fresh && published() && cap.visualComplete && window?.kind == WindowKind.APP &&
                     !cap.ownAppInFront && !cap.systemInFront && cap.keyboardShown == false &&
                     !unavailable(cap) && secretFieldBounds(cap.windows).isEmpty() &&
-                    !ProtectedPages.isProtected(cap.packageName, titles)
+                    !isProtectedPage(service, cap.packageName, titles)
                 visual.observed(if (known) cap.visualWindowId else null, if (known) cap.packageName else null)
             }
         } catch (e: Throwable) { visual.observed(null, null); throw e }
@@ -2149,7 +2149,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val pkg = cap.packageName
         val appLabel = label(pkg)
         val titles = cap.windows.mapNotNull { it.title } + ProtectedPages.titleTexts(cap.windows.firstOrNull()?.root, cap.screen.height)
-        val protectedPage = ProtectedPages.isProtected(pkg, titles)
+        val protectedPage = isProtectedPage(service, pkg, titles)
         // Advisory notes are not repeated on consecutive screens of the same app.
         // Capture completeness is current state and must be present on every frame.
         val seen = if (latest?.packageName == pkg) latest?.noteKeys ?: emptySet() else emptySet()

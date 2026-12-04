@@ -1,5 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.a11y
 
+import java.util.Locale
+
 // System pages always handed back to the person: accessibility, device admin, developer options, app
 // install / uninstall, permission pages — so the agent can never grant itself
 // anything. The driver reads these pages but refuses to act on them. Plain Kotlin.
@@ -39,6 +41,14 @@ object ProtectedPages {
         if (packageName in packages) return true
         if (packageName !in settingsPackages) return false
         return titles.any { t -> titleWords.any { t.contains(it, ignoreCase = true) } }
+    }
+
+    /** The title list covers English and simplified Chinese. Other Settings locales keep the whole page protected. */
+    internal fun supportsSettingsTitles(locale: Locale?, likelyScript: (Locale) -> String): Boolean {
+        if (locale == null) return false
+        if (locale.language == "en") return true
+        if (locale.language != "zh" || locale.country in listOf("TW", "HK", "MO")) return false
+        return locale.script.ifEmpty { likelyScript(locale) } == "Hans"
     }
 
     /**
