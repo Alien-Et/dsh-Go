@@ -1350,6 +1350,32 @@ void main() {
     });
   }
 
+  for (final keepsQuip in [true, false]) {
+    test('a screen aside saves only the detail associated with its shown words: keepsQuip=$keepsQuip', () async {
+      const quip = '蓝灯塔亮起来了。';
+      const detail = '蓝灯塔顶';
+      final spoken = keepsQuip ? quip : '船长换上了那件红雨衣。';
+      final visit = await _Visit.open([_message(words: spoken), _message(words: '我记得。')]);
+      final ambient = _AmbientUi();
+      await _screenStoryResident(visit, ambient).openMemory();
+      final current = await visit.agent.observeScreen(context: {
+        'type': 'screen_observation', 'observed_at_ms': _now, 'package_name': 'test.video', 'app_label': '影院',
+        'capture_method': 'tree', 'text': '蓝灯塔与船长出现。', 'quip': quip, 'saw': detail,
+      }, isCurrentObservation: () async => true);
+      expect(current, isTrue);
+      expect(_context(visit.requests.single)['screenObservation'], containsPair('saw', detail));
+      expect(ambient.presented.single.text, spoken);
+      final saved = visit.memory.store.messages().single;
+      expect(saved['text'], spoken);
+      expect(saved['screen_saw'], keepsQuip ? detail : null);
+      expect(saved['screen_app_label'], '影院');
+      await visit.attachment.submit('刚才你说的是什么？');
+      final history = jsonEncode(visit.requests.last['messages']);
+      expect(history, contains(spoken));
+      expect(history.contains(detail), keepsQuip);
+    });
+  }
+
   test('an aside checks the full recent window while its model sees eight screen lines', () async {
     const repeated = '紫藤绕过石桥了。';
     final visit = await _Visit.open([_message(words: repeated)]);

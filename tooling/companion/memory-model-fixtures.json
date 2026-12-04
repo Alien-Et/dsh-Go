@@ -172,7 +172,7 @@
     },
     {
       "path": "packages/dsh_client/test/companion_prompt_context_test.dart",
-      "sha256": "1a913e792500d14197f28ae7d32755f27b2d349514ca2a23d1627ef5f1a150cd"
+      "sha256": "68d8a2866fbaa02cd398f142354ef4e0011775ff6aecfff7d56b311396e609a4"
     },
     {
       "path": "packages/dsh_client/test/support/fake_dsh.dart",
