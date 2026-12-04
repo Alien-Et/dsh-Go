@@ -21,7 +21,7 @@ internal object RuntimeConditions {
                 val origins = nativeOrigins[condition.selector]
                     ?: selectorFrames.mapNotNull { NativeGoneConditions.capture(condition.selector, it) }
                 met(condition.selector !in knownOcrSelectors && !ocrSelector(condition.selector, selectorFrames + current) &&
-                    (current.complete && current.formatted.hidden == 0 ||
+                    (current.complete && current.targetComplete && current.formatted.hidden == 0 ||
                         allowPartial && !current.snapshot.hidden && origins.isNotEmpty() &&
                             origins.all { NativeGoneConditions.gone(it, current) }))
             }

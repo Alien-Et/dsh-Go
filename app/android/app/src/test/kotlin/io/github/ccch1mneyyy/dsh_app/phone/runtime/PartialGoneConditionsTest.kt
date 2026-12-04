@@ -65,6 +65,33 @@ class PartialGoneConditionsTest {
         assertEquals(ConditionCheck.Pending, gone(before, current))
     }
 
+    @Test fun globalGoneRequiresAllTargetWindowsWithOrWithoutAnOrigin() {
+        val before = frame(region(item(), scrollable = true), complete = true)
+        val visible = frame(region(item("Ready"), scrollable = true), complete = true)
+        val covered = visible.copy(targetComplete = false)
+        assertEquals(0, covered.formatted.hidden)
+        for (origin in listOf(before, null)) {
+            assertEquals(ConditionCheck.Met, RuntimeConditions.check(PlanCondition.Gone(loading), visible, origin))
+            assertEquals(ConditionCheck.Pending, RuntimeConditions.check(PlanCondition.Gone(loading), covered, origin))
+        }
+        assertEquals(ConditionCheck.Met, gone(before, covered, scopedLoading))
+        assertEquals(ConditionCheck.Pending, gone(before, frame(complete = true).copy(targetComplete = false), scopedLoading))
+    }
+
+    @Test fun aWindowMissingFromTheCaptureCannotEraseAnObservedNativeScope() {
+        val before = frame(region(item(), scrollable = true), complete = true)
+        val empty = frame(complete = true)
+        val stayed = frame(region(item("Ready"), scrollable = true))
+        val evidence = NativeGoneConditions.Evidence()
+        evidence.remember(scopedLoading, before)
+        fun checked() = RuntimeConditions.check(PlanCondition.Gone(scopedLoading), stayed, before = null,
+            nativeOrigins = evidence.origins)
+        evidence.remember(scopedLoading, empty.copy(targetComplete = false))
+        assertEquals(ConditionCheck.Met, checked())
+        evidence.remember(scopedLoading, empty)
+        assertEquals(ConditionCheck.Pending, checked())
+    }
+
     @Test fun aReadReplacementAtTheOriginalRegionCannotProveUnscopedGone() {
         assertEquals(ConditionCheck.Pending, gone(frame(region(item()), unreadTail()),
             frame(region(item("Ready")), unreadTail())))

@@ -996,7 +996,7 @@ class PhoneInterpreterTest {
         assertEquals(2, complete.targets.single())
     }
 
-    @Test fun targetCoverageAppliesToConditionOrdinalsWithoutChangingGoneOrChanged() {
+    @Test fun targetCoverageAppliesToConditionOrdinalsAndGlobalAbsence() {
         val current = targetWindowFrame(capturedCount = 1)
         for (selector in listOf(PlanSelector.Literal(text = "next", index = 0),
             PlanSelector.Literal(text = "missing", index = 0),
@@ -1006,7 +1006,7 @@ class PhoneInterpreterTest {
                 assertTrue(RuntimeConditions.check(condition, current, null) is ConditionCheck.Ambiguous)
             }
         }
-        assertSame(ConditionCheck.Met, RuntimeConditions.check(
+        assertSame(ConditionCheck.Pending, RuntimeConditions.check(
             PlanCondition.Gone(PlanSelector.Literal(text = "missing")), current, null))
         val before = current.copy(observationKeys = listOf("earlier"))
         assertSame(ConditionCheck.Met, RuntimeConditions.check(PlanCondition.Changed, current, before))

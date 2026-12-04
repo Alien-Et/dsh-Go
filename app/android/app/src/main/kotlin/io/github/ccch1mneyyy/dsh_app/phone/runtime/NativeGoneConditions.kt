@@ -41,7 +41,7 @@ internal object NativeGoneConditions {
             }
         }
         // Without an explicit scope, every formatted region remains a possible match location.
-        return current.complete && current.formatted.hidden == 0
+        return current.complete && current.targetComplete && current.formatted.hidden == 0
     }
 
     /** Invocation-local region facts only. A partial prefix cannot erase another known region. */
@@ -50,7 +50,7 @@ internal object NativeGoneConditions {
 
         fun remember(selector: PlanSelector, frame: RuntimeFrame, replaceComplete: Boolean = true) {
             val origin = capture(selector, frame)
-            val complete = replaceComplete && frame.complete && frame.formatted.hidden == 0 && !frame.snapshot.hidden
+            val complete = replaceComplete && frame.complete && frame.targetComplete && frame.formatted.hidden == 0 && !frame.snapshot.hidden
             if (origin != null) {
                 origins[selector] = if (complete) listOf(origin) else (origins[selector].orEmpty() + origin).distinct()
             } else if (complete && PhoneSelector.resolve(selector, frame.formatted,
