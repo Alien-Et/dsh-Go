@@ -766,7 +766,7 @@ class _ScreenSamplePort {
   final releaseNote = Completer<void>();
   final String frequency;
   final int seriousPerHour;
-  final String text;
+  String text;
   final List<String>? elementTexts;
   final String? appLabel;
   final String? windowTitle;
@@ -2683,6 +2683,46 @@ void main() {
       expect(visit.agent.onScreenCancelled, isNull);
     });
   }
+
+  test('a paid empty text classification waits only for that same tree input', () async {
+    var elapsed = 1000;
+    final visit = await _Visit.open([for (var i = 0; i < 4; i++) _message(words: '')],
+        screenElapsedMilliseconds: () => elapsed);
+    final ambient = _AmbientUi();
+    final resident = _screenStoryResident(visit, ambient);
+    final native = _ScreenSamplePort(frequency: 'normal');
+    native.releaseNote.complete();
+    native.install();
+    final observer = CompanionScreenObserver(agent: visit.agent);
+    try {
+      await resident.openMemory();
+      await visit.container.read(companionPersonaProvider.notifier).ready;
+      observer.start();
+      await _until(() => native.reportedReasons.isNotEmpty);
+      elapsed += 19999;
+      await _until(() => native.samples >= 2);
+      await pumpEventQueue(times: 100);
+      expect(visit.requests, hasLength(1), reason: 'new capture tokens and timestamps do not change the visible tree');
+
+      native.text = '换到了另一集。';
+      await _until(() => native.reportedReasons.length >= 2);
+      expect(visit.requests, hasLength(2), reason: 'changed text in the same app is eligible immediately');
+      elapsed += 20000;
+      await _until(() => native.reportedReasons.length >= 3);
+      final receipts = visit.memory.store.requests();
+      expect(receipts, hasLength(3));
+      expect(receipts.every((row) => row['sent_at_ms'] != null && row['terminal'] == 'complete' &&
+          row['raw_usage'] != null), isTrue);
+      expect(native.finishCalls, 0);
+      expect(ambient.presented, isEmpty);
+    } finally {
+      observer.dispose();
+      await pumpEventQueue();
+      native.close();
+      resident.close();
+      await visit.close();
+    }
+  });
 
   for (final failure in ['no model', 'hourly quota', 'model error', 'invalid reply', 'aside error']) {
     test('screen snapshot explains $failure after the actual observation', () async {
