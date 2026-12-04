@@ -55,27 +55,47 @@ class PhoneOperatorScreen {
       .join('\n');
 
   // l10n:keep native completion evidence
-  static final _negative = RegExp(r'未|没|否|不|失败|取消|错误|\b(?:failed|not|no|error|unsent)\b', caseSensitive: false);
+  // "No." in a numbered order reference is an abbreviation. A separate "no"
+  // elsewhere in the same status must still invalidate the row.
+  static final _statusWords = RegExp(
+    r'\border\s+no\.(?=\s*[0-9])|(未|没|否|不|失败|取消|错误|\b(?:failed|not|no|error|unsent|unsuccessful(?:ly)?)\b)',
+    caseSensitive: false,
+  );
+
+  static bool _hasNegative(String field) => _statusWords.allMatches(field).any((match) => match[1] != null);
 
   bool get canVerifyEvidence => true;
+
+  Iterable<String> get evidenceRows => const LineSplitter().convert(text).where(_element.hasMatch);
 
   late final _quoted = const LineSplitter().convert(text).firstOrNull?.endsWith('（歧义原文加引号）') == true;
 
   bool _supportsQuote(String row, String? quote) {
-    final fields = PhoneOperatorElement.visibleFields(
-      row,
-      background: text.startsWith('屏幕 b'),
-      quoted: _quoted,
-    ).toList();
-    return !_negative.hasMatch(row) &&
-        !fields.any(_negative.hasMatch) &&
-        fields.any((field) => field.isNotEmpty && (quote == null || field.contains(quote)));
+    final fields = PhoneOperatorElement.visibleFields(row, background: text.startsWith('屏幕 b'), quoted: _quoted);
+    if (fields == null) return false;
+    final source = row.trim();
+    final region = PhoneOperatorElement.ocrRow.firstMatch(source);
+    final ocr = region ?? PhoneOperatorElement.visualLine.firstMatch(source);
+    // OCR annotations describe the capture. Only the quoted app text carries a status.
+    if ((ocr == null && _hasNegative(row)) || fields.any(_hasNegative)) return false;
+    if (fields.any((field) => field.isNotEmpty && (quote == null || field.contains(quote)))) return true;
+    if (ocr == null || quote == null || !quote.contains('\\')) return false;
+    final token = ocr[region == null ? 1 : 2]!;
+    if (!token.substring(1, token.length - 1).contains(quote)) return false;
+    // The model can copy the escaped spelling from the displayed JSON string.
+    // It must also decode to actual text in that field.
+    try {
+      final decoded = jsonDecode('"$quote"') as String;
+      return decoded.isNotEmpty && fields.single.contains(decoded);
+    } on FormatException {
+      return false;
+    }
   }
 
   /// Return the source rows, retaining their actual indentation.
   List<String>? verifyEvidence(List<String> quotes) {
     if (!canVerifyEvidence) return null;
-    final rows = const LineSplitter().convert(text).where(_element.hasMatch).toList();
+    final rows = evidenceRows.toList();
     final evidence = <String>[];
     for (final quote in quotes) {
       final literal = quote.trim();
@@ -101,7 +121,7 @@ class PhoneOperatorScreen {
       return trimmed.replaceFirstMapped(_rowNumber, (match) => match[1]!);
     }
 
-    final rows = const LineSplitter().convert(text).where(_element.hasMatch);
+    final rows = evidenceRows;
     final evidence = <String>[];
     for (final quote in quotes) {
       final expected = withoutNumber(quote);
