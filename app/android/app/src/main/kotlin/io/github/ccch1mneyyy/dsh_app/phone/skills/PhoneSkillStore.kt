@@ -115,7 +115,11 @@ internal class PhoneSkillStore(
                 !Files.isRegularFile(path.resolve("SKILL.md"), NOFOLLOW_LINKS)) return@mapNotNull null
             mapOf("name" to name, "path" to "skills/" + name + "/SKILL.md")
         }.sortedBy { it.getValue("name") }
-        return PhoneSkillListing(saved, drafts(), legacy, archived)
+        val pending = drafts { name ->
+            val index = managed.binarySearchBy(name) { it.name }
+            managed.getOrNull(index) ?: load(name)
+        }
+        return PhoneSkillListing(saved, pending, legacy, archived)
     }
 
     /** Suppress unconfirmed same-prefix files in the engine provider without adopting their bytes. */
@@ -365,7 +369,7 @@ internal class PhoneSkillStore(
         return Files.exists(dir, NOFOLLOW_LINKS)
     }
 
-    private fun drafts(): List<PhoneSkillPending> {
+    private fun drafts(lookup: (String) -> Record? = ::load): List<PhoneSkillPending> {
         val path = pendingFile
         if (!Files.exists(path, NOFOLLOW_LINKS)) return emptyList()
         val rows = Json.parseStrict(read(path), maxDepth = RECORD_DEPTH) as List<*>
@@ -376,7 +380,7 @@ internal class PhoneSkillStore(
             if (at <= oldest) return@mapNotNull null
             val (document, source, from) = unpack(row["body"] as String)
             val id = row["id"] as String
-            if (load(document.name)?.status?.lastAccepted == id) return@mapNotNull null
+            if (lookup(document.name)?.status?.lastAccepted == id) return@mapNotNull null
             PhoneSkillPending(id, document, from ?: invalidSkill("Missing task origin."), at, source,
                 row["original"] as String?, row["baseFingerprint"] as String?, script(row["script"]))
         }.take(20)
