@@ -2576,8 +2576,9 @@ class PhoneRuntimeCoreTest {
     }
 
     @Test fun aRenamedAndMovedIdlessEditorCannotBeTreatedAsNewFocus() {
-        for (screen in PhoneScreen.entries) for (onlyInOriginal in listOf(false, true))
-            for ((beforeId, afterId) in listOf(null to null, null to "sample.app:id/loaded", "sample.app:id/query" to null)) Fixture().use { f ->
+        val ids = listOf(null to null, null to "sample.app:id/loaded", "sample.app:id/query" to null,
+            "" to "sample.app:id/loaded", "sample.app:id/query" to "  ")
+        for (screen in PhoneScreen.entries) for (onlyInOriginal in listOf(false, true)) for ((beforeId, afterId) in ids) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             val button = button("搜索")
             val old = input(hint = "备注").copy(viewId = beforeId)
@@ -2620,11 +2621,11 @@ class PhoneRuntimeCoreTest {
     }
 
     @Test fun aSeparatelyLocatedIdlessEditorDoesNotBlockTheNewFocus() {
-        for (screen in PhoneScreen.entries) Fixture().use { f ->
+        for (screen in PhoneScreen.entries) for (absent in listOf(null, "", "  ")) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             val button = button("搜索")
-            val old = input(hint = "备注").copy(viewId = null)
-            val fresh = input(hint = "搜索关键词", offset = 1).copy(viewId = null)
+            val old = input(hint = "备注").copy(viewId = absent)
+            val fresh = input(hint = "搜索关键词", offset = 1).copy(viewId = absent)
             driver.nodes = listOf(button, old)
             f.afterAction = { action -> if (action is PhoneAction.Tap)
                 driver.nodes = listOf(button, old.copy(focused = false), fresh) }
