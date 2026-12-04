@@ -2860,6 +2860,11 @@ void main() {
           final db = sqlite3.open('${root.path}/memory.sqlite');
           final memory = _ReceiptMemory(CompanionMemoryStore(db, nowMilliseconds: () => now), CompanionLocal.at(root));
           final peer = (await tester.runAsync(NotesPeer.open))!;
+          // This older Host has no prompt-context route. The client requires its
+          // actual missing-route code before falling back to a normal prompt.
+          peer.respond = (request, _) => NotesPeer.json(request, {
+            'error': {'code': 'companion/not-found'},
+          }, status: 404);
           final host = CompanionSessionPeer(peer.connection);
           final gate = Completer<void>();
           host.holdBeforeResponse = gate.future;
