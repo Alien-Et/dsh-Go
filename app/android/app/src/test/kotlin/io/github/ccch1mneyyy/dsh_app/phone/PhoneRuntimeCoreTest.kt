@@ -95,7 +95,7 @@ class PhoneRuntimeCoreTest {
             var actionOk = true
             var actionReceipt: ActionResult? = null
             var settleDurationMs: Long? = null
-            var dispatchCapture: (() -> RuntimeFrame?)? = null
+            var dispatchCapture: (() -> RuntimeFrame?)? = { latest }
             var beforeAction: ((PhoneAction, RuntimeWait?) -> Unit)? = null
             var reportDispatchObservation = true
             var afterAcknowledgement: ((RuntimeWait?) -> Unit)? = null
@@ -2362,6 +2362,144 @@ class PhoneRuntimeCoreTest {
             assertNull(out.nativePlanResult!!.steps.single().resolved)
             assertFalse(out.nativePlanResult!!.steps.single().targetRecordable)
             assertEquals(2, f.core.skillTrace.snapshot(f.tasks.activeOwner()!!)!!.steps.size)
+        }
+    }
+
+    @Test fun preparationNeverUsesAnUnchangedUnrelatedFocus() {
+        for (screen in PhoneScreen.entries) for (legacy in listOf(false, true))
+            for (moves in listOf(false, true)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                val note = input(text = "unsaved note", hint = "备注")
+                driver.nodes = listOf(button("搜索"), note)
+                f.afterAction = { action ->
+                    if (action is PhoneAction.Tap && moves) driver.nodes = listOf(button("搜索"),
+                        input(text = "unsaved note", hint = "备注", offset = 2))
+                }
+                val out = if (legacy) {
+                    f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false, "background" to (screen == PhoneScreen.BACKGROUND)))
+                    f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to driver.latest!!.snapshot.id,
+                        "id" to 1, "text" to "replacement"))
+                } else {
+                    f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+                    f.lastOutput!!
+                }
+                assertTrue(out.text, out.isError)
+                assertTrue(f.actions.single() is PhoneAction.Tap)
+                assertEquals(2, driver.reads)
+                assertTrue(out.text, out.text.contains("没有输入"))
+                assertTrue(out.text, out.text.contains("Tap done"))
+                assertEquals(driver.latest!!.snapshot.text, out.nativePlanResult!!.screen)
+                println("R5_FOCUS " + Json.write(mapOf("screen" to screen.name, "legacy" to legacy,
+                    "moves" to moves, "reads" to driver.reads, "actions" to f.actions.size,
+                    "wait_ms" to out.nativePlanResult!!.steps.single().waitMs)))
+            }
+    }
+
+    @Test fun anUnrelatedFocusedFieldWithAChangedNameIsNotANewInput() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(button("搜索"), input(text = "unsaved note", hint = "备注"))
+            f.afterAction = { driver.nodes = listOf(button("搜索"), input(text = "updated note", hint = "备注（已自动保存）")) }
+            f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+            assertTrue(f.lastOutput!!.isError)
+            assertTrue(f.actions.single() is PhoneAction.Tap)
+        }
+    }
+
+    @Test fun preparingAContainerCanUseItsAlreadyFocusedDescendant() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 10, className = "android.widget.Button", text = "搜索",
+                clickable = true, bounds = Box(0, 10, 300, 180), children = listOf(input(hint = "关键字"))))
+            val result = f.run(mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+            assertEquals("done", result["outcome"])
+            assertEquals(listOf("Tap", "Type"), f.actions.map { it.javaClass.simpleName })
+            assertEquals(3, f.main.reads)
+        }
+    }
+
+    @Test fun aFocusAlreadyPresentAtTheActualTapCannotMasqueradeAsNew() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(button("搜索"))
+            driver.dispatchCapture = {
+                driver.nodes = listOf(button("搜索"), input(hint = "备注"))
+                driver.runtimeBaseline()
+            }
+            f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+            assertTrue(f.lastOutput!!.isError)
+            assertTrue(f.actions.single() is PhoneAction.Tap)
+            assertEquals(3, driver.reads)
+        }
+    }
+
+    @Test fun preparedInputReadsAnIncompleteTapFrameOnceBeforeSelectingFocus() {
+        for (screen in PhoneScreen.entries) for (legacy in listOf(false, true))
+            for (truncated in listOf(false, true)) for (recovers in listOf(false, true)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                driver.nodes = listOf(button("搜索"))
+                f.afterAction = { action ->
+                    if (action is PhoneAction.Tap) {
+                        driver.nodes = listOf(input(hint = "关键字")) + if (truncated)
+                            (0 until 80).map { button("long row $it " + "x".repeat(60), 200 + it) } else emptyList()
+                        driver.completeRead = truncated
+                    }
+                }
+                f.beforeObserve = {
+                    if (f.actions.isNotEmpty() && recovers) {
+                        driver.nodes = listOf(input(hint = "关键字"))
+                        driver.completeRead = true
+                    }
+                }
+                val out = if (legacy) {
+                    f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false, "background" to (screen == PhoneScreen.BACKGROUND)))
+                    f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to driver.latest!!.snapshot.id,
+                        "id" to 1, "text" to "replacement"))
+                } else {
+                    f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+                    f.lastOutput!!
+                }
+                assertEquals(out.text, !recovers, out.isError)
+                assertEquals(if (recovers) 2 else 1, f.actions.size)
+                assertEquals(if (recovers) 4 else 3, driver.reads)
+                assertEquals(2, driver.observeCalls)
+                if (!recovers) {
+                    assertTrue(out.text, out.text.contains("补读的屏幕仍不完整"))
+                    assertTrue(out.text, out.text.contains("Tap done"))
+                    assertEquals(driver.latest!!.snapshot.text, out.nativePlanResult!!.screen)
+                }
+                println("R5_COVERAGE " + Json.write(mapOf("screen" to screen.name, "legacy" to legacy,
+                    "truncated" to truncated, "recovers" to recovers, "reads" to driver.reads,
+                    "actions" to f.actions.size, "observe_calls" to driver.observeCalls,
+                    "wait_ms" to out.nativePlanResult!!.steps.single().waitMs)))
+            }
+    }
+
+    @Test fun inputPreparationNeedsTheOriginalAndDispatchCapturesToBeComplete() {
+        for (screen in PhoneScreen.entries) for (partialOriginal in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(button("搜索"))
+            driver.completeRead = !partialOriginal
+            driver.dispatchCapture = { driver.latest!!.copy(complete = partialOriginal) }
+            f.afterAction = {
+                driver.nodes = listOf(input(hint = "关键字"))
+                driver.completeRead = true
+            }
+            f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+            assertTrue(f.lastOutput!!.isError)
+            assertTrue(f.actions.single() is PhoneAction.Tap)
+            assertEquals(2, driver.reads)
+        }
+    }
+
+    @Test fun preparingInputDoesNotPickAMovedCopyFromDuplicateOriginalInputs() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            val prior = input(hint = "备注")
+            driver.nodes = listOf(button("搜索"), prior, input(hint = "备注", offset = 1, focused = false))
+            f.afterAction = { driver.nodes = listOf(button("搜索"), input(hint = "备注", offset = 2)) }
+            f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+            assertTrue(f.lastOutput!!.isError)
+            assertTrue(f.actions.single() is PhoneAction.Tap)
         }
     }
 
