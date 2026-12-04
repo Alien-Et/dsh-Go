@@ -16,7 +16,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
     }
 
     private data class Step(val name: String, val arguments: Map<String, Any?>, val reply: (ToolOutput) -> Unit,
-                            val exactOpenPackage: Boolean = false) {
+                            val exactOpenPackage: Boolean = false, val verificationOnly: Boolean = false) {
         // Only report a known action name while it is in flight, never text or other user-supplied fields.
         val action: String get() {
             if (name != PhoneToolCatalog.RUN) return name
@@ -118,9 +118,13 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
             reply(ToolOutput("快档每次仅执行一步计划。", true)) // l10n:keep agent tool result
             return
         }
+        val step = Step(tool, arguments, reply, exactOpenPackage, verificationOnly = name == VERIFICATION_OBSERVATION)
+        if (step.verificationOnly && step.action != "read" && step.action != "wait") {
+            reply(stopped())
+            return
+        }
         val run = current(host, id)
-        if (run == null || tool !in stepNames || tool !in PhoneToolCatalog.names ||
-            !run.offer(Step(tool, arguments, reply, exactOpenPackage))) reply(stopped())
+        if (run == null || tool !in stepNames || tool !in PhoneToolCatalog.names || !run.offer(step)) reply(stopped())
     }
 
     private inner class Run(val client: Client, val caller: PhoneCaller, val sessions: PhoneTaskSessions,
@@ -387,7 +391,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
                         "goal" to goal, "initialOutput" to output(initial),
                         "background" to background, "deadlineRemainingMs" to remaining(),
                         "supportsRun" to (PhoneToolCatalog.RUN in PhoneToolCatalog.names), "runResultVersion" to 1,
-                        "supportsTargetSensitivity" to true, "supportsPrelaunch" to true)
+                        "supportsTargetSensitivity" to true, "supportsPrelaunch" to true, "supportsVerificationWait" to true)
                     request["supportsContinuation"] = true
                     if (dispatchSeq != null) request["dispatchSeq"] = dispatchSeq
                     if (resumed != null) {
@@ -441,6 +445,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
                                 !task.isCurrent(checkNotNull(owner))) sessions.expire(child)
                             else {
                                 child.operatorReceipt = AtomicReference()
+                                child.operatorObservationOnly = step.verificationOnly
                                 if (step.name == PhoneToolCatalog.RUN && step.action in setOf("tap", "type")) {
                                     child.operatorWriteRetry = task.operatorRetry(checkNotNull(owner))
                                 }
@@ -473,7 +478,12 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
 
     companion object {
         private const val OPEN_PACKAGE = "openPackage"
-        private fun toolName(name: String) = if (name == OPEN_PACKAGE) PhoneToolCatalog.OPEN else name
+        private const val VERIFICATION_OBSERVATION = "observeForVerification"
+        private fun toolName(name: String) = when (name) {
+            OPEN_PACKAGE -> PhoneToolCatalog.OPEN
+            VERIFICATION_OBSERVATION -> PhoneToolCatalog.RUN
+            else -> name
+        }
         private const val maxRemembered = 32
         private fun continuation(task: PhoneTasks, owner: PhoneTasks.Owner, goal: String,
                                  previous: Continuation?, steps: Any?): Continuation? {
