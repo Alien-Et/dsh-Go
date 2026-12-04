@@ -177,6 +177,7 @@ class _CompanionFullSession {
   CompanionFullContextPlan? prepared;
   MemorySelection? selectedCards;
   final _screenReceipts = <String>{};
+  final _previousScreenReceipts = <String>{};
   SessionSnapshotEvent? _screenSnapshot;
   late int _screenHistoryBefore;
   bool _screenHistoryComplete = false;
@@ -199,6 +200,7 @@ class _CompanionFullSession {
     if (snapshot == null) return null;
     if (!identical(snapshot, _screenSnapshot)) {
       _screenSnapshot = snapshot;
+      _previousScreenReceipts.addAll(_screenReceipts);
       _screenReceipts.clear();
       _rememberScreenReceipts(snapshot.events);
       _screenHistoryBefore = snapshot.events.firstOrNull?.seq ?? snapshot.cursor + 1;
@@ -229,13 +231,12 @@ class _CompanionFullSession {
         break;
       }
     }
-    // Unread history cannot prove an id is missing. A later user send can
-    // resume from the last confirmed page without replaying on a failed read.
-    if (!current() || !_screenHistoryComplete) return null;
+    if (!current()) return null;
     _rememberScreenReceipts(controller.eventsAfterFollowSnapshot);
-    // An accepted/queued append is not a durable receipt. The caller may
-    // deduplicate its batch, but only observed log events enter this cache.
-    return {..._screenReceipts};
+    // Defer a previously observed id until the replacement log proves it
+    // missing. A first delivery can still proceed when an old page is offline.
+    if (_screenHistoryComplete) _previousScreenReceipts.clear();
+    return {..._screenReceipts, ..._previousScreenReceipts};
   }
 
   Future<void> send(
