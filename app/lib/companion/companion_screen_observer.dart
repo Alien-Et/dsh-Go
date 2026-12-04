@@ -75,7 +75,7 @@ class CompanionScreenObserver {
     unawaited(
       _channel
           .invokeMethod<Object?>('companionScreenState', const {'op': 'resident', 'active': true})
-          .then(_acceptState)
+          .then(_stateReply())
           .catchError((Object error) {
             _cancel();
           }),
@@ -117,7 +117,7 @@ class CompanionScreenObserver {
     unawaited(
       _channel
           .invokeMethod<Object?>('companionScreenState', const {'op': 'resident', 'active': false})
-          .then(_acceptState)
+          .then(_stateReply())
           .catchError((Object error) {}),
     );
   }
@@ -140,13 +140,7 @@ class CompanionScreenObserver {
   Future<void> refresh() async {
     if (_disposed) return;
     try {
-      final enabledAtRead = _enabledCommand;
-      final muteAtRead = _muteCommand;
-      final raw = await _channel.invokeMethod<Object?>('companionScreenState');
-      // This read may predate a local quiet command even if its native generation is newer.
-      _acceptState(raw,
-          enabledCommand: enabledAtRead != _enabledCommand ? enabledAtRead : null,
-          muteCommand: muteAtRead != _muteCommand ? muteAtRead : null);
+      await _channel.invokeMethod<Object?>('companionScreenState').then(_stateReply());
       await _refreshVision();
     } on Object {
       if (!_disposed) _cancel();
@@ -169,25 +163,22 @@ class CompanionScreenObserver {
     final enabledCommand = enabled == null ? null : ++_enabledCommand;
     // Turning watching back on after a pause also ends native quiet.
     final muteCommand = enabled == true ? ++_muteCommand : null;
-    _acceptState(
-      await _channel.invokeMethod<Object?>('companionScreenState', {
-        'op': 'configure',
-        'enabled': ?enabled,
-        'frequency': ?frequency,
-        'excluded_packages': ?excludedPackages,
-        'serious_per_hour': ?seriousPerHour,
-        'vision_enabled': ?visionEnabled,
-        'vision_selection': ?visionSelection,
-        'vision_host': ?visionHost,
-      }),
-      enabledCommand: enabledCommand, muteCommand: muteCommand, resume: enabled == true,
-    );
+    await _channel.invokeMethod<Object?>('companionScreenState', {
+      'op': 'configure',
+      'enabled': ?enabled,
+      'frequency': ?frequency,
+      'excluded_packages': ?excludedPackages,
+      'serious_per_hour': ?seriousPerHour,
+      'vision_enabled': ?visionEnabled,
+      'vision_selection': ?visionSelection,
+      'vision_host': ?visionHost,
+    }).then(_stateReply(enabledCommand: enabledCommand, muteCommand: muteCommand, resume: enabled == true));
     await _refreshVision();
   }
 
   Future<void> requestProjection() async {
     if (!_disposed) {
-      _acceptState(await _channel.invokeMethod<Object?>('companionScreenState', const {'op': 'request_projection'}));
+      await _channel.invokeMethod<Object?>('companionScreenState', const {'op': 'request_projection'}).then(_stateReply());
     }
   }
 
@@ -195,15 +186,26 @@ class CompanionScreenObserver {
   Future<void> unmute() async {
     if (!_disposed) {
       final command = ++_muteCommand;
-      _acceptState(await _channel.invokeMethod<Object?>('companionScreenState', const {'op': 'unmute'}),
-          muteCommand: command, resume: true);
+      await _channel.invokeMethod<Object?>('companionScreenState', const {'op': 'unmute'})
+          .then(_stateReply(muteCommand: command, resume: true));
     }
   }
 
   Future<void> requestUsageAccess() async {
     if (!_disposed) {
-      _acceptState(await _channel.invokeMethod<Object?>('companionScreenState', const {'op': 'request_usage_access'}));
+      await _channel.invokeMethod<Object?>('companionScreenState', const {'op': 'request_usage_access'}).then(_stateReply());
     }
+  }
+
+  // A native generation orders snapshots. Only the field's local command order
+  // tells whether a reply was already in flight when the user asked for quiet.
+  void Function(Object?) _stateReply({int? enabledCommand, int? muteCommand, bool resume = false}) {
+    final enabledAtSend = _enabledCommand;
+    final muteAtSend = _muteCommand;
+    return (raw) => _acceptState(raw,
+        enabledCommand: enabledCommand ?? (enabledAtSend != _enabledCommand ? enabledAtSend : null),
+        muteCommand: muteCommand ?? (muteAtSend != _muteCommand ? muteAtSend : null),
+        resume: resume);
   }
 
   void _acceptState(Object? raw, {int? enabledCommand, int? muteCommand, bool resume = false}) {
@@ -364,7 +366,7 @@ class CompanionScreenObserver {
             'at_ms': at,
             'estimated_cny': estimated,
           })
-          .then(_acceptState)
+          .then(_stateReply())
           .catchError((Object error) {}),
     );
   }
@@ -399,7 +401,7 @@ class CompanionScreenObserver {
       unawaited(
         _channel
             .invokeMethod<Object?>('companionScreenState', {'op': op})
-            .then((raw) => _acceptState(raw, enabledCommand: enabledCommand, muteCommand: muteCommand))
+            .then(_stateReply(enabledCommand: enabledCommand, muteCommand: muteCommand))
             .catchError((Object error) {}),
       );
     }
@@ -436,12 +438,13 @@ class CompanionScreenObserver {
   }
 
   Future<bool> _permit(String tier, String sample) async {
+    final accept = _stateReply();
     final raw = await _channel.invokeMapMethod<String, Object?>('companionScreenState', {
       'op': 'permit',
       'tier': tier,
       'sample_id': sample,
     });
-    _acceptState(raw);
+    accept(raw);
     return raw?['allowed'] == true;
   }
 
@@ -592,11 +595,9 @@ class CompanionScreenObserver {
       }
       if (!await _valid(token, generation)) return;
       // This is only a local same-day activity label; no screenshot or source text.
-      _acceptState(
-        await _channel.invokeMethod<Object?>('companionScreenState', {
-          'op': 'note', 'scene': reading.scene, 'generation': state.value['generation'],
-        }),
-      );
+      await _channel.invokeMethod<Object?>('companionScreenState', {
+        'op': 'note', 'scene': reading.scene, 'generation': state.value['generation'],
+      }).then(_stateReply());
       if (!_enabled || generation != _generation) return;
       final historyScope = agent.screenHistoryScope;
       if (_quipHistoryScope != historyScope) {
@@ -691,12 +692,13 @@ class CompanionScreenObserver {
           _lastReadPackage = sampledPackage;
         }
         try {
+          final accept = _stateReply();
           final receipt = await _channel.invokeMapMethod<String, Object?>('companionScreenState', {
             'op': 'finish',
             'sample_id': sampledToken,
             'outcome': outcome,
           });
-          _acceptState(receipt);
+          accept(receipt);
           if (outcome == 'skipped' && receipt?['finished'] == true && _enabled && generation == _generation) {
             _pace.cheapStarted(agent.screenElapsedMs);
             _lastReadPackage = sampledPackage;
