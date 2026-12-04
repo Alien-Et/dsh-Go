@@ -1223,7 +1223,9 @@ class PhoneSkillCoreTest {
             assertNotNull(PhoneSkillScriptCompiler.compileRepair(drained.trace, repair.original, repair.plans, emptyList()))
             val deviceBefore = listOf(f.device.actions.toLong(), f.device.screenReads.toLong(),
                 f.device.captureNodes, f.clock.waitMs, f.clock.now)
-            assertNull(f.finish(drained)["ticket"])
+            val reply = f.finish(drained)
+            assertEquals(mapOf("draftSkipped" to "repair"), reply)
+            assertNull(reply["ticket"])
             val repaired = f.reopen().get(f.saved.document.name)
             assertEquals(2, PhoneSkillScript.parse(checkNotNull(repaired.script)).revision)
             assertEquals(1, repaired.history.size)
@@ -1652,6 +1654,9 @@ class PhoneSkillCoreTest {
         // Device contract only: Core must convert this target and apply its ordinary coordinate
         // confirmation. The same simulated device supplies the resulting page and wait receipt.
         private val coordinateDevice = object : PhoneDriver by device {
+            override fun resolveTarget(screenId: String, elementId: Int): Either<ActionResult, TargetInfo> =
+                super<PhoneDriver>.resolveTarget(screenId, elementId)
+
             override fun target(screenId: String, elementId: Int): TargetInfo? {
                 val target = device.target(screenId, elementId) ?: return null
                 if (target.viewId != id("First")) return target
