@@ -1013,7 +1013,8 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     }
     final id = _createId();
     final write = _agentPrepareEntry(turn, id, null, {...input, 'collection': collection}, const {}, const {});
-    if (turn['origin_kind'] == 'extract' && inputDigest != null && _appliedScreenExtraction(turn, write, inputDigest)) {
+    if (turn['origin_kind'] == 'extract' && inputDigest != null &&
+        _appliedScreenExtraction(turn, write, input, inputDigest)) {
       // The original receipt committed with the card. Do not grant an old
       // target or mark the source done: the turn may still discover other facts.
       return (changed: <String>{}, target: null);
@@ -1026,11 +1027,20 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     return (changed: {id}, target: id);
   }
 
-  bool _appliedScreenExtraction(Row turn, _AgentEntryWrite write, String inputDigest) {
+  bool _appliedScreenExtraction(Row turn, _AgentEntryWrite write, MemoryRow input, String inputDigest) {
     if (write.collection != 'our_story' || write.references.isNotEmpty ||
         !write.proofSources.any(isCompanionScreenMemorySource)) {
       return false;
     }
+    // The receipt predates any owner edits. Only the single-source spelling
+    // changes here, so every other argument still has to match the original.
+    final alternate = switch ((input['source'], input['sources'])) {
+      (final String id, null) => {...input, 'sources': [id]}..remove('source'),
+      (null, [final String id]) => {...input, 'source': id}..remove('sources'),
+      _ => null,
+    };
+    final alternateDigest = alternate == null ? null :
+        sha256.convert(utf8.encode(_canonicalJson(alternate))).toString();
     final claim = _agentClaim(turn['claim_id'] as String);
     final sources = {for (final row in write.proofSources) row['id'] as String: row['source_rev'] as int};
     // A new extraction can legitimately receive an old, already completed
@@ -1041,7 +1051,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       JOIN memory_agent_turns t ON t.id=c.turn_id
       JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
       WHERE c.tool_name='remember' AND c.state='applied' AND c.changed_cards!='[]'
-        AND (c.input_sha256=? OR c.target_id IN (
+        AND (c.input_sha256 IN (?,?) OR c.target_id IN (
           SELECT card_id FROM memory_card_sources WHERE message_id=? AND source_rev=?
         ))
         AND t.origin_kind='extract' AND t.closed=1 AND t.archive_id=? AND t.character_id=? AND p.id!=?
@@ -1056,9 +1066,10 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
           JOIN memory_messages m ON m.id=e.message_id AND m.event_seq=e.seq
           WHERE e.state='pending' AND m.character_id=t.character_id
         )
-    ''', [inputDigest, sources.keys.first, sources.values.first, turn['archive_id'],
+    ''', [inputDigest, alternateDigest, sources.keys.first, sources.values.first, turn['archive_id'],
       turn['character_id'], claim['id'], jsonEncode(sources), claim['event_sequences']]);
     return receipts.any((receipt) => receipt['input_sha256'] == inputDigest ||
+        receipt['input_sha256'] == alternateDigest ||
         _sameScreenCreation(receipt['target_id'] as String, write));
   }
 
