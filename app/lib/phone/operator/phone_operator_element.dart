@@ -54,35 +54,42 @@ class PhoneOperatorElement {
 
   static final _legacyInputEnd = RegExp(r'"(?: (?:已聚焦(?: · 不可用)?|不可用))?$');
 
-  // In old screens a space followed by a quote can open the value or belong
-  // to the label. A fragment must fit one field at every possible opening.
-  static String? _legacyInputEvidence(String body, int end, String? fragment) {
-    final separator = body.indexOf(' · ');
-    final limit = separator >= 0 && separator < end ? separator : end;
-    final visible = body.substring(0, limit);
-    final first = fragment == null ? -1 : visible.indexOf(fragment);
-    final last = fragment == null ? -1 : visible.lastIndexOf(fragment);
-    var fits = true;
-    var finalOpening = -1, commonLabelEnd = -1;
+  // In a roleless action stateDesc has at most 10 UTF-16 units. Check only
+  // label boundaries the old producer can print, including its optional states.
+  static final _legacyActionState = RegExp(r'^(?:已勾选 · )?(?:已选 · )?.{1,10}(?: · 不可用)?$');
+
+  static String? _legacyInputEvidence(String raw, int prefix, String body, int end, String? fragment) {
+    final readings = <(String, String)>[];
     for (var opening = 0; opening < end && opening <= nativeLabelCap + 1; opening++) {
       if (body[opening] != '"' || opening > 0 && body[opening - 1] != ' ') continue;
       final length = end - opening - 1;
       if (length <= 0 || length > nativeLabelCap || body[opening + 1] == ' ' || body[end - 1] == ' ') continue;
-      final labelEnd = opening == 0 ? 0 : opening - 1;
-      if ((length == nativeLabelCap || length == nativeLabelCap - 1) && body[end - 1] == '…' ||
-          (labelEnd == nativeLabelCap || labelEnd == nativeLabelCap - 1) && body[labelEnd - 1] == '…') {
-        return null;
-      }
-      if (commonLabelEnd < 0) commonLabelEnd = labelEnd;
-      finalOpening = opening;
-      if (fragment != null && !(first >= 0 && first + fragment.length <= labelEnd || last > opening)) fits = false;
+      final label = body.substring(0, opening == 0 ? 0 : opening - 1);
+      final value = body.substring(opening + 1, end);
+      if (mayBeClipped(label, background: false) || mayBeClipped(value, background: false)) return null;
+      readings.add((label, value));
     }
-    if (finalOpening < 0) return null;
-    if (fragment != null) return fits ? fragment : '';
-    // A full-row citation needs some genuine visible text. The suffix after
-    // the last possible opening is inside the value under every split.
-    if (limit > finalOpening + 1) return body.substring(finalOpening + 1, limit);
-    return body.substring(0, commonLabelEnd < limit ? commonLabelEnd : limit);
+
+    // An input with no content can print its entire name without quotes.
+    if (readings.isEmpty && body.length <= nativeLabelCap) readings.add((body, ''));
+    // A child can also supply a role-looking label to an action with no role.
+    // Every later feasible separator only makes that same label longer.
+    for (var i = prefix - 1; i <= nativeLabelCap && i < raw.length; i++) {
+      if (!raw.startsWith(' · ', i) || !_legacyActionState.hasMatch(raw.substring(i + 3))) continue;
+      readings.add((raw.substring(0, i), ''));
+      break;
+    }
+    if (readings.isEmpty) return null;
+    bool common(String part) => readings.every((pair) => pair.$1.contains(part) || pair.$2.contains(part));
+    if (fragment != null) return common(fragment) ? fragment : '';
+    // For an exact source row, one visible character in every reading suffices.
+    for (final field in [readings.first.$1, readings.first.$2]) {
+      for (final rune in field.runes) {
+        final part = String.fromCharCode(rune);
+        if (part.trim().isNotEmpty && common(part)) return part;
+      }
+    }
+    return '';
   }
 
   PhoneOperatorElement(this.id, this.role, this.label, this.value, this.focused, this.risky);
@@ -128,7 +135,7 @@ class PhoneOperatorElement {
         // The clipped label may precede a short, app-provided state description.
         final rawLabel = row.firstMatch(content)?[5] ?? '';
         if (_clippedLegacyLabel(label) || _clippedLegacyLabel(rawLabel)) return null;
-        if (element.role == '输入框' && element.value == null && rawLabel.contains('"')) {
+        if (element.role == '输入框' && rawLabel.contains('"')) {
           final prefix = _input.firstMatch(rawLabel);
           if (prefix == null) return null;
           final maxLength = nativeLabelCap * 2 + ' "" 已聚焦 · 不可用'.length;
@@ -136,7 +143,7 @@ class PhoneOperatorElement {
           final body = rawLabel.substring(prefix.end);
           final end = _legacyInputEnd.firstMatch(body);
           if (end != null) {
-            final confirmed = _legacyInputEvidence(body, end.start, fragment);
+            final confirmed = _legacyInputEvidence(rawLabel, prefix.end, body, end.start, fragment);
             if (confirmed == null) return null;
             if (confirmed.isNotEmpty) fields.add(confirmed);
             continue;
