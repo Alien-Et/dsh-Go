@@ -1063,11 +1063,11 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
   }
 
   // Alternate source spellings, argument defaults and evidence ordering can
-  // produce the exact same write. Check the original creation's stored effect;
-  // a later revision is no longer a historical record of what that call wrote.
+  // produce the same write. Pinning advances the row revision while preserving
+  // the card and its proof, so compare the stored effect itself.
   bool _sameScreenCreation(String id, _AgentEntryWrite write) {
     final cards = _db.select('''
-      SELECT * FROM memory_cards WHERE id=? AND row_rev=1 AND manual=0 AND status='current'
+      SELECT * FROM memory_cards WHERE id=? AND manual=0 AND status='current'
         AND collection=? AND character_id=? AND text=? AND kind=? AND keywords=?
         AND event_time IS ? AND current_basis_seq=? AND source_at_ms=?
         AND NOT EXISTS (SELECT 1 FROM memory_card_references WHERE card_id=?)
