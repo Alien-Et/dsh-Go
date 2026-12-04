@@ -92,6 +92,20 @@ class ReadBackMismatchTest {
         assertEquals(ReadBackMatch.DIFFERENT, readBackMatch(" 12*4 ", "12*3", ignoreSpaces = false))
     }
 
+    @Test fun submittedTextPreservesEveryLineBreak() {
+        for ((actual, requested) in listOf("a\nb" to "a\n\nb", "text" to "\ntext", "text" to "text\n",
+            "\n" to "\n\n", "a b" to "a\nb")) {
+            assertEquals(ReadBackMatch.DIFFERENT, readBackMatch(actual, requested, ignoreSpaces = false))
+        }
+        assertEquals(ReadBackMatch.FORMATTED, readBackMatch(" \r\na\r\n\r\nb\r ", "\na\n\nb\n", ignoreSpaces = false))
+        assertEquals(ReadBackMatch.FORMATTED, readBackMatch("a\u2028\u2029b", "a\n\nb", ignoreSpaces = false))
+        for (lineBreak in listOf('\u000B', '\u000C', '\u0085')) {
+            assertEquals(ReadBackMatch.DIFFERENT, readBackMatch("a b", "a${lineBreak}b", ignoreSpaces = false))
+            assertEquals(ReadBackMatch.FORMATTED, readBackMatch("a\nb", "a${lineBreak}b", ignoreSpaces = false))
+        }
+        assertEquals(ReadBackMatch.FORMATTED, readBackMatch("a\nb", "a\n\nb"))
+    }
+
     @Test fun readBackMatchToleratesFormattingOnly() {
         assertEquals(ReadBackMatch.SAME, readBackMatch("12+30", "12+30"))
         assertEquals(ReadBackMatch.UNKNOWN, readBackMatch(null, "12+30"))
