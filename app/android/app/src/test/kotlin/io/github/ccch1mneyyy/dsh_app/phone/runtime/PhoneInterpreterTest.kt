@@ -1554,6 +1554,26 @@ class PhoneInterpreterTest {
         }
     }
 
+    @Test fun implicitTypingRequiresACompleteViewOfTheFocusedInput() {
+        val input = UiNode(editable = true, focused = true, hint = "Search", bounds = Box(0, 10, 200, 60))
+        val complete = frame(nodes = listOf(input))
+        val after = frame(id = "s2", nodes = listOf(input))
+        val clipped = frame(nodes = listOf(input) + (1..100).map { button("row $it " + "x".repeat(40), 200 + it) })
+        assertTrue(clipped.formatted.hidden > 0)
+        for (seen in listOf(complete, complete.copy(complete = false), complete.copy(targetComplete = false), clipped)) {
+            assertEquals(1, seen.formatted.elements.count { it.focused })
+            for (on in listOf(null, PlanSelector.Literal(role = "input", text = "Search"))) {
+                val host = Host(seen).apply { nextFrames.add(after) }
+                val result = execute(host, PlanStep(PlanAction.Type("new", on), optional = true))
+                val writes = seen === complete || on != null
+                assertEquals(if (writes) PlanOutcome.DONE else PlanOutcome.AMBIGUOUS, result.outcome)
+                assertEquals(if (writes) listOf(1) else emptyList<Int>(), host.targets)
+                assertEquals(if (writes) after.snapshot.text else seen.snapshot.text, result.screen)
+                assertEquals(1, host.observes)
+            }
+        }
+    }
+
     @Test fun multipleFocusedInputsAreAmbiguousEvenForAnOptionalType() {
         val inputs = listOf(20, 120).map { y -> UiNode(editable = true, hint = "Input $y", focused = true,
             text = "old", bounds = Box(20, y, 380, y + 50)) }
