@@ -569,6 +569,31 @@ class PhoneInterpreterTest {
         }
     }
 
+    @Test fun failedSingletonWritesKeepOnlyAnObservedDispatchBaselineForPrivateRecovery() {
+        val expected = PlanCondition.Exists(PlanSelector.Literal(text = "marker"))
+        val absent = frame()
+        val present = frame(nodes = listOf(button("next"), button("marker", 100)))
+        for (action in listOf(tap(expect = expected), PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK), expected))) {
+            for ((capture, fact) in listOf(null to null, absent to false, present to true)) {
+                for (outcome in listOf(PlanOutcome.EXPECT_FAILED, PlanOutcome.TIMEOUT, PlanOutcome.DENIED)) {
+                    val host = Host(absent).apply {
+                        dispatchObservation = { capture }
+                        if (outcome != PlanOutcome.EXPECT_FAILED) dispatchFailure = RuntimeStop(outcome)
+                    }
+                    val result = execute(host, action)
+                    assertEquals(outcome, result.outcome)
+                    assertEquals(fact.takeIf { action.action is PlanAction.Tap && outcome != PlanOutcome.DENIED },
+                        result.recoveryExpectMetAtDispatch)
+                    assertNull(result.steps.single().expectMetAtDispatch)
+                    assertNull(result.steps.single().satisfiedExpect)
+                    assertFalse(Json.write(result.toJson()).contains("recoveryExpectMetAtDispatch"))
+                    assertEquals(1, host.actions.size)
+                    assertEquals(if (outcome == PlanOutcome.EXPECT_FAILED) 1 else 0, host.awaits)
+                }
+            }
+        }
+    }
+
     @Test fun directGoneDispatchEvidenceRequiresProvenPresenceOrAbsence() {
         val expected = PlanCondition.Gone(PlanSelector.Literal(text = "Draft", index = 0))
         val present = frame(nodes = listOf(button("next"), button("Draft", 100)))
@@ -761,6 +786,20 @@ class PhoneInterpreterTest {
         assertTrue(result.steps.single().skipped)
         assertNull(result.steps.single().packageAfter)
         assertNull(result.steps.single().satisfiedExpect)
+    }
+
+    @Test fun ambiguousReceiptsDistinguishFailuresBeforeAndAfterDispatch() {
+        val duplicate = frame("s2", nodes = listOf(button("next"), button("next", 100)))
+        val before = Host(duplicate)
+        val after = Host(frame()).apply { nextFrames += duplicate }
+        val condition = PlanCondition.TextEquals(PlanSelector.Literal(text = "next"), "next")
+        for ((host, preDispatch) in listOf(before to true, after to false)) {
+            val receipt = execute(host, tap(expect = condition))
+            assertEquals(PlanOutcome.AMBIGUOUS, receipt.outcome)
+            assertEquals(preDispatch, receipt.steps.single().stoppedBeforeDispatch)
+            assertEquals(if (preDispatch) 0 else 1, host.actions.size)
+            assertFalse(receipt.toJson().toString().contains("writeNotDispatched"))
+        }
     }
 
     @Test fun ambiguousOrMissingReturnedFramesKeepPostconditionsUnknown() {

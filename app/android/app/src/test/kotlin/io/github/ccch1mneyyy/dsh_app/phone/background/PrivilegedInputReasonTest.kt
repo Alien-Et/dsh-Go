@@ -5,6 +5,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrivilegedInputReasonTest {
+
+    @Test fun aNativeScrollPreflightCodeIdentifiesZeroWritesEvenWithoutTheOptionalAttemptBit() {
+        assertTrue(BackgroundRuntime.stoppedBeforeWrite("inputNotDispatched", null, null))
+        assertTrue(BackgroundRuntime.stoppedBeforeWrite("deadlineReached", false, null))
+        assertFalse(BackgroundRuntime.stoppedBeforeWrite("inputNotDispatched", true, null))
+        assertFalse(BackgroundRuntime.stoppedBeforeWrite("inputNotDispatched", null, true))
+        assertFalse(BackgroundRuntime.stoppedBeforeWrite("inputRejected", null, null))
+        assertFalse(BackgroundRuntime.stoppedBeforeWrite("deadlineReached", null, null))
+    }
     @Test fun refusalBeforeDispatchExplicitlyAllowsAnotherAttempt() {
         val reason = Reasons.of("inputNotDispatched")
         assertTrue(reason, reason.contains("没有发出"))

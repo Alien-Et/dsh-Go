@@ -19,6 +19,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources
 
 /** Adapts the existing flat wire elements; missing description/value/window metadata stays unknown. */
 internal object BackgroundRuntime {
+    fun stoppedBeforeWrite(code: String?, attempted: Any?, textAccepted: Any?): Boolean = attempted == false
+
     data class Fact(val element: Element, val clickable: Boolean, val longClickable: Boolean, val focused: Boolean,
                     val dismissDescriptionSafe: Boolean = false,
                     val clippedSources: List<PhoneSkillClippedSources.Fact> = emptyList())

@@ -593,7 +593,7 @@ class BackgroundDisplay internal constructor(
         val started = if (afterVisualSupported) SystemClock.uptimeMillis() else 0L
         val epoch = localOcr?.enabledEpoch()
         // l10n:keep agent screen protocol
-        val target = currentTarget ?: return ActionResult(false, "后台屏还没有打开应用")
+        val target = currentTarget ?: return ActionResult(false, "后台屏还没有打开应用").beforeWrite()
         if (action is PhoneAction.Key && action.key != PhoneAction.GlobalKey.BACK) {
             // l10n:keep agent screen protocol
             return ActionResult(false, "后台屏不支持该系统键，未执行；请用返回或打开指定应用")
@@ -1040,7 +1040,10 @@ class BackgroundDisplay internal constructor(
                 response.getString(Proto.ERROR) == "targetMatchRefused" && response.get(Proto.DISPATCH_TARGET_AMBIGUOUS) == true,
             targetMatchCandidates = if (!ok && snap != null && response.get(Proto.ACTION_ATTEMPTED) == false &&
                 response.getString(Proto.ERROR) == "targetMatchRefused")
-                BackgroundDispatchTarget.candidates(response.getString(Proto.DISPATCH_TARGET_CANDIDATES)) else emptyList())
+                BackgroundDispatchTarget.candidates(response.getString(Proto.DISPATCH_TARGET_CANDIDATES)) else emptyList()).apply {
+                if (!ok && BackgroundRuntime.stoppedBeforeWrite(response.getString(Proto.ERROR),
+                        response.get(Proto.ACTION_ATTEMPTED), response.get(Proto.ACCEPTED))) beforeWrite()
+            }
     }
 
     private fun actionVisualNote(value: Any?): String {
