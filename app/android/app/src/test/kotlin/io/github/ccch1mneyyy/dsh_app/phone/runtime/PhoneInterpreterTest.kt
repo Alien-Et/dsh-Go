@@ -1250,6 +1250,24 @@ class PhoneInterpreterTest {
         assertTrue(result.steps.all { it.satisfiedUntil == null })
     }
 
+    @Test fun partialFinalActionKeepsItsReceiptWhenAnEarlierCollectionHadTheSameText() {
+        val list = UiNode(scrollable = true, className = "android.widget.ListView", bounds = bounds,
+            children = listOf(button("item")))
+        val receipt = "same visible text"
+        val host = Host(frame(complete = false, nodes = listOf(list))).apply {
+            collection = receipt
+            dispatchMessage = receipt
+        }
+        val result = execute(host, PlanStep(PlanAction.Collect(PlanSelector.Literal(role = "list"), 3)),
+            PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK)), tap("absent", optional = true))
+        assertEquals(PlanOutcome.STOPPED, result.outcome)
+        assertEquals(receipt, result.steps.first().output)
+        assertTrue(result.steps.last().skipped)
+        assertEquals(receipt, result.message?.lineSequence()?.first())
+        assertEquals(2, host.actions.size)
+        assertEquals(1, host.observes)
+    }
+
     @Test fun inputRecordsContainTheParameterNameInsteadOfInputText() {
         val input = UiNode(editable = true, hint = "Search", focused = true, text = "old",
             bounds = Box(20, 20, 380, 80))
