@@ -266,7 +266,7 @@ object ScreenFormat {
                 nativeRead.element(id, node, item.observedValue())
                 for (source in item.directSources)
                     nativeRead.value(checkNotNull(nativeIds[source]), observedOwnValue(source))
-                item.absorbedLabelSource?.let { source ->
+                item.labelSource?.takeUnless { it === item.node }?.let { source ->
                     nativeRead.value(checkNotNull(nativeIds[source]), observedOwnValue(source, labelOnly = true))
                 }
             }
@@ -339,8 +339,8 @@ object ScreenFormat {
         val horizontal: Boolean = false,
         /** Actual nodes supplying this row's aggregated text or absorbed check state. */
         val directSources: List<UiNode> = emptyList(),
-        /** The parent supplies the checked state; only this child's own visible label contributes. */
-        val absorbedLabelSource: UiNode? = null,
+        /** Own label or a child's label absorbed independently of its checked state. */
+        val labelSource: UiNode? = null,
     ) {
         var list: Item? = null
         var parent: Item? = null
@@ -425,7 +425,7 @@ object ScreenFormat {
         val privateText = node.password || secret || SensitiveWords.secretHit(node.hint, node.desc,
             node.viewId.takeIf { node.editable }) != null
         if (labelOnly) return NativeReadObservation.Value("main-absorbed-label-v1", NativeReadObservation.digestFields(
-            listOf((clean(node.text) ?: clean(node.desc)).takeUnless { privateText })))
+            listOf((clean(node.text) ?: clean(node.desc) ?: clean(node.hint) ?: idTail(node.viewId)).takeUnless { privateText })))
         return NativeReadObservation.Value("main-own-v1", NativeReadObservation.digestFields(listOf(
             if (privateText) null else clean(node.text), clean(node.desc), clean(node.hint),
             node.clickable, node.longClickable, node.editable, node.scrollable, node.checkable,
@@ -543,8 +543,7 @@ object ScreenFormat {
             if (check.label.isNotEmpty() && check.label !in texts) {
                 texts += check.label
                 textSources += check.directSources
-                absorbedLabelSource = if (check.node !== checkNode && (clean(check.node.text) ?: clean(check.node.desc)) != null)
-                    check.node else check.absorbedLabelSource
+                absorbedLabelSource = check.labelSource?.takeUnless { it === checkNode }
             }
         }
 
@@ -585,7 +584,7 @@ object ScreenFormat {
         if (!node.enabled) states += "不可用"
         val sources = (if (own == null) textSources else emptyList()) + listOfNotNull(check.takeUnless { it === node })
         val item = Item(node, window, ElementKind.ITEM, role, label ?: "", states, null, subs, check?.checked, false,
-            directSources = sources, absorbedLabelSource = absorbedLabelSource.takeIf { own == null })
+            directSources = sources, labelSource = if (own != null || merged.isEmpty()) node else absorbedLabelSource)
         return listOf(item)
     }
 

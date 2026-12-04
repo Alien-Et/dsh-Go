@@ -59,6 +59,9 @@ class PartialAggregateConditionsTest {
         assertEquals("Alpha", before.formatted.elements.single().label)
         assertEquals("Beta", after.formatted.elements.single().label)
         assertEquals(ConditionCheck.Met, changed(before, after))
+        fun hinted(label: String) = frame(UiNode(className = "CheckBox", checkable = true, hint = label,
+            bounds = first, subtreeReadComplete = true), checkable = true)
+        assertEquals(ConditionCheck.Met, changed(hinted("Alpha"), hinted("Beta")))
         val checked = frame(check("Alpha", checked = true), checkable = true)
         assertEquals(before.snapshot.text, checked.snapshot.text)
         assertEquals(ConditionCheck.Pending, changed(before, checked))
