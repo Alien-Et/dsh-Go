@@ -2849,10 +2849,10 @@ class PhoneRuntimeCoreTest {
                 }
                 driver.nodes = listOf(input(hint = "private_editor"))
             }
-            val out = f.core.call(PhoneToolCatalog.TYPE, mapOf("background" to (screen == PhoneScreen.BACKGROUND),
+            val out = f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to "${screen.prefix}1",
                 "target_text" to "private_search_label", "text" to "private_value"))
             assertTrue(out.text, out.isError)
-            assertEquals(failAt, f.actions.size)
+            assertEquals(out.text, failAt, f.actions.size)
             assertEquals(out.text, failAt == 2, out.text.contains("输入前的点击已获系统确认"))
             assertFalse(out.text, out.text.contains("输入操作已获系统确认"))
             assertFalse(out.text, out.text.contains("private"))
@@ -2889,7 +2889,7 @@ class PhoneRuntimeCoreTest {
                 }
                 val future = pool.submit<ToolOutput> {
                     caller.set(Thread.currentThread())
-                    f.core.call(PhoneToolCatalog.TYPE, mapOf("background" to (screen == PhoneScreen.BACKGROUND),
+                    f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to "${screen.prefix}1",
                         "target_text" to "private_search_label", "text" to "private_value"))
                 }
                 assertTrue("Did not reach action $stopAt on $screen", entered.await(5, TimeUnit.SECONDS))
