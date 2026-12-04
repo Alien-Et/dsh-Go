@@ -1,3 +1,5 @@
+import 'package:dsh_client/companion.dart' show companionScalarText;
+
 import 'companion_reply.dart' show companionEmotionName, companionWithoutMarks;
 
 /// What each frequency the person picks means, in one place. [glance]: how
@@ -175,6 +177,34 @@ String companionScreenLinesSaid(List<CompanionScreenLine> lines, {required int n
     [for (final line in companionScreenLinesInput(lines, now: now)) '「${line['text']}」（${line['minutes_ago']} 分钟前）']
         .join();
 
+/// Model detail is a small piece of screen data, never another spoken line.
+String companionScreenSaw(Object? value) {
+  if (value is! String || !companionScalarText(value, controls: true)) return '';
+  var words = value;
+  for (;;) {
+    final clean = companionWithoutMarks(words.replaceAll(RegExp(r'[\x00-\x1f\x7f\s]+'), ' '));
+    if (clean == words) break;
+    words = clean;
+  }
+  return String.fromCharCodes(words.runes.take(20)).trim();
+}
+
+String _screenQuip(String raw) {
+  var words = raw;
+  for (;;) {
+    final clean = companionWithoutMarks(words).replaceAll('\u0000', '');
+    if (clean == words) break;
+    words = clean;
+  }
+  final runes = words.runes.toList();
+  if (runes.length <= 45) return words;
+  final prefix = String.fromCharCodes(runes.take(45));
+  final endings = RegExp(r'[。！？!?]|\.(?=\s|$)').allMatches(words).where((match) => match.end <= prefix.length);
+  return endings.isNotEmpty
+      ? prefix.substring(0, endings.last.end).trimRight()
+      : '${String.fromCharCodes(runes.take(44))}…';
+}
+
 class CompanionScreenReading {
   const CompanionScreenReading({
     required this.scene,
@@ -183,6 +213,7 @@ class CompanionScreenReading {
     required this.busy,
     required this.quip,
     required this.emotion,
+    this.saw = '',
   });
   final String scene;
   final String mood;
@@ -190,6 +221,7 @@ class CompanionScreenReading {
   final bool busy;
   final String quip;
   final String emotion;
+  final String saw;
 
   static const _fields = {'scene', 'mood', 'salience', 'busy', 'quip', 'emotion'};
 
@@ -213,8 +245,8 @@ class CompanionScreenReading {
       mood: String.fromCharCodes(text('mood', 'calm').runes.take(40)),
       salience: salience.isFinite ? salience.clamp(0.0, 1.0).toDouble() : 0.0,
       busy: value['busy'] == true || text('busy').toLowerCase() == 'true',
-      // Too long for her bubble: only the quip is dropped, the reading stays.
-      quip: quip.runes.length > 30 ? '' : companionWithoutMarks(quip),
+      quip: _screenQuip(quip),
+      saw: companionScreenSaw(value['saw']),
       emotion: companionEmotionName(text('emotion')) ?? 'calm',
     );
   }

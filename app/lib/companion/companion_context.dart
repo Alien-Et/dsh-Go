@@ -55,15 +55,19 @@ class CompanionContextEvent {
 }
 
 /// A 'screen' event's detail: where she was looking and what she said there,
-/// on one line within the event's 160 characters. Her words come first: a
-/// line too long for both goes without where it was said.
-String companionScreenNote(String line, {String? app, String? scene}) {
+/// on one line within the event's 160 characters. Drop a long app label
+/// before the observed detail; only this note may shorten her quoted words.
+String companionScreenNote(String line, {String? app, String? scene, String? saw}) {
   String note(String where) => '你看着对方的屏幕${where.isEmpty ? '' : '（$where）'}主动说了：「${line.trim()}」'.replaceAll(
     RegExp(r'[\x00-\x1f\x7f\s]+'),
     ' ',
   );
-  final placed = note([?app, ?scene].join('，'));
+  final seen = saw == null || saw.isEmpty ? null : '看到：${String.fromCharCodes(saw.runes.take(20))}';
+  final placed = note([?app, ?scene, ?seen].join('，'));
   if (placed.runes.length <= 160) return placed;
+  final detailed = note(seen ?? '');
+  if (detailed.runes.length <= 160) return detailed;
+  if (seen != null) return '${String.fromCharCodes(detailed.runes.take(158))}…」';
   final bare = note('');
   return bare.runes.length <= 160 ? bare : '${String.fromCharCodes(bare.runes.take(158))}…」';
 }

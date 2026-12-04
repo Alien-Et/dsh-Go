@@ -123,10 +123,20 @@ void main() {
     expect(decoded.scene, 'coding');
     expect(CompanionScreenReading.parse({...value, 'salience': double.nan})?.salience, 0);
     expect(CompanionScreenReading.parse({...value, 'busy': 'false'})?.busy, isFalse);
-    final long = CompanionScreenReading.parse({...value, 'quip': List.filled(31, '字').join()})!;
-    expect(long.quip, isEmpty, reason: 'only the quip too long for her bubble is dropped');
+    final sentence = '${List.filled(22, '鲸').join()}。';
+    final long = CompanionScreenReading.parse({...value, 'quip': '$sentence${List.filled(40, '字').join()}'})!;
+    expect(long.quip, sentence, reason: 'keep a complete sentence within the bubble instead of dropping the line');
     expect(long.scene, 'coding');
-    expect(CompanionScreenReading.parse({...value, 'quip': List.filled(30, '字').join()})!.quip.runes, hasLength(30));
+    final exact = List.filled(45, '🐳').join();
+    expect(CompanionScreenReading.parse({...value, 'quip': exact})!.quip, exact);
+    final unbroken = CompanionScreenReading.parse({...value, 'quip': '$exact🐳'})!.quip;
+    expect(unbroken, '${List.filled(44, '🐳').join()}…', reason: 'no sentence boundary still leaves a bounded, readable line');
+    final decimalAfterSentence = '好。${List.filled(41, '鲸').join()}1.5分';
+    expect(CompanionScreenReading.parse({...value, 'quip': decimalAfterSentence})!.quip, '好。',
+      reason: 'a decimal at the artificial cutoff must not replace the earlier complete sentence');
+    final decimalWithoutSentence = '${List.filled(43, '鲸').join()}1.5分';
+    expect(CompanionScreenReading.parse({...value, 'quip': decimalWithoutSentence})!.quip,
+      '${List.filled(43, '鲸').join()}1…', reason: 'a decimal point is not a complete sentence at the cutoff');
     final pace = CompanionScreenPace();
     expect(pace.quipIsNew(decoded.quip), isTrue);
     pace.shown(1000, decoded, quip: true);
@@ -135,7 +145,7 @@ void main() {
     expect(pace.quipIsNew('等这一局结束再聊'), isTrue);
   });
 
-  test('short quips strip marks before repeat checks without extending the raw limit', () {
+  test('short quips strip marks before applying the visible bubble limit and repeat checks', () {
     final value = <String, Object?>{
       'scene': 'coding',
       'mood': 'calm',
@@ -155,9 +165,27 @@ void main() {
     expect(marksOnly.scene, 'coding');
     expect(pace.quipIsNew(marksOnly.quip), isFalse);
 
-    final rawLong = '[表情:开心]${List.filled(24, '字').join()}';
-    expect(rawLong.runes, hasLength(31));
-    expect(CompanionScreenReading.parse({...value, 'quip': rawLong})!.quip, isEmpty);
+    final visible = List.filled(40, '字').join();
+    final rawLong = '[表情:开心]$visible';
+    expect(rawLong.runes, hasLength(47));
+    expect(CompanionScreenReading.parse({...value, 'quip': rawLong})!.quip, visible);
+  });
+
+  test('screen detail cleaning stays idempotent across whitespace, marks and the scalar limit', () {
+    final cases = <String, String>{
+      'Practical Gardening demo': 'Practical Gardening',
+      '\ud800': '', '\udc00': '', '🐳': '🐳',
+      '[表情:开\n心]灯塔': '灯塔',
+      '\u0000[动作:点头]\t🐳标题': '🐳标题',
+      '${List.filled(20, '🐳').join()}后续': List.filled(20, '🐳').join(),
+    };
+    for (final entry in cases.entries) {
+      final clean = companionScreenSaw(entry.key);
+      expect(clean, entry.value);
+      expect(companionScreenSaw(clean), clean, reason: 'parsing and later persistence must retain the same detail');
+      expect(clean, clean.trim());
+      expect(clean.runes.length, lessThanOrEqualTo(20));
+    }
   });
 
   test('one malformed screen field does not discard her usable words', () {

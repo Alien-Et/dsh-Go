@@ -133,7 +133,7 @@ class CompanionMemoryStore {
       _db.execute('PRAGMA foreign_keys = ON');
       _db.execute('PRAGMA busy_timeout = 1000');
       final version = _db.select('PRAGMA user_version').single['user_version'] as int;
-      if (version > 19) {
+      if (version > 20) {
         throw const DshRemoteException('companion/newer-store', 'This memory store needs a newer app', {'status': 409});
       }
       if (version == 0) {
@@ -379,6 +379,13 @@ class CompanionMemoryStore {
         _transaction(() {
           _db.execute("ALTER TABLE memory_events ADD COLUMN excluded_facts TEXT NOT NULL DEFAULT '[]'");
           _db.execute('PRAGMA user_version = 19');
+        });
+      }
+      if (version < 20) {
+        _transaction(() {
+          _db.execute('ALTER TABLE memory_messages ADD COLUMN screen_saw TEXT');
+          _db.execute('ALTER TABLE memory_messages ADD COLUMN screen_app_label TEXT');
+          _db.execute('PRAGMA user_version = 20');
         });
       }
       _transaction(() {
@@ -811,12 +818,19 @@ class CompanionMemoryStore {
     String? zoneId,
     int? offsetSeconds,
     String? characterId,
+    String? screenSaw,
+    String? screenAppLabel,
   }) {
     _messageText(text);
+    if (screenSaw != null) _messageText(screenSaw);
+    if (screenAppLabel != null) _messageText(screenAppLabel);
     if (id.trim().isEmpty ||
         sessionId.trim().isEmpty ||
         !const ['user', 'assistant'].contains(role) ||
         !const ['real', 'story'].contains(scope) ||
+        ((screenSaw != null || screenAppLabel != null) &&
+            (role != 'assistant' || scope != 'real' || !id.startsWith('screen:'))) ||
+        (screenSaw != null && (screenSaw.trim() != screenSaw || screenSaw.runes.length > 20)) ||
         (zoneId != null && (zoneId.isEmpty || zoneId.trim() != zoneId)) ||
         (offsetSeconds != null &&
             (offsetSeconds < -64800 || offsetSeconds > 64800 || offsetSeconds ~/ 60 != offsetMinutes)) ||
@@ -842,7 +856,9 @@ class CompanionMemoryStore {
             row['offset_minutes'] != offsetMinutes ||
             row['zone_id'] != zoneId ||
             row['offset_seconds'] != offsetSeconds ||
-            row['character_id'] != characterId) {
+            row['character_id'] != characterId ||
+            row['screen_saw'] != screenSaw ||
+            row['screen_app_label'] != screenAppLabel) {
           throw _conflict;
         }
         return Map<String, Object?>.from(row);
@@ -852,7 +868,8 @@ class CompanionMemoryStore {
       _db.execute(
         '''
         INSERT INTO memory_messages(id,session_id,first_seq,source_rev,event_seq,role,scope,text,
-          said_at_utc,offset_minutes,zone_id,offset_seconds,character_id) VALUES(?,?,?,1,?,?,?,?,?,?,?,?,?)
+          said_at_utc,offset_minutes,zone_id,offset_seconds,character_id,screen_saw,screen_app_label)
+        VALUES(?,?,?,1,?,?,?,?,?,?,?,?,?,?,?)
       ''',
         [
           id,
@@ -867,6 +884,8 @@ class CompanionMemoryStore {
           zoneId,
           offsetSeconds,
           characterId,
+          screenSaw,
+          screenAppLabel,
         ],
       );
       _queueMessage(id, sequence, 1, role: role, scope: scope, firstSeq: sequence, at: at);
@@ -910,7 +929,7 @@ class CompanionMemoryStore {
       }
       final excluded = [
         for (final fact in (jsonDecode(rows.single['excluded_facts'] as String) as List).cast<MemoryRow>())
-          if (_excludedFactSpans(text, fact['text'] as String).isNotEmpty) fact,
+          if (_excludedFactSpans(text, fact['text'] as String).isNotEmpty || _screenDetailContainsFact(previous, fact)) fact,
       ];
       final fullyExcluded = excluded.isNotEmpty &&
           _remainingSourceQuotes(text, excluded.map((fact) => fact['text'] as String)).isEmpty;
@@ -1676,7 +1695,8 @@ class CompanionMemoryStore {
         if (rootCards.any((card) =>
             card['collection'] != 'recent' &&
             _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?) &&
-            _excludedFactSpans(source['text'] as String, card['text'] as String).isNotEmpty)) {
+            (_excludedFactSpans(source['text'] as String, card['text'] as String).isNotEmpty ||
+                _screenDetailContainsFact(source, card)))) {
           sources.add(source['id'] as String);
         }
       }
@@ -1714,9 +1734,11 @@ class CompanionMemoryStore {
         SELECT m.*,e.state,e.excluded_facts FROM memory_messages m JOIN memory_events e ON e.seq=m.event_seq
         WHERE m.id IN (SELECT value FROM json_each(?))
       ''', [jsonEncode(sources.toList())])) {
-        final matched = rootCards.where((card) =>
-            _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?) &&
-            _excludedFactSpans(source['text'] as String, card['text'] as String).isNotEmpty).toList();
+        final scoped = rootCards.where((card) =>
+            _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?)).toList();
+        final spoken = scoped.where((card) =>
+            _excludedFactSpans(source['text'] as String, card['text'] as String).isNotEmpty).toSet();
+        final matched = scoped.where((card) => spoken.contains(card) || _screenDetailContainsFact(source, card));
         if (matched.isEmpty) continue;
         final excluded = {
           for (final fact in (jsonDecode(source['excluded_facts'] as String) as List).cast<MemoryRow>())
@@ -1727,7 +1749,7 @@ class CompanionMemoryStore {
         _db.execute('UPDATE memory_events SET excluded_facts=? WHERE seq=?', [
           jsonEncode(excluded.values.toList()), source['event_seq'],
         ]);
-        final unmappedRoot = rootCards.any((card) => !matched.contains(card) &&
+        final unmappedRoot = rootCards.any((card) => !spoken.contains(card) &&
             ((card['evidence'] as List).cast<MemoryRow>().any((proof) =>
                 proof['message_id'] == source['id'] && proof['source_rev'] == source['source_rev']) ||
               _db.select('''
@@ -1755,6 +1777,9 @@ class CompanionMemoryStore {
     }
     return groups;
   }
+
+  bool _screenDetailContainsFact(MemoryRow source, MemoryRow fact) =>
+      [source['screen_saw'], source['screen_app_label']].whereType<String>().any((detail) => _containsCardText(detail, fact));
 
   bool _containsCardText(String text, MemoryRow card) {
     final original = normalizeMemoryText(card['text'] as String);
@@ -1848,7 +1873,12 @@ class CompanionMemoryStore {
       source['id'], source['source_rev'],
     ]).single['text'] as String;
     final quotes = _remainingSourceQuotes(raw, excluded.map((fact) => fact['text'] as String));
-    return {...source, 'text': quotes.join('\n'), 'quote_parts': quotes};
+    final view = {...source, 'text': quotes.join('\n'), 'quote_parts': quotes};
+    for (final key in ['screen_saw', 'screen_app_label']) {
+      final detail = source[key];
+      if (detail is String && excluded.any((fact) => _containsCardText(detail, fact))) view.remove(key);
+    }
+    return view;
   }
 
   bool _sourcesExcludeFact(String text, Iterable<MemoryRow> sources) {

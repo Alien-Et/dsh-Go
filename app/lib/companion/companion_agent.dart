@@ -553,10 +553,13 @@ class CompanionAgent extends ChangeNotifier {
       // asides must not evict an unanswered instruction or its conversation.
       screenLimit: 8,
     );
-    final oldLines = [
+    final priorRows = [
       for (final row in history)
-        if ((row['first_seq'] as int) < (run.source['first_seq'] as int))
-          row['role'] == 'user' ? CompanionLine.user(row['text'] as String) : CompanionLine.her(row['text'] as String),
+        if ((row['first_seq'] as int) < (run.source['first_seq'] as int)) row,
+    ];
+    final oldLines = [
+      for (final row in priorRows)
+        row['role'] == 'user' ? CompanionLine.user(row['text'] as String) : CompanionLine.her(row['text'] as String),
     ];
     List<Map<String, Object?>> messagesFrom(int skip) {
       final lines = companionLightContext(
@@ -565,9 +568,41 @@ class CompanionAgent extends ChangeNotifier {
         // would let the screen lines displace the conversation again.
         window: oldLines.length + 1,
       );
+      // Only the selected screen rows contribute this request-only detail.
+      // It follows history trimming and survives a process restart, without
+      // changing any stored/displayed line or inventing a fresh event.
+      final screenDetails = [
+        for (final row in priorRows.skip(skip))
+          if (row['role'] == 'assistant' && (row['id']! as String).startsWith(companionScreenLinePrefix))
+            if (row['screen_saw'] case final String saw when saw.isNotEmpty)
+              {
+                'id': row['id'], 'text': row['text'], 'saw': saw,
+                if (row['screen_app_label'] != null) 'app_label': row['screen_app_label'],
+                'said_at_utc': row['said_at_utc'],
+              },
+      ];
+      final data = {...?run.context?.data, if (screenDetails.isNotEmpty) 'screenLines': screenDetails};
+      // A live screen note and the stored line are the same observation.
+      // After forgetting, restart, or budget trimming, neither may outlive the other.
+      if (data['events'] case final List events) {
+        final retained = {for (final row in priorRows.skip(skip)) row['id']};
+        final visible = events.cast<Map>().where((event) =>
+            event['kind'] != 'screen' || !(event['id'] as String).startsWith(companionScreenLinePrefix) ||
+            retained.contains(event['id'])).toList();
+        if (visible.isEmpty) {
+          data.remove('events');
+        } else {
+          data['events'] = visible;
+        }
+      }
+      final context = data.isEmpty ? null : CompanionTurnContext(
+        data, run.context?.eventIds ?? const [],
+        sampledAt: run.context?.sampledAt ?? DateTime.fromMillisecondsSinceEpoch(run.source['said_at_utc']! as int, isUtc: true),
+        hasClock: run.context?.hasClock ?? false,
+      );
       final messages = companionRequestMessages(
         [for (final line in lines) (role: line.role, text: line.text)],
-        context: run.context,
+        context: context,
         memory: selection,
         assistantPage: run.assistantPage,
       );
