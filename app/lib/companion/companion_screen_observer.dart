@@ -42,6 +42,7 @@ class CompanionScreenObserver {
   Timer? _captureRetry;
   int _captureRetrySeconds = 0;
   String? _retryPackage;
+  bool _retryWasPhoneBusy = false;
 
   /// Publishes the state again when a 先别吵 runs out, for what shows "quiet until".
   Timer? _muteEnd;
@@ -476,6 +477,7 @@ class CompanionScreenObserver {
     }
     if (_retryPackage != app) _captureRetrySeconds = 0;
     _retryPackage = app;
+    _retryWasPhoneBusy = status == 'phone_busy';
     // Full capture and capability discovery can wait while the lit screen
     // stays unavailable. Keep the existing slow-probe ceiling, without
     // treating a failed capture as a completed glance or a spoken line.
@@ -505,6 +507,8 @@ class CompanionScreenObserver {
         final app = await _foregroundPackage(generation);
         if (app == null || app == (retry != null ? _retryPackage : _lastReadPackage)) return;
         if (retry != null) {
+          // An active probe clears phone controls, but cannot identify an unreadable window.
+          if (_retryPackage == null && !_retryWasPhoneBusy) return;
           retry.cancel();
           _captureRetry = null;
           _captureRetrySeconds = 0;
