@@ -177,11 +177,12 @@ void main() {
     });
   }
 
-  for (final (action, ending) in [
+  for (final (action, ending, separator) in [
     for (final action in ['delete_card', 'forget', 'agent_forget'])
-      for (final ending in ['', '。']) (action, ending),
+      for (final ending in ['', '。'])
+        for (final separator in ['，', '!', '！', '?', '？']) (action, ending, separator),
   ]) {
-    test('$action retires a pending literal duplicate with ending "$ending" that never proved the forgotten card', () {
+    test('$action retires a pending literal duplicate with ending "$ending" before "$separator" that never proved the forgotten card', () {
       final original = say('original', '我喝咖啡不加糖。');
       final creating = begin(original);
       final remembered = call(creating, 'remember-original', 'remember', {
@@ -190,7 +191,7 @@ void main() {
       expect(remembered.applied, isTrue, reason: remembered.code);
       store.closeAgentTurn(creating);
       final target = actualCard(remembered.targetId!);
-      final repeated = say('unserved-repeat', '我喝咖啡不加糖。');
+      final repeated = say('unserved-repeat', '我喝咖啡不加糖$separator');
       final waiting = say('independent-waiting', '我开始学长笛。');
       final keywordOnly = say('keyword-only', '我想去咖啡馆听音乐。');
       expect(target['evidence'], everyElement(containsPair('message_id', original['id'])));
@@ -251,6 +252,160 @@ void main() {
       expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
     });
   }
+
+  for (final (action, punctuation) in [
+    for (final action in ['delete_card', 'forget', 'agent_forget'])
+      for (final punctuation in ['!', '！', '?', '？']) (action, punctuation),
+  ]) {
+    test('$action keeps internal "$punctuation" when matching a complete pending fact', () {
+      final body = '作品叫 Hello$punctuation 世界';
+      final target = seed('$body。');
+      expect(target['text'], '$body。');
+      final repeated = say('title-copy', body);
+      final longer = say('longer-title', body + '的续集明年发布。');
+      expect(database.select(
+        'SELECT 1 FROM memory_card_cleanup_sources WHERE message_id=?', [repeated['id']],
+      ), isEmpty);
+      if (action == 'delete_card') {
+        store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+      } else if (action == 'forget') {
+        store.applyControl(topicIds: [target['topic_id']! as String], kind: 'forget');
+      } else {
+        final controlling = begin(say('forget-command', '这条作品信息不用记了，原话保留。'), [target]);
+        final forgotten = call(controlling, 'forget-title', 'forget', {'card': target['id']});
+        expect(forgotten.applied, isTrue, reason: forgotten.code);
+        store.closeAgentTurn(controlling);
+      }
+      expect(store.cards(), isEmpty);
+      expect(store.messages().singleWhere((row) => row['id'] == repeated['id']), allOf(
+        containsPair('text', body), containsPair('source_rev', 1),
+        containsPair('extraction_state', 'skipped'), containsPair('extraction_reason', 'history_cutoff'),
+      ));
+      expect(store.messages().singleWhere((row) => row['id'] == longer['id']), allOf(
+        containsPair('text', longer['text']), containsPair('source_rev', 1),
+        containsPair('extraction_state', 'pending'),
+      ));
+      reopen();
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      );
+      expect(claim, isNotNull);
+      expect(claim!['source_revisions'], {
+        longer['id']: 1,
+        if (action == 'agent_forget') 'forget-command': 1,
+      });
+      final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+      expect((extracting['sources'] as List<MemoryRow>).map((row) => row['id']), isNot(contains(repeated['id'])));
+      store.finishAgentMaintenance(turnId: extracting['id']! as String, complete: true);
+      expect(store.messages().singleWhere((row) => row['id'] == repeated['id'])['extraction_reason'], 'history_cutoff');
+    });
+  }
+
+  test('a mixed pending message excludes a punctuated fact and keeps a longer sentence', () {
+    final target = seed('I like tea.');
+    const raw = 'Before? I like tea! I like tea with milk.\r\nI like tea？ After.';
+    say('mixed', raw);
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    reopen();
+    expect(store.messages().single['text'], raw);
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    final parts = (batch.sources.single['quote_parts'] as List?)?.cast<String>();
+    expect(parts, isNotNull);
+    expect(parts!.join(' '), allOf(contains('Before'), contains('I like tea with milk.'), contains('After.'),
+        isNot(contains('I like tea!')), isNot(contains('I like tea？'))));
+    expect(parts.every(raw.contains), isTrue);
+  });
+
+  test('an exact and a punctuated coffee sentence are both excluded from one original', () {
+    final target = seed('我喝咖啡不加糖。');
+    const raw = '我喝咖啡不加糖。我喝咖啡不加糖！我今天学会了游泳。';
+    say('mixed', raw);
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    final source = batch.sources.single;
+    expect(source['text'], allOf(contains('我今天学会了游泳。'), isNot(contains('我喝咖啡不加糖'))));
+    final parts = (source['quote_parts']! as List).cast<String>();
+    expect(parts.every(raw.contains), isTrue);
+    expect(store.messages().single['text'], raw);
+  });
+
+  test('a title with internal punctuation matches between new sentence boundaries', () {
+    final target = seed('作品叫 Hello! 世界。');
+    const raw = '前句？作品叫 Hello! 世界？后句。作品叫 Hello! 世界的续集明年发布。';
+    say('titles', raw);
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    expect(batch.sources.single['text'], allOf(contains('前句'), contains('后句'),
+        isNot(contains('作品叫 Hello! 世界？')), contains('作品叫 Hello! 世界的续集明年发布。')));
+  });
+
+  for (final tail in ['I still swim.', '']) {
+    test('an edit keeps punctuation-equivalent exclusions with residual "$tail"', () {
+      final target = seed('I like tea.');
+      say('mixed', 'I like tea. I started swimming.');
+      store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+      final text = 'I like tea! $tail';
+      store.editMessage(id: 'mixed', expectedSourceRev: 1, text: text);
+      reopen();
+      final message = store.messages().single;
+      expect(message['text'], text);
+      expect(message['source_rev'], 2);
+      final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
+      if (tail.isEmpty) {
+        expect(message['extraction_state'], 'skipped');
+        expect(message['extraction_reason'], 'history_cutoff');
+        expect(batch, isNull);
+      } else {
+        expect(message['extraction_state'], 'pending');
+        expect(batch!.sources.single['text'], allOf(contains(tail), isNot(contains('I like tea'))));
+      }
+    });
+  }
+
+  for (final hasFresh in [false, true]) {
+    test('a punctuated proposal respects the fresh restatement boundary (fresh: $hasFresh)', () {
+      final target = seed('I like tea.');
+      say('mixed', 'I like tea. I still swim.');
+      store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+      if (hasFresh) say('fresh', 'I like tea!');
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      )!;
+      final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
+      final result = call(turn, 'remember-tea', 'remember', {
+        'text': hasFresh ? 'I like tea.' : 'I like tea!',
+        'sources': ['mixed', if (hasFresh) 'fresh'],
+      });
+      if (hasFresh) {
+        expect(result.applied, isTrue, reason: result.code);
+        expect((actualCard(result.targetId!)['evidence'] as List).cast<MemoryRow>(),
+            contains(containsPair('message_id', 'fresh')));
+      } else {
+        expect(result.code, 'source_fact_forgotten');
+        expect(store.cards(), isEmpty);
+      }
+      store.finishAgentMaintenance(turnId: turn, complete: true);
+    });
+  }
+
+  test('restatement requires one retained quote even when its display join spells the fact', () {
+    final target = seed('I like tea.');
+    say('old', 'I like tea. I still swim.');
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    final marker = seed('markerword');
+    say('fresh', 'I like markerword tea!');
+    store.deleteCard(id: marker['id']! as String, expectedRowRev: marker['row_rev']! as int);
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    )!;
+    final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+    expect((turn['sources'] as List<MemoryRow>).singleWhere((s) => s['id'] == 'fresh')['text'], 'I like\ntea!');
+    final denied = call(turn['id']! as String, 'across-fragments', 'remember', {
+      'text': 'I like tea!', 'sources': ['old', 'fresh'],
+    });
+    expect(denied.code, 'source_fact_forgotten');
+    store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true);
+  });
 
   test('terminal punctuation does not make a longer pending clause a literal duplicate', () {
     final target = seed('我喝咖啡不加糖。');
@@ -562,7 +717,7 @@ void main() {
     const secondFact = '周末我会去爬山。';
     final original = say('original', '$forgottenText。');
     final creating = begin(original);
-    final remembered = call(creating, 'remember-original', 'remember', {'text': forgottenText});
+    final remembered = call(creating, 'remember-original', 'remember', {'text': '$forgottenText。'});
     expect(remembered.applied, isTrue, reason: remembered.code);
     store.closeAgentTurn(creating);
     final target = actualCard(remembered.targetId!);
@@ -585,7 +740,7 @@ void main() {
       'covered_message_ids': [for (final source in current.sources) source['id']],
       'completion': 'complete',
       'operations': [
-        for (final text in [newFact, secondFact, forgottenText]) {
+        for (final text in [newFact, secondFact, forgottenText, '$forgottenText！']) {
           'op': 'create', 'kind': 'fact', 'text': text,
           'evidence': [{'message_id': mixed['id'], 'quote': text == secondFact ? secondFact : newFact}],
         },
