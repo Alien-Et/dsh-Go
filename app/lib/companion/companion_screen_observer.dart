@@ -227,11 +227,11 @@ class CompanionScreenObserver {
     // out-of-date reply from our own observer has no claim on that field.
     if (enabledCommand == null || enabledCommand == _enabledCommand) _nativeEnabled = next['enabled'] as bool?;
     if (muteCommand == null || muteCommand == _muteCommand) _nativeMuteUntil = muted;
-    final newer = generation is num && previous is num && generation > previous;
     if (enabledCommand != null && enabledCommand != _enabledCommand) {
       next['enabled'] = state.value['enabled'];
     } else if (_pendingPause) {
-      if (confirmsEnabled && (enabledCommand != null || newer)) {
+      // Native generations order snapshots, but cannot date a local command.
+      if (enabledCommand != null && confirmsEnabled) {
         _pendingPause = false;
       } else {
         next['enabled'] = false;
@@ -240,8 +240,7 @@ class CompanionScreenObserver {
     if (muteCommand != null && muteCommand != _muteCommand) {
       next['muted_until_ms'] = state.value['muted_until_ms'];
     } else if (_pendingMuteUntil case final until?) {
-      if (now >= until || (muteCommand != null && confirmsMute) ||
-          (newer && next['error'] == null && muted >= until)) {
+      if (now >= until || (muteCommand != null && confirmsMute)) {
         _pendingMuteUntil = null;
       } else if (muted < until) {
         next['muted_until_ms'] = until;
