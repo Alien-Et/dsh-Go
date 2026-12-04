@@ -133,10 +133,12 @@ internal object LocalOcrVisual {
         }
 
         /** Bind facts before Core's final filter; no permission or candidate is accepted here. */
-        fun publish(snapshot: ScreenSnapshot, nativeText: String): ScreenSnapshot = snapshot.copy(
-            ocrPublication = OcrScreenPublication(snapshot.id, snapshot.text, snapshot.image, nativeText,
-                nativeText + "\n" + readOnly().text, sensitiveText,
+        fun publish(snapshot: ScreenSnapshot, nativeText: String): ScreenSnapshot {
+            val readOnly = readOnly()
+            return snapshot.copy(ocrPublication = OcrScreenPublication(snapshot.id, snapshot.text, snapshot.image,
+                nativeText, nativeText + "\n" + readOnly.text, readOnly.readOnlyTexts.toList(), sensitiveText,
                 redactedImage?.takeIf { it.isNotEmpty() && it === snapshot.image }))
+        }
 
         /** Call only after this capture has a coordinate candidate; it does not accept that candidate. */
         fun numbered(firstId: Int, windowId: Int, packageName: String?,

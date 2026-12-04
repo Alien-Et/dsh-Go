@@ -26,11 +26,11 @@ data class RuntimeFrame(
     internal fun withoutOcrTargets(shown: ScreenSnapshot = snapshot): RuntimeFrame {
         val removed = formatted.elements.filter { it.coordinate != null }
         val ocrTexts = formatted.readOnlyOcrTexts + removed.mapNotNull { it.ocrText }
-        val keepsReadOnlyText = snapshot.ocrPublication?.let {
+        val retained = snapshot.ocrPublication?.takeIf {
             it.sameText(snapshot) && (shown.text == it.readOnlyText || shown.text.startsWith(it.readOnlyText + "\n"))
-        } == true
+        }
         val readOnly = when {
-            keepsReadOnlyText -> ocrTexts
+            retained != null -> retained.readOnlyOcrTexts
             snapshot.ocrPublication == null && shown.id == snapshot.id && shown.text == snapshot.text ->
                 formatted.readOnlyOcrTexts
             else -> emptyList()

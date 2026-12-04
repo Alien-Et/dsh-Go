@@ -70,6 +70,7 @@ class OcrScreenPublication internal constructor(
     private val publishedImage: ByteArray?,
     internal val nativeText: String,
     internal val readOnlyText: String,
+    internal val readOnlyOcrTexts: List<String>,
     internal val requiresImageMask: Boolean,
     private val redactedImage: ByteArray?,
 ) {
