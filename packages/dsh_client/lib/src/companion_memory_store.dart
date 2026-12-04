@@ -930,7 +930,7 @@ class CompanionMemoryStore {
       }
       final excluded = [
         for (final fact in (jsonDecode(rows.single['excluded_facts'] as String) as List).cast<MemoryRow>())
-          if (_editedSourceExclusion(previous, text, fact) case final kept?) kept,
+          ?_editedSourceExclusion(previous, text, fact),
       ];
       final fullyExcluded = excluded.isNotEmpty &&
           _remainingSourceQuotes(text, excluded, expectedSourceRev + 1).isEmpty;
@@ -1993,8 +1993,8 @@ class CompanionMemoryStore {
 
   // An older writer can copy the whole entry into a new source revision.
   // Its inherited offsets still describe the earlier original.
-  List<List> _v19Spans(MemoryRow fact, int sourceRev) =>
-      fact['v19_rev'] == sourceRev ? (fact['v19_spans'] as List).cast<List>() : const [];
+  List<List<Object?>> _v19Spans(MemoryRow fact, int sourceRev) =>
+      fact['v19_rev'] == sourceRev ? (fact['v19_spans'] as List).cast<List<Object?>>() : const [];
 
   // The retained pieces are contiguous original quotes; their display join is not itself proof.
   List<String> _remainingSourceQuotes(String text, Iterable<MemoryRow> excluded, int sourceRev) {
