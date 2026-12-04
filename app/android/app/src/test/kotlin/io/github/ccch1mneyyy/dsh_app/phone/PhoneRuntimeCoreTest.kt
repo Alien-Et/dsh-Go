@@ -2501,9 +2501,8 @@ class PhoneRuntimeCoreTest {
                 driver.nodes = listOf(button("搜索"))
                 driver.targetCompleteRead = phase != "original"
                 if (phase == "dispatch") driver.dispatchCapture = {
-                    val captured = checkNotNull(driver.latest)
-                    captured.copy(targetComplete = false, formatted = captured.formatted.copy(
-                        elements = captured.formatted.elements.map { it.copy(dispatchCaptureComplete = false) }))
+                    driver.targetCompleteRead = false
+                    try { driver.runtimeBaseline() } finally { driver.targetCompleteRead = true }
                 }
                 f.afterAction = { action ->
                     if (action is PhoneAction.Tap) {
@@ -2526,7 +2525,7 @@ class PhoneRuntimeCoreTest {
                 assertTrue(driver.completeRead)
                 assertEquals(if (phase == "recovers") 2 else 1, f.actions.size)
                 assertTrue(f.actions.first() is PhoneAction.Tap)
-                assertEquals(when (phase) { "after" -> 3; "recovers" -> 4; else -> 2 }, driver.reads)
+                assertEquals(when (phase) { "dispatch", "after" -> 3; "recovers" -> 4; else -> 2 }, driver.reads)
                 assertEquals(if (phase == "after" || phase == "recovers") 2 else 1, driver.observeCalls)
                 if (phase != "recovers") {
                     assertTrue(out.text, out.text.contains("Tap done"))
