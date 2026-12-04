@@ -6,9 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../runtime/runtime_state.dart';
 import 'phone_state.dart';
 
-// Banners receive live outcomes from the listing's native subscription. A chat opened later has no event to replay.
+// Until the first list succeeds, deliver each live outcome before that event can refresh the listing.
 final _skillOutcomesProvider = Provider<StreamController<PhoneSkillOutcomeEvent>>((ref) {
-  final outcomes = StreamController<PhoneSkillOutcomeEvent>.broadcast();
+  final outcomes = StreamController<PhoneSkillOutcomeEvent>.broadcast(sync: true);
   ref.onDispose(outcomes.close);
   return outcomes;
 });
