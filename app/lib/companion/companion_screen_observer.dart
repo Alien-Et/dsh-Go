@@ -51,6 +51,10 @@ class CompanionScreenObserver {
   int _generation = 0;
   String? _inFlightSample;
   int _visionFailures = 0;
+  int _enabledCommand = 0;
+  int _muteCommand = 0;
+  bool _pendingPause = false;
+  int? _pendingMuteUntil;
 
   void start() {
     if (_disposed || _active) return;
@@ -150,6 +154,9 @@ class CompanionScreenObserver {
   }) async {
     if (_disposed) return;
     if (enabled == false || visionEnabled != null || visionSelection != null || visionHost != null) _cancel();
+    final enabledCommand = enabled == null ? null : ++_enabledCommand;
+    // Turning watching back on after a pause also ends native quiet.
+    final muteCommand = enabled == true ? ++_muteCommand : null;
     _acceptState(
       await _channel.invokeMethod<Object?>('companionScreenState', {
         'op': 'configure',
@@ -161,6 +168,7 @@ class CompanionScreenObserver {
         'vision_selection': ?visionSelection,
         'vision_host': ?visionHost,
       }),
+      enabledCommand: enabledCommand, muteCommand: muteCommand, resume: enabled == true,
     );
     await _refreshVision();
   }
@@ -174,7 +182,9 @@ class CompanionScreenObserver {
   /// Ends a 先别吵 early; on the recording route the system asks again.
   Future<void> unmute() async {
     if (!_disposed) {
-      _acceptState(await _channel.invokeMethod<Object?>('companionScreenState', const {'op': 'unmute'}));
+      final command = ++_muteCommand;
+      _acceptState(await _channel.invokeMethod<Object?>('companionScreenState', const {'op': 'unmute'}),
+          muteCommand: command, resume: true);
     }
   }
 
@@ -184,13 +194,41 @@ class CompanionScreenObserver {
     }
   }
 
-  void _acceptState(Object? raw) {
+  void _acceptState(Object? raw, {int? enabledCommand, int? muteCommand, bool resume = false}) {
     if (_disposed || raw is! Map) return;
     final next = Map<String, Object?>.from(raw);
     if (next['generation'] is num &&
         state.value['generation'] is num &&
         (next['generation']! as num) < (state.value['generation']! as num)) {
       return;
+    }
+    // A read, cost or event can carry the prior settings while a spoken
+    // command is being persisted. Keep only the affected fields locally.
+    final generation = next['generation'];
+    final previous = state.value['generation'];
+    final newer = generation is num && previous is num && generation > previous;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final muted = next['muted_until_ms'] as num? ?? 0;
+    if (enabledCommand != null && enabledCommand != _enabledCommand) {
+      next['enabled'] = state.value['enabled'];
+    } else if (_pendingPause) {
+      if (next['error'] == null && (enabledCommand != null || newer) &&
+          (next['enabled'] == false || (resume && next['enabled'] == true))) {
+        _pendingPause = false;
+      } else {
+        next['enabled'] = false;
+      }
+    }
+    if (muteCommand != null && muteCommand != _muteCommand) {
+      next['muted_until_ms'] = state.value['muted_until_ms'];
+    } else if (_pendingMuteUntil case final until?) {
+      if (now >= until || (next['error'] == null &&
+          ((muteCommand != null && (resume ? muted <= now : muted > now)) ||
+           (newer && muted >= until)))) {
+        _pendingMuteUntil = null;
+      } else if (muted < until) {
+        next['muted_until_ms'] = until;
+      }
     }
     // Switching watching or the resident back on gets a fresh first probe.
     // Other settings/cost events are not evidence that a locked phone woke.
@@ -319,18 +357,22 @@ class CompanionScreenObserver {
         ? 'mute'
         : null;
     if (op != null) {
+      final enabledCommand = op == 'pause' ? ++_enabledCommand : null;
+      final muteCommand = op == 'mute' ? ++_muteCommand : null;
+      if (enabledCommand != null) _pendingPause = true;
+      if (muteCommand != null) _pendingMuteUntil = DateTime.now().millisecondsSinceEpoch + 3600000;
       // Stop locally before waiting for the native persistence/notification.
       state.value = Map<String, Object?>.unmodifiable({
         ...state.value,
         if (op == 'pause') 'enabled': false,
-        if (op == 'mute') 'muted_until_ms': DateTime.now().millisecondsSinceEpoch + 3600000,
+        if (op == 'mute') 'muted_until_ms': _pendingMuteUntil,
       });
       // The local quiet also ends on time when the native call never answers.
       _scheduleMuteEnd();
       unawaited(
         _channel
             .invokeMethod<Object?>('companionScreenState', {'op': op})
-            .then(_acceptState)
+            .then((raw) => _acceptState(raw, enabledCommand: enabledCommand, muteCommand: muteCommand))
             .catchError((Object error) {}),
       );
     }
