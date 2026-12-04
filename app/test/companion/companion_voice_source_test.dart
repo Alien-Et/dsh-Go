@@ -477,6 +477,42 @@ void main() {
       await until(() => folder.listSync().isEmpty);
     });
 
+    test('a same-voice preview retires every line still waiting for its audio', () async {
+      final response = Completer<http.Response>();
+      var waiting = 0;
+      const settings = CompanionVoiceSettings(on: true, source: CompanionVoiceSource.openai);
+      final speaker = CompanionSpeaker(CompanionVoice(), () => MockClient((request) async {
+        final text = (jsonDecode(request.body) as Map)['input'];
+        if (text == '试听。' || text == '下一句。') return http.Response.bytes(_wav(), 200);
+        waiting++;
+        return response.future;
+      }), () async => folder);
+      final events = <CompanionVoiceEvent>[];
+      final subscription = speaker.events.listen(events.add);
+      try {
+        await speaker.ready(settings);
+        speaker
+          ..speak('first', '第一句。')
+          ..speak('queued', '第二句。');
+        await until(() => waiting == 2);
+        expect(await speaker.preview(settings, '试听。'), isNull);
+        speaker.stop();
+        response.complete(http.Response.bytes(_wav(), 200));
+        speaker.speak('next', '下一句。');
+        await until(() => calls.any((c) => c.method == 'play' && c.arguments['id'] == 'next'));
+        await native('done', 'next');
+        await until(() => events.any((e) => e.id == 'next'));
+        expect(events.where((e) => e.id == 'first' || e.id == 'queued').map((e) => (e.id, e.type)),
+            unorderedEquals([('first', CompanionVoiceEventType.stopped), ('queued', CompanionVoiceEventType.stopped)]));
+        expect(events.where((e) => e.id == 'next').map((e) => e.type), [CompanionVoiceEventType.done]);
+        expect(calls.where((c) => c.method == 'play' && ['first', 'queued'].contains(c.arguments['id'])), isEmpty);
+      } finally {
+        if (!response.isCompleted) response.complete(http.Response('', 503));
+        await subscription.cancel();
+        speaker.dispose();
+      }
+    });
+
     test('a cold phone fallback waits for startup without holding a stopped queue', () async {
       final phoneReady = Completer<bool>();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
