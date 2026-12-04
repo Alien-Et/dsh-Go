@@ -722,6 +722,7 @@ class _CompanionAgentVisit {
     }
     final useSession = !light && noticeReply == null;
     final sourceHostSession = screenLinePlace.host;
+    final sourceHostKey = sourceHostSession == null ? null : companionHostKey(boundHost);
     stop(cancelSession: !useSession);
     run = null;
     final number = ++submission;
@@ -788,6 +789,7 @@ class _CompanionAgentVisit {
           ? previous
           : owner.store.submitMessage(
               id: companionUserMessageId(sourceHostSession, companionMemoryId()),
+              sourceHostKey: sourceHostKey,
               sessionId: sessionId,
               text: raw,
               saidAtUtc: sourceClock?.utcMs ?? submittedAt.toUtc().millisecondsSinceEpoch,
@@ -1185,6 +1187,7 @@ class _CompanionAgentVisit {
       final saved = owner.store.submitMessage(
         id: id,
         sessionId: place.phone ?? owner.store.lightSessionId,
+        sourceHostKey: place.host == null ? null : companionHostKey(boundHost),
         role: 'assistant',
         text: said,
         saidAtUtc: now.wallMs,
