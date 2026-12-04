@@ -159,7 +159,13 @@ internal class PhoneSkillStore(
     fun accept(id: String, editedSections: Map<String, String>? = null): PhoneSkillSaved {
         val pending = drafts()
         val draft = pending.firstOrNull { it.id == id }
-            ?: return list().skills.firstOrNull { it.status.lastAccepted == id } ?: changedSkill()
+        if (draft == null) {
+            val accepted = list().skills.firstOrNull { it.status.lastAccepted == id } ?: changedSkill()
+            // The receipt survives edits and restores; this reply describes the current saved sections.
+            if (editedSections != null &&
+                checked(accepted.document.copy(sections = editedSections)).sections != accepted.document.sections) changedSkill()
+            return accepted
+        }
         val document = checked(if (editedSections == null) draft.document else draft.document.copy(sections = editedSections))
         val old = load(document.name)
         val original = old?.body
@@ -182,8 +188,8 @@ internal class PhoneSkillStore(
     }
 
     fun discard(id: String) {
-        val pending = drafts()
-        writeDrafts(pending.filter { it.id != id })
+        val pending = drafts().toMutableList()
+        if (pending.removeAll { it.id == id }) writeDrafts(pending)
     }
 
     fun save(name: String, display: String? = null, description: String? = null, whenToUse: String? = null,
