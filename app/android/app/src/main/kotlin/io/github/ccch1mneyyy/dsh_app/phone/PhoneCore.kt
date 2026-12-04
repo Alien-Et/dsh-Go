@@ -1702,6 +1702,11 @@ class PhoneCore(
                     tasks.stopIfCurrent(owner, "用户在启动核对时选择了停止") // l10n:keep agent stop reason
                     return stoppedAfterSystem(r, summary)
                 }
+                HandoffResult.DISMISSED -> return Out(r.message + "\n" +
+                    "人工核对请求已关闭，原操作仍未核对。请等待用户回应，不要重复派发。", // l10n:keep agent tool result
+                    error = true, app = r.appLabel, summary = summary, decision = "review-dismissed")
+                HandoffResult.UNAVAILABLE -> return Out(r.message + "\n" + unavailable,
+                    error = true, app = r.appLabel, summary = summary, decision = "review-unavailable")
                 HandoffResult.TIMEOUT -> return Out(r.message + "\n" + ui.get("phone_system_review_timeout",
                     "等待核对超时，原操作的实际结果仍未知；请先人工核对，不要重复派发。"), // l10n:keep test default
                     error = true, app = r.appLabel, summary = summary, decision = "review-timeout")
@@ -2671,6 +2676,15 @@ class PhoneCore(
                 tasks.stopIfCurrent(owner, "用户在交还时选择了停止")
                 Out(prefix + PhoneTasks.STOPPED_MESSAGE + "。", error = true, summary = ui.get("phone_log_handoff", "交还用户"), decision = "stopped") // l10n:keep test default
             }
+            HandoffResult.DISMISSED -> Out(
+                prefix + "交还请求已关闭，用户没有选择继续。请等待用户回应。", // l10n:keep agent tool result
+                error = true, summary = ui.get("phone_log_handoff", "交还用户"), decision = "dismissed",
+            )
+            HandoffResult.UNAVAILABLE -> Out(
+                // l10n:keep agent tool result
+                prefix + "当前无法显示交还请求。请告知用户需要做什么，等待用户回应。",
+                error = true, summary = ui.get("phone_log_handoff", "交还用户"), decision = "refused:no-gate",
+            )
             HandoffResult.TIMEOUT -> Out(
                 // l10n:keep agent tool result
                 prefix + "等了 10 分钟用户没有回应。停下来，告诉用户回来后可以接着做。",
