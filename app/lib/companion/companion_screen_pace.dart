@@ -117,7 +117,9 @@ class CompanionScreenPace {
   // Normalize the digits before checking adjacent signs and separators.
   // A Chinese comma still separates observations, including adjacent counts.
   static final _arabicIndicDigit = RegExp(r'[\u0660-\u0669\u06f0-\u06f9]');
-  static final _numberChar = RegExp(r'[０-９]|[＋－](?=[.．٫]?[0-9０-９])|[．：٫](?=[0-9０-９])');
+  static final _numberChar = RegExp(
+    r'[０-９]|[＋－](?=[.．٫]?[0-9０-９])|[．：٫](?=[0-9０-９])|(?<=[0-9０-９])٬(?=[0-9０-９])',
+  );
 
   static String _withoutClockTimes(String text) {
     final digits = text.replaceAllMapped(_arabicIndicDigit, (match) {
@@ -126,7 +128,11 @@ class CompanionScreenPace {
     });
     final narrow = digits.replaceAllMapped(
       _numberChar,
-      (match) => match[0] == '٫' ? '.' : String.fromCharCode(match[0]!.codeUnitAt(0) - 0xfee0),
+      (match) => switch (match[0]!) {
+        '٫' => '.',
+        '٬' => ',',
+        final fullwidth => String.fromCharCode(fullwidth.codeUnitAt(0) - 0xfee0),
+      },
     );
     return narrow.replaceAllMapped(_clockTime, (match) => '${match[1]}${match[2] ?? match[3]}时刻');
   }
