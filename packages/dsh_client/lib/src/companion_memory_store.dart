@@ -1778,8 +1778,11 @@ class CompanionMemoryStore {
     return groups;
   }
 
+  // Same sentence spans as the spoken text, so 「我喝咖啡不加糖！」 in a detail is the forgotten 「…。」 too.
   bool _screenDetailContainsFact(MemoryRow source, MemoryRow fact) =>
-      [source['screen_saw'], source['screen_app_label']].whereType<String>().any((detail) => _containsCardText(detail, fact));
+      [source['screen_saw'], source['screen_app_label']].whereType<String>().any((detail) => _screenDetailHas(detail, fact));
+
+  bool _screenDetailHas(String detail, MemoryRow fact) => _excludedFactSpans(detail, fact['text'] as String).isNotEmpty;
 
   bool _containsCardText(String text, MemoryRow card) {
     final original = normalizeMemoryText(card['text'] as String);
@@ -1876,7 +1879,7 @@ class CompanionMemoryStore {
     final view = {...source, 'text': quotes.join('\n'), 'quote_parts': quotes};
     for (final key in ['screen_saw', 'screen_app_label']) {
       final detail = source[key];
-      if (detail is String && excluded.any((fact) => _containsCardText(detail, fact))) view.remove(key);
+      if (detail is String && excluded.any((fact) => _screenDetailHas(detail, fact))) view.remove(key);
     }
     return view;
   }

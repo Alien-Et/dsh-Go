@@ -578,7 +578,10 @@ class CompanionAgent extends ChangeNotifier {
                 'id': row['id'], 'text': row['text'], 'saw': saw,
                 if (row['screen_app_label'] != null) 'app_label': row['screen_app_label'],
                 'said_at_utc': row['said_at_utc'],
-              },
+              }
+            // An aside in other words keeps only the app it was about.
+            else if (row['screen_app_label'] case final String app when app.isNotEmpty)
+              {'id': row['id'], 'text': row['text'], 'app_label': app, 'said_at_utc': row['said_at_utc']},
       ];
       final data = {...?run.context?.data, if (screenDetails.isNotEmpty) 'screenLines': screenDetails};
       // A live screen note and the stored line are the same observation.

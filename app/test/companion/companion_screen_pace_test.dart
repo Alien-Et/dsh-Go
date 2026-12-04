@@ -187,6 +187,8 @@ void main() {
     final rawLong = '[表情:开心]$visible';
     expect(rawLong.runes, hasLength(47));
     expect(CompanionScreenReading.parse({...value, 'quip': rawLong})!.quip, visible);
+    // Removing the NUL must not join two lone halves into one emoji.
+    expect(CompanionScreenReading.parse({...value, 'quip': '\uD83D\u0000\uDC0B'})!.quip, '��');
   });
 
   test('screen detail cleaning stays idempotent across whitespace, marks and the scalar limit', () {
@@ -195,6 +197,7 @@ void main() {
       '\ud800': '', '\udc00': '', '🐳': '🐳',
       '[表情:开\n心]灯塔': '灯塔',
       '\u0000[动作:点头]\t🐳标题': '🐳标题',
+      '灯\u0080塔': '灯 塔',
       '${List.filled(20, '🐳').join()}后续': List.filled(20, '🐳').join(),
     };
     for (final entry in cases.entries) {
@@ -831,8 +834,8 @@ void main() {
       return null;
     });
     // No room is attached, so the real classifier returns null. Timer time is
-    // controlled, while the Agent still owns its real elapsed clock.
-    final agent = CompanionAgent(client: http.Client.new, apiKey: () => '');
+    // controlled and the elapsed clock stands still, so the old interval stays pending.
+    final agent = _StillClockAgent();
     final observer = CompanionScreenObserver(agent: agent);
     try {
       observer.start();
@@ -841,7 +844,6 @@ void main() {
       expect(sampled, ['A']);
       expect(finished, isEmpty);
       page = 'B';
-      expect(agent.screenElapsedMs, lessThan(5000), reason: 'the old live interval must still be pending');
       await tester.pump(const Duration(seconds: 2));
       expect(sampled, ['A', 'B'], reason: 'no valid reading or presentation consumed the first glance');
       expect(finished, isEmpty, reason: 'a missing classifier result is not an explicit skip');
@@ -853,4 +855,11 @@ void main() {
       messenger.setMockMethodCallHandler(states, null);
     }
   });
+}
+
+class _StillClockAgent extends CompanionAgent {
+  _StillClockAgent() : super(client: http.Client.new, apiKey: () => '');
+
+  @override
+  int get screenElapsedMs => 0;
 }

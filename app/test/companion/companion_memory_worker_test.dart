@@ -641,13 +641,15 @@ void main() {
 
   const forgottenScreenDetail = '灯塔又亮了';
   for (final fixture in [
-    (name: 'observation detail', saw: forgottenScreenDetail, app: '星河视频', edit: false,
+    (card: forgottenScreenDetail, name: 'observation detail', saw: forgottenScreenDetail, app: '星河视频', edit: false,
       expectedSaw: null, expectedApp: '星河视频'),
-    (name: 'application label', saw: '长笛演奏', app: forgottenScreenDetail, edit: false,
+    (card: '$forgottenScreenDetail。', name: 'observation detail with another ending', saw: '$forgottenScreenDetail！', app: '星河视频', edit: false,
+      expectedSaw: null, expectedApp: '星河视频'),
+    (card: forgottenScreenDetail, name: 'application label', saw: '长笛演奏', app: forgottenScreenDetail, edit: false,
       expectedSaw: '长笛演奏', expectedApp: null),
-    (name: 'observation detail after an unrelated speech edit', saw: forgottenScreenDetail,
+    (card: forgottenScreenDetail, name: 'observation detail after an unrelated speech edit', saw: forgottenScreenDetail,
       app: '星河视频', edit: true, expectedSaw: null, expectedApp: '星河视频'),
-    (name: 'independent observation', saw: '长笛演奏', app: '星河视频', edit: false,
+    (card: forgottenScreenDetail, name: 'independent observation', saw: '长笛演奏', app: '星河视频', edit: false,
       expectedSaw: '长笛演奏', expectedApp: '星河视频'),
   ]) {
     test('maintenance keeps forgotten screen metadata out and independent details intact: ${fixture.name}', () async {
@@ -662,7 +664,7 @@ void main() {
       );
       final remembered = phone.store.applyAgentMemoryTool(
         turnId: turn['id']! as String, callId: 'remember-original', toolName: 'remember',
-        input: {'collection': 'our_story', 'kind': 'episode', 'text': forgottenScreenDetail},
+        input: {'collection': 'our_story', 'kind': 'episode', 'text': fixture.card},
       );
       expect(remembered.applied, isTrue, reason: remembered.code);
       phone.store.closeAgentTurn(turn['id']! as String);

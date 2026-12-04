@@ -339,7 +339,7 @@ void main() {
   test('punctuation inside a book title cannot bound an independent forgotten sentence', () {
     final target = seed('我住上海。');
     const title = '我的新书叫《你住哪里？我住上海！》。';
-    const raw = '${title}我住上海！另有新事实。';
+    const raw = '$title我住上海！另有新事实。';
     say('title', raw);
     store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
     final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;

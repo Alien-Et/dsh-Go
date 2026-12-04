@@ -495,8 +495,9 @@ class CompanionAlwaysOnOwner {
   /// still being read instead of queueing behind it; her replies are not cut.
   Future<void> _speak(String bubble, String words, int generation, {bool keepUp = false, bool ambient = false}) async {
     final settings = ref.read(companionEffectiveVoiceProvider);
-    if (settings?.on != true || _screenInactive) return;
-    if (ambient && generation == _voiceGeneration) _latestAmbientBubble = bubble;
+    // A hushed line must not hold the capture gate while its voice prepares.
+    if (settings?.on != true || _screenInactive || !active || generation != _voiceGeneration) return;
+    if (ambient) _latestAmbientBubble = bubble;
     final preparation = Object();
     _voicePreparations.add(preparation);
     final bool ready;

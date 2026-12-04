@@ -228,8 +228,8 @@ void main() {
       test('an old screen-line codec keeps the original typed speech after $code', () async {
         final target = await signInAndFindHost();
         final client = await account.connectHost(target, muxOptions: fastMux);
-        final writes = <Map>[];
-        final admitted = <Map>[];
+        final writes = <Map<Object?, Object?>>[];
+        final admitted = <Map<Object?, Object?>>[];
         host.handlers['session/prompt'] = (args) {
           final request = args['request'] as Map;
           writes.add(request);

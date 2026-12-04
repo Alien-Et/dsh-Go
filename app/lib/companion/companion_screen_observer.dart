@@ -207,7 +207,9 @@ class CompanionScreenObserver {
     final previous = state.value['generation'];
     final now = DateTime.now().millisecondsSinceEpoch;
     final muted = next['muted_until_ms'] as num? ?? 0;
-    final confirmsEnabled = next['error'] == null && (next['enabled'] == false || (resume && next['enabled'] == true));
+    // Only an explicit enable answers a pause with "on"; an unmute reply never does.
+    final confirmsEnabled = next['error'] == null &&
+        (next['enabled'] == false || (resume && enabledCommand != null && next['enabled'] == true));
     final confirmsMute = next['error'] == null && (resume ? muted <= now : muted > now);
     if (generation is num && previous is num && generation < previous) {
       // Native may coalesce the quiet and a later float resume into one event.
@@ -466,7 +468,8 @@ class CompanionScreenObserver {
   void _retryCaptureAfter(String status) {
     _captureRetry?.cancel();
     _captureRetry = null;
-    if (!const {'unchanged', 'protected', 'phone_busy'}.contains(status)) {
+    // ocr_unavailable never reaches finish(), so the sampler keeps its old baseline.
+    if (!const {'unchanged', 'protected', 'phone_busy', 'ocr_unavailable'}.contains(status)) {
       _captureRetrySeconds = 0;
       return;
     }
