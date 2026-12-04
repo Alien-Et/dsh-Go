@@ -63,6 +63,7 @@ Future<PhoneOperatorStepResult> _runOne(
         sourceReadDenied || outcome == PhoneOperatorOutcome.denied || outcome == PhoneOperatorOutcome.sensitive;
     final raw = plan?['screen'];
     var after = raw is String ? _Frame.parse(raw) : null;
+    final source = after?.id[0] ?? (raw is String ? RegExp(r'^屏幕 ([sb])\d+').firstMatch(raw)?.group(1) : null);
     if (after != null && (after.id[0] != before.id[0] || sourceReadDenied && _protectedScreen(after.text))) {
       after = null;
     }
@@ -72,7 +73,6 @@ Future<PhoneOperatorStepResult> _runOne(
         _header.hasMatch(raw.split('\n').first) &&
         const LineSplitter().convert(raw).any(_delta.hasMatch);
     if (after != null) screen = after;
-    final source = raw is String ? RegExp(r'^屏幕 ([sb])\d+').firstMatch(raw)?.group(1) : null;
     final handoffText = raw is String && (source == null || source == before.id[0]) ? raw : '';
     if (plan != null && after == null && !digest) screen = PhoneOperatorScreen('');
     final rows = plan?['steps'];
@@ -195,6 +195,7 @@ Future<PhoneOperatorStepResult> _runOne(
       );
     }
     if (verifyWrite) {
+      if (source != null && source != before.id[0]) return unknown();
       // A failure's raw screen can be the interpreter's pre-action baseline.
       final read = await native._read(task, current, background: before.id.startsWith('b'));
       if (read.outcome != PhoneOperatorOutcome.done) {
