@@ -436,6 +436,7 @@ void main() {
         final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         final outstanding = <Completer<Map<String, Object?>>>[];
         final get = Completer<Map<String, Object?>>();
+        final earlierUnmute = Completer<Map<String, Object?>>();
         var generation = 1;
         var captures = 0;
         final deadline = DateTime.now().millisecondsSinceEpoch + 3600000;
@@ -458,6 +459,8 @@ void main() {
             }
             return get.future;
           }
+          if (op == 'pause' && command == 'resident' && args?['active'] == true) return snapshot(mute: deadline);
+          if (op == 'pause' && command == 'unmute') return earlierUnmute.future;
           if (command == 'mute' || command == 'pause') {
             final pending = Completer<Map<String, Object?>>();
             outstanding.add(pending);
@@ -479,14 +482,25 @@ void main() {
         try {
           observer.start();
           await tester.pump();
-          final stale = snapshot(cost: 2.5);
+          final stale = snapshot(mute: op == 'pause' ? deadline : 0, cost: 2.5);
           final refresh = observer.refresh();
+          final unmute = op == 'pause' ? observer.unmute() : null;
+          if (unmute != null) generation++;
+          final unmuted = snapshot(cost: 2.75);
           agent.onScreenUserText!(words);
           await tester.pump();
           get.complete(stale);
           await refresh;
           expect(observer.state.value['today_estimated_cny'], 2.5);
           expect(quiet(), isTrue);
+          if (unmute != null) {
+            // Native ended the earlier mute before the pause, but its RPC arrives after it.
+            earlierUnmute.complete(unmuted);
+            await unmute;
+            expect(observer.state.value['today_estimated_cny'], 2.75);
+            expect(observer.state.value['muted_until_ms'], 0);
+            expect(quiet(), isTrue, reason: 'an unmute does not enable watching after a later pause');
+          }
           await tester.pump(const Duration(seconds: 2));
           expect(captures, 0);
 
@@ -545,6 +559,7 @@ void main() {
           if (external) expect(observer.state.value['today_estimated_cny'], 5.5);
         } finally {
           if (!get.isCompleted) get.complete(snapshot());
+          if (!earlierUnmute.isCompleted) earlierUnmute.complete(snapshot());
           for (final reply in outstanding) {
             if (!reply.isCompleted) reply.complete(snapshot());
           }
