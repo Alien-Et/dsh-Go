@@ -716,6 +716,7 @@ class _ScreenSamplePort {
   final int seriousPerHour;
   int seriousUsed;
   int seriousPermitCalls = 0;
+  int finishCalls = 0;
   bool? userBusy;
   String packageName;
   int probes = 0;
@@ -753,6 +754,7 @@ class _ScreenSamplePort {
           return {...state, 'allowed': allowed};
         }
         if (args?['op'] == 'finish') {
+          finishCalls++;
           final id = args?['sample_id'];
           final outcome = args?['outcome'];
           if (id != latest || id is! String || !const {'shown', 'skipped'}.contains(outcome) || !committed.add(id)) {
@@ -2119,6 +2121,67 @@ void main() {
         await pumpEventQueue();
         native.close();
         resident.close();
+        await visit.close();
+      }
+    });
+  }
+
+  for (final aside in [false, true]) {
+    test('a shown screen ${aside ? 'aside' : 'quip'} is counted when saving its line fails', () async {
+      const line = '雨里重逢的这一幕终于等到了。';
+      final native = _ScreenSamplePort(frequency: 'normal', seriousPerHour: 10, seriousUsed: 9);
+      final visit = await _Visit.open([
+        _message(words: jsonEncode({
+          'scene': 'video', 'mood': 'calm', 'salience': .9,
+          'busy': false, 'quip': aside ? '' : line, 'emotion': 'neutral',
+        })),
+        if (aside) _message(words: line),
+      ]);
+      final ambient = _AmbientUi()
+        ..entered = Completer<void>()
+        ..acknowledgement = Completer<bool>();
+      final resident = _screenStoryResident(visit, ambient);
+      final logs = <String>[];
+      final previousPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) { if (message != null) logs.add(message); };
+      addTearDown(() => debugPrint = previousPrint);
+      native.install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      try {
+        observer.start();
+        await native.noted.future.timeout(const Duration(seconds: 5));
+        native.releaseNote.complete();
+        await ambient.entered!.future.timeout(const Duration(seconds: 5));
+        expect(native.finished, isEmpty);
+        expect(native.seriousUsed, 9);
+        // Reject only the spoken-line INSERT, after the model's actual receipt
+        // is established. The UI acknowledgement still reports a real display.
+        visit.database.execute(
+          "CREATE TRIGGER reject_screen_line BEFORE INSERT ON memory_messages "
+          "WHEN NEW.id LIKE 'screen:%' BEGIN SELECT RAISE(ABORT,'fixture screen save'); END",
+        );
+        ambient.acknowledgement!.complete(true);
+        await pumpEventQueue();
+        expect(ambient.presented.map((entry) => entry.text), [line]);
+        expect(native.finished, [{'sample_id': 'screen-sample-1', 'outcome': 'shown'}]);
+        expect(native.finishCalls, 1);
+        expect(native.seriousUsed, 10);
+        expect(visit.requests, hasLength(aside ? 2 : 1));
+        expect(visit.memory.store.messages().where((row) => (row['id']! as String).startsWith('screen:')), isEmpty);
+        expect(logs.where((message) => message.contains('fixture screen save')), isNotEmpty,
+          reason: 'the visible line is counted without reporting the failed save as successful');
+        await Future<void>.delayed(const Duration(seconds: 3));
+        expect(native.samples, 1, reason: 'a shown line starts its glance interval even when SQLite rejects the save');
+        expect(native.finishCalls, 1);
+        expect(native.seriousUsed, 10);
+      } finally {
+        if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+        if (!ambient.acknowledgement!.isCompleted) ambient.acknowledgement!.complete(false);
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        visit.database.execute('DROP TRIGGER IF EXISTS reject_screen_line');
         await visit.close();
       }
     });
