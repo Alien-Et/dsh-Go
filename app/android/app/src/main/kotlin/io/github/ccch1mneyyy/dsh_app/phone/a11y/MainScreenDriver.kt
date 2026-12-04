@@ -1312,6 +1312,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             var navigation = if (!a.long) MarkorNavigation.before(service, r.cap, r.found.ref)
                 ?.takeIf { typedCurrent(r.cap) } else null
             val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = true)
+            var admittedTap: ScreenObservation? = null
             val before = clock.count
             val admission = MainTapAdmission(
                 localDismiss = runtimeWaits.current()?.request?.localDismissAction == true,
@@ -1319,25 +1320,33 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 withCapture = { accept ->
                     val fresh = capture()
                     try {
-                        val frame = runtimeCapture(fresh, observation(fresh))
+                        val current = observation(fresh)
+                        val frame = runtimeCapture(fresh, current)
                         val target = LocalDismissCandidates.find(frame)
-                        accept(frame, target?.let { fresh.native(it.ref) })
+                        val permitted = accept(frame, target?.let { fresh.native(it.ref) })
+                        if (permitted) admittedTap = current
+                        permitted
                     } finally { fresh.recycle() }
                 },
                 allowed = { currentSources -> !cancelled(gen) && allowed() && actionSourcesAllowed(currentSources) },
             )
             val out = actuator.click(r.node, r.el.bounds, r.cap.screen, a.long, deadline) { native ->
                 val admitted = admission.permits(native)
+                if (admitted && admittedTap == null) admittedTap = dispatchObservation
                 if (!typedCurrent(r.cap)) navigation = null
                 admitted
             }
             val what = short(r.el.label.ifEmpty { r.el.role })
             // l10n:keep agent screen result
             if (!out.accepted) return after(before, r.snap, gen,
-                "系统未确认这次${if (a.long) "长按" else "点击"}「$what」完成，可能已有部分效果；请先核对新屏幕，不要直接重试。", ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
+                "系统未确认这次${if (a.long) "长按" else "点击"}「$what」完成，可能已有部分效果；请先核对新屏幕，不要直接重试。", ok = false,
+                beforeDispatch = dispatchObservation, dispatchDeadline = deadline,
+                numberedTap = true, admittedTap = admittedTap)
             // l10n:keep agent screen result
             return after(before, r.snap, gen, "已提交${if (a.long) "长按" else "点击"}「$what」。",
-                navigation = navigation.takeIf { out.via == Actuator.Via.NODE }, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
+                navigation = navigation.takeIf { out.via == Actuator.Via.NODE },
+                beforeDispatch = dispatchObservation, dispatchDeadline = deadline,
+                numberedTap = true, admittedTap = admittedTap)
         } finally { r.cap.recycle() }
     }
 
@@ -1761,7 +1770,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     /** Waits for the UI to settle, reads the new screen (`+` marks) and says whether anything changed. */
     private fun after(before: Long, previous: Snapshot?, gen: Long, message: String, scrolled: Boolean = false, previousImage: ImageObservation? = actionBeforeImage, ok: Boolean = true,
                       navigation: MarkorNavigation.Before? = null, navigationPost: ((SkillReplayPost) -> Unit)? = null,
-                      beforeDispatch: ScreenObservation? = null, dispatchDeadline: ActionDeadline? = null): ActionResult {
+                      beforeDispatch: ScreenObservation? = null, dispatchDeadline: ActionDeadline? = null,
+                      numberedTap: Boolean = false, admittedTap: ScreenObservation? = beforeDispatch): ActionResult {
         if (cancelled(gen)) throw InterruptedException()
         if (dispatchDeadline?.blocked == true) return ActionResult(ok, message, deadlineReached = true)
         val observations = ActionObservations(previous?.observation, beforeDispatch)
@@ -1781,15 +1791,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val snap = publish(cap, false)
             val old = observations.published
             val observation = snap.observation
-            val comparable = old != null && observation.comparableTo(old)
-            val changed = old != null && observation.changedFrom(old)
-            val keyboard = old?.let { observation.keyboardChange(it) }
             // A same-looking tree is not "nothing happened" when the app itself reported updates.
             val appReported = clock.contentChangedSince(observation.packageName, before)
             // Missing content still needs an explicit warning, even when app/window/IME changed.
-            val note = if (ok) ScreenVerdict.note(comparable = comparable, changed = changed, keyboard = keyboard, scrolled = scrolled, appReported = appReported)
-                else unconfirmedActionNote(comparable, changed, keyboard)
-            val canReuse = comparable && observation.sameContext(old) && observation.keyboardShown == old.keyboardShown
+            val effect = ScreenVerdict.effect(observations, observation, numberedTap, ok, scrolled, appReported, admittedTap)
+            val canReuse = old != null && observation.comparableTo(old) && observation.sameContext(old) &&
+                observation.keyboardShown == old.keyboardShown
             var ocrText = if (snap.screen.poorTree) "\n" + LocalOcrBoundary.message(shooter.localTextWithoutFrame()) else ""
             var nextImage: ImageObservation? = null
             var screenshotSecure = false
@@ -1849,7 +1856,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val current = snap.ocrScreen ?: snap.screen
             val text = if (snap.focus != null || runtimeWaits.current()?.request?.fullResultScreen == true) current.text else ScreenDigest.text(previous?.id,
                 previous?.ocrScreen ?: previous?.screen, snap.id, current,
-                canReuse = canReuse, observationChanged = changed)
+                canReuse = canReuse, observationChanged = old != null && observation.changedFrom(old))
             val visualNote = if (previousImage == null) "" else {
                 val change = nextImage?.changeFrom(previousImage) ?: VisualFrame.Change.UNAVAILABLE
                 when (change) {
@@ -1868,9 +1875,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val witness = if (observedNavigation?.selected == "nav_more") navigation?.app?.let {
                 io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillNavigationWitness(it.uid, it.version, it.updated, it.signers)
             } else null
-            return ActionResult(ok, message + note + visualNote,
+            return ActionResult(ok, message + effect.note + visualNote,
                 toSnapshot(snap, if (snap.ocrScreen == null) text + ocrText else text).copy(secure = screenshotSecure),
-                navigationWitness = witness, screenChanged = ScreenVerdict.screenChanged(comparable, changed, appReported))
+                navigationWitness = witness, screenChanged = effect.screenChanged)
         } finally { cap.recycle() }
     }
 
