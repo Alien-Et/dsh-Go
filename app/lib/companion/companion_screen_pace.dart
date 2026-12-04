@@ -71,6 +71,9 @@ class CompanionScreenPace {
 
   bool quipIsNew(String text) => _normalize(text).isNotEmpty && !_repeats(text, _recentQuips);
 
+  /// A different history retires only its cached words, keeping the real pace.
+  void clearQuips() => _recentQuips.clear();
+
   /// Only an actual visible presentation creates an unanswered opportunity.
   void shown(int now, CompanionScreenReading reading, {required bool quip}) {
     _unanswered++;

@@ -29,6 +29,7 @@ class CompanionScreenObserver {
   static const _events = EventChannel('dsh/companion_screen/state');
   final state = ValueNotifier<Map<String, Object?>>(const {'enabled': false});
   final _pace = CompanionScreenPace();
+  Record? _quipHistoryScope;
   late final void Function(String) _userCallback;
   late final void Function(String, int, double?) _costCallback;
   late final void Function(bool) _visionCallback;
@@ -435,6 +436,11 @@ class CompanionScreenObserver {
       // This is only a local same-day activity label; no screenshot or source text.
       await _channel.invokeMethod<Object?>('companionScreenState', {'op': 'note', 'scene': reading.scene});
       if (!_enabled || generation != _generation) return;
+      final historyScope = agent.screenHistoryScope;
+      if (_quipHistoryScope != historyScope) {
+        _pace.clearQuips();
+        _quipHistoryScope = historyScope;
+      }
       var linePermitted = false;
       if (_pace.quipIsNew(reading.quip) &&
           // Kept phone history includes asides and survives a restart.
@@ -451,6 +457,12 @@ class CompanionScreenObserver {
         );
         if (shown) {
           _pace.shown(agent.screenElapsedMs, reading, quip: true);
+          final currentScope = agent.screenHistoryScope;
+          if (historyScope != currentScope) {
+            // The display happened, but its old words do not belong here.
+            _pace.clearQuips();
+            _quipHistoryScope = currentScope;
+          }
           return;
         }
       }

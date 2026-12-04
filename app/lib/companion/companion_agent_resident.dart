@@ -59,6 +59,20 @@ abstract interface class CompanionAgentNotificationUi {
 }
 
 extension CompanionAgentAmbient on CompanionAgent {
+  /// The phone history that a local screen repeat belongs to.
+  ({CompanionMemoryOwner owner, String? characterId, String sessionId, int controlRevision})? get screenHistoryScope {
+    final visit = _visit;
+    final owner = visit?.memory;
+    if (visit == null || !visit.active || owner == null) return null;
+    final archive = owner.store.archive;
+    return (
+      owner: owner,
+      characterId: visit.characterId,
+      sessionId: archive['light_session_id']! as String,
+      controlRevision: archive['control_revision']! as int,
+    );
+  }
+
   /// Whether [text] says again what she said about the screen lately.
   bool screenLineRepeats(String text) {
     final visit = _visit;
