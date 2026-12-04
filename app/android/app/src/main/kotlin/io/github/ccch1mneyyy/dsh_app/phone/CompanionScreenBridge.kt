@@ -253,6 +253,7 @@ private class ScreenSettings(private val app: Context) {
     private var day = prefs.getString("activity_day", "")!!
     private var activities = prefs.getStringSet("activities", emptySet())!!.toSet()
     private var serious = readTimes("serious")
+    private var seriousClockCorrectionPending = false
     private var costDay = prefs.getString("cost_day", "")!!
     private var costs = runCatching { JSONObject(prefs.getString("costs", "{}")!!) }.getOrElse { JSONObject() }
     private var lastObservedAt: Long? = null
@@ -382,7 +383,10 @@ private class ScreenSettings(private val app: Context) {
             // The clock moved back. Keep each existing charge for at most one
             // corrected hour, including after the next process restart.
             serious.replaceAll { it.coerceAtMost(now) }
-            prefs.edit().putString("serious", serious.joinToString(",")).commit()
+            seriousClockCorrectionPending = true
+        }
+        if (seriousClockCorrectionPending) {
+            seriousClockCorrectionPending = !prefs.edit().putString("serious", serious.joinToString(",")).commit()
         }
         return serious.filter { it > now - 3600000 }.toMutableList()
     }
@@ -401,6 +405,7 @@ private class ScreenSettings(private val app: Context) {
             entries.add(now)
             if (!prefs.edit().putString("serious", entries.joinToString(",")).commit()) return@synchronized false
             serious = entries
+            seriousClockCorrectionPending = false
             true
         }
         if (!allowed) signal()
