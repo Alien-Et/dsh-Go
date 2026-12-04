@@ -19,15 +19,23 @@ data class RuntimeFrame(
     internal val observationMetadataKeys: Set<String> = emptySet(),
     /** All eligible target windows were captured; required only when resolving an ordinal. */
     val targetComplete: Boolean = complete,
+    /** Withheld OCR only prevents a disappearance claim; it is not public presence evidence. */
+    internal val unpublishedOcrTexts: Set<String> = emptySet(),
 ) {
-    /** A final visual refusal keeps readable OCR text but cannot retain executable selectors. */
+    /** A visual refusal drops selectors; only the returned V lines remain public OCR evidence. */
     internal fun withoutOcrTargets(shown: ScreenSnapshot = snapshot): RuntimeFrame {
         val removed = formatted.elements.filter { it.coordinate != null }
-        if (removed.isEmpty()) return copy(snapshot = shown)
-        val readOnly = formatted.readOnlyOcrTexts + removed.mapNotNull { it.ocrText }
-        return copy(snapshot = shown, formatted = FormattedScreen(shown.text,
-            formatted.elements.filter { it.coordinate == null }, formatted.textNodes, formatted.poorTree,
-            formatted.keys - removed.map { it.key }.toSet(), formatted.hidden, readOnly))
+        val ocrTexts = formatted.readOnlyOcrTexts + removed.mapNotNull { it.ocrText }
+        val keepsReadOnlyText = snapshot.ocrPublication?.let {
+            it.sameText(snapshot) && (shown.text == it.readOnlyText || shown.text.startsWith(it.readOnlyText + "\n"))
+        } == true
+        val readOnly = if (keepsReadOnlyText) ocrTexts else emptyList()
+        if (removed.isEmpty() && readOnly == formatted.readOnlyOcrTexts) return copy(snapshot = shown)
+        return copy(snapshot = shown,
+            unpublishedOcrTexts = if (keepsReadOnlyText) unpublishedOcrTexts else unpublishedOcrTexts + ocrTexts,
+            formatted = FormattedScreen(shown.text,
+                formatted.elements.filter { it.coordinate == null }, formatted.textNodes, formatted.poorTree,
+                formatted.keys - removed.map { it.key }.toSet(), formatted.hidden, readOnly))
     }
 }
 
