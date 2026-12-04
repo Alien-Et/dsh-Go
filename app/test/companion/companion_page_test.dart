@@ -843,17 +843,21 @@ void main() {
         messenger.setMockMethodCallHandler(residency, null);
       });
       CompanionStageEvents? events;
-      await tester.pumpWidget(
-        _app(
-          CompanionPage(
-            storeOverride: installedStore(),
-            stageBuilder: (_, next) {
-              events = next;
-              return const SizedBox.expand();
-            },
-          ),
-        ),
+      final room = CompanionPage(
+        storeOverride: installedStore(),
+        stageBuilder: (_, next) {
+          events = next;
+          return const SizedBox.expand();
+        },
       );
+      final showRoom = ValueNotifier(true);
+      addTearDown(showRoom.dispose);
+      await tester.pumpWidget(_app(ValueListenableBuilder<bool>(
+        valueListenable: showRoom,
+        builder: (_, present, _) => present
+            ? Navigator(onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => room))
+            : const SizedBox.shrink(),
+      )));
       (await _stageUp(tester, () => events)).onReady();
       await _settle(tester);
       final l10n = L10n.of(tester.element(find.byType(CompanionPage)));
@@ -911,6 +915,13 @@ void main() {
         [true, true, true],
         reason: 'the same open sheet mirrors native grants and revocations',
       );
+      await openScreen();
+      showRoom.value = false; // The room's Navigator goes away with its modal route still open.
+      await _settle(tester);
+      expect(find.text(l10n.companionScreenSwitch), findsNothing);
+      final afterNavigatorDisposed = reads;
+      await returnFromSettings(true);
+      expect(reads, afterNavigatorDisposed, reason: 'disposing the navigator releases the sheet observer');
       await tester.pumpWidget(const SizedBox());
       await _settle(tester);
     });
