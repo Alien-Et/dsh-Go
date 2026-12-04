@@ -813,12 +813,18 @@ void main() {
       _resumeApp(tester);
       const phone = MethodChannel('dsh/phone');
       const residency = MethodChannel('dsh/companion/always_on');
+      const phoneEvents = MethodChannel('dsh/phone/events');
       final messenger = tester.binding.defaultBinaryMessenger;
+      Map<String, Object?> status(bool connected) => {
+        'enabled': true, 'bridgeListening': true, 'a11y': {'enabled': true, 'serviceConnected': connected},
+      };
+      messenger.setMockMethodCallHandler(phoneEvents, (_) async => null);
       var access = false;
       var openedSettings = 0;
       var reads = 0;
       messenger.setMockMethodCallHandler(residency, (call) async => {'enabled': false, 'running': false});
       messenger.setMockMethodCallHandler(phone, (call) async {
+        if (call.method == 'status') return status(false);
         if (call.method == 'openAccessibilitySettings') {
           openedSettings++;
           return true;
@@ -840,6 +846,7 @@ void main() {
       });
       addTearDown(() {
         messenger.setMockMethodCallHandler(phone, null);
+        messenger.setMockMethodCallHandler(phoneEvents, null);
         messenger.setMockMethodCallHandler(residency, null);
       });
       CompanionStageEvents? events;
@@ -916,12 +923,30 @@ void main() {
         reason: 'the same open sheet mirrors native grants and revocations',
       );
       await openScreen();
+      await returnFromSettings(false);
+      final beforeHint = reads;
+      Future<void> pushStatus(bool connected) async {
+        await messenger.handlePlatformMessage(
+          phoneEvents.name, const StandardMethodCodec().encodeSuccessEnvelope(status(connected)), (_) {},
+        );
+        await tester.pump();
+      }
+      await pushStatus(false);
+      expect(reads, beforeHint, reason: 'ordinary phone status updates do not query screen settings');
+      access = true;
+      await pushStatus(true); // Android bound the service after the resume read.
+      await _settle(tester);
+      final lateBindRefreshed = reads > beforeHint && grant.evaluate().isEmpty && projection.evaluate().isEmpty;
+      final afterHint = reads;
+      await pushStatus(true);
+      expect(reads, afterHint, reason: 'unchanged service status does not trigger another read');
       showRoom.value = false; // The room's Navigator goes away with its modal route still open.
       await _settle(tester);
       expect(find.text(l10n.companionScreenSwitch), findsNothing);
       final afterNavigatorDisposed = reads;
       await returnFromSettings(true);
       expect(reads, afterNavigatorDisposed, reason: 'disposing the navigator releases the sheet observer');
+      expect(lateBindRefreshed, isTrue, reason: 'a later native service connection updates the still-open sheet');
       await tester.pumpWidget(const SizedBox());
       await _settle(tester);
     });
