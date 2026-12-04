@@ -41,6 +41,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
 import io.github.ccch1mneyyy.dsh_app.phone.WriteKind
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources
 import io.github.ccch1mneyyy.dsh_app.phone.ActionDeadline
+import io.github.ccch1mneyyy.dsh_app.phone.PreparedInputFocus
 import android.text.InputType
 import android.util.SparseArray
 import android.view.Display
@@ -182,6 +183,9 @@ class PrivilegedDisplayCore internal constructor(
                     request.get(Proto.LOCAL_DISMISS))) throw Fault("invalidArguments")
             if (!BackgroundRuntime.validRequest(op, request.containsKey(Proto.RUNTIME_WAIT),
                     request.get(Proto.RUNTIME_WAIT))) throw Fault("invalidArguments")
+            if (request.containsKey(Proto.REQUIRE_PREPARED_FOCUS) &&
+                (op != Proto.OP_TEXT || request.get(Proto.REQUIRE_PREPARED_FOCUS) !is Boolean))
+                throw Fault("invalidArguments")
             if (op == Proto.OP_PROBE) {
                 response.putBoolean(Proto.OK, true)
                 response.putInt(Proto.UID, Process.myUid())
@@ -2232,7 +2236,8 @@ class PrivilegedDisplayCore internal constructor(
 
     private data class PendingTextSubmit(val token: String, val owner: String, val pkg: String,
         val uid: Int?, val displayId: Int, val witness: AccessibilityNodeInfo, val identity: TextInputIdentity,
-        val element: BgNode, val text: String, val inputApplied: Boolean, val deadline: ActionDeadline?)
+        val element: BgNode, val text: String, val inputApplied: Boolean, val deadline: ActionDeadline?,
+        val requiresPreparedFocus: Boolean)
 
     private fun clearPendingSearchSubmit() {
         val old = pendingSearchSubmit
@@ -2249,7 +2254,7 @@ class PrivilegedDisplayCore internal constructor(
         val element = toElement(node, bestText(node), identity.bounds, 0)
         val pending = PendingTextSubmit(UUID.randomUUID().toString(), checkNotNull(owner), pkg,
             request.get(Proto.TARGET_UID) as? Int, displayId(), AccessibilityNodeInfo.obtain(node),
-            identity, element, text, inputApplied, actionDeadline)
+            identity, element, text, inputApplied, actionDeadline, request.getBoolean(Proto.REQUIRE_PREPARED_FOCUS))
         pendingSearchSubmit = pending
         response.putString(Proto.PENDING_SEARCH_SUBMIT, pending.token)
         response.putBoolean(Proto.SEARCH_SUBMIT_INPUT_APPLIED, inputApplied)
@@ -2325,13 +2330,17 @@ class PrivilegedDisplayCore internal constructor(
                         throw Fault("textTargetChanged")
                     if (pending.inputApplied && (node.isShowingHintText || node.text?.toString() != pending.text))
                         throw Fault("textTargetChanged")
-                    // Ordinary consent names the original input. Restoring it never targets a new focus.
+                    val preparedFocus = PreparedInputFocus(pending.requiresPreparedFocus)
+                    if (!preparedFocus.permits { node.refresh() && node.isFocused && read.targetFocused })
+                        throw Fault("preparedFocusChanged")
+                    // Ordinary consent names the original input; prepared input cannot restore its focus.
                     if (!read.targetFocused || !node.isFocused) {
+                        if (pending.requiresPreparedFocus) throw Fault("preparedFocusChanged")
                         requireShown(pkg, pending.uid)
                         pending.deadline?.beforeAction()
                         if (!node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) throw Fault("textFocusMissing")
                     }
-                    if (!pending.inputApplied) setTextAndReadback(automation, node, pending.text, response, pending.deadline)
+                    if (!pending.inputApplied) setTextAndReadback(automation, node, pending.text, response, pending.deadline, preparedFocus)
                     val fresh = freshSubmitTree(automation, pkg, pending.witness)
                     val original = checkNotNull(fresh.target)
                     try {
@@ -2347,8 +2356,10 @@ class PrivilegedDisplayCore internal constructor(
     }
 
     private fun setTextAndReadback(automation: UiAutomation, node: AccessibilityNodeInfo, text: String,
-                                   response: Bundle, actionDeadline: ActionDeadline?) {
+                                   response: Bundle, actionDeadline: ActionDeadline?, preparedFocus: PreparedInputFocus) {
         val arguments = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        actionDeadline?.check()
+        if (!preparedFocus.permits { node.refresh() && node.isFocused }) throw Fault("preparedFocusChanged")
         actionDeadline?.beforeAction()
         val accepted = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
         response.putBoolean(Proto.ACCEPTED, accepted)
@@ -2373,6 +2384,8 @@ class PrivilegedDisplayCore internal constructor(
         }
         val text = request.get(Proto.TEXT) as? String ?: throw Fault("invalidArguments")
         val index = request.getInt(Proto.ELEMENT, -1)
+        val requiresPreparedFocus = request.getBoolean(Proto.REQUIRE_PREPARED_FOCUS)
+        val preparedFocus = PreparedInputFocus(requiresPreparedFocus)
         if (index < 1 || text.length > 500 || '\u0000' in text) throw Fault("invalidArguments")
         val vd = display ?: throw Fault("displayMissing")
         withTreeConnection(vd.display, pkg, "textConnectionUnavailable") { automation ->
@@ -2400,19 +2413,21 @@ class PrivilegedDisplayCore internal constructor(
                     onRead?.invoke(captured)
                     val requiresSearchSubmit = submit && request.getBoolean(Proto.REQUIRE_SEARCH_SUBMIT)
                     val identity = textInputIdentity(node)
+                    if (!preparedFocus.permits { node.refresh() && node.isFocused }) throw Fault("preparedFocusChanged")
                     if (requiresSearchSubmit && !NativeSearchInput.matches(node)) {
                         keepPendingSearchSubmit(pkg, request, response, node, text, inputApplied = false, actionDeadline = actionDeadline)
                         return@withTreeConnection
                     }
                     if (submit) {
                         if (!node.isFocused) {
+                            if (requiresPreparedFocus) throw Fault("preparedFocusChanged")
                             actionDeadline?.beforeAction()
                             if (!node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) throw Fault("textFocusMissing")
                         }
                         if (!node.refresh() || !node.isFocused) throw Fault("textTargetChanged")
                     }
                     requireShown(pkg, null)
-                    setTextAndReadback(automation, node, text, response, actionDeadline)
+                    setTextAndReadback(automation, node, text, response, actionDeadline, preparedFocus)
                     if (submit) {
                         val fresh = freshSubmitTree(automation, pkg, node)
                         val original = checkNotNull(fresh.target)

@@ -19,7 +19,7 @@ object Proto {
     const val OP_REPLAY_NAVIGATION = "replayNavigation"
     const val NAVIGATION = "navigation"
     // A running service whose revision differs is refused at connect and replaced (see the starters).
-    const val REVISION = "dsh-vdisplay-7"
+    const val REVISION = "dsh-vdisplay-8"
 
     // request keys
     const val OP = "op"
@@ -66,6 +66,8 @@ object Proto {
     const val SUBMIT = "submit"
     /** `text` only: submit consent depended on this same field remaining search. */
     const val REQUIRE_SEARCH_SUBMIT = "requireSearchSubmit"
+    /** Prepared `text` only: G1 must retain the original target and it must remain focused. */
+    const val REQUIRE_PREPARED_FOCUS = "requirePreparedFocus"
     /** One native text call awaiting ordinary submit consent; returned and consumed only once. */
     const val PENDING_SEARCH_SUBMIT = "pendingSearchSubmit"
     const val SEARCH_SUBMIT_INPUT_APPLIED = "searchSubmitInputApplied"
@@ -252,7 +254,7 @@ object Reasons {
             if (code == "treeCleanupPending") return "输入框已接受文字请求，但树连接清理未确认。请先结束任务或重试清理，不要自动重复输入或提交。"
             val after = when (code) {
                 // l10n:keep agent input receipt
-                "textTargetChanged" -> "随后输入框或焦点发生变化"
+                "textTargetChanged", "preparedFocusChanged" -> "随后输入框或焦点发生变化"
                 // l10n:keep agent input receipt
                 "textReadbackMismatch" -> "回读与预期不一致"
                 // l10n:keep agent input receipt
@@ -345,6 +347,8 @@ object Reasons {
         "textConnectionUnavailable" -> "后台屏文字输入服务不可用"
         // l10n:keep privileged protocol
         "treeCleanupPending" -> "后台屏树连接清理未确认，请先结束任务或重试清理；不要自动重复刚才动作"
+        // l10n:keep privileged protocol
+        "preparedFocusChanged" -> "焦点已变，没有继续输入或提交；请核对新屏幕。"
         // l10n:keep privileged protocol
         "textFocusMissing" -> "后台屏上没有已聚焦的输入框"
         // l10n:keep privileged protocol

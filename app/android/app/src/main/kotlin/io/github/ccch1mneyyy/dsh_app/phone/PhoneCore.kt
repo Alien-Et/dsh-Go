@@ -1212,8 +1212,8 @@ class PhoneCore(
                 var preparedInput = false
                 var completionWait = request
                 fun type(args: Args): Out {
-                    fun send(args: Args) = act(PhoneToolCatalog.TYPE, args, scope, owner,
-                        deadline = deadline, selectedDriver = { driver },
+                    fun send(args: Args, requiresPreparedFocus: Boolean = false) = act(PhoneToolCatalog.TYPE, args, scope, owner,
+                        deadline = deadline, selectedDriver = { driver }, requiresPreparedFocus = requiresPreparedFocus,
                         dispatchTargetAdmission = { targetAdmission = it }, dispatchTargetAuthorization = { targetAuthorization = it },
                         dispatchTargetObserved = { targetObserved = it })
                     val sid = args.str("screen") ?: return send(args)
@@ -1275,7 +1275,7 @@ class PhoneCore(
                     val typed = driver.withRuntimeWait(request.copy(
                         timeoutMs = waitBudget?.let { (it - tapped.waitMs).coerceAtLeast(0) },
                         onDispatchObservation = null, onExistingDispatchCapture = null, dispatchSelector = null,
-                        fullResultScreen = true)) { send(next) }.value
+                        fullResultScreen = true)) { send(next, requiresPreparedFocus = true) }.value
                     return typed.copy(text = joinReceipts(listOf(tapped.value.text, typed.text)),
                         acknowledgementSources = typed.acknowledgementSources?.plus(tapped.value.acknowledgementSources.orEmpty())
                             ?: tapped.value.acknowledgementSources)
@@ -2257,7 +2257,8 @@ class PhoneCore(
                     deadline: DispatchDeadline? = null, selectedDriver: (() -> PhoneDriver?)? = null,
                     dispatchTargetAdmission: (((TargetInfo) -> DispatchTargetAdmission) -> Unit)? = null,
                     dispatchTargetAuthorization: ((() -> DispatchTargetAuthorization?) -> Unit)? = null,
-                    dispatchTargetObserved: (((TargetInfo) -> Unit) -> Unit)? = null): Out {
+                    dispatchTargetObserved: (((TargetInfo) -> Unit) -> Unit)? = null,
+                    requiresPreparedFocus: Boolean = false): Out {
         if (!current(owner)) return stoppedOut(name)
         if (localDismiss && !env.policies().autoDismissEnabled)
             return Out("本机自动关闭已停用，没有继续点击。", error = true, decision = "refused:auto-dismiss-disabled") // l10n:keep
@@ -2290,7 +2291,7 @@ class PhoneCore(
                 // l10n:keep agent tool result
                 typed = a.text("text") ?: return Out("type 需要 text。", error = true)
                 submit = a.bool("submit") == true
-                requestedAction = PhoneAction.Type(sid, id, typed, submit)
+                requestedAction = PhoneAction.Type(sid, id, typed, submit, requiresPreparedFocus = requiresPreparedFocus)
                 requestedKind = WriteKind.TYPE
                 // Masked until the input is known not to be a password or code field.
                 summary = secretSummary(sid, id, submit)

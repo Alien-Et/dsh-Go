@@ -35,6 +35,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.SkillReplayPlan
 import io.github.ccch1mneyyy.dsh_app.phone.SkillReplayPost
 import io.github.ccch1mneyyy.dsh_app.phone.FocusInput
 import io.github.ccch1mneyyy.dsh_app.phone.FocusObservation
+import io.github.ccch1mneyyy.dsh_app.phone.PreparedInputFocus
 import io.github.ccch1mneyyy.dsh_app.phone.Availability
 import io.github.ccch1mneyyy.dsh_app.phone.CollectRejection
 import io.github.ccch1mneyyy.dsh_app.phone.CollectResult
@@ -1371,6 +1372,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         if (r.node.isPassword && !lifted.secretFields) return ActionResult(false, "这是密码框，DSH 不代填。请用 handoff 让用户自己输入。")
         // l10n:keep agent screen result
         if (a.text.length > 2_000) return ActionResult(false, "一次最多输入 2000 字。")
+        val preparedFocus = PreparedInputFocus(a.requiresPreparedFocus)
+        fun focusCurrent() = preparedFocus.permits { r.node.refresh() && r.node.isFocused }
+        fun focusChanged() = ActionResult(false,
+            (if (inputApplied) "文字已输入，" else "") + "焦点已变，没有继续输入或提交；请核对新屏幕。") // l10n:keep
+        if (!focusCurrent()) return focusChanged()
         if (a.submit && a.requiresSearchSubmit?.invoke() == true && !isSearchInput(r.node, r.el.packageName))
             return pendingSearchSubmit(a, r, gen, deadline, inputApplied = false)
         refuseHalted(allowed)?.let { return it }
@@ -1383,11 +1389,13 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 readBackMatch(readBackText(r.node), a.text, ignoreSpaces = false) == ReadBackMatch.DIFFERENT)
                 return ActionResult(false, SUBMIT_CHANGED)
             if (!submitFocusMatches(r)) {
+                if (a.requiresPreparedFocus) return focusChanged()
                 if (cancelled(gen) || !allowed() || !deadline.permits() ||
                     !r.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS))
                     return ActionResult(false, SUBMIT_CHANGED)
             }
-        } else if (!actuator.setText(r.node, a.text, deadline) { !cancelled(gen) && allowed() }) {
+        } else if (!actuator.setText(r.node, a.text, deadline) { !cancelled(gen) && allowed() && focusCurrent() }) {
+            if (preparedFocus.changed) return focusChanged()
             // l10n:keep agent screen result
             return after(before, r.snap, gen,
                 "输入未获系统确认，输入、焦点或点击可能已产生部分效果；请先核对新屏幕，不要重复输入。", ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
