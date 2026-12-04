@@ -1895,7 +1895,7 @@ class PhoneCore(
         return Either.Right(d)
     }
 
-    private fun actionScreenParameter(name: String) = if (name == PhoneToolCatalog.TAP_XY || name == FOCUS_TEXT) "observation" else "screen"
+    private fun actionScreenParameter(name: String?) = if (name == PhoneToolCatalog.TAP_XY || name == FOCUS_TEXT) "observation" else "screen"
 
     /** Admission uses the same argument coercion and routing as the actual tool body. */
     fun requiredScreens(name: String, args: Map<String, Any?>): Either<String, List<PhoneScreen>> {
@@ -1921,7 +1921,7 @@ class PhoneCore(
                 val parameter = actionScreenParameter(name)
                 val id = a.str(parameter)
                 if (name == PhoneToolCatalog.KEY && id == null) Either.Right(listOf(PhoneScreen.MAIN))
-                else when (val route = routeScreenId(id, parameter)) {
+                else when (val route = routeScreenId(id, name)) {
                     is Either.Left -> route
                     is Either.Right -> Either.Right(listOf(route.value))
                 }
@@ -1930,12 +1930,16 @@ class PhoneCore(
         }
     }
 
-    private fun routeScreenId(id: String?, parameterName: String = "screen"): Either<String, PhoneScreen> {
-        // l10n:keep agent tool result
-        if (id == null) return Either.Left("缺少 $parameterName（屏幕号，如 s7）。先调用 screen 拿到屏幕号。")
-        return PhoneScreen.ofScreenId(id)?.let { Either.Right(it) }
+    private fun routeScreenId(id: String?, tool: String? = null): Either<String, PhoneScreen> {
+        if (id != null) PhoneScreen.ofScreenId(id)?.let { return Either.Right(it) }
+        val hint = if (tool == PhoneToolCatalog.TAP_XY) {
             // l10n:keep agent tool result
-            ?: Either.Left("屏幕号「$id」不对：主屏以 s 开头（如 s7），后台屏以 b 开头（如 b3）。先调用 screen 拿到屏幕号。")
+            "先核对本任务最近一次实际返回的截图编号。需要新图时，主屏用 screen(image:true)，后台用 screen(image:true, background:true)。"
+        } else "先调用 screen 拿到屏幕号。" // l10n:keep agent tool result
+        // l10n:keep agent tool result
+        if (id == null) return Either.Left("缺少 ${actionScreenParameter(tool)}（屏幕号，如 s7）。$hint")
+        // l10n:keep agent tool result
+        return Either.Left("屏幕号「$id」不对：主屏以 s 开头（如 s7），后台屏以 b 开头（如 b3）。$hint")
     }
 
     private fun locked(summary: String) =
@@ -2102,7 +2106,7 @@ class PhoneCore(
                 error = true, summary = summary, decision = "refused:arguments")
         }
         val sid = a.strictText("observation")
-        val which = when (val route = routeScreenId(sid, "observation")) {
+        val which = when (val route = routeScreenId(sid, FOCUS_TEXT)) {
             is Either.Left -> return Out(route.value, error = true, summary = summary, decision = "refused:arguments")
             is Either.Right -> route.value
         }
@@ -2181,7 +2185,7 @@ class PhoneCore(
             return Out("本机自动关闭已停用，没有继续点击。", error = true, decision = "refused:auto-dismiss-disabled") // l10n:keep
         val screenParameter = actionScreenParameter(name)
         val sid = a.str(screenParameter)
-        val which = when (val r = routeScreenId(sid, screenParameter)) {
+        val which = when (val r = routeScreenId(sid, name)) {
             is Either.Left -> return Out(r.value, error = true)
             is Either.Right -> r.value
         }
