@@ -225,7 +225,7 @@ object ScreenFormat {
         }
 
         // Ids in reading order.
-        val ids = HashMap<Item, Int>()
+        val ids = LinkedHashMap<Item, Int>()
         var next = 1
         for (line in kept) for (item in line.items()) ids[item] = next++
         val count = next - 1
@@ -259,7 +259,7 @@ object ScreenFormat {
 
         val identityCounts = lines.flatMap { it.items() }.groupingBy { it.dispatchIdentity() }.eachCount()
         val companionTexts = mutableListOf<String>()
-        val elements = ids.entries.sortedBy { it.value }.map { (item, id) ->
+        val elements = ids.map { (item, id) ->
             val listItem = item.list
             val parentItem = item.parent
             val element = item.toElement(id, listItem?.let { ids[it] }, parentItem?.let { ids[it] }, keyOf[item]!!,
