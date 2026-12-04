@@ -389,6 +389,21 @@ void main() {
       expect(projected(), '$title 开场。\n。 I cycle.');
     });
 
+    test('rewriting the title in one edit cannot transfer its mask to a different book', () {
+      withdraw();
+      const replacement = '《新版。 I like tea。 另一幕》';
+      store.editMessage(id: 'mixed', expectedSourceRev: 1, text: '$replacement 开场。 I like tea。 I swim.');
+      reopen();
+      expect(projected(), '$replacement 开场。\n。 I swim.');
+    });
+
+    test('editing the adjacent sentence inside the same title keeps the unchanged occurrence', () {
+      withdraw();
+      store.editMessage(id: 'mixed', expectedSourceRev: 1, text: original.replaceFirst('前句', '另一开头'));
+      reopen();
+      expect(projected(), redacted.replaceFirst('前句', '另一开头'));
+    });
+
     test('a later independent original may repeat a removed fact', () {
       withdraw();
       store.editMessage(id: 'mixed', expectedSourceRev: 1, text: 'I swim.');
