@@ -1279,6 +1279,19 @@ class PhoneCore(
                     // A refreshed recognized target must not turn this input into a coordinate tap.
                     if (initial.isEditable || initial.coordinate != null) return send(args)
                     inputTargetRecordable = false
+                    // RUN binds numbered selectors before the first fresh read. Keep the named frame's evidence.
+                    val step = plan.steps[checkNotNull(latestProgress).currentStep - 1].action as PlanAction.Type
+                    val numbered = step.on as? PlanSelector.Id
+                    val uniqueWhenNamed = legacy || numbered == null || references[numbered.screen]?.let { named ->
+                        completeInputFrame(named) && named.formatted.element(numbered.id)?.dispatchIdentityCount == 1
+                    } == true
+                    if (!uniqueWhenNamed || !completeInputFrame(original) || published.dispatchIdentityCount != 1) {
+                        // A direct multi-step run can share a tracker with an earlier write.
+                        if (plan.steps.size == 1) call.operatorWriteRetry?.noWrite()
+                        val refusal = ActionResult(false, "原屏上的输入目标不唯一或页面不完整，未点击，未输入。", // l10n:keep
+                            screen = original.snapshot, targetMatchRefused = true, targetMatchAmbiguous = true)
+                        return send(args, refusal = refusal to original.snapshot.readPackages)
+                    }
                     val waitBudget = request.timeoutMs ?: if (request.condition != null) RuntimeDriverWait.DEFAULT_CONDITION_MS else null
                     completionWait = request.copy(timeoutMs = waitBudget)
                     var beforeTap: RuntimeFrame? = null
@@ -1289,7 +1302,7 @@ class PhoneCore(
                         }, onExistingDispatchCapture = null,
                         onLocalAction = null, fullResultScreen = true, preparingInput = true)) {
                         act(PhoneToolCatalog.TAP, Args(mapOf("screen" to sid, "id" to id)), scope, owner,
-                            deadline = deadline, selectedDriver = { driver },
+                            deadline = deadline, selectedDriver = { driver }, operatorWriteRetry = call.operatorWriteRetry,
                             dispatchTargetAdmission = { targetAdmission = it }, dispatchTargetAuthorization = { targetAuthorization = it },
                             dispatchTargetObserved = { targetObserved = it })
                     }
@@ -2860,17 +2873,18 @@ class PhoneCore(
         summary = summary, decision = "stopped")
 
     companion object {
+        private fun completeInputFrame(frame: RuntimeFrame) = frame.complete && frame.targetComplete && frame.formatted.hidden == 0
+
         /** Reuse the tap's existing capture; an unchanged unrelated focus is never a new input target. */
         private fun preparedInputFocus(original: RuntimeFrame, before: RuntimeFrame?, after: RuntimeFrame,
                                        target: ScreenElement, focus: ScreenElement): Boolean {
-            fun complete(frame: RuntimeFrame) = frame.complete && frame.targetComplete && frame.formatted.hidden == 0
-            if (!complete(original) || before == null || !complete(before) || !complete(after)) return false
+            if (!completeInputFrame(original) || before == null || !completeInputFrame(before) || !completeInputFrame(after)) return false
             fun match(element: ScreenElement, source: RuntimeFrame, frame: RuntimeFrame): DispatchTargetMatch.Result<ScreenElement> {
                 val identity = element.dispatchIdentity ?: return DispatchTargetMatch.Result.Ambiguous(0, incomplete = true)
                 // Only identity peers matter here: a newly opened input may replace another control's position.
                 val peers = frame.formatted.elements.filter { it.packageName == element.packageName && it.dispatchIdentity == identity }
                 return DispatchTargetMatch.resolve(identity, element.bounds, peers,
-                    element.dispatchIdentityCount, complete(source), complete(frame),
+                    element.dispatchIdentityCount, completeInputFrame(source), completeInputFrame(frame),
                     identity = { it.dispatchIdentity }, bounds = { it.bounds }, exact = { it.bounds == element.bounds })
             }
             fun insideTap(frame: RuntimeFrame, editor: ScreenElement): Boolean {
