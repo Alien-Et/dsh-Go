@@ -584,6 +584,7 @@ void main() {
     final preparing = Completer<void>();
     final ready = Completer<bool>();
     final displayed = <String>[];
+    final bubbleIds = <String>[];
     final spoken = <String>[];
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     const overlayChannel = MethodChannel('dsh/pet_overlay');
@@ -595,6 +596,7 @@ void main() {
     messenger.setMockMethodCallHandler(overlayChannel, (call) async {
       if (call.method == 'companionLine') {
         displayed.add((call.arguments! as Map)['text']! as String);
+        bubbleIds.add((call.arguments! as Map)['id']! as String);
         return true;
       }
       return null;
@@ -677,6 +679,8 @@ void main() {
       expect(rows, hasLength(1), reason: 'a real window acknowledgement must not wait for optional TTS preparation');
       expect(rows.single['text'], _line);
       expect(rows.single['said_at_utc'], _at);
+      expect(bubbleIds.single, startsWith('screen:'), reason: 'a screen aside uses the native screen reading time');
+      expect(bubbleIds.single, isNot(rows.single['id']), reason: 'a transient bubble has its own identity');
 
       // Retire the old visit across midnight while the voice is still warming.
       now += 3000;
@@ -745,6 +749,7 @@ void main() {
       const key = 'sk-screen-voice-order-fixture';
       const wait = Duration(seconds: 3);
       final displayed = <String>[];
+      final bubbleIds = <String>[];
       final nativeCalls = <MethodCall>[];
       final acceptedVoice = Completer<MethodCall>();
       final synthesized = <http.Request>[];
@@ -758,6 +763,7 @@ void main() {
       messenger.setMockMethodCallHandler(overlayChannel, (call) async {
         if (call.method == 'companionLine') {
           displayed.add((call.arguments! as Map)['text']! as String);
+          bubbleIds.add((call.arguments! as Map)['id']! as String);
           return true;
         }
         return null;
@@ -888,6 +894,8 @@ void main() {
         expect(nativeCalls.where((call) => call.method == 'stop'), hasLength(stopsBeforeA));
         expect(synthesized.map((request) => (jsonDecode(request.body) as Map)['text']), [later]);
         expect(displayed, [earlier, later]);
+        expect(bubbleIds, everyElement(startsWith('screen:')), reason: 'both quips use the native screen reading time');
+        expect(bubbleIds.toSet(), hasLength(2), reason: 'tucking one screen line must not tuck the next');
       } finally {
         resident.owner.synchronize(const CompanionAlwaysOnStatus(epoch: 2));
         for (final request in probes) {
