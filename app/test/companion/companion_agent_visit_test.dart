@@ -14,6 +14,7 @@ import 'package:dsh_app/companion/companion_local.dart';
 import 'package:dsh_app/companion/companion_light.dart';
 import 'package:dsh_app/companion/companion_maps.dart';
 import 'package:dsh_app/companion/companion_memory.dart';
+import 'package:dsh_app/companion/companion_screen_origins.dart';
 import 'package:dsh_app/companion/companion_memory_embeddings.dart';
 import 'package:dsh_app/companion/companion_memory_worker.dart';
 import 'package:dsh_app/companion/companion_moves.dart';
@@ -302,6 +303,21 @@ class _FirstScreenBinding extends CompanionSessions {
     return binding = CompanionBinding(replacement ??
         (replaceSessionId == null ? binding?.sessionId ?? 'first-screen-session' : 'replacement-screen-session'));
   }
+}
+
+class _HeldOrigins extends CompanionScreenOrigins {
+  final entered = Completer<void>();
+  final release = Completer<void>();
+  @override
+  Future<void> get ready {
+    if (!entered.isCompleted) entered.complete();
+    return release.future;
+  }
+}
+
+class _HeldScreenRoutes extends _FirstScreenBinding {
+  @override
+  final screenOrigins = _HeldOrigins();
 }
 
 class _FirstScreenVisit {
@@ -6069,6 +6085,24 @@ void main() {
       expect(visit.attachment.preparing, isFalse);
     });
   }
+
+  test('a delayed Host routing read does not postpone saving a light-mode input', () async {
+    final bindings = _HeldScreenRoutes();
+    final opening = _Visit.open([_message(words: '好。')], sessions: bindings);
+    try {
+      final first = await Future.any([
+        opening.then((_) => 'opened'),
+        bindings.screenOrigins.entered.future.then((_) => 'route'),
+      ]);
+      expect(first, 'opened');
+      final visit = await opening;
+      await visit.attachment.submit('暂停看屏');
+      expect(visit.memory.store.messages().where((row) => row['role'] == 'user').single['text'], '暂停看屏');
+    } finally {
+      if (!bindings.screenOrigins.release.isCompleted) bindings.screenOrigins.release.complete();
+      await opening;
+    }
+  });
 
   for (final sharedRoom in [false, true]) {
     test('saved host bindings select legacy screen speech on a real input (shared: $sharedRoom)',

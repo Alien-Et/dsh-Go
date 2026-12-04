@@ -16,6 +16,19 @@ class _Preferences extends InMemorySharedPreferencesStore {
       refuse ? Future.value(false) : super.setValue(valueType, key, value);
 }
 
+class _FirstReadFails extends _Preferences {
+  _FirstReadFails(Map<String, Object> saved) : super(false, saved);
+  bool fail = true;
+  @override
+  Future<Map<String, Object>> getAll() async {
+    if (fail) {
+      fail = false;
+      throw StateError('controlled first read');
+    }
+    return super.getAll();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const session = 'room:🌊';
@@ -25,6 +38,41 @@ void main() {
   const second = 'screen:$session:00000000-0000-4000-8000-000000000002';
   const legacy = 'screen:$session:00000000-0000-8000-8000-000000000003';
   const unbound = 'screen::00000000-0000-4000-8000-000000000004';
+
+  test('a temporary first read failure never rewrites the former Host as a unique legacy room', () async {
+    final original = SharedPreferencesStorePlatform.instance;
+    void install(SharedPreferencesStorePlatform backend) {
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = backend;
+    }
+    addTearDown(() => install(original));
+    final backing = _Preferences(false, {});
+    install(backing);
+    final old = CompanionScreenOrigins();
+    await old.ready;
+    old.record(archive: 'archive', role: 'role', session: session, host: a, source: first);
+    await old.settled;
+    final recovered = _FirstReadFails(await backing.getAll());
+    install(recovered);
+    final now = CompanionScreenOrigins();
+    await now.ready;
+    List<String> pick(CompanionScreenOrigins origins, String host) => [
+      for (final row in origins.select(archive: 'archive', role: 'role', session: session, host: host,
+          possibleHosts: {host}, rows: [{'id': first}, {'id': second}])) row['id'] as String,
+    ];
+    final whenUnreadable = pick(now, b);
+    now.record(archive: 'archive', role: 'role', session: session, host: b, source: second);
+    await now.ready;
+    await now.settled;
+    final during = [pick(now, a), pick(now, b)];
+    await now.settled;
+    install(_Preferences(false, await recovered.getAll()));
+    final cold = CompanionScreenOrigins();
+    await cold.ready;
+    expect([whenUnreadable, ...during, pick(cold, a), pick(cold, b)],
+        [isEmpty, [first], [second], [first], [second]]);
+    await cold.settled;
+  });
 
   test('a bound session starting with a colon still ends the genuinely unbound segment', () async {
     SharedPreferences.setMockInitialValues({});
