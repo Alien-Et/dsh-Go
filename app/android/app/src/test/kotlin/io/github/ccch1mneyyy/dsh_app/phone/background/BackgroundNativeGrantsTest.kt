@@ -53,6 +53,22 @@ class BackgroundNativeGrantsTest {
         }
     }
 
+    @Test fun theFirstOpenAfterARevocationCannotReusePreFailureDisplayEvidence() {
+        val grants = onDisplay()
+        val failed = grants.beginLaunch(app, grants::revoke)
+        grants.revoke()
+        grants.finishLaunch(failed, 7, app)
+        val unconfirmed = grants.issue(app)
+        val first = grants.beginLaunch(app, grants::revoke)
+        grants.finishLaunch(first, 7, app)
+        assertFalse(grants.allows(unconfirmed))
+        val confirmed = grants.issue(app)
+        val second = grants.beginLaunch(app, grants::revoke)
+        grants.finishLaunch(second, 7, app)
+        assertTrue(grants.allows(confirmed))
+        assertFalse(grants.allows(unconfirmed))
+    }
+
     @Test fun anUnpinnedOrDifferentOriginalAppCannotInheritBindings() {
         val grants = onDisplay()
         val old = grants.issue(app)

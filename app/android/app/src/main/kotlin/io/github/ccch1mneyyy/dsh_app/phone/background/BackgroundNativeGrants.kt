@@ -17,13 +17,15 @@ internal class BackgroundNativeGrants {
 
     @Synchronized fun revoke() {
         issued.clear()
+        display = null
         pending = null
     }
 
     @Synchronized fun beginLaunch(sameApp: PhoneAppIdentity?, clearSnapshot: () -> Unit): Launch {
-        val old = issued.keys.filter { it.app == sameApp }
+        val launch = Launch(sameApp, display, issued.keys.filter { it.app == sameApp })
         clearSnapshot()
-        return Launch(sameApp, display, old).also { pending = it }
+        pending = launch
+        return launch
     }
 
     @Synchronized fun finishLaunch(launch: Launch, confirmedDisplay: Int?, shown: PhoneAppIdentity?) {
