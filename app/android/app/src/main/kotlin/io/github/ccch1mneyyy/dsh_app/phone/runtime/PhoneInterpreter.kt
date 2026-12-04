@@ -381,7 +381,9 @@ internal class PhoneInterpreter(
         if (!legacy && frame?.let { !it.complete || it.formatted.hidden != 0 } == true) {
             val reason = "返回页面仍不完整，尚不能确认计划完成；请根据当前屏幕继续观察。" // l10n:keep
             return finish(PlanOutcome.STOPPED, currentStep,
-                reason = joinReceipts(listOfNotNull(message, reason).filter { it.isNotEmpty() }.distinct()))
+                reason = joinReceipts(listOfNotNull(message?.takeUnless { value ->
+                    results.any { it.output == value }
+                }, reason).filter { it.isNotEmpty() }.distinct()))
         }
         return finish(PlanOutcome.DONE, null)
     }
