@@ -992,6 +992,25 @@ class PhoneInterpreterTest {
         }
     }
 
+    @Test fun optionalAbsenceCanUseTheExistingProofForItsOriginalNativeScope() {
+        val child = PlanSelector.Literal(text = "Loading", within = PlanSelector.Literal(viewId = "status"))
+        fun region(label: String, closed: Boolean) = UiNode(viewId = "status", desc = "Status", scrollable = true,
+            bounds = Box(0, 0, 400, 160), subtreeReadComplete = closed,
+            children = listOf(UiNode(text = label, bounds = Box(20, 20, 380, 70), subtreeReadComplete = true)))
+        val before = frame(nodes = listOf(region("Loading", true), button("Refresh", 200)))
+        for (closed in listOf(false, true)) {
+            val after = frame("s2", complete = false, nodes = listOf(region("Ready", closed)))
+            assertEquals(closed, RuntimeConditions.check(PlanCondition.Gone(child), after, before) == ConditionCheck.Met)
+            val back = PlanAction.Key(PhoneAction.GlobalKey.BACK)
+            val host = Host(before).apply { nextFrames.add(after); nextFrames.add(frame("s3")) }
+            val result = execute(host, PlanStep(PlanAction.Read, PlanCondition.Exists(child)), tap("Refresh"),
+                PlanStep(PlanAction.Tap(child), optional = true), PlanStep(back))
+            assertEquals(if (closed) PlanOutcome.DONE else PlanOutcome.AMBIGUOUS, result.outcome)
+            assertEquals(closed, result.steps[2].skipped)
+            assertEquals(if (closed) 1 else 0, host.actions.count { it == back })
+        }
+    }
+
     @Test fun onlyAnAbsentOptionalTargetIsSkipped() {
         val host = Host(frame())
         val result = execute(host, tap("dismiss", PlanCondition.Exists(PlanSelector.Literal(text = "also absent")), true), tap())
