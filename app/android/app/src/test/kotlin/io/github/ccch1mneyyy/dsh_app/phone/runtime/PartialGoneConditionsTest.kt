@@ -11,7 +11,7 @@ class PartialGoneConditionsTest {
     private val area = Box(0, 0, 400, 160)
     private val target = Box(20, 20, 380, 70)
     private val loading = PlanSelector.Literal(text = "Loading")
-    private val scopedLoading = loading.copy(within = PlanSelector.Literal(viewId = "status", role = "list"))
+    private val scopedLoading = loading.copy(within = PlanSelector.Literal(viewId = "status"))
 
     private sealed interface Slot {
         data class Read(val node: UiNode) : Slot
@@ -215,7 +215,7 @@ class PartialGoneConditionsTest {
         val inner = region(item(), scrollable = true)
         val before = frame(outer(Slot.Read(inner)), unreadTail())
         val selector = loading.copy(within = PlanSelector.Literal(viewId = "status", role = "list",
-            within = PlanSelector.Literal(viewId = "outer", role = "list")))
+            within = PlanSelector.Literal(viewId = "outer")))
         assertEquals(ConditionCheck.Met, gone(before, frame(outer(), unreadTail()), selector))
         assertEquals(ConditionCheck.Pending, gone(before, frame(outer(Slot.Unread), unreadTail()), selector))
     }
@@ -254,7 +254,7 @@ class PartialGoneConditionsTest {
     @Test fun aNumberedScopeKeepsItsCompleteScopeProofWhilePartialCompletionStops() {
         for (readCompleteFrame in listOf(false, true)) {
             val reference = frame(region(item(), scrollable = true), unreadTail(), id = "s8")
-            val current = frame(region(scrollable = true), unreadTail(), id = "s9")
+            val current = frame(region(item("Ready"), scrollable = true), unreadTail(), id = "s9")
             val complete = frame(region(), id = "s10", complete = true)
             var reads = 0; var waits = 0; var time = 0L
             val host = object : RuntimeHost {
