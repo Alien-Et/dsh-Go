@@ -1495,9 +1495,9 @@ class _CompanionAgentVisit {
     }
     final now = clock();
     final role = characterId;
-    final window = '${view.contextKey}:$controlRevision';
-    if (followupWindow != window) {
-      followupWindow = window;
+    final attemptWindow = '${view.contextKey}:$controlRevision';
+    if (followupWindow != attemptWindow) {
+      followupWindow = attemptWindow;
       followupAttempts.clear();
     }
     MemoryRow? opportunity;
