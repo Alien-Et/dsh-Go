@@ -374,6 +374,61 @@ void main() {
     });
   }
 
+  group('a screen story keeps the local date of its latest evidence', () {
+    MemoryRow screenStory(List<(DateTime, int)> captures) {
+      final ids = <String>[];
+      for (final (time, offset) in captures) {
+        final id = 'screen::capture-${ids.length}';
+        store.submitMessage(
+          id: id, sessionId: store.lightSessionId, role: 'assistant', text: '那条小船靠岸了。',
+          saidAtUtc: time.millisecondsSinceEpoch, offsetMinutes: offset, characterId: character,
+        );
+        ids.add(id);
+      }
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, forceTail: true, estimateTokens: (text) => text.length,
+      )!;
+      final turn = store.beginAgentMaintenance(
+        kind: 'extract', claimId: claim['id']! as String, characterId: character,
+      );
+      final turnId = turn['id']! as String;
+      final saved = store.applyAgentMemoryTool(
+        turnId: turnId, callId: 'remember', toolName: 'remember',
+        input: {'collection': 'our_story', 'kind': 'episode', 'text': '我们看着小船靠岸。', 'sources': ids},
+      );
+      expect(saved.applied, isTrue, reason: saved.code);
+      store.finishAgentMaintenance(turnId: turnId, complete: true);
+      return card(saved.targetId!);
+    }
+
+    final spring = DateTime.utc(2026, 3, 8, 4, 30); // 23:30 on March 7 at UTC-5.
+    final autumn = DateTime.utc(2026, 11, 1, 4, 30); // 00:30 on November 1 at UTC-4.
+    for (final (label, captures, readAt, offset, expected) in [
+      ('spring next day', [(spring.subtract(const Duration(hours: 2)), -240), (spring, -300)],
+          DateTime.utc(2026, 3, 8, 18), -240, true),
+      ('spring third day', [(spring, -300)], DateTime.utc(2026, 3, 10, 18), -240, false),
+      ('autumn same day', [(autumn, -240)], DateTime.utc(2026, 11, 1, 17), -300, false),
+      ('autumn second day', [(autumn.subtract(const Duration(days: 1)), -240)],
+          DateTime.utc(2026, 11, 2, 17), -300, true),
+      ('same offset', [(spring, -300)], DateTime.utc(2026, 3, 8, 18), -300, true),
+      ('agreeing simultaneous sources', [(spring, -300), (spring, -300)],
+          DateTime.utc(2026, 3, 8, 18), -240, true),
+      ('conflicting simultaneous sources', [(spring, -300), (spring, -240)],
+          DateTime.utc(2026, 3, 8, 18), -240, false),
+    ]) {
+      test(label, () {
+        now = readAt.millisecondsSinceEpoch;
+        final saved = screenStory(captures);
+        reopen();
+        final picked = choose(offsetMinutes: offset);
+        expect(picked?['card_id'], expected ? saved['id'] : null);
+        if (picked != null) {
+          expect(store.memoryInitiativeCard(picked, nowMs: now, characterId: character)?['id'], saved['id']);
+        }
+      });
+    }
+  });
+
   test('memory signals share invitation spacing and the existing daily presentation budget', () {
     story('共同片段一');
     story('共同片段二');
