@@ -235,7 +235,7 @@ void main() {
             'outcome': failed ? 'timeout' : 'done',
             'stopped_at': failed ? 1 : null,
             'screen': failed ? null : page('${route}3', 'Ready'),
-            'steps': [{'step': 1, 'do': step['do'], 'skipped': false, 'completed': !failed}],
+            'steps': [{'step': 1, 'do': step['do'], 'skipped': false, 'resolved': null, 'completed': !failed}],
             'candidates': [],
           },
         };

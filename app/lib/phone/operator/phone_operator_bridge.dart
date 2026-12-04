@@ -301,7 +301,7 @@ class PhoneOperatorBridge {
       planResult: raw['planResult'] is Map ? raw['planResult'] as Map : null,
       userInterjected: raw['userInterjected'] == true,
       postScreenConfirmed: raw['postScreenConfirmed'] == true,
-      verificationPackage: verificationPackage is String && verificationPackage.trim().isNotEmpty ? verificationPackage : null,
+      verificationPackage: verificationPackage is String ? verificationPackage : null,
       readRestricted: raw['readRestricted'] == true,
       sensitiveWriteAcknowledged: raw['sensitiveWriteAcknowledged'] == true,
       writeNotDispatched: raw['writeNotDispatched'] == true,
