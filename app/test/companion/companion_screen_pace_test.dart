@@ -689,6 +689,7 @@ void main() {
             expect(quiet(), isFalse);
             expect(observer.state.value['today_estimated_cny'], 4);
             expect(samples, 1);
+            expect(reads, hasLength(1));
           } else {
             expect(reads, hasLength(1));
             final refresh = Future.wait([observer.refresh(), if (outcome == 'superseded') observer.refresh()]);
