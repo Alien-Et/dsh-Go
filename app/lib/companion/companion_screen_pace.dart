@@ -121,7 +121,10 @@ class CompanionScreenPace {
   );
 
   // A standalone label can also identify the immediately preceding time.
-  static final _lapResultLabel = RegExp(r'[，,]\s*(?:这是)?本圈的?成绩\s*(?:$|[。.!！])');
+  static final _lapResultLabel = RegExp(
+    r'[\p{Zs}\t]*[，,][\p{Zs}\t]*(?:这是)?本圈的?成绩[\p{Zs}\t]*(?:$|[。.!！])',
+    unicode: true,
+  );
 
   // Fold fullwidth digits and their numeric separators only for comparison.
   // A Chinese comma still separates observations, including adjacent counts.
