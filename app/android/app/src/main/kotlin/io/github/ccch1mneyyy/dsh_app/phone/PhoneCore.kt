@@ -2031,8 +2031,9 @@ class PhoneCore(
                 driver.returnedObservationContext(previousId) === published.context
             val previous = previousId?.takeIf { sameContext }?.let { id ->
                 val returned = published?.frames()?.firstOrNull { it.snapshot.id == id }
+                // Without the originally displayed frame, a later native lookup cannot prove which OCR ids were issued.
                 driver.runtimeFrame(id)?.let { nativeReferenceFrame(it, keepNativeRead = true)
-                    .copy(lastReturnedElementId = returned?.lastReturnedElementId ?: 0) }
+                    .copy(lastReturnedElementId = returned?.lastReturnedElementId ?: Int.MAX_VALUE) }
                     ?: returned?.let { nativeReferenceFrame(it) }
             }
             val previousReadable = previous == null || !previous.snapshot.hidden && safety.checkReadSources(policy,

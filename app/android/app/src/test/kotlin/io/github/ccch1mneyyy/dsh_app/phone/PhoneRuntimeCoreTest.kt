@@ -3165,6 +3165,29 @@ class PhoneRuntimeCoreTest {
             }
     }
 
+    @Test fun nativeStorageAloneCannotReconstructAnUnobservedPublicNumberRange() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.keepRecentRuntime = true
+            driver.nodes = listOf(button("First", 30))
+            driver.localOcr = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(
+                LocalOcrResult.Line("Continue", 20, 40, 100, 60))), 400, 800,
+                VisualBounds(0, 0, 400, 800), ImageGeometry(0, 0, .5f, .5f, 200, 400))
+            driver.exposeRuntimeFrame = false
+            val args = mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false)
+            f.core.call(PhoneToolCatalog.SCREEN, args)
+            val first = checkNotNull(driver.latest)
+            val id = first.formatted.elements.single { it.coordinate != null }.id
+            driver.exposeRuntimeFrame = true
+            driver.localOcr = null
+            f.core.call(PhoneToolCatalog.SCREEN, args)
+            val result = f.runOn(screen, mapOf("do" to "tap", "optional" to true,
+                "on" to mapOf("screen" to first.snapshot.id, "id" to id)), mapOf("do" to "key", "key" to "back"))
+            assertEquals("not_found", result["outcome"])
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
     @Test fun invalidPlanAndMixedLiteralArgumentsNeverEnterTheDevice() {
         Fixture().use { f ->
             assertTrue(f.core.call(PhoneToolCatalog.RUN, mapOf("steps" to listOf(mapOf("do" to "repeat")))).isError)
