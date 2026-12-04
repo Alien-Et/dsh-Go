@@ -1472,7 +1472,7 @@ void main() {
         await pumpEventQueue();
         final context = <String, Object?>{
           'type': 'screen_observation', 'observed_at_ms': _now, 'capture_method': 'tree',
-          'app_label': '晴天预报', 'window_title': '气象雷达', 'package_name': 'test.foreground',
+          'app_label': '晴天预报', 'package_name': 'test.foreground',
           'quip': '刚冒出的念头', 'saw': '画面里的细节', ...sample.data,
         };
         if (classify) {
@@ -1484,7 +1484,7 @@ void main() {
         final selected = _screenStoryRequestItems(request)
             .where((row) => row['collection'] == 'our_story').map((row) => row['id']);
         expect(selected, unorderedEquals([for (final index in sample.selected) stories[index]['id']]));
-        final query = ['晴天预报', '气象雷达', if (sample.query.isNotEmpty) sample.query].join('\n');
+        final query = ['晴天预报', if (sample.query.isNotEmpty) sample.query].join('\n');
         expect(queries, isNotEmpty);
         expect(queries, everyElement(query));
         final Map observed;
