@@ -6785,6 +6785,27 @@ void main() {
     }
   });
 
+  test('an uncertain organization receipt observes the corrected clock across reopen', () {
+    const day = Duration.millisecondsPerDay;
+    String? reserve() => store.reserveRequest(
+      category: 'organize', provider: 'deepseek', model: 'deepseek-flash', inputTokens: 100, outputTokens: 20,
+    );
+    now = DateTime.utc(2030, 4, 1, 12).millisecondsSinceEpoch;
+    final first = reserve()!;
+    store.markRequestUncertain(first);
+    final receipt = store.requests().single;
+    final corrected = DateTime.utc(2026, 12, 4, 12).millisecondsSinceEpoch;
+    now = corrected;
+    expect(reserve(), isNull);
+    now += day - 1;
+    reopen();
+    expect(reserve(), isNull);
+    now++;
+    reopen();
+    expect(reserve(), isNotNull, reason: 'the original uncertain charge has served its daily cooldown');
+    expect(store.requests().singleWhere((row) => row['id'] == first), receipt);
+  });
+
   test('a genuinely unsent maintenance claim closes without consuming a daily permit or reopening its turn', () {
     now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
     say('unsent-day-source', '今天读完了一章书。');
