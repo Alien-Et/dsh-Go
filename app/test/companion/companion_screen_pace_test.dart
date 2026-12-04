@@ -563,6 +563,7 @@ void main() {
       var generation = 0;
       var status = blocked;
       var captures = 0;
+      var app = 'test.first';
       var visionAttempts = 0;
       messenger.setMockMethodCallHandler(states, (_) async => null);
       messenger.setMockMethodCallHandler(phone, (call) async {
@@ -576,6 +577,7 @@ void main() {
             'frequency': 'live', 'vision_enabled': true, 'image_capture_supported': true};
         }
         if (call.method == 'companionScreenSample') {
+          if (args?['probe'] == true) return {'status': 'active', 'package_name': app};
           captures++;
           return {'status': status};
         }
@@ -605,6 +607,14 @@ void main() {
         await advance(60);
         expect(captures, inInclusiveRange(3, 7), reason: 'retry is bounded but still discovers recovery');
         expect(visionAttempts, captures);
+
+        // The old package is still blocked. A different package gets one fresh capture.
+        final beforeSwitch = captures;
+        app = 'test.second';
+        await advance(2);
+        expect(captures, beforeSwitch + 1);
+        await advance(2);
+        expect(captures, beforeSwitch + 1, reason: 'the second blocked app has its own backoff');
 
         // A real native generation change retires the old retry. An active
         // non-backoff response then retains the ordinary polling cadence.

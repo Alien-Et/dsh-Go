@@ -729,6 +729,7 @@ class _ScreenSamplePort {
   int seriousUsed;
   int seriousPermitCalls = 0;
   int finishCalls = 0;
+  bool acceptFinish = true;
   bool? userBusy;
   String packageName = 'test.video';
   int probes = 0;
@@ -785,7 +786,7 @@ class _ScreenSamplePort {
           finishCalls++;
           final id = args?['sample_id'];
           final outcome = args?['outcome'];
-          if (id != latest || id is! String || !const {'shown', 'skipped'}.contains(outcome) || !committed.add(id)) {
+          if (!acceptFinish || id != latest || id is! String || !const {'shown', 'skipped'}.contains(outcome) || !committed.add(id)) {
             return {...state, 'finished': false};
           }
           finished.add({'sample_id': id, 'outcome': outcome});
@@ -3246,6 +3247,34 @@ void main() {
       }
     });
   }
+
+  test('a refused skipped reading leaves the same app eligible', () async {
+    final native = _ScreenSamplePort(frequency: 'quiet')..acceptFinish = false;
+    final visit = await _Visit.open([
+      for (var i = 0; i < 2; i++) _message(words: jsonEncode({'scene': 'video', 'salience': .4})),
+    ]);
+    final resident = _screenStoryResident(visit, _AmbientUi());
+    native.install();
+    final observer = CompanionScreenObserver(agent: visit.agent);
+    try {
+      observer.start();
+      await native.noted.future.timeout(const Duration(seconds: 5));
+      native.releaseNote.complete();
+      await _until(() => native.finishCalls == 1);
+      native.acceptFinish = true;
+      await native.secondNoted.future.timeout(const Duration(seconds: 5));
+      await _until(() => native.finishCalls == 2);
+      expect(native.sampledPackages, ['test.video', 'test.video']);
+      expect(native.finished, [{'sample_id': 'screen-sample-2', 'outcome': 'skipped'}]);
+    } finally {
+      if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+      observer.dispose();
+      await pumpEventQueue();
+      native.close();
+      resident.close();
+      await visit.close();
+    }
+  });
 
   test('an explicit skip keeps its same-app cadence while a different app gets a fresh look', () async {
     final native = _ScreenSamplePort(frequency: 'quiet');
