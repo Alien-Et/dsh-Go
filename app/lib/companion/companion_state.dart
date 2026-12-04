@@ -15,6 +15,7 @@ import '../state/hosts_state.dart';
 import '../state/phone_state.dart' show phoneChannelProvider;
 import '../state/sessions_state.dart';
 import 'companion_pack.dart' show companionBundledCharacterKey;
+import 'companion_screen_origins.dart';
 
 /// Full mode's preset, declared in runtime/bridge/dsh-go-bridge/cordis.patch.yml.
 const companionPresetId = 'dsh-go-companion-full';
@@ -82,7 +83,32 @@ String _bindingKey(HostRef host, String? sourceKey) =>
         : '${_characterPrefix(host)}${jsonEncode(sourceKey)}';
 
 class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
+  final screenOrigins = CompanionScreenOrigins();
   Future<void>? _loaded;
+
+  // Binding keys are durable HostRef kind/id pairs. A legacy null archive may
+  // belong to this phone; a known different archive cannot own its source.
+  Set<String> screenRoomHosts(HostRef current, String? sourceKey, String archive, String session) {
+    final hosts = {_hostKey(current)};
+    for (final entry in state.entries) {
+      final binding = entry.value;
+      if (binding.sessionId != session || (binding.memoryArchiveId != null && binding.memoryArchiveId != archive)) continue;
+      final key = entry.key;
+      if (sourceKey == companionBundledCharacterKey) {
+        if (!key.startsWith('character:')) hosts.add(key);
+      } else {
+        final suffix = ':${jsonEncode(sourceKey)}';
+        if (!key.startsWith('character:') || !key.endsWith(suffix)) continue;
+        try {
+          final host = jsonDecode(key.substring('character:'.length, key.length - suffix.length));
+          if (host is String) hosts.add(host);
+        } on FormatException {
+          continue;
+        }
+      }
+    }
+    return hosts;
+  }
   int _ownershipEpoch = 0;
   int _bindingsEpoch = 0;
   // Serialize only competing operations on this role and connection lifetime.

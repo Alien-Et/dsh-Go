@@ -436,9 +436,17 @@ class _CompanionFullSession {
             ))
               if (row['role'] == 'assistant' && !(row['id']! as String).substring(prefix.length).contains(':')) row,
           ];
+          final bindings = visit.ref.read(companionSessionsProvider.notifier);
+          final archive = run.memory.store.archive['id'] as String;
+          final allowed = bindings.screenOrigins.select(
+            archive: archive, role: run.source['character_id'] as String?, session: id,
+            host: companionHostKey(visit.boundHost),
+            possibleHosts: bindings.screenRoomHosts(visit.boundHost, visit.characterSourceKey, archive, id),
+            rows: lines,
+          );
           await visit._appendScreenLines(
-            lines, client, visit.boundHost, id, current,
-            () => _receivedScreenLines(controller, lines, current),
+            allowed, client, visit.boundHost, id, current,
+            () => _receivedScreenLines(controller, allowed, current),
           );
           if (!current()) return false;
           devices = await CompanionSessionTools.open(
