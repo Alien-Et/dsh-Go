@@ -21,6 +21,7 @@ PhoneOperatorToolOutput receipt(
   bool? completed,
   bool postScreenConfirmed = true,
   bool? expectMetAtDispatch,
+  List<String>? warnings,
 }) => PhoneOperatorToolOutput(
   'native receipt',
   isError: outcome != 'done',
@@ -31,6 +32,7 @@ PhoneOperatorToolOutput receipt(
     'stopped_at': outcome == 'done' ? null : 1,
     'screen': screen,
     'candidates': <Object?>[],
+    'warnings': ?warnings,
     'steps': [
       {'step': 1, 'do': action, 'resolved': null, 'skipped': false, 'completed': ?completed},
     ],
@@ -118,6 +120,43 @@ void main() {
       expect(requests, 1);
     });
   }
+
+  test('native verified tap keeps warnings in the next request and final result', () async {
+    for (final background in [false, true]) {
+      const notice = 'plan.steps[0]：已恢复有效等待范围';
+      final inputs = <Map<String, Object?>>[];
+      var calls = 0;
+      final native = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (_, _) async {
+          calls++;
+          return receipt(frame(background, 2, '  [1] 文本 Saved'), warnings: [notice]);
+        },
+      );
+      final result = await runPhoneOperator(
+        goal: 'Send once',
+        initialScreen: PhoneOperatorScreen(frame(background, 1, '  ⚠[1] 按钮 Send')),
+        cancellation: PhoneOperatorCancellation(),
+        maxSteps: 3,
+        timeBudget: const Duration(seconds: 2),
+        execute: native.execute,
+        request: (_, input, _) {
+          inputs.add(jsonDecode(input) as Map<String, Object?>);
+          return Stream.value(
+            inputs.length == 1
+                ? '${jsonEncode(tap({'changed': true}).json)}\n'
+                : '{"done":true,"evidence":["[1] 文本 Saved"]}\n',
+          );
+        },
+      );
+      expect(result.completed, isTrue);
+      expect(result.warnings, [notice]);
+      expect(result.message, contains(notice));
+      expect(inputs.length, 2);
+      expect(inputs.last['warnings'], [notice]);
+      expect(calls, 1);
+    }
+  });
 
   test('a full frame cannot supply a missing or failed native acknowledgement', () async {
     for (final output in [

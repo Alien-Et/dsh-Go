@@ -273,7 +273,7 @@ Future<PhoneOperatorStepResult> _runOne(
         warnings: warnings,
       );
     }
-    if (nativeTapVerified) return PhoneOperatorStepResult(outcome, screen, data: data);
+    if (nativeTapVerified) return PhoneOperatorStepResult(outcome, screen, data: data, warnings: warnings);
     if (actionConfirmed && risk && reply.expectMetAtDispatch == true) {
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.unknown,
