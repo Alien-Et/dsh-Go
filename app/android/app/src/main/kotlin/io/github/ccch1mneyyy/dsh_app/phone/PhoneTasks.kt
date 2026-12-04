@@ -64,6 +64,7 @@ class PhoneTasks(
     private val approved = LinkedHashSet<String>()
     // 本轮允许: app + 动作类别 granted for this turn only; endLocked clears it.
     private val grants = LinkedHashSet<String>()
+    private val uncertainOperatorWrites = mutableSetOf<Pair<String?, String>>()
     private var waived = false
     private var visualLifecycle = -1L
     private val visualScopes = mutableMapOf<PhoneScreen, VisualScope>()
@@ -257,6 +258,16 @@ class PhoneTasks(
     fun beforeTaskOwner(): Owner? = synchronized(lock) {
         if (active || clock() < stoppedUntil) return null
         Owner(taskId, lifecycle, false)
+    }
+
+    internal fun operatorRetry(owner: Owner): OperatorWriteRetry = synchronized(lock) {
+        OperatorWriteRetry(if (currentLocked(owner)) uncertainOperatorWrites.toSet() else emptySet())
+    }
+
+    internal fun recordOperatorRetry(owner: Owner, target: Pair<String?, String>, uncertain: Boolean) = synchronized(lock) {
+        if (!currentLocked(owner)) return@synchronized
+        if (uncertain) uncertainOperatorWrites.add(target) else uncertainOperatorWrites.remove(target)
+        Unit
     }
 
     fun isCurrent(owner: Owner): Boolean = synchronized(lock) { currentLocked(owner) }
@@ -529,6 +540,7 @@ class PhoneTasks(
         active = false
         approved.clear()
         grants.clear()
+        uncertainOperatorWrites.clear()
         visualScopes.clear(); visualGrants.clear(); visualLifecycle = lifecycle
         waived = false
         notified.clear()

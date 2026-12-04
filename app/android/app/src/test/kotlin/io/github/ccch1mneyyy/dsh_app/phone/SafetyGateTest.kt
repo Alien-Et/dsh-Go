@@ -28,6 +28,21 @@ class SafetyGateTest {
         }
     }
 
+    @Test fun aNewNativeAdmissionCannotClearAnotherTasksUncertainWrite() {
+        val tasks = PhoneTasks()
+        tasks.begin()
+        val first = checkNotNull(tasks.activeOwner())
+        tasks.recordOperatorRetry(first, "app" to "submit", uncertain = true)
+        assertTrue(tasks.operatorRetry(first).needsConfirmation("app", "发送"))
+        tasks.finish()
+        tasks.begin()
+        val second = checkNotNull(tasks.activeOwner())
+        assertFalse(tasks.operatorRetry(second).needsConfirmation("app", "发送"))
+        tasks.recordOperatorRetry(second, "app" to "submit", uncertain = true)
+        tasks.recordOperatorRetry(first, "app" to "submit", uncertain = false)
+        assertTrue(tasks.operatorRetry(second).needsConfirmation("app", "发送"))
+    }
+
     @Test fun hardRulesRefuseWhileLockedEvenWhenConfirmationsAreWaived() {
         for (mode in listOf(ConfirmMode.ASK, ConfirmMode.ALWAYS)) {
             val gate = SafetyGate({ PhonePolicies(confirmMode = mode) }, PhoneTasks(), { null })

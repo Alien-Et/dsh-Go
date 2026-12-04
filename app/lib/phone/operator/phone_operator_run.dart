@@ -159,16 +159,16 @@ Future<PhoneOperatorStepResult> _runOne(
       );
     }
     final done = outcome == PhoneOperatorOutcome.done;
-    final pendingReceipt = matches && row['completed'] == false;
+    final pendingReceipt = matches && row['completed'] == false && row['skipped'] == false;
     final verifyWrite =
         !reply.writeNotDispatched &&
         const {'tap', 'type', 'open', 'key', 'scroll'}.contains(step.action) &&
-        (pendingReceipt ||
+        (done && pendingReceipt ||
             outcome == PhoneOperatorOutcome.ambiguous ||
             outcome == PhoneOperatorOutcome.timeout ||
             outcome == PhoneOperatorOutcome.expectFailed ||
             outcome == PhoneOperatorOutcome.notFound);
-    if (pendingReceipt && !verifyWrite) return unknown();
+    if (matches && !acknowledged && !pendingReceipt || done && pendingReceipt && !verifyWrite) return unknown();
     if (done) {
       if (!matches || plan['stopped_at'] != null || row['skipped'] == true && step.json['optional'] != true) {
         return unknown();

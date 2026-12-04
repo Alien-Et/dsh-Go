@@ -1,5 +1,25 @@
 package io.github.ccch1mneyyy.dsh_app.phone
 
+/** Native risk categories evaluated for this action. Recovery never grants permission to write. */
+internal class OperatorWriteRetry(private val pending: Set<Pair<String?, String>>) {
+    var target: Pair<String?, String>? = null
+        private set
+
+    val isRetry: Boolean get() = target in pending
+
+    fun needsConfirmation(pkg: String?, word: String): Boolean {
+        val kind = when (word) {
+            "发送", "提交", "send", "submit" -> "submit" // l10n:keep native target classification
+            "付款", "支付", "pay", "payment" -> "pay" // l10n:keep native target classification
+            "删除", "delete" -> "delete" // l10n:keep native target classification
+            else -> word
+        }
+        val actual = pkg to kind
+        target = actual
+        return actual in pending
+    }
+}
+
 /**
  * The person-editable part of the rules: apps the agent may neither read nor
  * operate, apps where every write is confirmed, how much is asked, and the hard rules the

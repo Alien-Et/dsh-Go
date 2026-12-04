@@ -100,6 +100,26 @@ void main() {
     }
   }
 
+  test('an incomplete write row cannot authorize recovery from a native refusal', () async {
+    for (final state in ['denied', 'sensitive', 'stopped']) {
+      final calls = <String>[];
+      final native = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (name, _) async {
+          calls.add(name);
+          return result('tap', detail, outcome: state, completed: false);
+        },
+      );
+      final command = PhoneOperatorCommand.parse({
+        'do': 'tap', 'on': {'text': 'Next'},
+      }) as PhoneOperatorStep;
+      final outcome = await native.execute(command, PhoneOperatorScreen(start), PhoneOperatorCancellation());
+      expect(calls, ['run']);
+      expect(outcome.verifyBeforeWrite, isFalse);
+      expect(outcome.outcome.name, state);
+    }
+  });
+
   test('a native pre-dispatch refusal replans without another read or a repeated write barrier', () async {
     final actions = <String>[];
     var requests = 0;
