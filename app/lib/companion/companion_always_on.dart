@@ -472,7 +472,7 @@ class CompanionAlwaysOnOwner {
     );
     // Notice-derived words stay on the already-authorized text surface. A
     // voice model warm-up cannot retain authority across a later lock.
-    if (!shown || noticeEpoch != null || !speak || !ref.read(petOverlayProvider).showing) return shown;
+    if (!shown || noticeEpoch != null || !speak || !active || !ref.read(petOverlayProvider).showing) return shown;
     final speech = _speak(id, text, generation, ambient: ambient);
     if (ambient) {
       // The screen line is already shown, even while her voice warms up.
@@ -494,9 +494,10 @@ class CompanionAlwaysOnOwner {
   /// [ambient]: a line of her own (the screen) takes over from an earlier one
   /// still being read instead of queueing behind it; her replies are not cut.
   Future<void> _speak(String bubble, String words, int generation, {bool keepUp = false, bool ambient = false}) async {
+    if (!active || generation != _voiceGeneration) return;
     final settings = ref.read(companionEffectiveVoiceProvider);
-    if (!active || generation != _voiceGeneration || settings?.on != true || _screenInactive) return;
-    if (ambient && generation == _voiceGeneration) _latestAmbientBubble = bubble;
+    if (settings?.on != true || _screenInactive) return;
+    if (ambient) _latestAmbientBubble = bubble;
     final preparation = Object();
     _voicePreparations.add(preparation);
     final bool ready;
