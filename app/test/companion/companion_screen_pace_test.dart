@@ -535,6 +535,101 @@ void main() {
     }
   }
 
+  for (final (words, op) in [('别看了', 'pause'), ('先别吵', 'mute')]) {
+    for (final applied in [false, true]) {
+      testWidgets('a failed $op reconciles native state after the command (applied: $applied)', (tester) async {
+        const phone = MethodChannel('dsh/phone');
+        const states = MethodChannel('dsh/companion_screen/state');
+        final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final replies = <Completer<Map<String, Object?>>>[];
+        final reads = <Completer<Map<String, Object?>>>[];
+        var generation = 1;
+        var captures = 0;
+        final deadline = DateTime.now().millisecondsSinceEpoch + 3600000;
+        Map<String, Object?> snapshot({bool quiet = false, double cost = 0}) => {
+          'enabled': !(quiet && op == 'pause'), 'muted_until_ms': quiet && op == 'mute' ? deadline : 0,
+          'generation': generation, 'resident_active': true, 'frequency': 'live',
+          'vision_enabled': false, 'today_estimated_cny': cost,
+        };
+        messenger.setMockMethodCallHandler(states, (_) async => null);
+        messenger.setMockMethodCallHandler(phone, (call) async {
+          if (call.method == 'companionScreenSample') {
+            captures++;
+            return {'status': 'unknown_application'};
+          }
+          if (call.method != 'companionScreenState') return null;
+          final command = (call.arguments as Map?)?['op'];
+          if (command != null && command != op) return snapshot();
+          final pending = Completer<Map<String, Object?>>();
+          (command == null ? reads : replies).add(pending);
+          return pending.future;
+        });
+        final agent = CompanionAgent(client: http.Client.new, apiKey: () => '');
+        final observer = CompanionScreenObserver(agent: agent);
+        bool quiet() => op == 'pause' ? observer.state.value['enabled'] == false :
+            (observer.state.value['muted_until_ms']! as int) > DateTime.now().millisecondsSinceEpoch;
+        Future<void> event(Map<String, Object?> state) async {
+          await messenger.handlePlatformMessage(states.name, const StandardMethodCodec().encodeSuccessEnvelope(state), (_) {});
+          await tester.pump();
+        }
+        try {
+          observer.start();
+          await tester.pump();
+          agent.onScreenUserText!(words);
+          agent.onScreenUserText!(words);
+          await tester.pump();
+          expect(replies, hasLength(2));
+          replies.first.complete({...snapshot(), 'error': 'stale failure'});
+          await tester.pump();
+          expect(reads, isEmpty, reason: 'an obsolete command cannot decide the current one');
+          if (applied) {
+            replies.last.completeError(PlatformException(code: 'error'));
+          } else {
+            replies.last.complete({...snapshot(), 'error': 'command failed'});
+          }
+          await tester.pump();
+          expect(reads, hasLength(1));
+          expect(quiet(), isTrue);
+          reads.first.completeError(PlatformException(code: 'unavailable'));
+          await tester.pump(const Duration(seconds: 2));
+          expect(quiet(), isTrue);
+          expect(captures, 0);
+          // The first read failed. A native event can trigger a new ordered
+          // read, but cannot establish by itself what happened to the command.
+          generation++;
+          await event(snapshot(cost: 4));
+          expect(reads, hasLength(2));
+          expect(quiet(), isTrue);
+          final ordered = snapshot(quiet: applied, cost: 5);
+          generation++;
+          await event(snapshot(quiet: applied, cost: 6));
+          expect(reads, hasLength(2), reason: 'coalesce reads for the same failed command');
+          reads.last.complete(ordered);
+          await tester.pump(const Duration(seconds: 2));
+          expect(quiet(), applied);
+          expect(observer.state.value['today_estimated_cny'], 6);
+          expect(captures, applied ? 0 : 1);
+          if (applied) {
+            generation++;
+            await event(snapshot(cost: 7));
+            await tester.pump(const Duration(seconds: 2));
+            expect(quiet(), isFalse);
+            expect(captures, 1, reason: 'a later native watch action can restore a quiet field');
+          }
+        } finally {
+          for (final pending in [...replies, ...reads]) {
+            if (!pending.isCompleted) pending.complete(snapshot());
+          }
+          observer.dispose();
+          await tester.pump();
+          agent.dispose();
+          messenger.setMockMethodCallHandler(phone, null);
+          messenger.setMockMethodCallHandler(states, null);
+        }
+      });
+    }
+  }
+
   testWidgets('inactive screen polling backs off, skips vision checks and resumes after wake or restart', (tester) async {
     const phone = MethodChannel('dsh/phone');
     const states = MethodChannel('dsh/companion_screen/state');
