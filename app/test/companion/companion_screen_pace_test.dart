@@ -500,13 +500,13 @@ void main() {
             expect(observer.state.value['today_estimated_cny'], 4.5);
           }
           generation++;
-          final oldReply = snapshot(enabled: op != 'pause', mute: op == 'mute' ? deadline : 0);
+          final oldReply = snapshot(enabled: !external && op != 'pause', mute: op == 'mute' ? deadline : 0);
           if (external) {
             // Native applied quiet, then the owner chose to watch again in the
             // float. Both events may deliver the latest snapshot before the RPC reply.
             generation++;
             await messenger.handlePlatformMessage(states.name,
-                const StandardMethodCodec().encodeSuccessEnvelope(snapshot(cost: 5.5)), (_) {});
+                const StandardMethodCodec().encodeSuccessEnvelope(snapshot(cost: 5.5, mute: op == 'pause' ? 1 : 0)), (_) {});
             await tester.pump();
             expect(quiet(), isTrue, reason: 'the later generation alone cannot confirm which command ran');
           } else if (op == 'pause') {
@@ -517,7 +517,7 @@ void main() {
           outstanding.last.complete(oldReply);
           await tester.pump(const Duration(seconds: 2));
           expect(observer.state.value['enabled'], isTrue);
-          expect(observer.state.value['muted_until_ms'], 0);
+          expect(observer.state.value['muted_until_ms'], external && op == 'pause' ? 1 : 0);
           expect(captures, 1);
           if (external) expect(observer.state.value['today_estimated_cny'], 5.5);
         } finally {
