@@ -62,10 +62,12 @@ class _PhoneSkillBannerState extends ConsumerState<PhoneSkillBanner> {
 
   VoidCallback _turnOnAction(String name, ScaffoldMessengerState messenger) {
     // The messenger can keep the action visible after this chat banner is gone.
-    final skills = ref.read(phoneSkillsProvider.notifier);
+    final scope = context.findAncestorStateOfType<State<UncontrolledProviderScope>>()!;
+    final container = scope.widget.container;
     return () async {
+      if (!scope.mounted || scope.widget.container != container) return;
       try {
-        await skills.setEnabled(name, true);
+        await container.read(phoneSkillsProvider.notifier).setEnabled(name, true);
       } on PhoneSkillException catch (e) {
         if (messenger.mounted) messenger.showBriefNotice(skillErrorText(messenger.context, e));
       }

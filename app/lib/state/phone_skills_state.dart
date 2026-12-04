@@ -70,8 +70,9 @@ class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
   Future<void> delete(String name) => _then(_channel.deleteSkill(name));
 
   Future<T> _then<T>(Future<T> action) async {
+    final owner = ref;
     final result = await action;
-    await reload();
+    if (owner.mounted) await reload();
     return result;
   }
 }
