@@ -708,7 +708,7 @@ class BackgroundDisplay internal constructor(
         val target = if (original != null) native?.target ?: currentTarget.takeIf { action.screenId == lastScreenId }
             else currentTarget
         // l10n:keep agent screen protocol
-        if (target == null) return ActionResult(false, "后台屏还没有打开应用")
+        if (target == null) return ActionResult(false, "后台屏还没有打开应用").beforeWrite()
         if (action is PhoneAction.Key && action.key != PhoneAction.GlobalKey.BACK) {
             // l10n:keep agent screen protocol
             return ActionResult(false, "后台屏不支持该系统键，未执行；请用返回或打开指定应用")
@@ -742,6 +742,7 @@ class BackgroundDisplay internal constructor(
                 fingerprint(action.elementId, request, checkNotNull(original))
                 request.putString(Proto.TEXT, action.text)
                 request.putBoolean(Proto.SUBMIT, action.submit)
+                if (action.requiresPreparedFocus) request.putBoolean(Proto.REQUIRE_PREPARED_FOCUS, true)
                 // 解除限制 › 密码和验证码: the privileged side refuses such inputs unless told so.
                 request.putBoolean(Proto.ALLOW_SECRET, PhoneRegistry.unlocks().secretFields)
             }
@@ -1002,7 +1003,7 @@ class BackgroundDisplay internal constructor(
             val deadlineReached = response.getString(Proto.ERROR) == "deadlineReached"
             val message = if (deadlineReached) Reasons.of("deadlineReached", null, actionAttempted = result.attempted)
                 else if (result.attempted) "后台坐标手势可能已经产生作用，但后续结果未确认。请重新读屏，不要直接重试。" else
-                    "后台坐标动作在注入前被拒绝；原观察不再可用，请重新读屏核对。"
+                    "后台坐标动作在注入前被拒绝，原观察不再可用。如需核对后台屏，请用 screen(image:true, background:true) 读取新观察。"
             return ActionResult(false, message, deadlineReached = deadlineReached)
         }
         // The peer copied these facts before injection. Set Changed's baseline before any
@@ -1166,7 +1167,9 @@ class BackgroundDisplay internal constructor(
                 response.getString(Proto.ERROR) == "targetMatchRefused" && response.get(Proto.DISPATCH_TARGET_AMBIGUOUS) == true,
             targetMatchCandidates = if (!ok && snap != null && response.get(Proto.ACTION_ATTEMPTED) == false &&
                 response.getString(Proto.ERROR) == "targetMatchRefused")
-                BackgroundDispatchTarget.candidates(response.getString(Proto.DISPATCH_TARGET_CANDIDATES)) else emptyList())
+                BackgroundDispatchTarget.candidates(response.getString(Proto.DISPATCH_TARGET_CANDIDATES)) else emptyList()).apply {
+                if (!ok && response.get(Proto.ACTION_ATTEMPTED) == false) beforeWrite()
+            }
     }
 
     private fun actionVisualNote(value: Any?): String {
@@ -1221,7 +1224,10 @@ class BackgroundDisplay internal constructor(
         val overflow = (response.get(Proto.ELEMENT_OVERFLOW) as? Int)?.takeIf {
             it >= 0 && response.get(Proto.COUNT) == decoded.size
         }
-        lastElements = elements
+        // Preparation matches native bounds, but only for rows present in this public result.
+        val targetElements = if (compactRuntime && runtimeWaits.current()?.request?.preparingInput == true)
+            decoded.take(elements.size) else elements
+        lastElements = targetElements
         lastScreenId = id
         val poor = response.getBoolean(Proto.POOR)
         val portrait = response.getBoolean(Proto.PORTRAIT, true)
@@ -1278,7 +1284,7 @@ class BackgroundDisplay internal constructor(
         return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = false, poorTree = poor,
             image = shownImage, imageMime = if (shownImage == null) null else response.getString("imageMime"),
             readPackages = targetReadSources ?: setOf(pkg)).let { shownLocal?.publish(it, nativeText) ?: it }
-            .also { rememberRuntime(it, response, elements, target, shownLocal, nativeText) }
+            .also { rememberRuntime(it, response, targetElements, target, shownLocal, nativeText) }
     }
 
     private fun runtimeCondition() = collecting.get() != true && runtimeWaits.current()?.request?.condition != null
