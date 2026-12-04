@@ -1806,12 +1806,20 @@ class CompanionMemoryStore {
     r'(?=(“[^“”\r\n]*[。.!！?？]”|「[^「」\r\n]*[。.!！?？]」|"[^"\r\n]*[。.!！?？]"))',
   );
 
+  // A straight quote after a display size can close an open quote, but
+  // cannot open a new one (for example, the inch mark in a 15" display).
+  static final _straightScreenQuotes = RegExp(r'(?<![0-9０-９])"[^"\r\n]*"');
+
   bool _screenDetailHas(String detail, MemoryRow fact) {
     final text = fact['text'] as String;
     if (_excludedFactSpans(detail, text).isNotEmpty) return true;
+    Set<int>? straightOpeners;
     for (final match in _quotedScreenSentence.allMatches(detail)) {
       final quote = match[1]!;
-      if (quote.startsWith('"') && '"'.allMatches(detail.substring(0, match.start)).length.isOdd) continue;
+      if (quote.startsWith('"')) {
+        straightOpeners ??= _straightScreenQuotes.allMatches(detail).map((pair) => pair.start).toSet();
+        if (!straightOpeners.contains(match.start)) continue;
+      }
       final start = match.start + 1, end = match.start + quote.length - 1;
       // Keep the surrounding book-title brackets for the existing matcher.
       // Only the words inside this quote gain a sentence boundary.
