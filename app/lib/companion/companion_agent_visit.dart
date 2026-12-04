@@ -1621,7 +1621,9 @@ class _CompanionAgentVisit {
           visibleMemoryFollowup = (replyId: null, read: () {
             final age = clock().monoMs - shownAt;
             if (age < 0 || age > const Duration(minutes: 30).inMilliseconds ||
-                !identical(window, shownWindow) || target.lastShownFollowupId != display.ticket.id) return null;
+                !identical(window, shownWindow) || target.lastShownFollowupId != display.ticket.id) {
+              return null;
+            }
             try {
               return sourceCurrent() ? line : null;
             } on Object {

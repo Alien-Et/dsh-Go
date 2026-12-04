@@ -322,7 +322,8 @@ class _HeldOrigins extends CompanionScreenOrigins {
 
 class _HeldScreenRoutes extends _FirstScreenBinding {
   @override
-  final screenOrigins = _HeldOrigins();
+  // ignore: overridden_fields
+  final _HeldOrigins screenOrigins = _HeldOrigins();
 }
 
 class _FirstScreenVisit {

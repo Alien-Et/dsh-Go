@@ -139,7 +139,9 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     if (old == null) return next;
     for (final entry in state.entries) {
       if (entry.key == key || _screenHostForRole(entry.key, role) == null ||
-          !_sameScreenRoom(entry.value, old.sessionId, old.memoryArchiveId)) continue;
+          !_sameScreenRoom(entry.value, old.sessionId, old.memoryArchiveId)) {
+        continue;
+      }
       next[entry.key] = entry.value._markSharedScreenRoom();
     }
     return next;
