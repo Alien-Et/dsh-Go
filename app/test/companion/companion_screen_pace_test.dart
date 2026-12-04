@@ -372,6 +372,7 @@ void main() {
       var generation = 0;
       var mutedUntil = 0;
       var captures = 0;
+      var probes = 0;
       messenger.setMockMethodCallHandler(states, (_) async => null);
       messenger.setMockMethodCallHandler(phone, (call) async {
         final args = call.arguments as Map?;
@@ -398,6 +399,10 @@ void main() {
             'frequency': 'live', 'vision_enabled': false, 'muted_until_ms': mutedUntil};
         }
         if (call.method == 'companionScreenSample') {
+          if (args?['probe'] == true) {
+            probes++;
+            return {'status': 'unknown_application'};
+          }
           captures++;
           return {'status': 'unknown_application'};
         }
@@ -418,6 +423,7 @@ void main() {
         expect(operations, expectedOp == null ? isEmpty : [expectedOp]);
         await tester.pump(const Duration(seconds: 2));
         expect(captures, expectedOp == null ? 1 : 0);
+        expect(probes, expectedOp == null ? 1 : 0, reason: 'quiet also prevents a foreground hint');
         release.complete();
         await tester.pump();
         if (expectedOp != null) {
@@ -474,6 +480,7 @@ void main() {
         };
       }
       if (call.method == 'companionScreenSample') {
+        if (args?['probe'] == true) return {'status': sampleStatus};
         samples++;
         return {'status': sampleStatus};
       }
@@ -491,24 +498,24 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 2));
       expect(samples, 1);
-      expect(visionChecks, 1, reason: 'the first probe has not learned that native is inactive yet');
+      expect(visionChecks, 0, reason: 'the foreground probe already reported the inactive screen');
       await tester.pump(const Duration(seconds: 10));
       expect(samples, 1, reason: 'inactive must not keep the normal two-second polling cadence');
-      expect(visionChecks, 1);
+      expect(visionChecks, 0);
 
       agent.onScreenRouteChanged?.call();
       await tester.pump();
       await observer.refresh();
       expect(observer.state.value['vision_status'], 'unchecked');
-      expect(visionChecks, 1, reason: 'route changes and explicit refresh also respect known inactivity');
+      expect(visionChecks, 0, reason: 'route changes and explicit refresh also respect known inactivity');
 
       sampleStatus = 'unknown_application';
       await tester.pump(const Duration(seconds: 20));
       expect(samples, 2, reason: 'the next 30-second text probe detects waking');
-      expect(visionChecks, 1);
+      expect(visionChecks, 0);
       await tester.pump(const Duration(seconds: 2));
       expect(samples, 3, reason: 'a non-inactive reply restores normal polling');
-      expect(visionChecks, 2);
+      expect(visionChecks, 1);
 
       sampleStatus = 'inactive';
       await tester.pump(const Duration(seconds: 2));
