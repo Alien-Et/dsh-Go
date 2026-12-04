@@ -69,6 +69,47 @@ class PartialAggregateConditionsTest {
             frame(check("Beta"), own = "Parent", checkable = true)))
     }
 
+    @Test fun anAbsorbedCheckObservesThePublicDescriptionOrHintThatNamesIt() {
+        fun check(description: String? = null, hint: String? = null) =
+            frame(UiNode(className = "CheckBox", checkable = true, desc = description, hint = hint,
+                bounds = first, subtreeReadComplete = true), checkable = true)
+
+        val show = check(description = "Show password")
+        val hide = check(description = "Hide password")
+        assertEquals("Show password", show.formatted.elements.single().label)
+        assertEquals("Hide password", hide.formatted.elements.single().label)
+        assertEquals(ConditionCheck.Met, changed(show, hide))
+        assertEquals(ConditionCheck.Met, changed(check(hint = "显示验证码"), check(hint = "隐藏验证码")))
+    }
+
+    @Test fun unusedInputKeywordsDoNotChangeAnAbsorbedChecksDisplayedText() {
+        fun check(description: String, password: Boolean = false) =
+            frame(UiNode(className = "CheckBox", checkable = true, text = "Details", desc = description,
+                password = password, bounds = first, subtreeReadComplete = true), checkable = true)
+
+        val before = check("Preview")
+        val after = check("Show password")
+        assertEquals(before.snapshot.text, after.snapshot.text)
+        assertEquals(ConditionCheck.Pending, changed(before, after))
+        assertEquals(ConditionCheck.Pending, changed(after, before))
+        // Password-marked text in one observation is insufficient for a comparison.
+        assertEquals(ConditionCheck.Pending, changed(check("Preview", password = true), before))
+    }
+
+    @Test fun absorbedLabelObservationsKeepSecretInputContentsOutOfChanged() {
+        fun input(value: String, password: Boolean, hint: String) = frame(
+            UiNode(className = "EditText", editable = true, password = password, text = value, hint = hint,
+                bounds = second, subtreeReadComplete = true), checkable = true)
+
+        for ((password, hint) in listOf(true to "Account", false to "Verification code")) {
+            val before = input("fake-input-A", password, hint)
+            val after = input("fake-input-B", password, hint)
+            assertFalse(before.snapshot.text.contains("fake-input-A"))
+            assertFalse(after.snapshot.text.contains("fake-input-B"))
+            assertEquals(ConditionCheck.Pending, changed(before, after))
+        }
+    }
+
     @Test fun losingAnUnreadContributorDoesNotChangeTheValuesThatWereRead() {
         assertEquals(ConditionCheck.Pending, changed(frame(text("A"), text("B", second)), frame(text("A"))))
     }
