@@ -1353,7 +1353,10 @@ class PhoneCore(
                 })
             }
         }
-        val result = PhoneInterpreter(host, ::updateProgress).run(plan, ::remaining, legacy).let { raw ->
+        val result = PhoneInterpreter(host, ::updateProgress) { parts ->
+            lastOut?.takeIf { it.text in parts }?.let { rememberReceipt(it, input = it.inputPackage != null) }
+            joinReceipts(parts)
+        }.run(plan, ::remaining, legacy).let { raw ->
             val policy = returnedCollectionPolicy ?: env.policies()
             val screenReadable = latestShown?.hidden != true && readRefusal(latestShown, policy) == null
             val candidatesReadable = candidateReadSources?.let { safety.checkReadSources(policy, it) == null } ?: screenReadable

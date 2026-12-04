@@ -10,6 +10,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources
 internal class PhoneInterpreter(
     private val host: RuntimeHost,
     private val progress: (RuntimeProgress) -> Unit = {},
+    /** The host retains source provenance when receipt text is combined. */
+    private val joinReceipts: (List<String>) -> String = { it.joinToString("\n") },
 ) {
     fun run(plan: PhonePlan, remainingMs: () -> Long, legacy: Boolean = false): PhonePlanResult {
         var frame: RuntimeFrame? = null
@@ -389,8 +391,11 @@ internal class PhoneInterpreter(
             }
         }
         if (!legacy && frame?.let { !it.complete || it.formatted.hidden != 0 } == true) {
+            val reason = "返回页面仍不完整，尚不能确认计划完成；请根据当前屏幕继续观察。" // l10n:keep
+            val output = results.lastOrNull { !it.skipped }?.output
             return finish(PlanOutcome.STOPPED, currentStep,
-                reason = "返回页面仍不完整，尚不能确认计划完成；请根据当前屏幕继续观察。") // l10n:keep
+                reason = joinReceipts(listOfNotNull(message?.takeUnless { it == output }, reason)
+                    .filter { it.isNotEmpty() }.distinct()))
         }
         return finish(PlanOutcome.DONE, null)
     }
