@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart' as clocks;
 import 'package:dsh_app/companion/companion_agent.dart';
 import 'package:dsh_app/companion/companion_agent_task_ui.dart';
 import 'package:dsh_app/companion/companion_host_tasks.dart';
@@ -1515,6 +1516,66 @@ void main() {
     }
     expect(ambient.presented, isEmpty, reason: 'the ninth recent line is still a duplicate at presentation');
     expect(store.messages(), before, reason: 'a suppressed duplicate creates no new saved speech');
+  });
+
+
+  group('screen wall time', () {
+    final fallback = DateTime.utc(2031, 4, 5, 6, 45);
+    final native = DateTime.utc(2027, 11, 6, 23, 30);
+    for (final sample in [
+      (mono: -1, offset: 0, local: '2031-04-05T06:45+00:00'),
+      (mono: 17, offset: 345, local: '2027-11-07T05:15+05:45'),
+      (mono: 17, offset: -240, local: '2027-11-06T19:30-04:00'),
+    ]) {
+      for (final classify in [true, false]) {
+        test('uses the speech instant for ${classify ? 'a glance' : 'an aside'} ${sample.local}', () async {
+          await clocks.withClock(clocks.Clock.fixed(fallback), () async {
+            final at = (sample.mono < 0 ? fallback : native).millisecondsSinceEpoch;
+            final visit = await _Visit.open([
+              _message(words: classify ? jsonEncode({'scene': 'reading', 'quip': '这页的纸船折好了。'}) : '海边的画重新挂好了。'),
+            ], clock: () => CompanionInitiativeClock(
+              wallMs: sample.mono < 0 ? 0 : native.millisecondsSinceEpoch,
+              monoMs: sample.mono, offsetMinutes: sample.offset,
+            ));
+            final resident = _screenStoryResident(visit, _AmbientUi());
+            await resident.openMemory();
+            final store = visit.memory.store;
+            const recent = '那只纸鹤刚飞过屋檐。';
+            const old = '钟楼上的风铃响了。';
+            for (final (id, words, minutes) in [('recent', recent, 7), ('old', old, 31)]) {
+              store.submitMessage(id: 'screen::$id', sessionId: store.lightSessionId, characterId: resident.characterId,
+                role: 'assistant', text: words, saidAtUtc: at - minutes * 60000, offsetMinutes: sample.offset);
+            }
+            const observation = {'type': 'screen_observation', 'observed_at_ms': 42,
+              'package_name': 'test.reader', 'capture_method': 'tree', 'text': '画面上有纸船。'};
+            if (classify) {
+              final thought = await visit.agent.classifyScreen(context: observation);
+              expect(thought, isNotNull);
+              expect(await visit.agent.presentScreenQuip(text: '这页的纸船折好了。', emotion: 'calm',
+                observedAtMs: 42, source: thought!.source), isTrue);
+            } else {
+              expect(await visit.agent.observeScreen(context: observation, isCurrentObservation: () async => true), isTrue);
+            }
+            final body = visit.requests.single;
+            final system = body['system']! as String;
+            final said = store.messages().last;
+            expect((said['said_at_utc'], said['offset_minutes']), (at, sample.offset));
+            expect(visit.agent.screenLineRepeats(recent), isTrue);
+            expect(visit.agent.screenLineRepeats(old), isFalse);
+            if (classify) {
+              expect(system, contains('"local_time":"${sample.local} 星期'));
+              final message = (body['messages']! as List).single as Map;
+              final input = jsonDecode(message['content']! as String) as Map;
+              final lines = (input['your_recent_screen_lines']! as List).cast<Map>();
+              expect(lines.singleWhere((line) => line['text'] == recent)['minutes_ago'], 7);
+            } else {
+              expect(_context(body)['localTime'], sample.local);
+              expect(system, contains('"text":"$recent","minutes_ago":7'));
+            }
+          });
+        });
+      }
+    }
   });
 
   test('screen repeat checks use thirty minutes of saved speech before any count or scope cut', () async {
