@@ -94,7 +94,7 @@ async function fixture(t, { script = [], skills = [item()], nativeFailure, restr
         case 'get': return skills.find(skill => skill.name === params.name);
         case 'read': return {};
         case 'finish': return nativeFinish ?? (params.draft ? { ticket: 'ticket', prompt: 'FIXED_SAFE_ABSTRACT_TRACE' } : {});
-        case 'offer': return nativeOffer ?? {};
+        case 'offer': return typeof nativeOffer === 'function' ? nativeOffer(params) : nativeOffer ?? {};
         default: assert.fail('Unexpected native operation');
       }
     },
@@ -150,6 +150,93 @@ test('a completed phone turn with its actual goal and final answer requests a dr
   assert.deepEqual(f.warnings.filter(line => line.startsWith('phone skills: DRAFT_')), []);
   assert(!JSON.stringify(f.warnings).includes(goal));
   assert(!JSON.stringify(f.warnings).includes(finalAnswer));
+});
+
+test('cancelling after a phone action records an incomplete turn without requesting a draft', async t => {
+  const goal = 'PRIVATE_PHONE_GOAL: cancel after the phone action.';
+  let agent;
+  const f = await fixture(t, { skills: [], script: [[tool('mcp__phone__tap')]],
+    beforeRequest(index, _ctx, options) {
+      if (index === 1) {
+        agent.cancel({ kind: 'user' });
+        options.signal.throwIfAborted();
+      }
+    },
+  });
+  agent = f.agent;
+  await f.send(goal);
+  await until(() => f.calls.some(call => call.op === 'finish'));
+  assert.deepEqual(f.actions, [0]);
+  assert.equal(f.events.findLast(event => event.type === 'turn/end').data.reason.kind, 'aborted');
+  const finishes = f.calls.filter(call => call.op === 'finish');
+  assert.equal(finishes.length, 1);
+  assert.equal(finishes[0].completion, 'other');
+  assert.equal(finishes[0].observationComplete, true);
+  assert.equal(finishes[0].draft, false);
+  assert.equal(f.requests.filter(request => request.sessionId !== undefined).length, 2);
+  assert.equal(f.requests.filter(request => request.sessionId === undefined).length, 0);
+  assert.equal(f.calls.filter(call => call.op === 'offer').length, 0);
+  assert.deepEqual(f.warnings.filter(line => line.startsWith('phone skills: DRAFT_')),
+    ['phone skills: DRAFT_SKIPPED: completion phase=engine']);
+  assert(!JSON.stringify([f.calls, f.warnings]).includes(goal));
+});
+
+test('an automatic goal can complete a phone action without becoming a user goal for drafting', async t => {
+  const goal = 'PRIVATE_PHONE_GOAL: an automatic phone followup.';
+  const finalAnswer = 'PRIVATE_PHONE_ANSWER: the action is complete.';
+  const f = await fixture(t, { skills: [], script: [
+    [tool('mcp__phone__tap')], [{ type: 'text', text: finalAnswer }],
+  ] });
+  const message = createUserMessage({ source: { kind: 'goal' }, content: [{ type: 'text', text: goal }] });
+  f.agent.followup(message);
+  await f.agent.whenIdle();
+  await until(() => f.calls.some(call => call.op === 'finish'));
+  assert.deepEqual(f.actions, [0]);
+  assert.equal(f.events.findLast(event => event.type === 'turn/end').data.reason.kind, 'completed');
+  const main = f.requests.filter(request => request.sessionId !== undefined);
+  assert.equal(main.length, 2);
+  assert(main.every(request => request.messages.some(candidate => candidate.id === message.id &&
+    candidate.role === 'user' && candidate.source.kind === 'goal')));
+  const final = f.events.findLast(event => event.type === 'assistant/message').data.message;
+  assert.equal(final.content.filter(block => block.type === 'text').map(block => block.text).join('\n'), finalAnswer);
+  const finishes = f.calls.filter(call => call.op === 'finish');
+  assert.equal(finishes.length, 1);
+  assert.equal(finishes[0].completion, 'completed');
+  assert.equal(finishes[0].observationComplete, true);
+  assert.equal(finishes[0].draft, false);
+  assert.equal(f.requests.filter(request => request.sessionId === undefined).length, 0);
+  assert.equal(f.calls.filter(call => call.op === 'offer').length, 0);
+  assert.deepEqual(f.warnings.filter(line => line.startsWith('phone skills: DRAFT_')),
+    ['phone skills: DRAFT_SKIPPED: noGoal phase=engine']);
+  assert(!JSON.stringify([f.calls, f.warnings]).includes(goal));
+  assert(!JSON.stringify([f.calls, f.warnings]).includes(finalAnswer));
+});
+
+test('a completed phone turn with an empty final answer skips drafting', async t => {
+  const goal = 'PRIVATE_PHONE_GOAL: perform the phone action.';
+  const f = await fixture(t, { skills: [], script: [
+    [tool('mcp__phone__tap')], [{ type: 'text', text: '' }],
+  ] });
+  await f.send(goal);
+  await until(() => f.calls.some(call => call.op === 'finish'));
+  assert.deepEqual(f.actions, [0]);
+  assert.equal(f.events.findLast(event => event.type === 'turn/end').data.reason.kind, 'completed');
+  const final = f.events.findLast(event => event.type === 'assistant/message').data.message;
+  assert.equal(final.source.provider, 'actual-provider');
+  assert.equal(final.source.model, 'actual-model');
+  assert(!final.content.some(block => block.type === 'tool-call'));
+  assert.equal(final.content.filter(block => block.type === 'text').map(block => block.text).join('\n'), '');
+  const finishes = f.calls.filter(call => call.op === 'finish');
+  assert.equal(finishes.length, 1);
+  assert.equal(finishes[0].completion, 'completed');
+  assert.equal(finishes[0].observationComplete, true);
+  assert.equal(finishes[0].draft, false);
+  assert.equal(f.requests.filter(request => request.sessionId !== undefined).length, 2);
+  assert.equal(f.requests.filter(request => request.sessionId === undefined).length, 0);
+  assert.equal(f.calls.filter(call => call.op === 'offer').length, 0);
+  assert.deepEqual(f.warnings.filter(line => line.startsWith('phone skills: DRAFT_')),
+    ['phone skills: DRAFT_SKIPPED: noFinalAnswer phase=engine']);
+  assert(!JSON.stringify([f.calls, f.warnings]).includes(goal));
 });
 
 test('parallel skill read is not attributed until its complete result enters an actual later request', async t => {
@@ -369,6 +456,56 @@ test('cleanup results follow the original draft failure without becoming skip re
     assert(!JSON.stringify(f.warnings).includes(goal));
     assert(!JSON.stringify(f.warnings).includes(finalAnswer));
   }
+});
+
+test('a rejected offer releases its known ticket without resubmitting the proposal', async t => {
+  for (const consumedBeforeFailure of [false, true]) {
+    let ticketAvailable = true;
+    const goal = 'PRIVATE_PHONE_GOAL: perform the phone action.';
+    const finalAnswer = 'PRIVATE_PHONE_ANSWER: the action is complete.';
+    const f = await fixture(t, { script: [[tool('mcp__phone__tap')], [{ type: 'text', text: finalAnswer }]],
+      nativeOffer: params => {
+        assert.equal(params.ticket, 'ticket');
+        // Native persistence is this test's RPC boundary. Both delivery outcomes reject
+        // the same host request; the original proposal must never be submitted again.
+        if (params.response !== null) {
+          assert.equal(params.response, 'SKIP');
+          if (consumedBeforeFailure) ticketAvailable = false;
+          throw new Error('synthetic-private-offer-transport-failure');
+        }
+        if (!ticketAvailable) return { error: 'changed', draftSkipped: 'error:changed' };
+        ticketAvailable = false;
+        return { draftSkipped: 'released' };
+      } });
+    await f.send(goal);
+    const cleanup = 'phone skills: DRAFT_CLEANUP: ' + (consumedBeforeFailure ? 'error:changed' : 'released');
+    await until(() => f.warnings.includes(cleanup));
+    assert.equal(ticketAvailable, false);
+    assert.deepEqual(f.actions, [0]);
+    assert.equal(f.calls.filter(call => call.op === 'finish').length, 1);
+    assert.deepEqual(f.calls.filter(call => call.op === 'offer').map(call => call.response), ['SKIP', null]);
+    assert.equal(f.requests.filter(request => request.sessionId !== undefined).length, 2);
+    assert.equal(f.requests.filter(request => request.sessionId === undefined).length, 1);
+    assert.deepEqual(f.warnings.filter(line => line.startsWith('phone skills: ')), [
+      'phone skills: DRAFT_FAILED', cleanup,
+    ]);
+    for (const privateText of [goal, finalAnswer, 'synthetic-private-offer-transport-failure'])
+      assert(!JSON.stringify(f.warnings).includes(privateText));
+  }
+});
+
+test('a failed ticket release does not retry the offer or the auxiliary request', async t => {
+  const f = await fixture(t, { script: [[tool('mcp__phone__tap')]], nativeFailure: 'offer' });
+  await f.send('Complete the phone task');
+  await until(() => f.warnings.includes('phone skills: DRAFT_RELEASE_FAILED'));
+  assert.deepEqual(f.actions, [0]);
+  assert.equal(f.calls.filter(call => call.op === 'finish').length, 1);
+  assert.deepEqual(f.calls.filter(call => call.op === 'offer').map(call => call.response), ['SKIP', null]);
+  assert.equal(f.requests.filter(request => request.sessionId !== undefined).length, 2);
+  assert.equal(f.requests.filter(request => request.sessionId === undefined).length, 1);
+  assert.deepEqual(f.warnings.filter(line => line.startsWith('phone skills: ')), [
+    'phone skills: DRAFT_FAILED', 'phone skills: DRAFT_RELEASE_FAILED',
+  ]);
 });
 
 test('first native outage shadows actual filesystem definitions and hot-mounted agents initialize', async t => {
