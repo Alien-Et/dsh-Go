@@ -771,7 +771,13 @@ class PhoneCore(
         var lastOut: Out? = null
         var latestShown: ScreenSnapshot? = null
         var latestProgress: RuntimeProgress? = null
-        var inputPreparationReceipt: Pair<Int, String>? = null
+        var inputReceipt: Pair<Int, String>? = null
+        fun publishInputReceipt(step: Int, message: String) {
+            val prior = inputReceipt?.takeIf { it.first == step }?.second
+            val receipt = listOfNotNull(prior, message).joinToString("\n")
+            inputReceipt = step to receipt
+            systemReceipt?.invoke(Out(receipt, summary = PhoneToolCatalog.TYPE))
+        }
         val localHistory = mutableMapOf<Int, List<LocalActionResult>>()
         val localReceipts = mutableMapOf<Int, PlanStepResult>()
         fun localSteps(steps: List<PlanStepResult>) = steps.map { step ->
@@ -788,6 +794,9 @@ class PhoneCore(
             // Unknown total timings/counts and unchecked postconditions remain unknown.
             if (receipt?.outcome == PlanOutcome.DONE && state.currentStep !in localReceipts) {
                 state.steps.lastOrNull { it.step == state.currentStep && !it.completed }?.let { step ->
+                    // The primary action returned DONE before the auxiliary dismissal starts.
+                    if (step.action == PhoneToolCatalog.TYPE)
+                        publishInputReceipt(step.step, "输入操作已获系统确认。") // l10n:keep
                     val recordable = step.targetRecordable && receipt.targetRecordable
                     localReceipts[state.currentStep] = step.copy(completed = true, output = receipt.output,
                         targetSensitive = receipt.targetSensitive, inputLabel = receipt.inputLabel,
@@ -1250,9 +1259,7 @@ class PhoneCore(
                     if (tapped.value.error)
                         return stopped("输入前的点击未完成，没有继续输入；请核对新屏幕。") // l10n:keep
                     // Preserve a confirmed preparation if the following input loses its receipt.
-                    val receipt = "输入前的点击已获系统确认。" // l10n:keep
-                    inputPreparationReceipt = checkNotNull(latestProgress).currentStep to receipt
-                    systemReceipt?.invoke(Out(receipt, summary = PhoneToolCatalog.TYPE))
+                    publishInputReceipt(checkNotNull(latestProgress).currentStep, "输入前的点击已获系统确认。") // l10n:keep
                     var fresh = outFrame(tapped.value)
                         ?: return stopped("点击后没有取得可定位的新屏幕，没有输入；请先看新屏幕。") // l10n:keep
                     if (!fresh.complete || !fresh.targetComplete || fresh.formatted.hidden != 0) {
@@ -1464,11 +1471,11 @@ class PhoneCore(
                 latestShown != null -> it.copy(screen = latestShown!!.text)
                 else -> it
             }
-            val preparation = inputPreparationReceipt?.takeIf { (number, _) ->
+            val interruptedInput = inputReceipt?.takeIf { (number, _) ->
                 raw.stoppedAt == number && raw.steps.lastOrNull { it.step == number }?.completed == false
             }
-            if (preparation == null) final else final.copy(
-                message = joinReceipts(listOfNotNull(final.message, preparation.second).distinct()))
+            if (interruptedInput == null) final else final.copy(
+                message = joinReceipts(listOfNotNull(final.message, interruptedInput.second).distinct()))
         }
         if (legacy) {
             val out = lastOut ?: stoppedOut(call.name)
@@ -1477,7 +1484,20 @@ class PhoneCore(
                 screen = latestShown, decision = "refused:${finalSourceRefusal!!.rule}", planResult = result)
         }
         if (call.name != PhoneToolCatalog.RUN) {
-            if (!current(owner)) return stoppedOut(call.name)
+            if (!current(owner)) {
+                val stopped = stoppedOut(call.name)
+                val receipt = inputReceipt?.takeIf { call.name == PhoneToolCatalog.TYPE && it.first == result.stoppedAt }
+                    ?: return stopped
+                val row = result.steps.singleOrNull()?.takeIf { it.step == receipt.first && it.action == PhoneToolCatalog.TYPE }
+                    ?: return stopped
+                // A worker can return normally with its interrupt flag set. Only publish the operation
+                // acknowledgements here, even if the owner retired after the final policy check.
+                val message = "${stopped.text}\n${receipt.second}"
+                val safe = PhonePlanResult(PlanOutcome.STOPPED, stoppedAt = row.step, message = message,
+                    steps = listOf(PlanStepResult(row.step, row.action, completed = row.completed,
+                        actMs = null, waitMs = null, targetRecordable = false)), sourceReadDenied = result.sourceReadDenied)
+                return stopped.copy(text = message, planResult = safe)
+            }
             lastOut?.let { if (runtimeOutcome(it) == result.outcome) return it.copy(screen = it.screen?.let { shown -> latestShown ?: shown }, planResult = result) }
             val reason = result.message?.takeIf { it.isNotEmpty() } ?: when (result.outcome) {
                 PlanOutcome.NOT_FOUND -> "没有找到匹配的目标，请核对当前屏幕。" // l10n:keep
