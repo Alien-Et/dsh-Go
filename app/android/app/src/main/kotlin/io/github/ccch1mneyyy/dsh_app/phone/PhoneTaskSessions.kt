@@ -464,7 +464,9 @@ class PhoneTaskSessions(
                         traceDrained?.invoke()
                     }
                 }
-                if (original == null) drained() else original.afterDrained(task.tasks, drained)
+                // A later same-task capture must not replace the one awaiting its reply decision.
+                val release = PhoneCallWork.holdUntilReply(drained)
+                if (original == null) release() else original.afterDrained(task.tasks, release)
             } else settled(task)
             changed()
         }

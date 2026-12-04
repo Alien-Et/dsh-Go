@@ -524,9 +524,6 @@ class PhoneCore(
                         resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null, expectMetAtDispatch = null, repairRegionAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(), inputLabelSources = emptyList(),
                         localActions = step.localActions.map { action -> action.copy(resolved = null) }) }) })
         }
-        if (owner != null && ownerCurrent) (visible.returnedObservation ?: visible.screen)?.let {
-            commitReturnedObservation(owner, it)
-        }
         val text = if (name == PhoneToolCatalog.RUN && visible.planResult != null) modelPlanText(visible.planResult, interjections) else buildString {
             // l10n:keep agent tool result
             for (line in interjections) append("用户插话：「").append(line).append("」\n\n")
@@ -540,6 +537,9 @@ class PhoneCore(
             it.nativeInterjections = interjections
             if (name == PhoneToolCatalog.OPEN) it.openedPackage = visible.openedPackage
             if (!visible.error && owner != null && current(owner)) it.focusObservation = visible.screen?.focus
+            if (owner != null && ownerCurrent) (visible.returnedObservation ?: visible.screen)?.let { shown ->
+                registerReturnedObservation(it, owner, shown)
+            }
         }
     }
 
@@ -2069,24 +2069,35 @@ class PhoneCore(
     }
 
     /** Only the exact final visible capture can advance the caller's two-screen native window. */
-    private fun commitReturnedObservation(owner: PhoneTasks.Owner, snapshot: ScreenSnapshot) {
+    private fun registerReturnedObservation(out: ToolOutput, owner: PhoneTasks.Owner, snapshot: ScreenSnapshot) {
         if (snapshot.hidden) return
         val screen = PhoneScreen.ofScreenId(snapshot.id) ?: return
         val entry = synchronized(runtimeFrames) {
             runtimeFrames[screen]?.takeIf { it.belongsTo(owner) && it.id == snapshot.id }
         } ?: return
-        // Driver locks may also be held by dispatch; never enter them under Tasks or the Core cache lock.
-        // Preserve delivered evidence even when no native grant can be retained; the next id binding must refuse it explicitly.
-        entry.driver.commitReturnedObservation(snapshot.id)
-        val context = entry.driver.returnedObservationContext(snapshot.id)
-        tasks.runIfCurrent(owner) {
-            synchronized(runtimeFrames) {
-                if (runtimeFrames[screen] === entry) {
-                    publishedFrames[screen] = SeenFrame(owner, entry.driver, snapshot.id,
-                        entry.frame?.let { frame -> frame.copy(snapshot = snapshot,
-                            lastReturnedElementId = maxOf(frame.lastReturnedElementId, frame.formatted.elements.maxOfOrNull { it.id } ?: 0)) },
-                        entry.previous, context)
-                    observedScreen = owner to screen
+        PhoneCallWork.registerReturned(out) {
+            if (!current(owner) || synchronized(runtimeFrames) { runtimeFrames[screen] !== entry }) return@registerReturned
+            val policy = env.policies()
+            if (safety.checkReadSources(policy, snapshot.readPackages + listOfNotNull(snapshot.packageName)) != null) {
+                forgetFrames(owner, screen, snapshot.id, entry.driver)
+                return@registerReturned
+            }
+            val shown = safety.filterScreen(snapshot, policy)
+            if (shown !== snapshot) entry.driver.rejectVisualObservation(snapshot.id)
+            // Driver locks must not be entered under Tasks or the Core cache lock.
+            entry.driver.commitReturnedObservation(snapshot.id)
+            val context = entry.driver.returnedObservationContext(snapshot.id)
+            tasks.runIfCurrent(owner) {
+                synchronized(runtimeFrames) {
+                    if (runtimeFrames[screen] === entry) {
+                        val frame = entry.frame?.let { captured ->
+                            val retained = if (shown === snapshot) captured.copy(snapshot = shown) else captured.withoutOcrTargets(shown)
+                            retained.copy(lastReturnedElementId = maxOf(captured.lastReturnedElementId,
+                                captured.formatted.elements.maxOfOrNull { it.id } ?: 0))
+                        }
+                        publishedFrames[screen] = SeenFrame(owner, entry.driver, snapshot.id, frame, entry.previous, context)
+                        observedScreen = owner to screen
+                    }
                 }
             }
         }

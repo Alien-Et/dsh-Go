@@ -181,6 +181,7 @@ class McpServer(
             out.nativeReplyCommit = nativeReplyCommit
         if (nativeReplyCommit != null && out.nativeReplyCommit === nativeReplyCommit)
             nativeReplyCommit.encoded()
+        PhoneCallWork.encoded(nativeReplyCommit, out, line)
         return line
     }
 
