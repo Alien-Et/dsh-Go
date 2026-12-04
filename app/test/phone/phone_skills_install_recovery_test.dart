@@ -217,17 +217,24 @@ void main() {
       expect(h.container.read(phoneSkillsProvider).hasError, isTrue);
       expect(native.reads, 11);
 
+      // The installation page can cover the chat. Leave no active skill
+      // consumer while the version changes, then resume in a new local chat.
+      h.visible.value = false;
+      await _flush(tester);
       await h.container.read(localRuntimeProvider.notifier).install();
       await _flush(tester);
       expect(h.runtime.installs, 1);
       expect(native.reads, 11); // Installing alone has not changed the version.
       h.runtime.report(const RuntimeStatus(phase: RuntimePhase.installed, installedVersion: 'v1'));
       await _flush(tester);
-      expect(native.reads, 12); // Recovery still encounters one normal IO failure.
-
       h.container.read(activeHostProvider.notifier).select(HostRef.local);
       expect(h.container.read(currentSessionProvider), isNull);
       h.container.read(currentSessionProvider.notifier).select(_localSession);
+      h.visible.value = true;
+      await _flush(tester);
+      expect(containerOf(tester), same(h.container));
+      expect(native.reads, 12); // Recovery still encounters one normal IO failure.
+
       native.listing = _listing();
       await tester.pump(const Duration(milliseconds: 200));
       await _flush(tester);
