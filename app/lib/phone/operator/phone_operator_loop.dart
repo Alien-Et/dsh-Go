@@ -67,7 +67,7 @@ class PhoneOperatorStepResult {
     this.effectUnverified = false,
   });
 
-  /// Use unknown for an uncertain commit. Only expectFailed/notFound allow replanning.
+  /// Use unknown for an uncertain commit. Recoverable failures return their latest screen for replanning.
   final PhoneOperatorOutcome outcome;
 
   /// Reuse the supplied screen object when no new observation was made.
@@ -161,16 +161,16 @@ Future<PhoneOperatorResult> runPhoneOperator({
     previousStepsTruncated: previousStepsTruncated,
   );
   final seen = {initialScreen.identity};
-  var previousRepeated = false;
-  bool revisitedTwice(PhoneOperatorScreen before, PhoneOperatorScreen observed) {
+  var repeatedScreens = 0;
+  bool revisitedThreeTimes(PhoneOperatorScreen before, PhoneOperatorScreen observed) {
     if (identical(before, observed)) return false;
     final repeated = !seen.add(observed.identity);
-    final stop = previousRepeated && repeated;
-    previousRepeated = repeated;
-    return stop;
+    repeatedScreens = repeated ? repeatedScreens + 1 : 0;
+    return repeatedScreens >= 3;
   }
 
   String? previousFailure;
+  var consecutiveFailures = 0;
   String? openStopNotice;
   PhoneOperatorResult handoff(String reason) => PhoneOperatorResult._(false, reason, const [], context);
   // l10n:keep-begin model handoff reasons
@@ -209,9 +209,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
               final reason = interrupted();
               return handoff([?reason, if (observation.detail.isNotEmpty) observation.detail].join('\n'));
             }
-            if (revisitedTwice(before, observation.screen)) {
-              return handoff(interrupted() ?? '连续两屏重复，已停止循环'); // l10n:keep
-            }
+            // A request-time capture observes the page without dispatching an action.
           }
           if (interrupted() case final reason?) return handoff(reason);
         }
@@ -240,7 +238,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
                   if (confirmed) {
                     context.confirmedActions.add('open');
                     // A canvas OPEN and its required image capture form one post-open observation.
-                    previousRepeated = !seen.add(result.screen.identity) && !result.replanAfterOpen;
+                    repeatedScreens = !seen.add(result.screen.identity) && !result.replanAfterOpen ? 1 : 0;
                   }
                 }),
         );
@@ -297,6 +295,8 @@ Future<PhoneOperatorResult> runPhoneOperator({
               switch (result.outcome) {
                 case PhoneOperatorOutcome.expectFailed:
                 case PhoneOperatorOutcome.notFound:
+                case PhoneOperatorOutcome.ambiguous:
+                case PhoneOperatorOutcome.timeout:
                   final failure =
                       result.expectationKey ??
                       jsonEncode([
@@ -306,10 +306,13 @@ Future<PhoneOperatorResult> runPhoneOperator({
                             if (entry.key != 'optional' && entry.key != 'timeout_ms') entry.key: entry.value,
                         }),
                       ]);
-                  if (failure == previousFailure) return handoff(summary);
+                  consecutiveFailures = failure == previousFailure ? consecutiveFailures + 1 : 1;
                   previousFailure = failure;
+                  // Two fresh plans may recover this same step on this same screen.
+                  if (consecutiveFailures >= 3) return handoff(summary);
                 case PhoneOperatorOutcome.done:
                   previousFailure = null;
+                  consecutiveFailures = 0;
                 case PhoneOperatorOutcome.skipped:
                   break;
                 default:
@@ -318,11 +321,19 @@ Future<PhoneOperatorResult> runPhoneOperator({
                   }
                   return handoff(summary);
               }
-              // A missing optional target or cached lookup is not another observation.
-              if (revisitedTwice(before, result.screen)) return handoff('连续两屏重复，已停止循环'); // l10n:keep
+              // Read-only observations and non-progressing expectations do not consume or reset this guard.
+              if (step.action != 'read' &&
+                  step.action != 'wait' &&
+                  result.outcome != PhoneOperatorOutcome.skipped &&
+                  !(result.outcome == PhoneOperatorOutcome.expectFailed && before.identity == result.screen.identity) &&
+                  revisitedThreeTimes(before, result.screen)) {
+                return handoff('连续三次屏幕重复，已停止循环'); // l10n:keep
+              }
               if (result.outcome == PhoneOperatorOutcome.expectFailed ||
-                  result.outcome == PhoneOperatorOutcome.notFound) {
-                // A changed expectation invalidates every later step from this request.
+                  result.outcome == PhoneOperatorOutcome.notFound ||
+                  result.outcome == PhoneOperatorOutcome.ambiguous ||
+                  result.outcome == PhoneOperatorOutcome.timeout) {
+                // A recoverable failure invalidates every later step from this request.
                 break plan;
               }
           }
