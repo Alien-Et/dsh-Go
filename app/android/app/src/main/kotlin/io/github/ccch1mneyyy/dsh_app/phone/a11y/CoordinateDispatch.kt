@@ -21,7 +21,7 @@ internal class CoordinateDispatch(
     @Volatile private var sent = false
 
     override fun run() {
-        // A delivered content event may require a native read, outside Tasks/ticket locks.
+        // A content or window event may require a fresh tree, outside Tasks/ticket locks.
         if (synchronized(lock) { phase != Phase.QUEUED || caller.isInterrupted }) { cancelQueued(); return }
         val ready = try { revalidate() } catch (_: Throwable) { false }
         if (!ready) { cancelQueued(); return }
@@ -70,3 +70,8 @@ internal class CoordinateDispatch(
         }
     }
 }
+
+/** A rejected admission never reached the physical send and must not claim a partial effect. */
+internal fun coordinateFailureMessage(attempted: Boolean): String = if (attempted)
+    "系统未确认手势完成；可能已产生部分效果，请先读屏，不要直接重试。" // l10n:keep agent gesture result
+else "没有发出手势，请重新读屏（带截图）后再试。" // l10n:keep agent gesture result
