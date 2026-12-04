@@ -16,6 +16,8 @@ class ToolOutput(
     internal var nativePlanResult: PhonePlanResult? = null
     /** The singleton write or launch was accepted before a sensitive stop; this does not confirm its effect or the foreground target. */
     internal var sensitiveWriteAcknowledged: Boolean = false
+    /** Text-free input receipt for an incomplete final page, bound to the original TYPE route. */
+    internal var partialInputAcknowledgedOn: PhoneScreen? = null
     internal var nativeInterjections: List<String> = emptyList()
     internal var openedPackage: String? = null
 }
