@@ -93,14 +93,14 @@ class BackgroundDisplay internal constructor(
     }
     @Volatile private var numberedScreens = emptyList<NativeScreen>()
     @Volatile private var currentNativeScreen: NativeScreen? = null
-    @Volatile private var nativeContext = Any()
-    private class NativeScreenReference(val issuer: BackgroundDisplay, val context: Any,
+    private val nativeGrants = BackgroundNativeGrants()
+    private class NativeScreenReference(val issuer: BackgroundDisplay, val grant: BackgroundNativeGrants.Grant,
                                         val screen: NativeScreen, val allowed: () -> Boolean) : NativeReference {
         override val screenId get() = screen.id
     }
 
     private fun referenceAllowed(reference: NativeReference?): Boolean = reference == null ||
-        reference is NativeScreenReference && reference.issuer === this && reference.context === nativeContext &&
+        reference is NativeScreenReference && reference.issuer === this && nativeGrants.allows(reference.grant) &&
             !resourceIo.previewClosed() && reference.allowed()
 
     private fun nativeScreen(screenId: String, forAction: Boolean = true): NativeScreen? {
@@ -127,10 +127,12 @@ class BackgroundDisplay internal constructor(
         if (resourceIo.previewClosed()) return false
         return try {
             resourceIo.commitObservation {
-                val screen = currentNativeScreen?.takeIf { it.id == screenId && lastScreenId == screenId }
-                    ?: return@commitObservation false
-                numberedScreens = listOf(screen) + numberedScreens.filter { it.id != screenId }.take(1)
-                true
+                synchronized(nativeGrants) {
+                    val screen = currentNativeScreen?.takeIf { it.id == screenId && lastScreenId == screenId }
+                        ?: return@synchronized false
+                    numberedScreens = listOf(screen) + numberedScreens.filter { it.id != screenId }.take(1)
+                    true
+                }
             }
         } catch (error: IllegalStateException) {
             if (resourceIo.previewClosed()) false else throw error
@@ -138,16 +140,17 @@ class BackgroundDisplay internal constructor(
     }
 
     override fun nativeReference(screenId: String, allowed: () -> Boolean): NativeReference? {
-        val context = nativeContext
-        val screen = numberedScreens.firstOrNull { it.id == screenId } ?: return null
         if (resourceIo.previewClosed() || !allowed()) return null
-        return NativeScreenReference(this, context, screen, allowed)
+        return synchronized(nativeGrants) {
+            val screen = numberedScreens.firstOrNull { it.id == screenId } ?: return null
+            NativeScreenReference(this, nativeGrants.issue(screen.target), screen, allowed)
+        }
     }
 
-    private fun clearNativeScreens() {
+    private fun clearNativeScreens() = synchronized(nativeGrants) {
         numberedScreens = emptyList()
         currentNativeScreen = null
-        nativeContext = Any()
+        nativeGrants.revoke()
     }
 
     override fun runtimeFrame(screenId: String): RuntimeFrame? {
@@ -246,10 +249,12 @@ class BackgroundDisplay internal constructor(
         val deadlineElapsedMs = runtimeWaits.current()?.request?.deadlineElapsedMs
         return try {
             if (allowed()) runtimeBeforeDispatch(Proto.OP_LAUNCH)?.let { return it }
+            lateinit var launch: BackgroundNativeGrants.Launch
             val response = resourceIo.call {
                 if (!allowed()) throw NotAdmitted()
-                clearSnapshot()
                 resourceIo.commitObservation {
+                    val sameApp = target.takeIf { currentTarget == it && resourceIo.peer() != null }
+                    launch = nativeGrants.beginLaunch(sameApp, ::clearSnapshot)
                     currentTarget = target
                     openedTarget = target
                 }
@@ -294,9 +299,12 @@ class BackgroundDisplay internal constructor(
             }
             // Decode on the invocation thread: condition sampling must neither lose its scope nor re-enter the IO lane.
             val result = toResult(response, target, "已在后台屏打开") // l10n:keep agent screen protocol
-            result.copy(backgroundOpenConfirmed = result.ok && TargetIdentity.backgroundOpenConfirmed(target,
+            val confirmed = result.ok && TargetIdentity.backgroundOpenConfirmed(target,
                 response.get(Proto.OK), response.get(Proto.BACKGROUND_OPEN_EVIDENCE), response.get(Proto.DISPLAY_ID),
-                response.get(Proto.TARGET_IDENTITY_VERSION), response.get(Proto.PKG), response.get(Proto.TARGET_UID)))
+                response.get(Proto.TARGET_IDENTITY_VERSION), response.get(Proto.PKG), response.get(Proto.TARGET_UID))
+            val shown = currentNativeScreen?.takeIf { it.id == result.screen?.id }?.target
+            nativeGrants.finishLaunch(launch, (response.get(Proto.DISPLAY_ID) as? Int).takeIf { confirmed }, shown)
+            result.copy(backgroundOpenConfirmed = confirmed)
         } catch (error: Throwable) {
             clearSnapshot()
             if (resourceIo.peer() == null) resourceIo.seal()
