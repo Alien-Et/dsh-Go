@@ -706,7 +706,7 @@ class _AmbientUi extends _RoomUi implements CompanionAgentAmbientUi {
 // Agent/Observer/SQLite path is real; pixels, native leases and UI are ports.
 class _ScreenSamplePort {
   _ScreenSamplePort({this.frequency = 'live', this.seriousPerHour = 0, this.seriousUsed = 0,
-    this.userBusy = false, this.packageName = 'test.video'});
+    this.userBusy = false});
 
   static const phone = MethodChannel('dsh/phone');
   static const states = MethodChannel('dsh/companion_screen/state');
@@ -718,7 +718,7 @@ class _ScreenSamplePort {
   int seriousPermitCalls = 0;
   int finishCalls = 0;
   bool? userBusy;
-  String packageName;
+  String packageName = 'test.video';
   int probes = 0;
   String? latest;
   final sampledPackages = <String>[];

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:dsh_app/companion/companion_agent.dart';
 import 'package:dsh_app/companion/companion_screen_observer.dart';
 import 'package:dsh_app/companion/companion_screen_pace.dart';
