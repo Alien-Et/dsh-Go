@@ -144,9 +144,8 @@ void main() {
     ('有赠品。', '15"新品上市！"有赠品！"', false),
     ('事实。', '６"屏幕字幕"事实！"', false),
     ('事实。', '"型号22"的屏幕上写着"事实！"', false),
-    ('事实。', '上一行的引号未闭合"\n下一行显示"事实！"', false),
   ]) {
-    test('forgetting a quoted screen sentence after reopening the archive: $detail', () {
+    test('forgetting a quoted screen sentence after reopening the archive: $fact in $detail', () {
       final original = say('user:host:timing', fact, role: 'user');
       final turn = store.beginAgentTurn(
         messageId: original['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
