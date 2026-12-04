@@ -775,6 +775,8 @@ class _ScreenSamplePort {
   String sampleStatus = 'observed';
   int? lastObservedAt;
   String? silentReason;
+  Map<String, Object?> visionSettings = const {};
+  Map<String, Object?>? image;
   int seriousUsed;
   int seriousPermitCalls = 0;
   int finishCalls = 0;
@@ -800,6 +802,7 @@ class _ScreenSamplePort {
     'vision_enabled': false,
     'last_observed_at_ms': lastObservedAt,
     'last_silent_reason': silentReason,
+    ...visionSettings,
   };
 
   void install() {
@@ -870,6 +873,7 @@ class _ScreenSamplePort {
           'window_title': windowTitle,
           'observed_at_ms': lastObservedAt,
           'capture_method': 'tree',
+          if (args?['image'] == true) 'image': ?image,
           'busy': userBusy,
         };
       }
@@ -7648,8 +7652,10 @@ void main() {
         muxOptions: const MuxOptions(autoReconnect: false),
       );
       addTearDown(client.close);
+      final elapsed = Stopwatch()..start();
       final visit = await _Visit.open(
         [_message(words: '第一句观察。'), _message(words: '第二句观察。')],
+        screenElapsedMilliseconds: () => elapsed.elapsedMilliseconds,
         connection: HostConnection(client: client, isLocal: true),
         catalog: catalog,
       );
@@ -8291,6 +8297,30 @@ void main() {
           expect(unsent['terminal'], 'not_sent');
           expect(unsent['sent_at_ms'], isNull);
           expect(unsent['uncertain_at_ms'], isNull);
+
+          // A selected image model can be ready even when the native tree
+          // has no picture. A new picture should still reach that model.
+          elapsed.stop();
+          final native = _ScreenSamplePort()..visionSettings = {...nativeState, 'frequency': 'normal'};
+          native.releaseNote.complete();
+          native.install();
+          try {
+            visionBehavior = 'ok';
+            final pictures = visionRequests.length, texts = visit.requests.length;
+            visit.replies.addAll([_message(words: ''), _message(words: '')]);
+            observer.start();
+            await _until(() => native.reportedReasons.contains('request_failed'));
+            await _until(() => native.samples >= 2);
+            native.image = {'mime_type': 'image/jpeg', 'width': 1, 'height': 1, 'bytes': base64Decode(imageData)};
+            await _until(() => native.finishCalls > 0);
+            expect(visionRequests, hasLength(pictures + 1));
+            expect(visit.requests, hasLength(texts + 1),
+                reason: 'identical text was already classified while waiting for a picture');
+          } finally {
+            observer.dispose();
+            await pumpEventQueue();
+            native.close();
+          }
         } finally {
           beforeVisionResponse = null;
           observer.dispose();
