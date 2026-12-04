@@ -10,6 +10,7 @@ class PartialGoneConditionsTest {
     private val area = Box(0, 0, 400, 160)
     private val target = Box(20, 20, 380, 70)
     private val loading = PlanSelector.Literal(text = "Loading")
+    private val scopedLoading = loading.copy(within = PlanSelector.Literal(viewId = "status", role = "list"))
 
     private sealed interface Slot {
         data class Read(val node: UiNode) : Slot
@@ -54,24 +55,35 @@ class PartialGoneConditionsTest {
     private fun gone(before: RuntimeFrame, current: RuntimeFrame, selector: PlanSelector = loading) =
         RuntimeConditions.check(PlanCondition.Gone(selector), current, before)
 
-    @Test fun anEnumeratedOriginalRegionCanProveGoneBesideAnIncompleteSibling() {
+    @Test fun anEnumeratedOriginalRegionCannotProveUnscopedGoneBesideAnIncompleteSibling() {
         val before = frame(region(item()), unreadTail())
         val current = frame(region(), unreadTail())
         assertFalse(current.complete)
         assertEquals(SelectorResolution.NotFound, PhoneSelector.resolve(loading, current.formatted))
-        assertEquals(ConditionCheck.Met, gone(before, current))
+        assertEquals(ConditionCheck.Pending, gone(before, current))
     }
 
-    @Test fun aReadReplacementAtTheOriginalRegionCanProveGone() {
-        assertEquals(ConditionCheck.Met, gone(frame(region(item()), unreadTail()),
+    @Test fun aReadReplacementAtTheOriginalRegionCannotProveUnscopedGone() {
+        assertEquals(ConditionCheck.Pending, gone(frame(region(item()), unreadTail()),
             frame(region(item("Ready")), unreadTail())))
     }
 
+    @Test fun anEntireReadScopeCanProveGoneBesideAnIncompleteSibling() {
+        val before = frame(region(item(), scrollable = true), unreadTail())
+        for (remaining in listOf(emptyArray(), arrayOf(item("Ready")))) {
+            val current = frame(region(*remaining, scrollable = true), unreadTail())
+            assertFalse(current.complete)
+            assertEquals(ConditionCheck.Met, gone(before, current, scopedLoading))
+        }
+    }
+
     @Test fun aKnownInvisibleChildDiffersFromAMissingOrUnvisitedChildSlot() {
-        val before = frame(region(item()), unreadTail())
-        assertEquals(ConditionCheck.Met, gone(before, frame(region(Slot.Invisible), unreadTail())))
+        val before = frame(region(item(), scrollable = true), unreadTail())
+        assertEquals(ConditionCheck.Met, gone(before,
+            frame(region(Slot.Invisible, scrollable = true), unreadTail()), scopedLoading))
         for (slot in listOf(Slot.Missing, Slot.Unread))
-            assertEquals(ConditionCheck.Pending, gone(before, frame(region(slot), unreadTail())))
+            assertEquals(ConditionCheck.Pending, gone(before,
+                frame(region(slot, scrollable = true), unreadTail()), scopedLoading))
     }
 
     @Test fun anEmptyShellOrRawChildCountDoesNotAssertThatItsRegionWasRead() {
@@ -90,23 +102,29 @@ class PartialGoneConditionsTest {
         assertEquals(ConditionCheck.Pending, gone(before, current))
     }
 
-    @Test fun OutputOmissionOutsideTheReadOriginalRegionDoesNotBlockGone() {
-        val before = frame(region(item()), unreadTail())
+    @Test fun outputOmissionOutsideTheEntireReadScopeDoesNotBlockGone() {
+        val before = frame(region(item(), scrollable = true), unreadTail())
         val other = captured(Box(0, 200, 400, 800), id = "other", slots = listOf(
-            item("unrelated long text ".repeat(30), Box(20, 200, 380, 250))))
-        val current = frame(region(), other, budget = 80)
+            item("unrelated long text ".repeat(30), Box(20, 200, 380, 250)),
+            item("another long text ".repeat(30), Box(20, 260, 380, 310)),
+            item("third long text ".repeat(30), Box(20, 320, 380, 370)),
+            item("fourth long text ".repeat(30), Box(20, 380, 380, 430))))
+        val current = frame(region(scrollable = true), other, budget = 240)
         assertTrue(current.formatted.hidden > 0)
-        assertEquals(ConditionCheck.Met, gone(before, current))
+        assertTrue(PhoneSelector.resolve(scopedLoading.within!!, current.formatted) is SelectorResolution.Found)
+        assertEquals(ConditionCheck.Met, gone(before, current, scopedLoading))
     }
 
-    @Test fun allPreviouslyMatchedRegionsNeedEvidence() {
+    @Test fun readingAllPreviouslyMatchedRegionsStillCannotProveUnscopedAbsence() {
         val second = Box(0, 160, 400, 300)
         val secondTarget = Box(20, 180, 380, 230)
         val before = frame(region(item()), region(item(bounds = secondTarget), bounds = second, id = "second"), unreadTail())
         val incomplete = frame(region(), region(Slot.Missing, bounds = second, id = "second"), unreadTail())
         assertEquals(ConditionCheck.Pending, gone(before, incomplete))
         val read = frame(region(), region(bounds = second, id = "second"), unreadTail())
-        assertEquals(ConditionCheck.Met, gone(before, read))
+        assertEquals(ConditionCheck.Pending, gone(before, read))
+        val complete = frame(region(), region(bounds = second, id = "second"), complete = true)
+        assertEquals(ConditionCheck.Met, gone(before, complete))
     }
 
     @Test fun unknownOriginWindowOrDuplicateContainerCannotEstablishAbsence() {
@@ -151,17 +169,91 @@ class PartialGoneConditionsTest {
         assertNotNull(NativeGoneConditions.capture(loading, before.copy(targetComplete = false)))
     }
 
-    @Test fun aGoneScopeNeedsItsOwnReadRegionInsteadOfOnlyATargetRectangle() {
+    @Test fun aGoneScopeCannotBeProvenFromItsOldLocationOnAPartialFrame() {
         val before = frame(region(item(), scrollable = true), unreadTail())
         val selector = loading.copy(within = PlanSelector.Literal(viewId = "status", role = "list"))
-        assertEquals(ConditionCheck.Met, gone(before, frame(region(), unreadTail()), selector))
+        assertEquals(ConditionCheck.Pending, gone(before, frame(region(), unreadTail()), selector))
         assertEquals(ConditionCheck.Pending, gone(before, frame(region(Slot.Missing), unreadTail()), selector))
+        assertEquals(ConditionCheck.Met, gone(before, frame(region(), complete = true), selector))
     }
 
-    @Test fun aNumberedReferenceKeepsItsLocalProofWhilePartialCompletionStops() {
+    private fun movedLoadingFrame(id: String = "s9", budget: Int = 240): RuntimeFrame = frame(
+        region(item("Ready"),
+            item("first filler ".repeat(10), Box(20, 80, 380, 130)),
+            item("second filler ".repeat(10), Box(20, 140, 380, 190)),
+            item("third filler ".repeat(10), Box(20, 200, 380, 250)),
+            item(bounds = Box(20, 260, 380, 310)),
+            bounds = Box(0, 0, 400, 400), scrollable = true),
+        unreadTail(), id = id, budget = budget)
+
+    @Test fun aMatchingRowMovedIntoTheOmittedPartOfTheSameListIsNotGone() {
+        val before = frame(region(item(), bounds = Box(0, 0, 400, 400), scrollable = true), unreadTail())
+        val current = movedLoadingFrame()
+        assertTrue(current.formatted.hidden > 0)
+        assertTrue(PhoneSelector.resolve(PlanSelector.Literal(text = "Ready"), current.formatted) is SelectorResolution.Found)
+        assertTrue(PhoneSelector.resolve(scopedLoading.within!!, current.formatted) is SelectorResolution.Found)
+        assertEquals(SelectorResolution.NotFound, PhoneSelector.resolve(scopedLoading, current.formatted))
+        assertTrue(PhoneSelector.resolve(scopedLoading, movedLoadingFrame(budget = 3000).formatted) is SelectorResolution.Found)
+        assertEquals(ConditionCheck.Pending, gone(before, current, scopedLoading))
+        assertEquals(ConditionCheck.Pending, gone(before, current))
+    }
+
+    @Test fun anUnreadListTailCannotBeExcludedByACompleteReplacementCell() {
+        val before = frame(region(item(), scrollable = true), unreadTail())
+        for (tail in listOf(Slot.Missing, Slot.Unread)) {
+            val current = frame(region(item("Ready"), tail, scrollable = true), unreadTail())
+            assertEquals(0, current.formatted.hidden)
+            assertEquals(SelectorResolution.NotFound, PhoneSelector.resolve(scopedLoading, current.formatted))
+            assertEquals(ConditionCheck.Pending, gone(before, current, scopedLoading))
+        }
+    }
+
+    @Test fun aGoneNestedScopeNeedsItsWholeSurvivingOuterScope() {
+        val outerBounds = Box(0, 0, 400, 400)
+        fun outer(vararg children: Slot) = region(*children, bounds = outerBounds, id = "outer", scrollable = true)
+        val inner = region(item(), scrollable = true)
+        val before = frame(outer(Slot.Read(inner)), unreadTail())
+        val selector = loading.copy(within = PlanSelector.Literal(viewId = "status", role = "list",
+            within = PlanSelector.Literal(viewId = "outer", role = "list")))
+        assertEquals(ConditionCheck.Met, gone(before, frame(outer(), unreadTail()), selector))
+        assertEquals(ConditionCheck.Pending, gone(before, frame(outer(Slot.Unread), unreadTail()), selector))
+    }
+
+    @Test fun aMovedMatchWaitsUntilTimeoutWithoutDispatchingTheNextStep() {
+        val reference = frame(region(item(), bounds = Box(0, 0, 400, 400), scrollable = true), unreadTail(), id = "s8")
+        val current = movedLoadingFrame()
+        var reads = 0; var waits = 0; var actions = 0; var time = 0L
+        val host = object : RuntimeHost {
+            override fun nowMs() = time
+            override fun check(): RuntimeStop? = null
+            override fun reference(screenId: String) = reference.takeIf { screenId == "s8" }
+            override fun observe(): RuntimeDispatch { reads++; time++; return RuntimeDispatch(frame = current) }
+            override fun dispatch(action: PlanAction, frame: RuntimeFrame?, target: ScreenElement?, wait: RuntimeWait): RuntimeDispatch {
+                actions++
+                return RuntimeDispatch(frame = current)
+            }
+            override fun await(frame: RuntimeFrame, wait: RuntimeWait): RuntimeDispatch {
+                waits++; time += 10
+                return RuntimeDispatch(frame = current, waitMs = 10,
+                    waitedFor = if (wait.condition!!(current) == ConditionCheck.Met) WaitedFor.EXPECT else WaitedFor.TIMEOUT)
+            }
+        }
+        val result = PhoneInterpreter(host).run(PhonePlan(listOf(
+            PlanStep(PlanAction.Wait(PlanCondition.Gone(loading.copy(within = PlanSelector.Id("s8", 1)))), timeoutMs = 10),
+            PlanStep(PlanAction.Back))), { 1000 - time })
+        assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+        assertEquals(1, reads)
+        assertEquals(1, waits)
+        assertEquals(0, actions)
+        assertEquals(11L, time)
+        assertEquals(WaitedFor.TIMEOUT, result.steps.single().waitedFor)
+        assertEquals(current.snapshot.text, result.screen)
+    }
+
+    @Test fun aNumberedScopeKeepsItsCompleteScopeProofWhilePartialCompletionStops() {
         for (readCompleteFrame in listOf(false, true)) {
-            val reference = frame(region(item()), unreadTail(), id = "s8")
-            val current = frame(region(), unreadTail(), id = "s9")
+            val reference = frame(region(item(), scrollable = true), unreadTail(), id = "s8")
+            val current = frame(region(scrollable = true), unreadTail(), id = "s9")
             val complete = frame(region(), id = "s10", complete = true)
             var reads = 0; var waits = 0; var time = 0L
             val host = object : RuntimeHost {
@@ -178,7 +270,7 @@ class PartialGoneConditionsTest {
                 }
             }
             val steps = mutableListOf(PlanStep(
-                PlanAction.Wait(PlanCondition.Gone(PlanSelector.Id("s8", 1))), timeoutMs = 10))
+                PlanAction.Wait(PlanCondition.Gone(loading.copy(within = PlanSelector.Id("s8", 1)))), timeoutMs = 10))
             if (readCompleteFrame) steps += PlanStep(PlanAction.Read)
             val result = PhoneInterpreter(host).run(PhonePlan(steps), { 1000 - time })
             assertEquals(if (readCompleteFrame) PlanOutcome.DONE else PlanOutcome.STOPPED, result.outcome)
