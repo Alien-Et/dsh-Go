@@ -16,12 +16,13 @@ class BackgroundNativeGrantsTest {
 
     @Test fun reopeningTheConfirmedDisplayRestoresOnlyTheAlreadyBoundSameApp() {
         val grants = onDisplay()
-        val old = grants.issue(app)
-        val otherApp = grants.issue(other)
-        val otherProfile = grants.issue(profile)
+        val old = checkNotNull(grants.issue(app))
+        val otherApp = checkNotNull(grants.issue(other))
+        val otherProfile = checkNotNull(grants.issue(profile))
         repeat(2) {
             val launch = grants.beginLaunch(app, grants::revoke)
             assertFalse(grants.allows(old))
+            assertNull(grants.issue(app))
             grants.finishLaunch(launch, 7, app)
             assertTrue(grants.allows(old))
             assertFalse(grants.allows(otherApp))
@@ -32,7 +33,7 @@ class BackgroundNativeGrantsTest {
     @Test fun changedDisplayAppOrUnreadableResultDiscardsOldReferences() {
         for ((id, shown) in listOf(null to app, 8 to app, 7 to other, 7 to profile, 7 to null)) {
             val grants = onDisplay()
-            val old = grants.issue(app)
+            val old = checkNotNull(grants.issue(app))
             val launch = grants.beginLaunch(app, grants::revoke)
             grants.finishLaunch(launch, id, shown)
             assertFalse(grants.allows(old))
@@ -42,7 +43,7 @@ class BackgroundNativeGrantsTest {
     @Test fun revokedOrSupersededLaunchNeverRestoresAnOlderReference() {
         for (superseded in listOf(false, true)) {
             val grants = onDisplay()
-            val old = grants.issue(app)
+            val old = checkNotNull(grants.issue(app))
             val launch = grants.beginLaunch(app, grants::revoke)
             if (superseded) {
                 val next = grants.beginLaunch(other, grants::revoke)
@@ -56,13 +57,14 @@ class BackgroundNativeGrantsTest {
     @Test fun theFirstOpenAfterARevocationCannotReusePreFailureDisplayEvidence() {
         val grants = onDisplay()
         val failed = grants.beginLaunch(app, grants::revoke)
+        assertNull(grants.issue(app))
         grants.revoke()
         grants.finishLaunch(failed, 7, app)
-        val unconfirmed = grants.issue(app)
+        val unconfirmed = checkNotNull(grants.issue(app))
         val first = grants.beginLaunch(app, grants::revoke)
         grants.finishLaunch(first, 7, app)
         assertFalse(grants.allows(unconfirmed))
-        val confirmed = grants.issue(app)
+        val confirmed = checkNotNull(grants.issue(app))
         val second = grants.beginLaunch(app, grants::revoke)
         grants.finishLaunch(second, 7, app)
         assertTrue(grants.allows(confirmed))
@@ -71,7 +73,7 @@ class BackgroundNativeGrantsTest {
 
     @Test fun anUnpinnedOrDifferentOriginalAppCannotInheritBindings() {
         val grants = onDisplay()
-        val old = grants.issue(app)
+        val old = checkNotNull(grants.issue(app))
         val launch = grants.beginLaunch(null, grants::revoke)
         grants.finishLaunch(launch, 7, app)
         assertFalse(grants.allows(old))

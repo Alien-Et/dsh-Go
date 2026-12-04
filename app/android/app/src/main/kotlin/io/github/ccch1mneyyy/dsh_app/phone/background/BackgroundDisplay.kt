@@ -143,7 +143,8 @@ class BackgroundDisplay internal constructor(
         if (resourceIo.previewClosed() || !allowed()) return null
         return synchronized(nativeGrants) {
             val screen = numberedScreens.firstOrNull { it.id == screenId } ?: return null
-            NativeScreenReference(this, nativeGrants.issue(screen.target), screen, allowed)
+            val grant = nativeGrants.issue(screen.target) ?: return null
+            NativeScreenReference(this, grant, screen, allowed)
         }
     }
 

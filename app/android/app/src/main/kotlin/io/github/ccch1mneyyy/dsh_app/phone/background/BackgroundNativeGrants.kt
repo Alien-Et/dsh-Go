@@ -12,8 +12,10 @@ internal class BackgroundNativeGrants {
     private var display: Int? = null
     private var pending: Launch? = null
 
-    @Synchronized fun issue(app: PhoneAppIdentity) = Grant(app).also { issued[it] = Unit }
-    @Synchronized fun allows(grant: Grant) = issued.containsKey(grant)
+    @Synchronized fun issue(app: PhoneAppIdentity): Grant? =
+        if (pending == null) Grant(app).also { issued[it] = Unit } else null
+
+    @Synchronized fun allows(grant: Grant) = pending == null && issued.containsKey(grant)
 
     @Synchronized fun revoke() {
         issued.clear()
