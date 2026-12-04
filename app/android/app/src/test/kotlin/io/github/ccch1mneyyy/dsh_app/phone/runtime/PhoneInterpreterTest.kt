@@ -60,6 +60,7 @@ class PhoneInterpreterTest {
         var haltAtCheck: Int? = null
         var observeFailure: RuntimeStop? = null
         var dispatchFailure: RuntimeStop? = null
+        var dispatchMessage: String? = null
         var dispatchObservation: (() -> RuntimeFrame?)? = null
         var collection: String? = null
         var observeTreeNodes: Long? = null
@@ -105,7 +106,7 @@ class PhoneInterpreterTest {
             // Driver snapshots may replace the reference cache; plans already bound their ids.
             references.clear()
             references[current.snapshot.id] = current
-            return await(current, wait).copy(output = collection.takeIf { action is PlanAction.Collect },
+            return await(current, wait).copy(message = dispatchMessage, output = collection.takeIf { action is PlanAction.Collect },
                 frame = current.takeUnless { actions.size == dispatchFrameNullAt })
         }
         private fun interrupt(): Nothing {
@@ -151,7 +152,10 @@ class PhoneInterpreterTest {
                     FormattedScreen(it.text, it.elements, it.textNodes, it.poorTree, it.keys, hidden = 1)
                 })
             }
-            val host = Host(before).apply { dispatchFrameNullAt = 1 }
+            val host = Host(before).apply {
+                dispatchFrameNullAt = 1
+                dispatchMessage = "key accepted without a postread"
+            }
             val result = execute(host, PlanStep(PlanAction.Read), PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK)))
             val complete = coverage == "complete"
             assertEquals(coverage, if (complete) PlanOutcome.DONE else PlanOutcome.STOPPED, result.outcome)
@@ -161,6 +165,8 @@ class PhoneInterpreterTest {
             assertEquals(1, host.actions.size)
             assertEquals(1, host.observes)
             assertEquals(1, host.awaits)
+            assertTrue(checkNotNull(result.message).contains("key accepted without a postread"))
+            assertEquals(10L, host.now)
             if (!complete) assertTrue(checkNotNull(result.message).contains("尚不能确认计划完成"))
         }
     }

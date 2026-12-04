@@ -95,6 +95,8 @@ class PhoneRuntimeCoreTest {
             var resolvedTarget: (TargetInfo) -> TargetInfo = { it }
             var actionOk = true
             var actionReceipt: ActionResult? = null
+            var actionMessage: String? = null
+            var actionReadPackages: Set<String>? = null
             var settleDurationMs: Long? = null
             var dispatchCapture: (() -> RuntimeFrame?)? = null
             var beforeAction: ((PhoneAction, RuntimeWait?) -> Unit)? = null
@@ -209,12 +211,19 @@ class PhoneRuntimeCoreTest {
                     else ScreenDigest.text(previous?.snapshot?.id, previous?.formatted, captured.id, checkNotNull(latest).formatted)
                 val snapshot = captured.copy(text = text + actionScreenSuffix(captured.id))
                 waiting.current()?.let(::settle)
-                return ActionResult(actionOk, "${action.javaClass.simpleName} done", snapshot)
+                return ActionResult(actionOk, actionMessage ?: "${action.javaClass.simpleName} done", snapshot)
             }
             override fun perform(action: PhoneAction, allowed: () -> Boolean,
                                  coordinateAdmission: ((() -> Boolean) -> Boolean)?): ActionResult {
                 val admitted = if (action is PhoneAction.TapXY) coordinateAdmission?.invoke { true } ?: allowed() else allowed()
                 return if (admitted) perform(action) else ActionResult(false, "not admitted")
+            }
+            override fun perform(action: PhoneAction, allowed: () -> Boolean,
+                                 coordinateAdmission: ((() -> Boolean) -> Boolean)?,
+                                 actionSourcesAllowed: (Set<String>) -> Boolean): ActionResult {
+                // Model sources reported by the native action's existing capture.
+                actionReadPackages?.let { if (!actionSourcesAllowed(it)) return ActionResult(false, "sources refused") }
+                return perform(action, allowed, coordinateAdmission)
             }
             override fun open(target: PhoneAppIdentity): ActionResult {
                 waiting.current()?.request?.onBeforeDispatch?.let { it(runtimeBaseline()) }
@@ -428,6 +437,91 @@ class PhoneRuntimeCoreTest {
             assertEquals(0, driver.observeCalls)
             assertEquals(0, driver.reads)
             assertFalse(f.lastOutput!!.isError)
+        }
+    }
+
+    @Test fun partialFinalReceiptsRetainAcknowledgementsWithTheirOriginalReadSources() {
+        for (screen in PhoneScreen.entries) for (type in listOf(false, true))
+            for (postread in listOf(false, true))
+                for (denied in listOf(null, "sample.app", "capture.app", "unrelated.app")) Fixture().use { f ->
+                    val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                    val receipt = "Native accepted receipt-only-label with written-value"
+                    driver.nodes = if (type) listOf(input()) else listOf(button("Continue"))
+                    driver.completeRead = postread
+                    driver.actionReadPackages = setOf("capture.app")
+                    if (postread) {
+                        driver.actionMessage = receipt
+                        f.afterAction = { driver.completeRead = false }
+                    } else driver.actionReceipt = ActionResult(true, receipt)
+                    if (denied != null) {
+                        f.policyReadDeniedPackages = listOf(denied)
+                        if (postread) f.afterRuntimeFrame = {
+                            if (driver.counter == 2) {
+                                // Dispatch sees its allowed snapshot; final publication sees the revocation.
+                                f.policyReadCountdown = 2
+                                f.afterRuntimeFrame = {}
+                            }
+                        } else f.afterAction = { f.policyReadCountdown = 2 }
+                    }
+                    val action = if (type) mapOf("do" to "type", "on" to mapOf("role" to "input"),
+                        "text" to "written-value") else tap("Continue")
+                    f.runOn(screen, action)
+                    val output = checkNotNull(f.lastOutput)
+                    val result = checkNotNull(output.nativePlanResult)
+                    val message = checkNotNull(result.message)
+                    val label = "$screen type=$type postread=$postread denied=$denied: $message"
+                    assertEquals(label, PlanOutcome.STOPPED, result.outcome)
+                    assertEquals(1, result.stoppedAt)
+                    assertTrue(result.steps.single().completed)
+                    assertTrue(label, message.contains("尚不能确认计划完成"))
+                    val readable = denied == null || denied == "unrelated.app"
+                    assertEquals(label, readable, message.contains(receipt))
+                    if (!readable) {
+                        assertFalse(label, message.contains("receipt-only-label"))
+                        assertFalse(label, message.contains("written-value"))
+                        assertTrue(label, message.contains(if (type) "输入操作已获系统确认" else "本步动作已获系统确认"))
+                    }
+                    if (denied != null) assertEquals(listOf(denied), f.policies.denyPackages)
+                    val model = Json.parseStrict(mcpText(output)) as Map<*, *>
+                    assertEquals(message, model["message"])
+                    assertEquals(1, f.actions.size)
+                    assertEquals(1, driver.observeCalls)
+                    assertEquals(if (postread) 2 else 1, driver.reads)
+                    assertEquals(if (postread) 7L else 0L, result.steps.single().waitMs)
+                    assertEquals(if (postread) 16L else 7L, f.time.get() - 1000)
+                }
+    }
+
+    @Test fun aPartialFinalPageDoesNotCreateAnAcknowledgementForASkippedAction() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.completeRead = false
+            f.runOn(screen, tap("Missing", "optional" to true))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertTrue(result.steps.single().completed)
+            assertTrue(result.steps.single().skipped)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(checkNotNull(result.message).contains("尚不能确认计划完成"))
+            assertFalse(result.message!!.contains("已获系统确认"))
+            assertEquals(1, driver.reads)
+        }
+    }
+
+    @Test fun missingOrUnconfirmedReceiptsAreNotPromotedByPartialFinalization() {
+        for (screen in PhoneScreen.entries) for (failure in listOf("unconfirmed", "exception", "retired")) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.completeRead = false
+            driver.actionReceipt = ActionResult(failure == "retired", "receipt-only-label")
+            if (failure == "exception") f.afterAction = { throw IllegalStateException("native disconnected") }
+            if (failure == "retired") f.afterAction = { f.tasks.stop("owner retired") }
+            f.runOn(screen, tap("继续"))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertEquals(1, f.actions.size)
+            assertFalse(result.message.orEmpty().contains("已获系统确认"))
+            assertEquals(failure == "unconfirmed", result.message.orEmpty().contains("receipt-only-label"))
+            if (failure == "exception") assertFalse(result.steps.single().completed)
         }
     }
 
@@ -3057,6 +3151,31 @@ class PhoneRuntimeCoreTest {
             assertNotNull(body)
             val model = Json.parseStrict(mcpText(output)) as Map<*, *>
             assertEquals(body, model["message"])
+        }
+    }
+
+    @Test fun aPartialFinalCollectionIsPublishedOnceEvenAfterAnOptionalSkip() {
+        for (screen in PhoneScreen.entries) for (optionalTail in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            driver.completeRead = false
+            val collect = mapOf("do" to "collect", "on" to mapOf("role" to "list"))
+            val plan = listOf(collect) + if (optionalTail) listOf(tap("Missing", "optional" to true)) else emptyList()
+            f.runOn(screen, *plan.toTypedArray())
+            val output = checkNotNull(f.lastOutput)
+            val result = checkNotNull(output.nativePlanResult)
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            val body = checkNotNull(result.steps.first().output)
+            val model = Json.parseStrict(mcpText(output)) as Map<*, *>
+            val message = model["message"] as String
+            assertEquals(message, 1, message.windowed(body.length).count { it == body })
+            assertTrue(message, message.contains("尚不能确认计划完成"))
+            assertFalse(checkNotNull(result.message).contains(body))
+            if (optionalTail) assertTrue(result.steps.last().skipped)
+            assertEquals(1, driver.collectRequests.size)
+            assertEquals(2, driver.reads)
+            assertTrue(f.actions.isEmpty())
         }
     }
 
