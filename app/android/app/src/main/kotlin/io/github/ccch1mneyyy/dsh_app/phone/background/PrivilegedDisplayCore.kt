@@ -658,7 +658,7 @@ class PrivilegedDisplayCore internal constructor(
             readC2Tree(it, run, TargetContract.ZH_TEXT, phase)
         }
         val before = read()
-        val shot = capture(targetFrame = TargetFrameCheck(run, phase, before.patternBounds, frameWidth, frameHeight))
+        val shot = capture(wantImage = false, targetFrame = TargetFrameCheck(run, phase, before.patternBounds, frameWidth, frameHeight))
             ?: throw Fault("targetFrameUnavailable")
         if (shot.targetMatched != true) throw Fault("targetFrameMismatch")
         val after = read()
@@ -1093,7 +1093,9 @@ class PrivilegedDisplayCore internal constructor(
         val scopeNow = coordinateScope(shown.identity)
         response.putString(Proto.FG_PKG, pkg)
         response.putBoolean(Proto.PORTRAIT, height >= width)
-        val captureResult = runCatching { tracePhase("dsh.bg.capture") { capture(localVisual || coordinates || coordinatePost != null) } }
+        val captureResult = runCatching {
+            tracePhase("dsh.bg.capture") { capture(wantImage, localVisual || coordinates || coordinatePost != null) }
+        }
         val captureFailure = captureResult.exceptionOrNull()
         if (captureFailure is InterruptedException ||
             captureFailure is Fault && captureFailure.code == "cancelled") throw captureFailure
@@ -1135,7 +1137,7 @@ class PrivilegedDisplayCore internal constructor(
         // The typing unlock changes permission to write, never permission to reveal a secret.
         if (wantImage && shot != null) {
             if (tree != null && tree.complete && !tree.hasSecrets) {
-                response.putByteArray("imageBytes", shot.jpeg)
+                response.putByteArray("imageBytes", checkNotNull(shot.jpeg))
                 response.putString("imageMime", "image/jpeg")
             } else {
                 response.putBoolean(Proto.IMAGE_OMITTED, true)
@@ -1346,10 +1348,10 @@ class PrivilegedDisplayCore internal constructor(
         return runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrNull()
     }
 
-    private class CaptureResult(val jpeg: ByteArray, val raw: BackgroundPreviewState.RawFrame?, val local: ImageObservation?, val targetMatched: Boolean? = null)
+    private class CaptureResult(val jpeg: ByteArray?, val raw: BackgroundPreviewState.RawFrame?, val local: ImageObservation?, val targetMatched: Boolean? = null)
 
     /** Null means only absent/black frames; other capture failures remain distinguishable. */
-    private fun capture(localVisual: Boolean = false, targetFrame: TargetFrameCheck? = null): CaptureResult? {
+    private fun capture(wantImage: Boolean, localVisual: Boolean = false, targetFrame: TargetFrameCheck? = null): CaptureResult? {
         val ir = lock.withLock {
             if (pendingReader != null || readerAllocationUncertain) throw Fault("releasePending")
             val vd = display ?: throw Fault("displayMissing")
@@ -1396,10 +1398,11 @@ class PrivilegedDisplayCore internal constructor(
                             BackgroundFrameReadiness.Next.NOT_READY -> return null
                             BackgroundFrameReadiness.Next.RETRY -> Unit
                             BackgroundFrameReadiness.Next.READY -> {
-                                val buffer = ByteArrayOutputStream()
-                                tracePhase("dsh.bg.jpeg") {
-                                    bitmap.compress(Bitmap.CompressFormat.JPEG, 80, buffer)
-                                }
+                                val jpeg = if (wantImage) ByteArrayOutputStream().also { buffer ->
+                                    tracePhase("dsh.bg.jpeg") {
+                                        bitmap.compress(Bitmap.CompressFormat.JPEG, 80, buffer)
+                                    }
+                                } else null
                                 // Reuse the already-copied RGBA buffer only for an active local preview.
                                 // No JPEG decode round-trip: both preview sources compare identical pixels.
                                 val raw = if (preview.acceptsCandidate())
@@ -1411,7 +1414,7 @@ class PrivilegedDisplayCore internal constructor(
                                     }
                                     ImageObservation(ImageGeometry(0, 0, 1f, 1f, width, height), capturedAt, frame)
                                 } catch (_: Exception) { null } else null
-                                return CaptureResult(buffer.toByteArray(), raw, local, targetFrame?.matches(bitmap))
+                                return CaptureResult(jpeg?.toByteArray(), raw, local, targetFrame?.matches(bitmap))
                             }
                         }
                     } finally { bitmap.recycle() }
