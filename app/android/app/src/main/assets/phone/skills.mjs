@@ -80,6 +80,8 @@ function userHint(messages) {
 }
 
 export function selectSkills(skills, hint) {
+  const available = skills.filter(skill => skill.state !== 'suspended');
+  if (available.length < 2) return available;
   const tokens = new Set([...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(hint)]
     .filter(part => part.isWordLike && part.segment.length > 1).map(part => part.segment));
   const score = skill => {
@@ -87,10 +89,11 @@ export function selectSkills(skills, hint) {
     return skill.apps.filter(app => hint.includes(app.toLowerCase())).length * 20 +
       [...tokens].filter(word => words.includes(word)).length * 2;
   };
-  return skills.filter(skill => skill.state !== 'suspended').sort((a, b) =>
-    score(b) - score(a) || (b.updatedAt - a.updatedAt) || a.name.localeCompare(b.name))
-    .slice(0, MAX_INDEX).sort((a, b) => (a.state === 'active' ? 0 : 1) - (b.state === 'active' ? 0 : 1) ||
-      score(b) - score(a) || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name));
+  const scores = new Map();
+  for (const skill of available) scores.set(skill, score(skill));
+  available.sort((a, b) => scores.get(b) - scores.get(a) || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name));
+  // Stable sort keeps each state's relevance order within the selected forty.
+  return available.slice(0, MAX_INDEX).sort((a, b) => Number(b.state === 'active') - Number(a.state === 'active'));
 }
 
 export async function guestPhoneNames(directory = '/root/.dsh/skills') {
