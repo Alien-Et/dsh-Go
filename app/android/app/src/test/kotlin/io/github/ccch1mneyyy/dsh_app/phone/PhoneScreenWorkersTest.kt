@@ -86,7 +86,7 @@ class PhoneScreenWorkersTest {
         override fun close() { pool.shutdownNow(); main.shutdown(); backgrounds.toList().forEach { it.shutdown() } }
     }
     private fun probeLane(worker: SerialWorker): SerialWorker.Outcome<Unit> =
-        worker.run(100, 100) { Unit }
+        worker.run(100, 100) {}
 
     private fun waitFor(latch: CountDownLatch) { assertTrue(latch.await(5, TimeUnit.SECONDS)) }
     private fun hold(latch: CountDownLatch, interrupted: CountDownLatch? = null) {
