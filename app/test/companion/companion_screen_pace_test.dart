@@ -196,6 +196,7 @@ void main() {
   test('clock changes are the same observation while other numbers remain news', () {
     for (final (earlier, line) in [
       ('都1点了还不睡。', '都1点05了还不睡。'),
+      ('都1点钟了还不睡。', '都1点05了还不睡。'),
       ('都1点了还不睡。', '都01:05了还不睡。'),
       ('都一点了还不睡。', '都一点零五分了还不睡。'),
       ('已经23:59了，该休息了。', '已经00:01了，该休息了。'),
@@ -214,6 +215,9 @@ void main() {
       ('还剩1点5分钟就结束。', '还剩2点5分钟就结束。'),
       ('这12点建议很实用。', '这13点建议很实用。'),
       ('已经1点5小时了。', '已经2点5小时了。'),
+      ('已经1点5分钟了。', '已经2点5分钟了。'),
+      ('已经1点五分钟了。', '已经2点五分钟了。'),
+      ('已经01:10:05分钟了。', '已经02:10:05分钟了。'),
     ]) {
       expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), isFalse, reason: '$earlier → $line');
     }
