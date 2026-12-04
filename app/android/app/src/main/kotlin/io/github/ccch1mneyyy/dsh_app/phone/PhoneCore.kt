@@ -2600,7 +2600,7 @@ class PhoneCore(
             summary = summary,
             decision = if (res.ok) decision else submitDecision ?: policyFailure.get()?.decision ?:
                 if (deadline?.wasCancelled() == true) "stopped" else if (res.deadlineReached) "timeout"
-                else matchingFailure?.decision?.takeIf { it == "ambiguous" } ?: "failed",
+                else matchingFailure?.decision ?: "failed",
             targetSensitive = target?.takeIf { res.ok }?.let {
                 SafetyRules.isSecretTarget(it) || SafetyRules.sensitiveWord(it.label, it.viewId) != null
             },
