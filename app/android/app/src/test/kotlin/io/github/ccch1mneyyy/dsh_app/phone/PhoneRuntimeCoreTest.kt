@@ -2482,6 +2482,7 @@ class PhoneRuntimeCoreTest {
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             driver.nodes = listOf(button("搜索"))
             driver.beforeAction = { action, wait ->
+                assertEquals(action is PhoneAction.Tap, wait?.preparingInput)
                 if (action is PhoneAction.Type) {
                     assertTrue(action.requiresPreparedFocus)
                     assertNull("prepared TYPE must retain the snapshot target, not reselect a literal", wait?.dispatchSelector)

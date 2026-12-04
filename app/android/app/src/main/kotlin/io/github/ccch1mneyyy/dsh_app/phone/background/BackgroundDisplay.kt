@@ -1090,7 +1090,10 @@ class BackgroundDisplay internal constructor(
         val overflow = (response.get(Proto.ELEMENT_OVERFLOW) as? Int)?.takeIf {
             it >= 0 && response.get(Proto.COUNT) == decoded.size
         }
-        lastElements = elements
+        // Preparation matches native bounds, but only for rows present in this public result.
+        val targetElements = if (compactRuntime && runtimeWaits.current()?.request?.preparingInput == true)
+            decoded.take(elements.size) else elements
+        lastElements = targetElements
         lastScreenId = id
         val poor = response.getBoolean(Proto.POOR)
         val portrait = response.getBoolean(Proto.PORTRAIT, true)
@@ -1144,7 +1147,7 @@ class BackgroundDisplay internal constructor(
             BackgroundDispatchObservation.readPackages(pkg, response.get(Proto.DISPATCH_READ_PACKAGES)) else null
         return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = false, poorTree = poor,
             image = shownImage, imageMime = if (shownImage == null) null else response.getString("imageMime"),
-            readPackages = targetReadSources ?: setOf(pkg)).also { rememberRuntime(it, response, elements, shownLocal) }
+            readPackages = targetReadSources ?: setOf(pkg)).also { rememberRuntime(it, response, targetElements, shownLocal) }
     }
 
     private fun runtimeCondition() = collecting.get() != true && runtimeWaits.current()?.request?.condition != null

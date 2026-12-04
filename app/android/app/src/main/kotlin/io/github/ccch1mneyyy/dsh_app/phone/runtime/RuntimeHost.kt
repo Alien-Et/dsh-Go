@@ -66,6 +66,8 @@ data class RuntimeWait(
     internal val dispatchTargetAuthorization: (() -> DispatchTargetAuthorization?)? = null,
     /** Actual native target metadata from this dispatch, not reconstructed from rendered labels. */
     internal val onDispatchTargetObserved: ((io.github.ccch1mneyyy.dsh_app.phone.TargetInfo) -> Unit)? = null,
+    /** The preparing tap needs native bounds of its published rows to identify the following input. */
+    internal val preparingInput: Boolean = false,
 ) {
     internal fun shouldStopForSensitive(hidden: Boolean): Boolean = stopOnSensitive && hidden
 }
