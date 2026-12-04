@@ -597,11 +597,14 @@ class CompanionAgent extends ChangeNotifier {
           data['events'] = visible;
         }
       }
-      final context = data.isEmpty ? null : CompanionTurnContext(
+      // Rebuilt for the trimmed history; the followup she just showed travels with it.
+      final trimmed = CompanionTurnContext(
         data, run.context?.eventIds ?? const [],
         sampledAt: run.context?.sampledAt ?? DateTime.fromMillisecondsSinceEpoch(run.source['said_at_utc']! as int, isUtc: true),
         hasClock: run.context?.hasClock ?? false,
+        visibleMemoryFollowup: run.context?.visibleMemoryFollowup,
       );
+      final context = trimmed.isEmpty ? null : trimmed;
       final messages = companionRequestMessages(
         [for (final line in lines) (role: line.role, text: line.text)],
         context: context,
