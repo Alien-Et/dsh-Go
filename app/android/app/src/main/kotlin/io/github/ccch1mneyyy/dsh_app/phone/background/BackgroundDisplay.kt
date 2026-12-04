@@ -310,7 +310,8 @@ class BackgroundDisplay internal constructor(
         observeFrame(detail, image, true, automaticImage)
 
     private fun observeFrame(detail: Boolean, image: Boolean, requestLocalText: Boolean, automaticImage: Boolean = false,
-                             referenceTarget: PhoneAppIdentity? = null, nativeRequest: Map<String, Any?>? = null): ScreenSnapshot {
+                             referenceTarget: PhoneAppIdentity? = null, nativeRequest: Map<String, Any?>? = null,
+                             checkDeadline: Boolean = false): ScreenSnapshot {
         coordinateImage.clear()
         val started = SystemClock.uptimeMillis()
         val ocrEpoch = if (requestLocalText) localOcr?.enabledEpoch() else null
@@ -328,13 +329,14 @@ class BackgroundDisplay internal constructor(
             nativeRequest?.let { targetFields(this, it) }
         }
         val response = try {
-            resourceIo.call { OwnerScopeProtocol.execute(channel(), ownerToken, request) }
+            if (checkDeadline) observeWithinBudget(request)
+            else resourceIo.call { OwnerScopeProtocol.execute(channel(), ownerToken, request) }
         } catch (e: Exception) {
             clearSnapshot()
             throw e
-        }
+        } ?: throw ParentReadDeadline()
         requireObservation(response.getBoolean(Proto.OK), response.getString(Proto.ERROR), response.getString(Proto.ERROR_DETAIL))
-        val shown = shownApp(response) ?: return emptySnapshot(response)
+        val shown = shownApp(response, referenceTarget) ?: return emptySnapshot(response)
         // Local OCR follows the app actually read, under that app's own permission.
         val local = if (requestLocalText) readLocalText(response, shown, ocrEpoch, started) else null
         return ocrSnapshot(response, shown, false, image || (automaticImage && response.get(Proto.POOR) == true), local, ocrEpoch)
@@ -434,13 +436,22 @@ class BackgroundDisplay internal constructor(
     }
 
     /** The app a reply names as on top; null when the screen shows none. */
-    private fun shownApp(response: Bundle): PhoneAppIdentity? {
+    private fun shownApp(response: Bundle, referenceTarget: PhoneAppIdentity? = null): PhoneAppIdentity? {
         val pkg = response.getString(Proto.PKG) ?: return null
         // An unreadable uid is not a different app: keep the one already known for this package.
         // Another package without any uid (task info and package lookup both failed) cannot be read.
-        return TargetIdentity.shown(pkg, response.get(Proto.TARGET_UID))
-            ?: currentTarget?.takeIf { it.packageName == pkg }
-            ?: throw IllegalStateException(Reasons.of("treeUnavailable"))
+        val uid = response.get(Proto.TARGET_UID)
+        TargetIdentity.shown(pkg, uid)?.let { return it }
+        val current = currentTarget?.takeIf { it.packageName == pkg }
+        if (referenceTarget?.packageName == pkg) {
+            // An ordinary read can reuse its requested package, except when known profiles disagree.
+            check(uid == null && (current == null || current == referenceTarget) &&
+                BackgroundObserveTarget.sourceMatches(referenceTarget, response::get)) {
+                Reasons.of("targetIdentityUnavailable")
+            }
+            return referenceTarget
+        }
+        return current ?: throw IllegalStateException(Reasons.of("treeUnavailable"))
     }
 
     override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?): CollectResult =
@@ -454,7 +465,11 @@ class BackgroundDisplay internal constructor(
         val previous = collecting.get()
         collecting.set(true)
         val result = try { collectPages(screenId, listElementId, maxPages, until, allowed, canRead) }
-        finally { if (previous == null) collecting.remove() else collecting.set(previous) }
+        catch (error: ParentReadDeadline) {
+            if (!parentReadStopped()) throw error
+            return CollectResult(emptyList(), 0, Reasons.of("deadlineReached", null, actionAttempted = false),
+                null, deadlineReached = true)
+        } finally { if (previous == null) collecting.remove() else collecting.set(previous) }
         val scope = runtimeWaits.current()
         if (previous == true || scope?.request?.condition == null || !allowed() ||
             result.stopReason !in setOf("listEnd", "pageLimit", "untilMatched")) return result
@@ -480,7 +495,8 @@ class BackgroundDisplay internal constructor(
                 val detail = first && scope?.request?.onBeforeDispatch != null
                 firstRead = false
                 val snapshot = observeFrame(detail, false, false,
-                    referenceTarget = original.target.takeIf { first }, nativeRequest = fields)
+                    referenceTarget = original.target.takeIf { first }, nativeRequest = fields,
+                    checkDeadline = detail && scope?.request?.deadlineElapsedMs != null)
                 val response = checkNotNull(lastRuntimeResponse)
                 check(lastScreenId == snapshot.id)
                 BackgroundCollect.Page(snapshot, lastElements, response::get)
@@ -1277,6 +1293,22 @@ class BackgroundDisplay internal constructor(
         scope?.stop === parentReadDeadlineStop && !caller.isInterrupted && mayUse() && !resourceIo.previewClosed()
 
     private fun readRuntimeResponse(invalidateOnFailure: Boolean = true, pixels: Boolean = false, allowPending: Boolean = false): Bundle? {
+        val target = currentTarget ?: throw IllegalStateException("后台屏还没有打开应用") // l10n:keep
+        val request = Bundle().apply {
+            putString(Proto.OP, Proto.OP_OBSERVE); putString(Proto.OWNER, ownerToken)
+            putTarget(this, target); putOpened(this)
+            putBoolean(Proto.DETAIL, true); putBoolean(Proto.WANT_IMAGE, pixels)
+            if (pixels && coordinateSupported) putInt(Proto.BACKGROUND_COORDINATES, 1)
+            putBoolean(Proto.LOCAL_VISUAL, true)
+        }
+        val reply = observeWithinBudget(request) ?: return null
+        return BackgroundRuntime.observation(reply, reply.getBoolean(Proto.OK), reply.getString(Proto.ERROR), allowPending) {
+            if (invalidateOnFailure) requireObservation(reply.getBoolean(Proto.OK), reply.getString(Proto.ERROR), reply.getString(Proto.ERROR_DETAIL))
+            else check(reply.getBoolean(Proto.OK)) { Reasons.of(reply.getString(Proto.ERROR), reply.getString(Proto.ERROR_DETAIL)) }
+        }
+    }
+
+    private fun observeWithinBudget(request: Bundle): Bundle? {
         val caller = Thread.currentThread()
         val scope = runtimeWaits.current()
         val requestScope = scope?.request
@@ -1288,14 +1320,6 @@ class BackgroundDisplay internal constructor(
             val allowed = running && mayUse() && !resourceIo.previewClosed()
             if (!allowed && deniedActive == null) deniedActive = running
             return allowed
-        }
-        val target = currentTarget ?: throw IllegalStateException("后台屏还没有打开应用") // l10n:keep
-        val request = Bundle().apply {
-            putString(Proto.OP, Proto.OP_OBSERVE); putString(Proto.OWNER, ownerToken)
-            putTarget(this, target); putOpened(this)
-            putBoolean(Proto.DETAIL, true); putBoolean(Proto.WANT_IMAGE, pixels)
-            if (pixels && coordinateSupported) putInt(Proto.BACKGROUND_COORDINATES, 1)
-            putBoolean(Proto.LOCAL_VISUAL, true)
         }
         val reply = dispatch(::allowed) { OwnerScopeProtocol.execute(channel(), ownerToken, request, it) }
             ?: if (requestScope?.deadlineElapsedMs != null) {
@@ -1311,10 +1335,7 @@ class BackgroundDisplay internal constructor(
             throw InterruptedException()
         }
         check(mayUse() && !resourceIo.previewClosed()) { Reasons.of("deviceUnavailable") }
-        return BackgroundRuntime.observation(reply, reply.getBoolean(Proto.OK), reply.getString(Proto.ERROR), allowPending) {
-            if (invalidateOnFailure) requireObservation(reply.getBoolean(Proto.OK), reply.getString(Proto.ERROR), reply.getString(Proto.ERROR_DETAIL))
-            else check(reply.getBoolean(Proto.OK)) { Reasons.of(reply.getString(Proto.ERROR), reply.getString(Proto.ERROR_DETAIL)) }
-        }
+        return reply
     }
 
     private fun privateRuntimeFrame(reply: Bundle): RuntimeFrame {
