@@ -118,6 +118,18 @@ void main() {
     expect(ambiguous.verifyEvidence(['Trip']), isNull);
     expect(ambiguous.verifyEvidence(['Saved · Trip']), isNull);
 
+    for (final state in ['x) "OK"', 'x) OK']) {
+      const childLabel = '输入框(F';
+      final row = '[1] $childLabel · $state';
+      final wrapper = PhoneOperatorScreen('$header\n$row');
+      expect(wrapper.verifyEvidence(['OK']), isNull);
+      expect(wrapper.verifyEvidence(['输入框(F']), [row]);
+    }
+    const literal = '[1] 输入框(F) Original "OK"';
+    expect(PhoneOperatorScreen('$header\n$literal').verifyEvidence(['OK']), [literal]);
+    const protected = '[1] 输入框(密码，不可代填) Field · 已聚焦';
+    expect(PhoneOperatorScreen('$header\n$protected').verifyEvidence(['Field']), isNull);
+
     const ordinary = '[1] 输入框 Field "Saved" 已聚焦';
     expect(PhoneOperatorScreen('$header\n$ordinary').verifyEvidence(['Saved']), [ordinary]);
 
