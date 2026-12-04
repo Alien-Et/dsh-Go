@@ -225,7 +225,7 @@ class PhoneBridge(
                         is McpServer.Dispatch.Reply -> send(d.line)
                         is McpServer.Dispatch.Skills -> {
                             val work = synchronized(this@PhoneBridge) { if (current(token)) skillWork(d) else null } ?: break
-                            calls.execute { val reply = work(); runCatching { send(reply) } }
+                            calls.execute { val reply = work(); runCatching { PhoneSkillCatalogFrames.send(d, reply, ::send) } }
                         }
                         is McpServer.Dispatch.RunEnd -> {
                             val finish = synchronized(this@PhoneBridge) {

@@ -1,5 +1,6 @@
 // App-owned integration over the installed runtime's public skill and request hooks.
 // Credentials and task transcripts stay in the engine. Native receives only read witnesses.
+import { constants as bufferLimits } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
@@ -30,6 +31,7 @@ export function nativeBridge() {
       if (peer === connection) peer = undefined;
       for (const request of connection.pending.values()) request.reject(new Error('PHONE_SKILLS_UNAVAILABLE'));
       connection.pending.clear();
+      connection.buffer = '';
       child.kill();
     };
     child.on('error', connection.fail);
@@ -37,6 +39,7 @@ export function nativeBridge() {
     child.on('close', connection.fail);
     child.stdin.on('error', connection.fail);
     child.stdout.setEncoding('utf8').on('data', data => {
+      if (connection.closed) return;
       connection.buffer += data;
       for (;;) {
         const end = connection.buffer.indexOf('\n');
@@ -46,8 +49,33 @@ export function nativeBridge() {
         try { response = JSON.parse(connection.buffer.slice(0, end)); }
         catch { connection.fail(); return; }
         connection.buffer = connection.buffer.slice(end + 1);
-        const request = connection.pending.get(response.id);
+        if (response?.method === 'dsh-go/phone-skills/catalog-part') {
+          const part = response.params, request = connection.pending.get(part?.id);
+          if (request === undefined) continue;
+          const stream = request.catalog;
+          if (!stream || response.jsonrpc !== '2.0' || part.index !== stream.parts.length ||
+              !Number.isSafeInteger(part.units) || part.units > bufferLimits.MAX_STRING_LENGTH ||
+              (stream.total !== undefined && part.units !== stream.total) || typeof part.text !== 'string' ||
+              !part.text.length || stream.units + part.text.length > part.units) { connection.fail(); return; }
+          stream.total = part.units;
+          stream.units += part.text.length;
+          stream.parts.push(part.text);
+          continue;
+        }
+        const request = connection.pending.get(response?.id);
         if (request === undefined) continue;
+        const stream = request.catalog;
+        if (stream && !response.error && (stream.parts.length || response.result?.catalogParts !== undefined)) {
+          if (response.jsonrpc !== '2.0' || !stream.parts.length || stream.units !== stream.total || response.result?.catalogParts !== stream.parts.length) {
+            connection.fail(); return;
+          }
+          try {
+            const complete = JSON.parse(stream.parts.join(''));
+            if (complete?.jsonrpc !== '2.0' || complete.id !== response.id || !Object.hasOwn(complete, 'result'))
+              throw new Error('Invalid catalog response');
+            response = complete;
+          } catch { connection.fail(); return; }
+        }
         connection.pending.delete(response.id);
         if (response.error) request.reject(new Error('PHONE_SKILLS_REFUSED'));
         else request.resolve(response.result);
@@ -60,9 +88,10 @@ export function nativeBridge() {
       if (disposed) return Promise.reject(new Error('PHONE_SKILLS_UNAVAILABLE'));
       const connection = peer ?? connect(), id = ++serial;
       return new Promise((resolve, reject) => {
-        connection.pending.set(id, { resolve, reject });
+        const catalog = params.op === 'catalog' ? { parts: [], units: 0 } : undefined;
+        connection.pending.set(id, { resolve, reject, catalog });
         connection.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id,
-          method: 'dsh-go/phone-skills', params }) + '\n');
+          method: 'dsh-go/phone-skills', params: catalog ? { ...params, catalogParts: 1 } : params }) + '\n');
       });
     },
     close() { disposed = true; peer?.fail(); },
