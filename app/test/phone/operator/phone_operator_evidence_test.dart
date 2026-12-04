@@ -43,6 +43,14 @@ void main() {
     });
   }
 
+  test('background redaction can shorten a previously clipped native label', () {
+    const row = '[1] 文本 Saved «银行卡 ****1234» pending…';
+    final screen = PhoneOperatorScreen('屏幕 b1 · 后台屏 · App\n$row');
+    expect(screen.verifyEvidence(['Saved']), isNull);
+    const intact = '[2] 文本 Saved «银行卡 ****1234»';
+    expect(PhoneOperatorScreen('屏幕 b1 · 后台屏 · App\n$intact').verifyEvidence(['Saved']), [intact]);
+  });
+
   test('background state words cannot supply a completion quote', () {
     const row = '[1] 列表 Orders（已选，可滚动） @[12,34,56,78]';
     final screen = PhoneOperatorScreen('屏幕 b1 · 后台屏 · App\n$row');
