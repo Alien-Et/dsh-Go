@@ -2582,10 +2582,9 @@ class PhoneRuntimeCoreTest {
             val old = input(hint = "备注").copy(viewId = null)
             val after = input(hint = "备注（已自动保存）", offset = 1).copy(viewId = null)
             driver.nodes = if (onlyInOriginal) listOf(button, old) else listOf(button)
-            driver.dispatchCapture = {
-                driver.nodes = if (onlyInOriginal) listOf(button) else listOf(button, old)
-                driver.runtimeBaseline()
-            }
+            driver.beforeAction = { action, _ -> if (action is PhoneAction.Tap)
+                driver.nodes = if (onlyInOriginal) listOf(button) else listOf(button, old) }
+            driver.dispatchCapture = { driver.runtimeBaseline() }
             f.afterAction = { action -> if (action is PhoneAction.Tap) driver.nodes = listOf(button, after) }
             f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"),
                 "text" to "replacement", "submit" to true))
