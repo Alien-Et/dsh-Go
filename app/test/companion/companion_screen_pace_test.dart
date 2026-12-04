@@ -602,6 +602,10 @@ void main() {
             await tester.pump();
           } else {
             await event(snapshot(cost: 4));
+            var refreshed = false;
+            refresh = observer.refresh().then((_) { refreshed = true; });
+            await tester.pump();
+            expect(refreshed, isFalse, reason: 'settings awaits the native read already in flight');
           }
           expect(reads, hasLength(2));
           expect(quiet(), isTrue);
