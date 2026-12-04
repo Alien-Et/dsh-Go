@@ -99,7 +99,7 @@ class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
       if (e.code == 'io' && owner.mounted) await reload();
       rethrow;
     }
-    await reload();
+    if (owner.mounted) await reload();
     return result;
   }
 }
