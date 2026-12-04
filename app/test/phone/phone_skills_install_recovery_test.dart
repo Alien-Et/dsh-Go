@@ -323,6 +323,53 @@ void main() {
     }
   });
 
+  for (final (session, visible, change) in [
+    (_remoteSession, true, 'promoted'),
+    (_remoteSession, true, 'suspended'),
+    (_localSession, true, 'promoted'),
+    (_remoteSession, false, 'promoted'),
+  ]) {
+    testWidgets('outcome during the first listing reaches only its active chat ($session, $visible, $change)', (
+      tester,
+    ) async {
+      final native = _Native();
+      final snapshot = native.holdRead();
+      final h = await _pump(tester, native: native);
+      try {
+        expect(native.reads, 1);
+        expect(native.listening, isTrue);
+        if (!visible) {
+          h.visible.value = false;
+          await _flush(tester);
+        }
+        native.pushSkill({
+          'type': 'skillOutcome',
+          'name': 'phone-sample',
+          'display': '计时技能',
+          'state': change == 'suspended' ? 'suspended' : 'active',
+          'change': change,
+          'from': {'sessionId': session, 'taskId': 7},
+        });
+        await _flush(tester);
+        h.visible.value = true;
+        await _flush(tester);
+        final expected = visible && session == _remoteSession ? findsOneWidget : findsNothing;
+        expect(find.byType(SnackBar), expected);
+        expect(find.textContaining('计时技能'), expected);
+        expect(find.byType(SnackBarAction), change == 'suspended' ? findsOneWidget : findsNothing);
+        expect(native.reads, 1);
+
+        snapshot.complete(_listing());
+        await _flush(tester);
+        expect(native.reads, 2);
+        expect(find.byType(SnackBar), expected);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await h.close(tester);
+      }
+    });
+  }
+
   testWidgets('a retired initial read cannot add another skill event subscription', (tester) async {
     final native = _Native();
     final old = native.holdRead();

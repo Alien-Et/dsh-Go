@@ -27,13 +27,12 @@ class PhoneSkillBanner extends ConsumerStatefulWidget {
 }
 
 class _PhoneSkillBannerState extends ConsumerState<PhoneSkillBanner> {
-  StreamSubscription<PhoneSkillEvent>? _outcomes;
+  StreamSubscription<PhoneSkillOutcomeEvent>? _outcomes;
 
-  /// Once the native side has answered (its event channel exists), outcomes for this chat.
   void _listen() {
-    _outcomes ??= ref.read(phoneChannelProvider).skillEvents.listen((event) {
-      if (event is PhoneSkillOutcomeEvent && event.from.sessionId == widget.sessionId) _note(event);
-    }, onError: (_) {}); // The listing controller refreshes after a malformed event.
+    _outcomes ??= ref.read(phoneSkillsProvider.notifier).outcomes.listen((event) {
+      if (event.from.sessionId == widget.sessionId) _note(event);
+    });
   }
 
   @override
@@ -72,7 +71,7 @@ class _PhoneSkillBannerState extends ConsumerState<PhoneSkillBanner> {
     if (!PhoneSkillBanner.supported) return const SizedBox.shrink();
     final hidden = ref.watch(hiddenSkillDraftsProvider);
     final listing = ref.watch(phoneSkillsProvider).value;
-    if (listing != null) _listen();
+    _listen();
     final drafts = listing?.drafts ?? const <PhoneSkillDraft>[];
     final mine = drafts.where((d) => d.from.sessionId == widget.sessionId && !hidden.contains(d.id)).toList()
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
