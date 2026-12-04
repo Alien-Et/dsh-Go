@@ -720,6 +720,42 @@ void main() {
     }
   });
 
+  test('a clipped marked main label cannot release an OPEN tail on a possible gone match', () async {
+    final prefix = 'A' * 59;
+    final intact = 'A' * 58;
+    for (final (label, wanted, role, index, release) in <(String, String, String?, int?, bool)>[
+      ('$prefix…', '$prefix draft', null, null, false),
+      ('$prefix…', '$prefix draft', 'text', null, false),
+      ('$prefix…', '$prefix draft', 'button', null, true),
+      ('$prefix…', '$prefix draft', 'text', 1, true),
+      ('$prefix…', 'other $prefix', null, null, true),
+      ('$prefix…', '${prefix}X', null, null, true),
+      ('$intact…', '$intact😀 draft', null, null, false),
+      ('$intact?…', '$intact😀 draft', null, null, false),
+      ('$intact�…', '$intact😀 draft', null, null, false),
+      ('A…', '$prefix draft', null, null, true),
+    ]) {
+      final condition = {
+        'gone': {'text': wanted, if (role != null) 'role': role, if (index != null) 'index': index},
+      };
+      final page = '屏幕 s2 · 微信 · 竖屏 · 键盘收起 · 共 2 项（歧义原文加引号）\n  [1] 文本 $label\n  [2] 按钮 Next';
+      final f = Fixture();
+      final work = f.run();
+      await f.opening.future;
+      f.server.add(
+        '${jsonEncode({'do': 'open', 'app': '微信', 'expect': condition})}\n'
+        '{"do":"tap","on":{"text":"Next","role":"button"},"expect":{"exists":{"text":"已到达"}}}\n'
+        '{"done":true,"evidence":["已到达"]}\n',
+      );
+      f.release.complete(PhoneOperatorToolOutput(page, openedPackage: 'com.tencent.mm'));
+      final result = await work;
+      expect(f.calls, ['openPackage', if (release) 'run'], reason: '$label / $condition');
+      expect(f.inputs, hasLength(release ? 1 : 2));
+      expect(result.confirmedActions, ['open', if (release) 'tap']);
+      expect(result.completed, release);
+    }
+  });
+
   test('a background OPEN can use a visible label beside a bare native role', () async {
     final initial = PhoneOperatorScreen(before.replaceFirst('s1', 'b1'));
     for (final (sibling, reliable) in [
