@@ -70,6 +70,7 @@ class PhoneRuntimeCoreTest {
             var reads = 0
             var observeCalls = 0
             var completeRead = true
+            var targetCompleteRead = true
             var settleTimedOut = false
             var baselineCalls = 0
             var afterBaseline: () -> Unit = {}
@@ -119,13 +120,15 @@ class PhoneRuntimeCoreTest {
                 val count = visits(root)
                 if (reportReadCounters) waiting.current()?.recordNodes(count)
                 val native = ScreenFormat.format(ScreenInput(id, "Sample", packageName, 400, 800, false,
-                    listOf(UiWindow(1, WindowKind.APP, packageName, null, bounds, root))))
+                    listOf(UiWindow(1, WindowKind.APP, packageName, null, bounds, root)),
+                    captureComplete = completeRead && targetCompleteRead))
                 val ocr = localOcr?.numbered((native.elements.maxOfOrNull { it.id } ?: 0) + 1, 1, packageName)
                 val formatted = ocr?.appendTo(native) ?: native
                 val snapshot = ScreenSnapshot(id, formatted.text, "Sample", packageName,
                     secure = secureRead, hidden = hiddenRead, readPackages = setOf(packageName) + additionalReadPackages)
                 return RuntimeFrame(snapshot, formatted, formatted.elements.map { it.observationKey }, completeRead,
-                    hasSecretFields = formatted.elements.any { it.password || it.secret }, treeNodeVisits = count)
+                    hasSecretFields = formatted.elements.any { it.password || it.secret }, treeNodeVisits = count,
+                    targetComplete = completeRead && targetCompleteRead)
             }
             private fun publish(): ScreenSnapshot {
                 latest = capture("${screen.prefix}${++counter}")
@@ -2489,6 +2492,51 @@ class PhoneRuntimeCoreTest {
             assertTrue(f.actions.single() is PhoneAction.Tap)
             assertEquals(2, driver.reads)
         }
+    }
+
+    @Test fun inputPreparationRequiresCompleteTargetWindowCoverage() {
+        for (legacy in listOf(false, true)) for (phase in listOf("original", "dispatch", "after", "recovers"))
+            Fixture().use { f ->
+                val driver = f.main
+                driver.nodes = listOf(button("搜索"))
+                driver.targetCompleteRead = phase != "original"
+                if (phase == "dispatch") driver.dispatchCapture = {
+                    val captured = checkNotNull(driver.latest)
+                    captured.copy(targetComplete = false, formatted = captured.formatted.copy(
+                        elements = captured.formatted.elements.map { it.copy(dispatchCaptureComplete = false) }))
+                }
+                f.afterAction = { action ->
+                    if (action is PhoneAction.Tap) {
+                        driver.nodes = listOf(input(hint = "关键字"))
+                        driver.targetCompleteRead = phase != "after" && phase != "recovers"
+                    }
+                }
+                f.beforeObserve = {
+                    if (f.actions.isNotEmpty() && phase == "recovers") driver.targetCompleteRead = true
+                }
+                val out = if (legacy) {
+                    f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+                    f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to driver.latest!!.snapshot.id,
+                        "id" to 1, "text" to "replacement"))
+                } else {
+                    f.run(mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+                    f.lastOutput!!
+                }
+                assertEquals(out.text, phase != "recovers", out.isError)
+                assertTrue(driver.completeRead)
+                assertEquals(if (phase == "recovers") 2 else 1, f.actions.size)
+                assertTrue(f.actions.first() is PhoneAction.Tap)
+                assertEquals(when (phase) { "after" -> 3; "recovers" -> 4; else -> 2 }, driver.reads)
+                assertEquals(if (phase == "after" || phase == "recovers") 2 else 1, driver.observeCalls)
+                if (phase != "recovers") {
+                    assertTrue(out.text, out.text.contains("Tap done"))
+                    assertTrue(out.text, out.text.contains("没有输入"))
+                    assertEquals(driver.latest!!.snapshot.text, out.nativePlanResult!!.screen)
+                } else assertTrue(f.actions.last() is PhoneAction.Type)
+                println("R5_TARGET_COVERAGE " + Json.write(mapOf("phase" to phase, "legacy" to legacy,
+                    "reads" to driver.reads, "actions" to f.actions.size, "observe_calls" to driver.observeCalls,
+                    "wait_ms" to out.nativePlanResult!!.steps.single().waitMs)))
+            }
     }
 
     @Test fun preparingInputDoesNotPickAMovedCopyFromDuplicateOriginalInputs() {

@@ -1253,14 +1253,14 @@ class PhoneCore(
                     systemReceipt?.invoke(Out(receipt, summary = PhoneToolCatalog.TYPE))
                     var fresh = outFrame(tapped.value)
                         ?: return stopped("点击后没有取得可定位的新屏幕，没有输入；请先看新屏幕。") // l10n:keep
-                    if (!fresh.complete || fresh.formatted.hidden != 0) {
+                    if (!fresh.complete || !fresh.targetComplete || fresh.formatted.hidden != 0) {
                         val observed = observe()
                         prepared = prepared.copy(screen = latestShown)
                         if (observed.outcome != PlanOutcome.DONE) return stopped(observed.message.orEmpty()).copy(
                             decision = observed.outcome.wire)
                         fresh = observed.frame
                             ?: return stopped("补读后没有取得可定位的新屏幕，没有输入；请先看新屏幕。") // l10n:keep
-                        if (!fresh.complete || fresh.formatted.hidden != 0)
+                        if (!fresh.complete || !fresh.targetComplete || fresh.formatted.hidden != 0)
                             return stopped("点击后补读的屏幕仍不完整，无法确定焦点输入框，没有输入；请核对新屏幕。") // l10n:keep
                     }
                     val focused = fresh.formatted.elements.filter { it.kind == ElementKind.INPUT && it.focused }
@@ -2747,7 +2747,7 @@ class PhoneCore(
         /** Reuse the tap's existing capture; an unchanged unrelated focus is never a new input target. */
         private fun preparedInputFocus(original: RuntimeFrame, before: RuntimeFrame?, after: RuntimeFrame,
                                        target: ScreenElement, focus: ScreenElement): Boolean {
-            fun complete(frame: RuntimeFrame) = frame.complete && frame.formatted.hidden == 0
+            fun complete(frame: RuntimeFrame) = frame.complete && frame.targetComplete && frame.formatted.hidden == 0
             if (!complete(original) || before == null || !complete(before) || !complete(after)) return false
             fun match(element: ScreenElement, source: RuntimeFrame, frame: RuntimeFrame): DispatchTargetMatch.Result<ScreenElement> {
                 val identity = element.dispatchIdentity ?: return DispatchTargetMatch.Result.Ambiguous(0, incomplete = true)
