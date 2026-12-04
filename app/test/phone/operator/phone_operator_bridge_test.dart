@@ -608,7 +608,10 @@ void main() {
       expect(result['text'], contains(allowed ? '后续步骤已收到' : 'acknowledged'));
       expect((result['text'] as String).contains('效果未核实，勿重试'), !allowed);
       expect(result['continuationSteps'], allowed ? ['tap', 'key'] : [kind]);
-      expect(rules.last.contains('每次 tap 都要带 expect'), capability != true);
+      expect(rules.last, contains('原生 DONE 并确认本次同路线后屏'));
+      expect(rules.last, contains('包括 changed 或点击前已满足的 expect'));
+      expect(rules.last, contains(capability == true ? '缺少该核验的敏感或风险不明的 tap' : '缺少该核验的所有 tap'));
+      expect(rules.last, contains('提交输入也须满足这项变化'));
     }
     expect(rules, hasLength(8));
   });
@@ -1245,7 +1248,9 @@ void main() {
         clientFactory: () => MockClient((request) async {
           final system = (jsonDecode(request.body)['messages'] as List).first['content'] as String;
           rules.add(system);
-          expect(system.contains('每次 tap 都要带 expect'), typed);
+          expect(system.contains('原生 DONE 并确认本次同路线后屏'), typed);
+          expect(system.contains('缺少该核验的所有 tap'), typed);
+          expect(system.contains('提交输入也须满足这项变化'), typed);
           return response(
             rules.length == 1 ? '{"do":"key","key":"back"}\n' : '{"done":true,"evidence":["[1] 文本 详情"]}\n',
           );
