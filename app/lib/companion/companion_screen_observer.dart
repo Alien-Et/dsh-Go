@@ -55,6 +55,8 @@ class CompanionScreenObserver {
   int _muteCommand = 0;
   bool _pendingPause = false;
   int? _pendingMuteUntil;
+  bool? _nativeEnabled;
+  num? _nativeMuteUntil;
 
   void start() {
     if (_disposed || _active) return;
@@ -197,23 +199,36 @@ class CompanionScreenObserver {
   void _acceptState(Object? raw, {int? enabledCommand, int? muteCommand, bool resume = false}) {
     if (_disposed || raw is! Map) return;
     final next = Map<String, Object?>.from(raw);
-    if (next['generation'] is num &&
-        state.value['generation'] is num &&
-        (next['generation']! as num) < (state.value['generation']! as num)) {
-      return;
-    }
-    // A read, cost or event can carry the prior settings while a spoken
-    // command is being persisted. Keep only the affected fields locally.
     final generation = next['generation'];
     final previous = state.value['generation'];
-    final newer = generation is num && previous is num && generation > previous;
     final now = DateTime.now().millisecondsSinceEpoch;
     final muted = next['muted_until_ms'] as num? ?? 0;
+    final confirmsEnabled = next['error'] == null && (next['enabled'] == false || (resume && next['enabled'] == true));
+    final confirmsMute = next['error'] == null && (resume ? muted <= now : muted > now);
+    if (generation is num && previous is num && generation < previous) {
+      // Native may coalesce the quiet and a later float resume into one event.
+      // The older RPC still proves the owner's command ran before that event.
+      final pauseDone = _pendingPause && enabledCommand == _enabledCommand && confirmsEnabled;
+      final muteDone = _pendingMuteUntil != null && muteCommand == _muteCommand && confirmsMute;
+      if (!pauseDone && !muteDone) return;
+      if (pauseDone) _pendingPause = false;
+      if (muteDone) _pendingMuteUntil = null;
+      _acceptState({
+        ...state.value,
+        if (_nativeEnabled != null) 'enabled': _nativeEnabled,
+        if (_nativeMuteUntil != null) 'muted_until_ms': _nativeMuteUntil,
+      });
+      return;
+    }
+    // Keep the last native settings before projecting any local command. An
+    // out-of-date reply from our own observer has no claim on that field.
+    if (enabledCommand == null || enabledCommand == _enabledCommand) _nativeEnabled = next['enabled'] as bool?;
+    if (muteCommand == null || muteCommand == _muteCommand) _nativeMuteUntil = muted;
+    final newer = generation is num && previous is num && generation > previous;
     if (enabledCommand != null && enabledCommand != _enabledCommand) {
       next['enabled'] = state.value['enabled'];
     } else if (_pendingPause) {
-      if (next['error'] == null && (enabledCommand != null || newer) &&
-          (next['enabled'] == false || (resume && next['enabled'] == true))) {
+      if (confirmsEnabled && (enabledCommand != null || newer)) {
         _pendingPause = false;
       } else {
         next['enabled'] = false;
@@ -222,9 +237,8 @@ class CompanionScreenObserver {
     if (muteCommand != null && muteCommand != _muteCommand) {
       next['muted_until_ms'] = state.value['muted_until_ms'];
     } else if (_pendingMuteUntil case final until?) {
-      if (now >= until || (next['error'] == null &&
-          ((muteCommand != null && (resume ? muted <= now : muted > now)) ||
-           (newer && muted >= until)))) {
+      if (now >= until || (muteCommand != null && confirmsMute) ||
+          (newer && next['error'] == null && muted >= until)) {
         _pendingMuteUntil = null;
       } else if (muted < until) {
         next['muted_until_ms'] = until;
