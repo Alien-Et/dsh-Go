@@ -115,6 +115,8 @@ void main() {
     expect(PhoneOperatorScreen('$header\n$boundary').verifyEvidence([r'\\u0054 \"x\"']), [boundary]);
     // This spelling would have to start in the middle of the encoded backslash.
     expect(PhoneOperatorScreen('$header\n$boundary').verifyEvidence([r'\u0054 \"x\"']), isNull);
+    const backgroundHeader = '屏幕 b1 · 后台屏 · App（歧义原文加引号）';
+    expect(PhoneOperatorScreen('$backgroundHeader\n$label').verifyEvidence([r'Saved \"Trip\"']), isNull);
     final joined = '$label   [2] 文本 Payment failed';
     expect(PhoneOperatorScreen('$header\n$joined').verifyEvidence([r'Saved \"Trip\"']), isNull);
   });

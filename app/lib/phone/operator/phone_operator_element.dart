@@ -98,7 +98,7 @@ class PhoneOperatorElement {
     final fields = <String>[];
     for (final part in background ? [line] : line.split(joined)) {
       final content = quoted ? part : part.replaceFirst(_legacyCoordinates, '');
-      final element = parse(content, background, quoted: quoted, quotedFields: quotedFields);
+      final element = parse(content, background, quoted: quoted, quotedFields: background ? null : quotedFields);
       if (element == null) continue;
       var label = element.label;
       if (mayBeClipped(label, background: background)) return null;
