@@ -4,6 +4,26 @@ import 'package:dsh_app/phone/operator/phone_operator_context.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('completion quotes bind to literal substrings of current native rows', () {
+    const row = '  [7] 文本 Order 123 has been saved  ';
+    final screen = PhoneOperatorScreen('屏幕 s2 · App\n$row\n[8] 文本 Other');
+    expect(screen.verifyEvidence(['123 has been saved']), [row]);
+    expect(screen.verifyEvidence([' Order 123 ', '[8] 文本 Other']), [row, '[8] 文本 Other']);
+    for (final quote in ['', '   ', '123 has been sent', 'saved\n[8]', '屏幕 s2 · App']) {
+      expect(screen.verifyEvidence([quote]), isNull, reason: quote);
+    }
+    expect(screen.verifyEvidence([]), isNull);
+    final clipped = PhoneOperatorScreen('屏幕 s3 · App\n[1] 文本 Order 123 has…');
+    expect(clipped.verifyEvidence(['Order 123 has been saved']), isNull);
+  });
+
+  test('complete and number-independent evidence keep the matched source row', () {
+    const actual = '  [2] 文本 Saved';
+    final screen = PhoneOperatorScreen('屏幕 s2 · App\n[1] 文本 "[2] 文本 Saved"\n$actual');
+    expect(screen.verifyEvidence(['[2] 文本 Saved']), [actual]);
+    expect(screen.verifyEvidenceRows(['[9] 文本 Saved']), [actual]);
+  });
+
   test('number-independent evidence retains complete native rows and their original whitespace', () {
     for (final (actual, predicted) in [
       ('    [12] 文本 Saved  ', ' [1] 文本 Saved '),
@@ -165,11 +185,13 @@ void main() {
     expect(fresh.identity, isNot(PhoneOperatorScreen(fresh.text.replaceFirst('⚠ ', '')).identity));
   });
 
-  test('evidence must quote whole current element rows, never headers or tool status', () {
+  test('evidence must quote current element rows, never headers or tool status', () {
     final screen = PhoneOperatorScreen('屏幕 s2 · A\n操作成功\n中部\n  +⚠[2] 按钮 已发送');
-    for (final bad in ['屏幕 s2 · A', '操作成功', '中部', '已发送', '[2] 按钮 已发送', '']) {
+    for (final bad in ['屏幕 s2 · A', '操作成功', '中部', '']) {
       expect(screen.verifyEvidence([bad]), isNull);
     }
-    expect(screen.verifyEvidence(['+⚠[2] 按钮 已发送']), ['  +⚠[2] 按钮 已发送']);
+    for (final quote in ['已发送', '[2] 按钮 已发送', '+⚠[2] 按钮 已发送']) {
+      expect(screen.verifyEvidence([quote]), ['  +⚠[2] 按钮 已发送']);
+    }
   });
 }
