@@ -720,6 +720,34 @@ void main() {
     }
   });
 
+  test('a background OPEN can use a visible label beside a bare native role', () async {
+    final initial = PhoneOperatorScreen(before.replaceFirst('s1', 'b1'));
+    for (final (sibling, reliable) in [
+      ('按钮', true),
+      ('开关', true),
+      ('按钮（已选）', false),
+      ('按钮 @[0,0,90,30]', false),
+      ('按钮 ${'x' * 59}…', false),
+      ('未知角色', false),
+    ]) {
+      for (final complete in [true, false]) {
+        final scan = complete ? '（树扫描完整；已读元素全列出）' : '（树扫描未完整；已读元素全列出）';
+        final seen = '屏幕 b2 · 后台屏 · Maps · 竖屏 · 键盘收起 · 共 2 项\n  [1] 按钮 Next\n  [2] $sibling\n$scan';
+        final calls = <String>[];
+        final adapter = PhoneOperatorLegacy(call: (tool, args) async {
+          calls.add(tool);
+          expect(args, {'app': 'org.dsh.maps', 'background': true});
+          return PhoneOperatorToolOutput(seen, openedPackage: 'org.dsh.maps');
+        });
+        final result = await adapter.openForPlan('org.dsh.maps', initial, PhoneOperatorCancellation(), background: true);
+        final satisfies = result.openExpectationMet!;
+        expect(satisfies({'exists': {'text': 'Next'}}, initial), reliable);
+        expect(satisfies({'gone': {'text': 'Elsewhere'}}, initial), reliable && complete);
+        expect(calls, ['openPackage']);
+      }
+    }
+  });
+
   test('only reliable background rows can prove the page reached by a background open', () async {
     const package = 'org.dsh.maps';
     const header = '屏幕 b2 · 后台屏 · Maps · 竖屏 · 键盘收起 · 共 1 项';
