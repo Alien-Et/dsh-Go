@@ -275,6 +275,9 @@ void main() {
       ('时钟显示：１２：０１', '时钟显示12:02', true),
       ('比分：１８：１１，比分差距拉大。', '比分：１８：１２，比分差距拉大。', false),
       ('剩余时间是：１：１０，快点。', '剩余时间是：０：５０，快点。', false),
+      ('室外探头一直显示当前温度－．５°C', '室外探头一直显示当前温度．５°C', false),
+      ('温度－．５°C', '温度-.5°C', true),
+      ('温度＋.５°C', '温度+.5°C', true),
     ]) {
       expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), repeats, reason: '$earlier → $line');
       final pace = CompanionScreenPace()..shown(0, reading(quip: earlier), quip: true);
