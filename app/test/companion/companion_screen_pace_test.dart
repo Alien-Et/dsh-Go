@@ -258,6 +258,24 @@ void main() {
     }
   });
 
+  test('screen repeats compare fullwidth numbers without treating a ticking clock as progress', () {
+    for (final (earlier, line, repeats) in [
+      ('这一轮构建跑完后还剩１８个失败用例。', '这一轮构建跑完后还剩１９个失败用例。', false),
+      ('这一轮构建跑完后还剩１８个失败用例。', '这一轮构建跑完后还剩18个失败用例。', true),
+      ('CPU占用１．８%。', 'CPU占用1.8%。', true),
+      ('服务器的平均占用一直显示１．８%。', '服务器的平均占用一直显示１８%。', false),
+      ('时钟显示１２：０１，队伍比分１８：１１。', '时钟显示12:02，队伍比分18:11。', true),
+      ('时钟显示１２：０１，队伍比分１８：１１。', '时钟显示１２：０２，队伍比分１８：１２。', false),
+      ('室外气温－１８°C', '室外气温-18°C', true),
+      ('室外气温－１８°C', '室外气温18°C', false),
+      ('还剩１，５项。', '还剩15项。', false),
+    ]) {
+      expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), repeats, reason: '$earlier → $line');
+      final pace = CompanionScreenPace()..shown(0, reading(quip: earlier), quip: true);
+      expect(pace.quipIsNew(line, now: 1000), !repeats, reason: '$earlier → $line');
+    }
+  });
+
   test('clock changes are the same observation while other numbers remain news', () {
     for (final (earlier, line) in [
       ('都1点了还不睡。', '都1点05了还不睡。'),
