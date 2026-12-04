@@ -3324,10 +3324,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                                 ? null
                                 : () {
                                     Navigator.of(sheet).pop();
-                                    unawaited(ref.read(companionInitiativeEnabledProvider.notifier).set(pace != null));
-                                    if (pace != null) {
-                                      unawaited(ref.read(companionInitiativePaceProvider.notifier).set(pace));
-                                    }
+                                    unawaited(
+                                      ref.read(companionInitiativeEnabledProvider.notifier).set(pace != null, pace: pace),
+                                    );
                                   },
                           ),
                       ],
