@@ -59,7 +59,7 @@ class CompanionScreenObserver {
   num? _nativeMuteUntil;
   int? _failedPause;
   int? _failedMute;
-  ({int? pause, int? mute})? _readingFailedQuiet;
+  ({int? pause, int? mute, Future<void> result})? _readingFailedQuiet;
 
   void start() {
     if (_disposed || _active) return;
@@ -68,7 +68,7 @@ class CompanionScreenObserver {
     _subscription ??= _events.receiveBroadcastStream().listen(
       (raw) {
         _acceptState(raw);
-        if (_failedPause != null || _failedMute != null) unawaited(_readFailedQuiet());
+        if (_failedPause != null || _failedMute != null) unawaited(_readNativeState(onlyFailed: true));
       },
       onError: (Object error) {
         _cancel();
@@ -142,7 +142,7 @@ class CompanionScreenObserver {
   Future<void> refresh() async {
     if (_disposed) return;
     try {
-      _acceptState(await _channel.invokeMethod<Object?>('companionScreenState'));
+      await _readNativeState();
       await _refreshVision();
     } on Object {
       if (!_disposed) _cancel();
@@ -405,29 +405,43 @@ class CompanionScreenObserver {
     if (_disposed) return;
     if (enabledCommand == _enabledCommand && _pendingPause) _failedPause = enabledCommand;
     if (muteCommand == _muteCommand && _pendingMuteUntil != null) _failedMute = muteCommand;
-    await _readFailedQuiet();
+    await _readNativeState(onlyFailed: true);
   }
 
-  Future<void> _readFailedQuiet() async {
+  Future<void> _readNativeState({bool onlyFailed = false}) async {
     final pause = _pendingPause && _failedPause == _enabledCommand ? _failedPause : null;
     final mute = _pendingMuteUntil != null && _failedMute == _muteCommand ? _failedMute : null;
-    final commands = (pause: pause, mute: mute);
-    if (_disposed || (pause == null && mute == null) || _readingFailedQuiet == commands) return;
-    _readingFailedQuiet = commands;
+    final failed = pause != null || mute != null;
+    if (_disposed || (onlyFailed && !failed)) return;
+    final pending = _readingFailedQuiet;
+    final read = pending != null && pending.pause == pause && pending.mute == mute
+        ? pending.result
+        : _readNativeSnapshot(pause, mute);
+    if (failed) _readingFailedQuiet = (pause: pause, mute: mute, result: read);
     try {
-      // Android handles these methods synchronously on the same channel. A
-      // get issued after the error can observe an applied or unapplied command.
-      final raw = await _channel.invokeMethod<Object?>('companionScreenState');
-      if (raw is! Map || raw['error'] != null || raw['generation'] is! num ||
-          raw['enabled'] is! bool || raw['muted_until_ms'] is! num) return;
-      _acceptState(raw, enabledCommand: pause, muteCommand: mute, orderedRead: true);
-      if (_failedPause == pause) _failedPause = null;
-      if (_failedMute == mute) _failedMute = null;
+      await read;
     } on Object {
-      // A later native event retries this read without reissuing the command.
+      if (!onlyFailed) rethrow;
+      // A later event or settings refresh retries the read without reissuing the command.
     } finally {
-      if (_readingFailedQuiet == commands) _readingFailedQuiet = null;
+      if (identical(_readingFailedQuiet?.result, read)) _readingFailedQuiet = null;
     }
+  }
+
+  Future<void> _readNativeSnapshot(int? pause, int? mute) async {
+    // Capture the failed command IDs before issuing the read. An older refresh
+    // finishing after a command failed cannot establish the command's outcome.
+    final raw = await _channel.invokeMethod<Object?>('companionScreenState');
+    if (pause == null && mute == null) {
+      _acceptState(raw);
+      return;
+    }
+    // Android handles these methods synchronously on the same channel.
+    if (raw is! Map || raw['error'] != null || raw['generation'] is! num ||
+        raw['enabled'] is! bool || raw['muted_until_ms'] is! num) return;
+    _acceptState(raw, enabledCommand: pause, muteCommand: mute, orderedRead: true);
+    if (_failedPause == pause) _failedPause = null;
+    if (_failedMute == mute) _failedMute = null;
   }
 
   bool get _enabled =>
