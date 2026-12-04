@@ -91,7 +91,7 @@ async function fixture(t, { script = [], skills = [item()], nativeFailure, restr
       if (nativeFailure === params.op) throw new Error('synthetic-private-path-must-not-be-logged');
       switch (params.op) {
         case 'catalog': return { control: true, learn: true, skills: structuredClone(skills), quarantined: quarantine };
-        case 'get': return nativeGet ? nativeGet(params) : skills.find(skill => skill.name === params.name);
+        case 'get': return structuredClone(nativeGet ? await nativeGet(params) : skills.find(skill => skill.name === params.name));
         case 'read': return nativeRead ? nativeRead(params) : {};
         case 'finish': return nativeFinish ?? (params.draft ? { ticket: 'ticket', prompt: 'FIXED_SAFE_ABSTRACT_TRACE' } : {});
         case 'offer': return typeof nativeOffer === 'function' ? nativeOffer(params) : nativeOffer ?? {};
