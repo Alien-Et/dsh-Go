@@ -33,7 +33,7 @@ async function until(check) {
 async function fixture(t, { script = [], skills = [item()], nativeFailure, restricted = false,
   quarantine = [], beforeRequest, suppress = false, guestRoot, mountLate = false, beforeAux,
   auxiliary = 'delta', replaceAdapter = false, omitCaller = false, replacePreStepSignal = false,
-  nativeFinish, nativeOffer, nativeRead } = {}) {
+  nativeFinish, nativeOffer, nativeRead, nativeGet } = {}) {
   const ctx = new Context(), requests = [], calls = [], actions = [], events = [], warnings = [];
   t.after(() => ctx.fiber.dispose());
   for (const name of ['dsh-session', 'dsh-session-projection', 'dsh-agent', 'dsh-llm',
@@ -90,8 +90,8 @@ async function fixture(t, { script = [], skills = [item()], nativeFailure, restr
       calls.push(params);
       if (nativeFailure === params.op) throw new Error('synthetic-private-path-must-not-be-logged');
       switch (params.op) {
-        case 'catalog': return { control: true, learn: true, skills, quarantined: quarantine };
-        case 'get': return skills.find(skill => skill.name === params.name);
+        case 'catalog': return { control: true, learn: true, skills: structuredClone(skills), quarantined: quarantine };
+        case 'get': return nativeGet ? nativeGet(params) : skills.find(skill => skill.name === params.name);
         case 'read': return nativeRead ? nativeRead(params) : {};
         case 'finish': return nativeFinish ?? (params.draft ? { ticket: 'ticket', prompt: 'FIXED_SAFE_ABSTRACT_TRACE' } : {});
         case 'offer': return typeof nativeOffer === 'function' ? nativeOffer(params) : nativeOffer ?? {};
@@ -385,6 +385,62 @@ test('native refusal of a retained witness preserves the later action and disabl
     'phone skills: READ_WITNESS_UNAVAILABLE',
     'phone skills: DRAFT_SKIPPED: observationIncomplete phase=engine',
   ]);
+});
+
+test('known invalid historical witnesses do not block a freshly read skill from another app', async t => {
+  for (const change of ['suspended', 'changed', 'deleted']) {
+    const skills = [item('phone-browser'), { ...item('phone-contacts'),
+      apps: ['com.example.contacts'], readFingerprint: 'b'.repeat(64) }];
+    const f = await fixture(t, { skills, script: [
+      [tool('mcp__phone__tap')], [{ type: 'text', text: 'Finished.' }],
+      [tool('mcp__phone__tap')], [{ type: 'text', text: 'Finished contacts.' }],
+    ], nativeFinish: {}, nativeGet({ name }) {
+      const index = skills.findIndex(skill => skill.name === name);
+      if (name === 'phone-contacts') {
+        // The slash get follows this step's catalog. Its newer definition must remain eligible.
+        skills[index] = { ...skills[index], readFingerprint: 'c'.repeat(64),
+          body: skills[index].body.replace('Search and verify.', 'Find the contact and verify.') };
+      }
+      return skills[index];
+    }, nativeRead({ reads }) {
+      // Model the existing atomic native refusal boundary, not native usage accounting.
+      const changed = reads.some(read => {
+        const current = skills.find(skill => skill.name === read.name);
+        return !current || current.state === 'suspended' || current.readFingerprint !== read.fingerprint;
+      });
+      return changed ? { error: 'changed' } : {};
+    } });
+    await f.send('/phone-browser');
+    await until(() => f.calls.filter(call => call.op === 'finish').length === 1);
+    const oldInstructions = f.requests[0].messages.find(message => message.source?.kind === 'skill-invocation');
+    assert.equal(oldInstructions.source.name, 'phone-browser');
+    if (change === 'deleted') skills.shift();
+    else skills[0] = { ...skills[0], ...(change === 'suspended'
+      ? { state: 'suspended' } : { readFingerprint: 'd'.repeat(64) }) };
+
+    await f.send('/phone-contacts');
+    await until(() => f.calls.filter(call => call.op === 'finish').length === 2);
+    const next = f.requests[2];
+    assert.deepEqual(next.messages.find(message => message.id === oldInstructions.id), oldInstructions);
+    const fresh = next.messages.find(message => message.source?.kind === 'skill-invocation' &&
+      message.source.name === 'phone-contacts');
+    assert(fresh.content[0].text.includes('Find the contact and verify.'));
+    assert.deepEqual(f.actions, [1, 2]);
+    assert.deepEqual(f.calls.filter(call => call.op === 'get').map(call => call.name),
+      ['phone-browser', 'phone-contacts']);
+    const reads = f.calls.filter(call => call.op === 'read');
+    assert.equal(reads.length, 2);
+    assert.notEqual(reads[0].runId, reads[1].runId);
+    assert.deepEqual(reads[1].reads, [{ name: 'phone-contacts', fingerprint: 'c'.repeat(64) }]);
+    assert.equal(f.requests.length, 4);
+    assert.equal(f.requests.filter(request => request.sessionId === undefined).length, 0);
+    assert.equal(f.calls.filter(call => call.op === 'offer').length, 0);
+    const finish = f.calls.filter(call => call.op === 'finish')[1];
+    assert.equal(finish.completion, 'completed');
+    assert.equal(finish.observationComplete, true);
+    assert.equal(finish.draft, true);
+    assert.deepEqual(f.warnings, []);
+  }
 });
 
 test('model catalog is capped at forty, native suspended and unreviewed entries shadow filesystem skills', async t => {
