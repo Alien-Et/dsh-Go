@@ -2933,6 +2933,9 @@ void main() {
           await tester.pump(const Duration(milliseconds: 400));
           expect(shown(), expected, reason: 'another frame does not present the same source twice');
           expect(host.prompts, hasLength(1));
+          await tester.pumpWidget(const SizedBox());
+          await host.mux.close();
+          await tester.pump(const Duration(seconds: 16));
         });
       }
 
