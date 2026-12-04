@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
+import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import org.junit.Assert.*
@@ -242,6 +243,10 @@ class PartialGoneConditionsTest {
         val result = PhoneInterpreter(host).run(PhonePlan(listOf(
             PlanStep(PlanAction.Wait(PlanCondition.Gone(loading.copy(within = PlanSelector.Id("s8", 1)))), timeoutMs = 10),
             PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK)))), { 1000 - time })
+        println("PARTIAL_GONE " + Json.write(mapOf("case" to "moved_into_omitted_scope", "outcome" to result.outcome.name,
+            "fixture_reads" to reads, "fixture_waits" to waits, "fixture_actions" to actions,
+            "fake_wait_ms" to waits * 10, "fake_elapsed_ms" to time, "screen_chars" to current.snapshot.text.length,
+            "model_requests" to null, "device_elapsed_ms" to null)))
         assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
         assertEquals(1, reads)
         assertEquals(1, waits)
@@ -274,6 +279,10 @@ class PartialGoneConditionsTest {
                 PlanAction.Wait(PlanCondition.Gone(loading.copy(within = PlanSelector.Id("s8", 1)))), timeoutMs = 10))
             if (readCompleteFrame) steps += PlanStep(PlanAction.Read)
             val result = PhoneInterpreter(host).run(PhonePlan(steps), { 1000 - time })
+            println("PARTIAL_GONE " + Json.write(mapOf("case" to "complete_scope", "final_read" to readCompleteFrame,
+                "outcome" to result.outcome.name, "fixture_reads" to reads, "fixture_waits" to waits, "fixture_actions" to 0,
+                "fake_wait_ms" to waits * 10, "fake_elapsed_ms" to time,
+                "screen_chars" to result.screen.orEmpty().length, "model_requests" to null, "device_elapsed_ms" to null)))
             assertEquals(if (readCompleteFrame) PlanOutcome.DONE else PlanOutcome.STOPPED, result.outcome)
             assertEquals(if (readCompleteFrame) 2 else 1, reads)
             assertEquals(0, waits)
