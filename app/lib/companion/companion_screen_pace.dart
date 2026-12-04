@@ -13,6 +13,8 @@ const companionScreenTempos = <String, CompanionScreenTempo>{
   'live': (glance: 5000, aside: 12000, salience: .5, mindsBusy: false, backsOff: false),
 };
 
+const companionScreenRepeatWindow = 30 * 60 * 1000;
+
 /// Local timing policy for optional screen companionship. It never sends a
 /// request, displays a line, or writes a memory. The person's hourly limit,
 /// if they set one, is reserved by the native observer before each line.
@@ -22,7 +24,7 @@ class CompanionScreenPace {
   int? _seriousAt;
   int? _userAt;
   int _unanswered = 0;
-  final List<String> _recentQuips = [];
+  final List<CompanionScreenLine> _recentQuips = [];
 
   /// Salience at which she speaks up even while the person is busy.
   static const busySalience = .85;
@@ -69,14 +71,17 @@ class CompanionScreenPace {
     _seriousAt = now;
   }
 
-  bool quipIsNew(String text) => _normalize(text).isNotEmpty && !_repeats(text, _recentQuips);
+  bool quipIsNew(String text, {int? now}) {
+    if (now != null) _recentQuips.removeWhere((line) => now - line.at > companionScreenRepeatWindow);
+    return _normalize(text).isNotEmpty && !_repeats(text, _recentQuips.map((line) => line.text));
+  }
 
   /// Only an actual visible presentation creates an unanswered opportunity.
   void shown(int now, CompanionScreenReading reading, {required bool quip}) {
     _unanswered++;
+    _recentQuips.removeWhere((line) => now - line.at > companionScreenRepeatWindow);
     if (quip) {
-      _recentQuips.add(reading.quip);
-      if (_recentQuips.length > 12) _recentQuips.removeAt(0);
+      _recentQuips.add((text: reading.quip, at: now));
     }
   }
 
@@ -84,11 +89,20 @@ class CompanionScreenPace {
       text.toLowerCase().replaceAll(RegExp(r'[\s，。！？、；：,.!?;:“”「」『』（）()【】\[\]—…]+'), '');
 
   static final _number = RegExp(r'[-−]?[0-9]+(?:[.,:][0-9]+)*');
+  static final _clockTime = RegExp(
+    r'(^|[^0-9.第一二两三四五六七八九十零〇])'
+    r'(?:(?:[01]?[0-9]|2[0-3])[:：][0-5][0-9](?:[:：][0-5][0-9])?'
+    r'|(?:[01]?[0-9]|2[0-3]|[一二两三四五六七八九十零〇]{1,3})点'
+    r'(?:[0-5]?[0-9]分?|[一二两三四五六七八九十零〇]{1,3}分|半|一刻|三刻)?)'
+    r'(?![0-9])',
+  );
+
+  static String _withoutClockTimes(String text) => text.replaceAllMapped(_clockTime, (match) => '${match[1]}时刻');
 
   /// The words of [text] with every number as one mark, so 18 and 1.8 read alike here.
-  static String _words(String text) => _normalize(text.replaceAll(_number, '#'));
+  static String _words(String text) => _normalize(_withoutClockTimes(text).replaceAll(_number, '#'));
 
-  static String _numbers(String text) => _number.allMatches(text).map((match) => match[0]).join(' ');
+  static String _numbers(String text) => _number.allMatches(_withoutClockTimes(text)).map((match) => match[0]).join(' ');
 
   static bool _alike(String left, String right) {
     if (left == right) return true;
@@ -105,7 +119,8 @@ class CompanionScreenPace {
 
   /// Whether [line] is nearly the same words as [earlier] (oldest first). The
   /// newest such line decides: its numbers again say nothing new, a changed one
-  /// is news (18 failing, then 1, then 18 again; 1.8% then 18%).
+  /// is news (18 failing, then 1, then 18 again; 1.8% then 18%). A clock ticking
+  /// forward is still the same observation, not that kind of progress.
   static bool _repeats(String line, Iterable<String> earlier) {
     if (_normalize(line).isEmpty) return false;
     final words = _words(line);
@@ -117,7 +132,7 @@ class CompanionScreenPace {
 }
 
 /// A line she said about the screen, kept in the conversation on this phone,
-/// and when she said it (UTC ms).
+/// and when she said it (ms on the caller's clock).
 typedef CompanionScreenLine = ({String text, int at});
 
 /// Whether [line] says again, in nearly the same words, what she said lately.

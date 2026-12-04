@@ -436,7 +436,7 @@ class CompanionScreenObserver {
       await _channel.invokeMethod<Object?>('companionScreenState', {'op': 'note', 'scene': reading.scene});
       if (!_enabled || generation != _generation) return;
       var linePermitted = false;
-      if (_pace.quipIsNew(reading.quip) &&
+      if (_pace.quipIsNew(reading.quip, now: agent.screenElapsedMs) &&
           // Kept phone history includes asides and survives a restart.
           !agent.screenLineRepeats(reading.quip)) {
         if (!await _permit('serious', token) || !await _valid(token, generation)) return;

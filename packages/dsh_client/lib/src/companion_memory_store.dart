@@ -994,6 +994,7 @@ class CompanionMemoryStore {
   /// Model history is scoped before LIMIT. A missing installed character does
   /// not turn legacy assistant speech into the new character's own history.
   /// [idPrefix]: only messages whose id starts with it, also before LIMIT.
+  /// [sinceUtcMs]: original speech at or after this time, before either LIMIT.
   /// With [screenLimit], spoken screen lines have their own allowance; [limit]
   /// then counts ordinary conversation only. Both windows keep these same scopes.
   List<MemoryRow> modelMessages({
@@ -1002,6 +1003,7 @@ class CompanionMemoryStore {
     int? limit,
     String? idPrefix,
     int? screenLimit,
+    int? sinceUtcMs,
   }) => _readMemoryMessages(
     sessionId: sessionId,
     forModel: true,
@@ -1010,6 +1012,7 @@ class CompanionMemoryStore {
     characterId: characterId,
     idPrefix: idPrefix,
     screenLimit: screenLimit,
+    sinceUtcMs: sinceUtcMs,
   );
 
   List<MemoryRow> _readMemoryMessages({
@@ -1020,6 +1023,7 @@ class CompanionMemoryStore {
     String? characterId,
     String? idPrefix,
     int? screenLimit,
+    int? sinceUtcMs,
   }) {
     if (limit != null && limit < 1) throw ArgumentError.value(limit, 'limit');
     if (screenLimit != null && screenLimit < 1) throw ArgumentError.value(screenLimit, 'screenLimit');
@@ -1032,6 +1036,10 @@ class CompanionMemoryStore {
     if (idPrefix != null) {
       where.add('substr(m.id,1,?)=?');
       values.addAll([idPrefix.length, idPrefix]);
+    }
+    if (sinceUtcMs != null) {
+      where.add('m.said_at_utc>=?');
+      values.add(sinceUtcMs);
     }
     if (filterCharacter) {
       _checkMemoryCharacter(characterId);

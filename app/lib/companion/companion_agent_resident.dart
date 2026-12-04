@@ -26,17 +26,24 @@ String companionScreenLineId(String? hostSession) =>
 /// What she said about the screen lately, oldest first: her lines kept in the
 /// conversation on this phone, quips and asides alike, so neither a restart,
 /// nor the other kind of line, nor a long chat since makes one new again.
-List<CompanionScreenLine> companionScreenLinesLately(CompanionMemoryOwner owner, String? role, {int limit = 8}) {
+List<CompanionScreenLine> companionScreenLinesLately(
+  CompanionMemoryOwner owner,
+  String? role, {
+  required int now,
+  int? limit = 8,
+}) {
   if (role == null) return const [];
-  return [
+  final lines = [
     for (final row in owner.store.modelMessages(
       sessionId: owner.store.lightSessionId,
       characterId: role,
-      limit: limit,
       idPrefix: companionScreenLinePrefix,
+      sinceUtcMs: now - companionScreenRepeatWindow,
     ))
-      (text: _screenLineWords(row['text']! as String), at: row['said_at_utc']! as int),
+      if (row['role'] == 'assistant')
+        (text: _screenLineWords(row['text']! as String), at: row['said_at_utc']! as int),
   ];
+  return limit != null && lines.length > limit ? lines.sublist(lines.length - limit) : lines;
 }
 
 /// Told to her with what she said lately, in both of her screen requests.
@@ -64,7 +71,8 @@ extension CompanionAgentAmbient on CompanionAgent {
     final visit = _visit;
     final owner = visit?.memory;
     if (visit == null || owner == null) return false;
-    return companionScreenLineRepeats(_screenLineWords(text), companionScreenLinesLately(owner, visit.characterId));
+    return companionScreenLineRepeats(_screenLineWords(text),
+      companionScreenLinesLately(owner, visit.characterId, now: visit.clock().wallMs, limit: null));
   }
 
   /// Said aloud when her voice is on, then kept in her conversation.
@@ -147,8 +155,9 @@ extension CompanionAgentAmbient on CompanionAgent {
     await visit.ref.read(companionPersonaProvider.notifier).ready;
     if (!baseCurrent()) return false;
     final persona = visit.ref.read(companionPersonaProvider);
-    final lately = companionScreenLinesLately(owner, role);
-    final saidLately = companionScreenLinesSaid(lately, now: visit.clock().wallMs);
+    final now = visit.clock().wallMs;
+    final lately = companionScreenLinesLately(owner, role, now: now);
+    final saidLately = companionScreenLinesSaid(lately, now: now);
     final system =
         '${companionPersonaPart(custom: persona.custom, name: visit.ref.read(companionNameProvider) ?? visit.character.name, callMe: persona.callMe, whale: companionIsWhale(visit.characterSourceKey, visit.character.name))}\n\n'
         '$companionPersonaRules\n${visit.moves.rules() ?? ''}\n\n'
