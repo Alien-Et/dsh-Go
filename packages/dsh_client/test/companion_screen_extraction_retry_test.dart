@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:dsh_client/companion.dart';
-import 'package:dsh_client/dsh_client.dart' show DshRemoteException;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
@@ -115,7 +114,7 @@ void main() {
     });
   }
 
-  for (final shape in ['one to list', 'list to one', 'defaults', 'alternate source order']) {
+  for (final shape in ['one to list', 'list to one', 'defaults', 'alternate source order', 'event time fields']) {
     test('retry identifies the same prepared screen creation across $shape', () {
       final source = show('screen::one', character);
       final another = shape == 'alternate source order' ? show('screen::two', character) : null;
@@ -123,13 +122,17 @@ void main() {
       final base = {'collection': 'our_story', 'text': firstFact};
       final before = {
         ...base,
+        if (shape == 'event time fields')
+          'event_time': {'local_date': null, 'precision': 'unspecified', 'wording': '纸船'},
         if (shape == 'list to one') 'sources': [source]
         else if (another != null) 'sources': [source, another]
         else 'source': source,
       };
       final after = {
         ...base,
-        if (shape == 'one to list') 'sources': [source]
+        if (shape == 'event time fields')
+          'event_time': {'wording': '纸船', 'precision': 'unspecified', 'local_date': null},
+        if (shape == 'one to list' || shape == 'event time fields') 'sources': [source]
         else if (another != null) 'sources': [another, source, another]
         else 'source': source,
         if (shape == 'defaults') ...{'kind': 'fact', 'keywords': [firstFact], 'references': <String>[]},
@@ -146,7 +149,12 @@ void main() {
       expect(response.changedCardIds, isEmpty);
       expect(store.cards().single['id'], original.targetId);
       // A changed kind or explicit keyword list changes the persisted creation.
-      final distinct = apply(retry, 'changed-create', {...after, 'kind': 'preference', 'keywords': ['纸船']});
+      final distinct = apply(retry, 'changed-create', {
+        ...after,
+        if (shape == 'event time fields')
+          'event_time': {'local_date': '2026-12-02', 'precision': 'day', 'wording': '纸船'}
+        else ...{'kind': 'preference', 'keywords': ['纸船']},
+      });
       expect(distinct.changedCardIds, hasLength(1));
       expect(distinct.targetId, isNot(original.targetId));
       store.finishAgentMaintenance(turnId: retry, complete: true);
