@@ -2786,9 +2786,9 @@ class PhoneCore(
                     // A renamed/reformatted old editor is not evidence of a newly focused field.
                     it.kind == ElementKind.INPUT && it.focused && it.packageName == focus.packageName &&
                         (it.dispatchIdentity == null || it.dispatchIdentity.windowId == focus.dispatchIdentity?.windowId &&
-                            (it.viewId != null && it.viewId == focus.viewId || it.bounds == focus.bounds ||
+                            (!it.viewId.isNullOrBlank() && it.viewId == focus.viewId || it.bounds == focus.bounds ||
                                 // With an id missing in either frame, both name and position may have changed.
-                                (it.viewId == null || focus.viewId == null) &&
+                                (it.viewId.isNullOrBlank() || focus.viewId.isNullOrBlank()) &&
                                     !remainsSeparate(it, frame) && !insideTap(frame, it)))
                 }
                 is DispatchTargetMatch.Result.Found -> if (!previous.target.focused) {
