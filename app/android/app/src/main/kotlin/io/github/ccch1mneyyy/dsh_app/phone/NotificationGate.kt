@@ -13,7 +13,7 @@ import android.os.Build
 import android.net.Uri
 import io.github.ccch1mneyyy.dsh_app.R
 import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
-import io.github.ccch1mneyyy.dsh_app.phone.a11y.InjectGuard
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.injectGuard
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -26,8 +26,8 @@ import java.util.concurrent.atomic.AtomicReference
  * The buttons fire broadcasts to a receiver registered for this one question, under an action
  * name that carries a fresh random nonce. Shared presentations also bind that nonce to the
  * current request, task lifetime and deadline. Native confirm/handoff wait on their bridge
- * worker; engine requests stay asynchronous. Injected notification actions are ignored like
- * the overlay's guarded buttons. The shared coordinator owns cancellation and cleanup.
+ * worker; engine requests stay asynchronous. Delayed choices following an injected gesture leave the
+ * notification pending. The shared coordinator owns cancellation and cleanup.
  */
 class NotificationGate(
     private val app: Context,
@@ -129,7 +129,7 @@ class NotificationGate(
         val pendingIntents = mutableListOf<PendingIntent>()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action != action || !p.live || InjectGuard.active()) return
+                if (intent.action != action || !p.live || injectGuard.blocksNotificationChoice()) return
                 val raw = intent.getStringExtra(EXTRA_CHOICE)
                 if (raw == "dismiss") { p.ticket.dismiss(); return }
                 val choice = PromptChoice.entries.firstOrNull { it.name == raw } ?: return
@@ -218,7 +218,7 @@ class NotificationGate(
         val latch = CountDownLatch(1)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (InjectGuard.active()) return
+                if (injectGuard.blocksNotificationChoice()) return
                 if (answer.compareAndSet(null, intent.getStringExtra(EXTRA_CHOICE))) latch.countDown()
             }
         }
