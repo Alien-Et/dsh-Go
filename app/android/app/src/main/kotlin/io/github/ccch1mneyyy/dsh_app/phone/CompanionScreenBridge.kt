@@ -250,6 +250,7 @@ private class ScreenSettings(private val app: Context) {
     // the old defaults 6 and 12 before anyone could choose, so those copies read as none too.
     private var seriousPerHour = prefs.getInt("serious_per_hour", 0).takeUnless { it == 6 || it == 12 } ?: 0
     private var mutedUntil = prefs.getLong("muted_until_ms", 0)
+    private var muteClearPending = false
     private var day = prefs.getString("activity_day", "")!!
     private var activities = prefs.getStringSet("activities", emptySet())!!.toSet()
     private var serious = readTimes("serious")
@@ -368,10 +369,10 @@ private class ScreenSettings(private val app: Context) {
 
     fun unmute() {
         val changed = synchronized(lock) {
-            if (mutedUntil == 0L) return
+            if (mutedUntil == 0L && !muteClearPending) return
             val wasMuted = mutedUntil > System.currentTimeMillis()
             mutedUntil = 0
-            prefs.edit().putLong("muted_until_ms", 0).commit()
+            muteClearPending = !prefs.edit().putLong("muted_until_ms", 0).commit()
             if (wasMuted) { generation++; captureGeneration++ }
             wasMuted
         }
