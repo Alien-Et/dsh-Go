@@ -717,16 +717,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       setState(() {});
       return;
     }
+    final error = _attachment.replyBubbleError;
     _onReply(
       id,
       _attachment.text,
       running: _attachment.running,
       attention: _attachment.waitingForOwner,
-      // A recovered interruption has a separate status. Keep any committed words in her bubble.
-      error: switch (_attachment.error) {
-        null || CompanionHostError(hostFailure: CompanionHostFailure.interrupted) => null,
-        final error => _failureText(error),
-      },
+      error: error == null ? null : _failureText(error),
     );
     _queueObserve();
   }
@@ -2396,7 +2393,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final attachment = _attachment;
     final user = attachment.replyId;
     final text = attachment.text;
-    if (!attachment.isAttached || user == null || _baselineUser != user || attachment.error != null) return;
+    if (!attachment.isAttached || user == null || _baselineUser != user || attachment.replyBubbleError != null) return;
     final running = attachment.running;
     final last = _lastReply;
     // Every build and every frame of the bubble's rise lands here; the words
@@ -2416,7 +2413,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
           _stageReady &&
           _baselineUser == user &&
           _bubbleReplyId == user &&
-          attachment.error == null &&
+          attachment.replyBubbleError == null &&
           !_bubbleIsError &&
           _bubble == reply.words) {
         final sources = _visibleReplySources(attachment, reply);

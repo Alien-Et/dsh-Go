@@ -74,6 +74,12 @@ class CompanionAgentAttachment {
     return run?.error;
   }
 
+  // A confirmed Host interruption is reported beside the words that reached the room.
+  Object? get replyBubbleError {
+    final failure = error;
+    return failure is CompanionHostError && failure.hostFailure == CompanionHostFailure.interrupted ? null : failure;
+  }
+
   CompanionMemoryOwner? get memory => _visit.memory;
   String? get characterId => _visit.characterId;
   ({int tier, Object? settledDay})? get affinity => _visit.displayAffinity;
@@ -986,8 +992,9 @@ class _CompanionAgentVisit {
         // No tool callback has entered, so the original clock and budget can
         // survive until a later explicit click in this same live visit.
         if (error is CompanionHostError && error.hostFailure == CompanionHostFailure.interrupted) {
-          // The Host closed this admitted request. A new question is a new turn.
-          retrySource = null;
+          // The Host closed this admitted request. A general tool may already
+          // have acted, so its original source keeps the existing retry guard.
+          if (!submittedRun.toolDispatchStarted || submittedRun.onlyPhoneSteps) retrySource = null;
           failed(error);
         } else if (submittedRun.onlyPhoneSteps) {
           // The person's new message is the go-ahead, the same words included.
