@@ -59,14 +59,25 @@ internal class PhoneInterpreter(
                 is Bound.Failed -> emptyList()
             }
         }.distinct()
+        val optionalScopes = prepared.mapNotNull { item ->
+            val step = (item.bound as? Bound.Value<PlanStep>)?.value ?: return@mapNotNull null
+            (selector(step.action) as? PlanSelector.Literal)?.takeIf { step.optional && it.within != null }
+        }.distinct()
+        val optionalEvidence = NativeGoneConditions.Evidence()
+        for (scope in optionalScopes) nativeEvidence.origins[scope]?.let { optionalEvidence.origins[scope] = it }
         nativeEvidence.origins.keys.retainAll(observedSelectors.toSet())
-        // Remember only selectors this invocation may test, not old screens or action targets.
+        // Keep origin facts only for this invocation's conditions and declared optional scopes.
         // Native-only samples cannot prove absence after an earlier OCR observation.
         val knownOcrSelectors = mutableSetOf<PlanSelector>()
         fun rememberConditions(current: RuntimeFrame?) {
-            if (current != null) for (selector in observedSelectors) {
+            if (current == null) return
+            for (selector in observedSelectors) {
                 if (selector !in knownOcrSelectors && RuntimeConditions.usesOcr(selector, current)) knownOcrSelectors += selector
                 nativeEvidence.remember(selector, current)
+            }
+            for (scope in optionalScopes) {
+                if (scope !in knownOcrSelectors && RuntimeConditions.usesOcr(scope, current)) knownOcrSelectors += scope
+                optionalEvidence.remember(scope, current, replaceComplete = current.targetComplete)
             }
         }
         for ((index, item) in prepared.withIndex()) {
@@ -149,24 +160,41 @@ internal class PhoneInterpreter(
                         return finish(PlanOutcome.STOPPED, number)
                     }
                 }
+                val targetFrame = frame
+                val targetCoverage = targetFrame != null && targetFrame.complete && targetFrame.targetComplete && targetFrame.formatted.hidden == 0
+                fun missingTarget(): PhonePlanResult? {
+                    if (step.optional && !targetCoverage) {
+                        // A previously observed native scope can prove local absence despite unrelated unread rows.
+                        val scopedGone = selector is PlanSelector.Literal && selector.within != null && targetFrame != null &&
+                            RuntimeConditions.check(PlanCondition.Gone(selector),
+                                if (targetFrame.targetComplete) targetFrame else targetFrame.copy(complete = false), previousFrame,
+                                knownOcrSelectors = knownOcrSelectors, nativeOrigins = optionalEvidence.origins) == ConditionCheck.Met
+                        if (!scopedGone) {
+                            record(item.bindMs + host.nowMs() - started)
+                            return finish(PlanOutcome.AMBIGUOUS, number,
+                                reason = "页面观测不完整，无法确认可选目标缺席，已停止后续步骤。") // l10n:keep
+                        }
+                    }
+                    record(item.bindMs + host.nowMs() - started, skipped = step.optional)
+                    return if (step.optional) null else finish(PlanOutcome.NOT_FOUND, number)
+                }
                 var target: ScreenElement? = null
                 if (!legacy && selector != null) {
                     when (val found = PhoneSelector.resolve(selector, frame!!.formatted,
-                        complete = frame!!.complete && frame!!.targetComplete && frame!!.formatted.hidden == 0)) {
+                        complete = targetCoverage)) {
                         is SelectorResolution.Found -> {
                             target = found.element
                             resolved = found.resolved.takeIf { found.recordable }
                             targetRecordable = found.recordable
                         }
                         SelectorResolution.NotFound -> {
-                            record(item.bindMs + host.nowMs() - started, skipped = step.optional)
-                            if (step.optional) continue
-                            return finish(PlanOutcome.NOT_FOUND, number)
+                            missingTarget()?.let { return it }
+                            continue
                         }
                         is SelectorResolution.Ambiguous -> {
                             record(item.bindMs + host.nowMs() - started)
                             return finish(PlanOutcome.AMBIGUOUS, number, found.candidates,
-                                if (!frame!!.complete || !frame!!.targetComplete || frame!!.formatted.hidden != 0)
+                                if (!targetCoverage)
                                     "页面观测不完整，不能按序号或多个匹配定位；没有执行这一步。" else null) // l10n:keep
                         }
                     }
@@ -177,9 +205,8 @@ internal class PhoneInterpreter(
                     val focusComplete = current.complete && current.targetComplete && current.formatted.hidden == 0
                     when {
                         focused.isEmpty() -> {
-                            record(item.bindMs + host.nowMs() - started, skipped = step.optional)
-                            if (step.optional) continue
-                            return finish(PlanOutcome.NOT_FOUND, number)
+                            missingTarget()?.let { return it }
+                            continue
                         }
                         focused.size == 1 && focusComplete -> {
                             val focus = focused.single()

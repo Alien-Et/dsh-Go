@@ -95,6 +95,7 @@ class PhoneRuntimeCoreTest {
             var collectItems = listOf("row one", "row two")
             val collectRequests = mutableListOf<Triple<Int, Int, String?>>()
             var additionalReadPackages: Set<String> = emptySet()
+            var beforeCollectScreen: () -> Unit = {}
             var afterCollect: () -> Unit = {}
             var resolvedTarget: (TargetInfo) -> TargetInfo = { it }
             var targetRefusal: (() -> ActionResult?)? = null
@@ -256,6 +257,7 @@ class PhoneRuntimeCoreTest {
                 val deadlineReached = collectDeadlineReached
                 collectStop?.let { waiting.current()?.recordStop(it) }
                 collectPackage?.let { packageName = it }
+                beforeCollectScreen()
                 val snapshot = publish().copy(secure = secureCollect, hidden = hiddenCollect)
                 afterCollect()
                 return CollectResult(items, 1, "end", snapshot.takeIf { collectScreen },
@@ -540,18 +542,16 @@ class PhoneRuntimeCoreTest {
         }
     }
 
-    @Test fun aPartialFinalPageDoesNotCreateAnAcknowledgementForASkippedAction() {
+    @Test fun anUnobservedOptionalTargetOnAPartialPageClaimsNoSkipOrAcknowledgement() {
         for (screen in PhoneScreen.entries) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             driver.completeRead = false
             f.runOn(screen, tap("Missing", "optional" to true))
             val result = checkNotNull(f.lastOutput!!.nativePlanResult)
-            assertEquals(PlanOutcome.STOPPED, result.outcome)
-            assertTrue(result.steps.single().completed)
-            assertTrue(result.steps.single().skipped)
+            assertEquals(PlanOutcome.AMBIGUOUS, result.outcome)
+            assertFalse(result.steps.single().skipped)
             assertTrue(f.actions.isEmpty())
-            assertTrue(checkNotNull(result.message).contains("尚不能确认计划完成"))
-            assertFalse(result.message!!.contains("已获系统确认"))
+            assertFalse(result.message.orEmpty().contains("已获系统确认"))
             assertEquals(1, driver.reads)
         }
     }
@@ -4117,24 +4117,58 @@ class PhoneRuntimeCoreTest {
     }
 
     @Test fun aPartialFinalCollectionIsPublishedOnceEvenAfterAnOptionalSkip() {
-        for (screen in PhoneScreen.entries) for (optionalTail in listOf(false, true)) Fixture().use { f ->
+        for (screen in PhoneScreen.entries) for (optionalFirst in listOf(false, true)) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             driver.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
                 scrollable = true, bounds = bounds, children = listOf(button("条目"))))
-            driver.completeRead = false
+            driver.completeRead = optionalFirst
+            driver.beforeCollectScreen = { driver.completeRead = false }
             val collect = mapOf("do" to "collect", "on" to mapOf("role" to "list"))
-            val plan = listOf(collect) + if (optionalTail) listOf(tap("Missing", "optional" to true)) else emptyList()
+            val plan = if (optionalFirst) listOf(tap("Missing", "optional" to true), collect) else listOf(collect)
             f.runOn(screen, *plan.toTypedArray())
             val output = checkNotNull(f.lastOutput)
             val result = checkNotNull(output.nativePlanResult)
             assertEquals(PlanOutcome.STOPPED, result.outcome)
-            val body = checkNotNull(result.steps.first().output)
+            val body = checkNotNull(result.steps.last().output)
             val model = Json.parseStrict(mcpText(output)) as Map<*, *>
             val message = model["message"] as String
             assertEquals(message, 1, message.windowed(body.length).count { it == body })
             assertTrue(message, message.contains("尚不能确认计划完成"))
             assertFalse(checkNotNull(result.message).contains(body))
-            if (optionalTail) assertTrue(result.steps.last().skipped)
+            if (optionalFirst) assertTrue(result.steps.first().skipped)
+            assertEquals(1, driver.collectRequests.size)
+            assertEquals(2, driver.reads)
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
+    @Test fun collectionBeforeAProvenOptionalSkipAppearsOnceOnAPartialFinalPage() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            fun entries(label: String) = UiNode(ref = 5, className = "android.widget.ListView",
+                viewId = "entries", scrollable = true, bounds = bounds, rawChildCount = 1,
+                subtreeReadComplete = true, children = listOf(
+                    UiNode(ref = 6, className = "android.widget.Button", text = label, clickable = true,
+                        bounds = Box(20, 20, 300, 65), rawChildCount = 0, subtreeReadComplete = true)))
+            driver.nodes = listOf(entries("Temporary"))
+            driver.beforeCollectScreen = {
+                driver.nodes = listOf(entries("Permanent"))
+                driver.completeRead = false
+            }
+            f.runOn(screen, mapOf("do" to "collect", "on" to mapOf("role" to "list")),
+                mapOf("do" to "tap", "on" to mapOf("text" to "Temporary", "in" to mapOf("view_id" to "entries")), "optional" to true))
+            val output = checkNotNull(f.lastOutput)
+            val result = checkNotNull(output.nativePlanResult)
+            val body = checkNotNull(result.steps.first().output)
+            val message = (Json.parseStrict(mcpText(output)) as Map<*, *>)["message"] as String
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertEquals(2, result.steps.size)
+            assertEquals(2, result.stoppedAt)
+            assertFalse(result.steps.first().skipped)
+            assertTrue(result.steps.last().skipped)
+            assertTrue(message.contains("尚不能确认计划完成"))
+            assertEquals(message, 1, message.windowed(body.length).count { it == body })
+            assertFalse(checkNotNull(result.message).contains(body))
             assertEquals(1, driver.collectRequests.size)
             assertEquals(2, driver.reads)
             assertTrue(f.actions.isEmpty())
