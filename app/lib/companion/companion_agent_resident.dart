@@ -272,7 +272,7 @@ extension CompanionAgentAmbient on CompanionAgent {
       );
       final said = _screenLineWords(request.text);
       if (!current() || message == null || message.calls.isNotEmpty || said.isEmpty) return false;
-      if (companionScreenLineRepeats(said, lately)) return false;
+      if (screenLineRepeats(said)) return false;
       if (!await isCurrentObservation() || !current()) return false;
       final place = visit.screenLinePlace;
       final shown = await ui.presentLine(

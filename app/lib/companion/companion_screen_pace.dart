@@ -89,12 +89,14 @@ class CompanionScreenPace {
       text.toLowerCase().replaceAll(RegExp(r'[\s，。！？、；：,.!?;:“”「」『』（）()【】\[\]—…]+'), '');
 
   static final _number = RegExp(r'[-−]?[0-9]+(?:[.,:][0-9]+)*');
+  // A score, decimal amount or point count is not a clock merely because it
+  // contains a colon or 点. Only explicit time wording joins ticking times.
   static final _clockTime = RegExp(
-    r'(^|[^0-9.第一二两三四五六七八九十零〇])'
+    r'((?:现在|已经|都|到了|凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜)\s*)'
     r'(?:(?:[01]?[0-9]|2[0-3])[:：][0-5][0-9](?:[:：][0-5][0-9])?'
     r'|(?:[01]?[0-9]|2[0-3]|[一二两三四五六七八九十零〇]{1,3})点'
     r'(?:[0-5]?[0-9]分?|[一二两三四五六七八九十零〇]{1,3}分|半|一刻|三刻)?)'
-    r'(?![0-9])',
+    r'(?![0-9.%％]|小时|分钟|秒钟)',
   );
 
   static String _withoutClockTimes(String text) => text.replaceAllMapped(_clockTime, (match) => '${match[1]}时刻');
