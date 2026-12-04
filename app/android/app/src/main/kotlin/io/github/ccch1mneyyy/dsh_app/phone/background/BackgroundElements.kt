@@ -3,7 +3,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.background
 /** Host decoding of the ordinary observation arrays; package identity belongs to the enclosing capture. */
 internal object BackgroundElements {
     @Suppress("UNCHECKED_CAST")
-    fun decode(value: (String) -> Any?, markNew: Boolean, previousLabels: Set<String>): List<Element> {
+    fun decode(value: (String) -> Any?, markNew: Boolean, previousLabels: Set<String>, hasNativeMetadata: Boolean): List<Element> {
         val n = value(Proto.COUNT) as? Int ?: 0
         val role = (value(Proto.A_ROLE) as? Array<String?>) ?: return emptyList()
         val label = (value(Proto.A_LABEL) as? Array<String?>) ?: return emptyList()
@@ -15,6 +15,7 @@ internal object BackgroundElements {
         val indent = (value(Proto.A_INDENT) as? IntArray) ?: IntArray(n)
         val bounds = (value(Proto.A_BOUNDS) as? IntArray)?.takeIf { it.size == n * 4 }
         val native = BackgroundTargetMatch.native(n, value)
+        if (hasNativeMetadata && native == null) return emptyList()
         val out = ArrayList<Element>(n)
         for (i in 0 until n) {
             val lbl = label[i].orEmpty()
@@ -41,6 +42,7 @@ internal object BackgroundElements {
                     nativeBounds = native?.get(i)?.bounds,
                     nativeChecked = native?.get(i)?.checked,
                     nativeLabelHash = native?.get(i)?.labelHash,
+                    nativeClassName = native?.get(i)?.className,
                     nativeIdentityCount = native?.get(i)?.identityCount,
                     nativeCaptureComplete = native?.get(i)?.complete == true,
                 ),

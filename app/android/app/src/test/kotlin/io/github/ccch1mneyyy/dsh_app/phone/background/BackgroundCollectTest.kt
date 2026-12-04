@@ -20,7 +20,7 @@ class BackgroundCollectTest {
     private fun list(id: Int = 1, label: String = "list", bounds: ElementBounds = oldBounds,
                      complete: Boolean = true, indent: Int = 0) = Element(id, "列表", label, Region.MIDDLE,
         packageName = app.packageName, isScrollable = true, indent = indent, viewId = "example:id/list",
-        nativeWindowId = 41, nativeBounds = bounds, nativeCaptureComplete = complete,
+        nativeWindowId = 41, nativeBounds = bounds, nativeCaptureComplete = complete, nativeClassName = "android.widget.ListView",
         nativeLabelHash = BackgroundTree.labelHash(label, "", false, false, false))
     private fun row(id: Int, text: String, indent: Int = 1) = Element(id, "文本", text, Region.MIDDLE,
         packageName = app.packageName, indent = indent)
@@ -99,14 +99,16 @@ class BackgroundCollectTest {
             Proto.A_FLAGS to intArrayOf(Proto.FLAG_SCROLLABLE, 0),
             Proto.A_INDENT to intArrayOf(0, 1),
             Proto.A_BOUNDS to intArrayOf(0, 0, 400, 300, 0, 20, 400, 60),
-            Proto.ELEMENT_MATCH_VERSION to 1, Proto.TREE_COMPLETE to true,
+            Proto.ELEMENT_MATCH_VERSION to BackgroundTargetMatch.VERSION, Proto.TREE_COMPLETE to true,
+            Proto.A_CLASS_NAME to arrayOf("android.widget.ListView", "android.widget.TextView"),
             Proto.A_WINDOW_ID to intArrayOf(41, 41),
             Proto.A_NATIVE_BOUNDS to intArrayOf(0, 0, 400, 300, 0, 20, 400, 60),
             Proto.A_CHECKED to intArrayOf(-1, -1), Proto.A_MATCH_COUNT to intArrayOf(1, 1),
             Proto.A_LABEL_HASH to arrayOf(BackgroundTree.labelHash("list", "", false, false, false),
                 BackgroundTree.labelHash("old row", "", false, false, false)),
         )
-        val decoded = BackgroundElements.decode(wire::get, markNew = false, previousLabels = emptySet())
+        val decoded = BackgroundElements.decode(wire::get, markNew = false, previousLabels = emptySet(),
+            hasNativeMetadata = wire.containsKey(Proto.ELEMENT_MATCH_VERSION))
         assertEquals(2, decoded.size)
         assertTrue(decoded.all { it.packageName == null })
         assertTrue(decoded.first().isScrollable)

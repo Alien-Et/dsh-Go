@@ -1403,17 +1403,24 @@ class BackgroundDisplay internal constructor(
         }
         val count = response.getInt(Proto.COUNT, 0)
         val overflow = (response.get(Proto.ELEMENT_OVERFLOW) as? Int)?.takeIf { it >= 0 }
+        val nativeComplete = !response.containsKey(Proto.ELEMENT_MATCH_VERSION) ||
+            BackgroundTargetMatch.native(count, response::get) != null
         val complete = overflow != null && response.get(Proto.TREE_COMPLETE) == true && response.get(Proto.FRAME_NOT_READY) != true &&
+            nativeComplete &&
             elements.size == count && elements.all { it.bounds != null } && response.getStringArray(Proto.A_ROLE)?.size == count &&
             response.getStringArray(Proto.A_LABEL)?.size == count && flags?.size == count &&
             response.getIntArray(Proto.A_INDENT)?.size == count && response.getIntArray(Proto.A_BOUNDS)?.size == count * 4
         return BackgroundRuntime.frame(snapshot, facts, complete, overflow ?: 0,
             response.get(Proto.PORTRAIT) as? Boolean, response.get(Proto.KEYBOARD_UP) as? Boolean,
-            singleWindow = response.get(Proto.COORDINATE_SCOPE_KNOWN) == true)
+            singleWindow = response.get(Proto.COORDINATE_SCOPE_KNOWN) == true,
+            nativeRead = if (elements.size == count && flags?.size == count &&
+                response.getStringArray(Proto.A_ROLE)?.size == count && response.getStringArray(Proto.A_LABEL)?.size == count &&
+                response.getStringArray(Proto.A_STATES)?.size == count && response.get(Proto.FRAME_NOT_READY) != true)
+                BackgroundReadObservation.decode(response.get(Proto.NATIVE_READ), count) else null)
     }
 
     private fun buildElements(response: Bundle, markNew: Boolean): List<Element> =
-        BackgroundElements.decode(response::get, markNew, previousLabels)
+        BackgroundElements.decode(response::get, markNew, previousLabels, response.containsKey(Proto.ELEMENT_MATCH_VERSION))
 
     /** A line when the app read is not the one opened: which app it is, and where the opened one went. */
     private fun shownNote(shown: PhoneAppIdentity, appLabel: String?, placement: String?): String {

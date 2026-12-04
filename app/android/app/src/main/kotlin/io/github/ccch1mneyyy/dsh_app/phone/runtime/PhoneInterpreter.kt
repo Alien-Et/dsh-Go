@@ -25,6 +25,9 @@ internal class PhoneInterpreter(
         }
         fun check() = host.check() ?: if (remainingMs() <= 0) RuntimeStop(PlanOutcome.TIMEOUT) else null
 
+        val nativeEvidence = NativeGoneConditions.Evidence()
+        fun rememberReference(selector: PlanSelector.Literal, reference: RuntimeFrame) =
+            nativeEvidence.remember(selector, reference, replaceComplete = false)
         checkpoint()
         // Bind before dispatch changes the latest screen. Failed bindings stop only at their own step.
         val prepared = try {
@@ -36,18 +39,18 @@ internal class PhoneInterpreter(
                     val reference = host.reference(requested.screen)
                     val target = reference?.formatted?.element(requested.id)
                     if (reference == null || target == null) Bound.Failed(PlanOutcome.NOT_FOUND, target = true)
-                    else if (target.coordinate != null) bindStep(step) // Existing latest OCR path; no retained native grant.
+                    else if (target.coordinate != null) bindStep(step, ::rememberReference) // Existing latest OCR path; no retained native grant.
                     else {
                         val issued = host.nativeReference(requested.screen)
                         if (issued == null) Bound.Failed(PlanOutcome.DENIED,
                             message = "原屏幕的编号授权已不可用，没有执行这一步；请重新 screen 后再选择。") // l10n:keep
                         else {
                             native = NativeBinding(reference, target, issued)
-                            val expected = step.expect?.let(::bindCondition) ?: Bound.Value(null)
+                            val expected = step.expect?.let { bindCondition(it, ::rememberReference) } ?: Bound.Value(null)
                             expected.map { step.copy(expect = it) }
                         }
                     }
-                } else bindStep(step)
+                } else bindStep(step, ::rememberReference)
                 Prepared(bound, host.nowMs() - start, native)
             }
         } catch (error: InterruptedException) {
@@ -65,12 +68,14 @@ internal class PhoneInterpreter(
                 is Bound.Failed -> emptyList()
             }
         }.distinct()
+        nativeEvidence.origins.keys.retainAll(observedSelectors.toSet())
         // Remember only selectors this invocation may test, not old screens or action targets.
         // Native-only samples cannot prove absence after an earlier OCR observation.
         val knownOcrSelectors = mutableSetOf<PlanSelector>()
-        fun rememberOcr(current: RuntimeFrame?) {
+        fun rememberConditions(current: RuntimeFrame?) {
             if (current != null) for (selector in observedSelectors) {
                 if (selector !in knownOcrSelectors && RuntimeConditions.usesOcr(selector, current)) knownOcrSelectors += selector
+                nativeEvidence.remember(selector, current)
             }
         }
         for ((index, item) in prepared.withIndex()) {
@@ -112,7 +117,7 @@ internal class PhoneInterpreter(
                             resolveEvents = addCounts(resolveEvents, read.waitEventCount)
                             frame = read.frame ?: frame
                             frameCurrent = read.frame != null
-                            rememberOcr(read.frame)
+                            rememberConditions(read.frame)
                             if (read.outcome != PlanOutcome.DONE) {
                                 record(item.bindMs + host.nowMs() - started)
                                 return finish(read.outcome, number, read.candidates, read.message)
@@ -143,7 +148,7 @@ internal class PhoneInterpreter(
                     resolveEvents = addCounts(resolveEvents, read.waitEventCount)
                     frame = read.frame ?: frame
                     frameCurrent = read.frame != null
-                    rememberOcr(read.frame)
+                    rememberConditions(read.frame)
                     if (read.outcome != PlanOutcome.DONE) {
                         record(item.bindMs + host.nowMs() - started)
                         return finish(read.outcome, number, read.candidates, read.message)
@@ -257,11 +262,11 @@ internal class PhoneInterpreter(
                 var nativeTargetMissing = false
                 val wait = RuntimeWait(remainingMs, step.timeoutMs,
                     condition?.let { expected -> { current: RuntimeFrame ->
-                        rememberOcr(current)
-                        RuntimeConditions.check(expected, current, before, selectorFrames, knownOcrSelectors)
+                        rememberConditions(current)
+                        RuntimeConditions.check(expected, current, before, selectorFrames, knownOcrSelectors, nativeEvidence.origins)
                     } },
                     onBeforeDispatch = if (needsDispatchBaseline) { fresh ->
-                        before = fresh; rememberOcr(fresh)
+                        before = fresh; rememberConditions(fresh)
                         observedBefore = fresh
                     } else null,
                     onDispatchObservation = if (!legacy || dispatchExpectation != null || projectedTarget() != null) { fresh ->
@@ -269,7 +274,7 @@ internal class PhoneInterpreter(
                         if (action is PlanAction.Type) inputLabelFrame = fresh
                         rememberDispatchSelection(fresh)
                         val projected = projectedTarget()
-                        if (dispatchExpectation != null || projected != null) rememberOcr(fresh)
+                        rememberConditions(fresh)
                         if (projected != null && target != null)
                             projectionConflicts = PhoneSkillSelectorProjection.observe(projected, target!!, fresh)
                         if (projected != null && target != null)
@@ -281,14 +286,15 @@ internal class PhoneInterpreter(
                                 else -> null
                             }
                             when {
-                                RuntimeConditions.check(expected, current, before, selectorFrames, knownOcrSelectors) == ConditionCheck.Met -> true
+                                RuntimeConditions.check(expected, current, before, selectorFrames, knownOcrSelectors, nativeEvidence.origins) == ConditionCheck.Met -> true
                                 opposite != null && RuntimeConditions.check(opposite, current, before,
-                                    selectorFrames, knownOcrSelectors) == ConditionCheck.Met -> false
+                                    selectorFrames, knownOcrSelectors, nativeEvidence.origins) == ConditionCheck.Met -> false
                                 else -> null
                             }
                         } }
                     } else null,
                     onExistingDispatchCapture = if (!legacy) { fresh ->
+                        rememberConditions(fresh)
                         observedBefore = fresh
                         if (action is PlanAction.Type) inputLabelFrame = fresh
                         rememberDispatchSelection(fresh)
@@ -329,17 +335,23 @@ internal class PhoneInterpreter(
                     resolveMs, actMs = null, waitMs = null, completed = false, targetRecordable = targetRecordable,
                     resolvedReadPackages = resolvedReadPackages)
                 checkpoint()
-                // This step's fresh public capture may already contain the requested OCR fact.
-                // Private native polling cannot reproduce those visual elements; do not discard
-                // a positive or ambiguous observation before starting that narrower wait.
-                val publicOcrCheck = if ((action is PlanAction.Read || action is PlanAction.Wait) &&
-                    dispatchFrame?.formatted?.elements?.any { it.coordinate != null } == true)
-                    wait.condition?.invoke(dispatchFrame) else null
-                val dispatch = when (publicOcrCheck) {
+                // Preserve the OCR precheck and accept a newly proven local condition on this
+                // fresh read. Other native conditions retain their existing await path.
+                val publicCheck = if ((action is PlanAction.Read || action is PlanAction.Wait) && dispatchFrame != null) {
+                    val ocr = dispatchFrame.formatted.elements.any { it.coordinate != null }
+                    val partial = dispatchFrame.formatted.nativeRead != null &&
+                        (!dispatchFrame.complete || dispatchFrame.formatted.hidden > 0 || before?.complete == false)
+                    if (ocr || partial) wait.condition?.invoke(dispatchFrame)?.takeIf { checked ->
+                        ocr || checked == ConditionCheck.Met && condition != null &&
+                            RuntimeConditions.check(condition, dispatchFrame, before, selectorFrames,
+                                knownOcrSelectors, nativeEvidence.origins, allowPartial = false) != ConditionCheck.Met
+                    } else null
+                } else null
+                val dispatch = when (publicCheck) {
                     ConditionCheck.Met -> RuntimeDispatch(frame = dispatchFrame, waitedFor = WaitedFor.EXPECT,
                         waitEventCount = 0, treeNodeVisits = 0)
                     is ConditionCheck.Ambiguous -> RuntimeDispatch(outcome = PlanOutcome.AMBIGUOUS,
-                        frame = dispatchFrame, waitedFor = WaitedFor.EXPECT, candidates = publicOcrCheck.candidates,
+                        frame = dispatchFrame, waitedFor = WaitedFor.EXPECT, candidates = publicCheck.candidates,
                         waitEventCount = 0, treeNodeVisits = 0)
                     else -> when (action) {
                         PlanAction.Read -> if (condition == null) RuntimeDispatch(frame = frame, waitEventCount = 0, treeNodeVisits = 0) else host.await(frame!!, wait)
@@ -349,7 +361,7 @@ internal class PhoneInterpreter(
                 }
                 frame = dispatch.frame ?: frame
                 frameCurrent = dispatch.frame != null
-                rememberOcr(dispatch.frame)
+                rememberConditions(dispatch.frame)
                 val skipped = item.native != null && step.optional && nativeTargetMissing &&
                     dispatch.outcome == PlanOutcome.NOT_FOUND
                 if (!skipped) message = dispatch.message
@@ -362,7 +374,7 @@ internal class PhoneInterpreter(
                 }
                 if (condition != null) {
                     when (val verified = frame.takeIf { frameCurrent }?.let {
-                        RuntimeConditions.check(condition, it, before, selectorFrames, knownOcrSelectors)
+                        RuntimeConditions.check(condition, it, before, selectorFrames, knownOcrSelectors, nativeEvidence.origins)
                     } ?: ConditionCheck.Pending) {
                         ConditionCheck.Met -> Unit
                         ConditionCheck.Pending -> return finish(PlanOutcome.EXPECT_FAILED, number)
@@ -379,7 +391,7 @@ internal class PhoneInterpreter(
                     }.toSet()
                     // The wire predicate can hold after its public ordinal no longer does.
                     return public.takeIf {
-                        RuntimeConditions.check(it, frame!!, before, selectorFrames, publicOcr) == ConditionCheck.Met
+                        RuntimeConditions.check(it, frame!!, before, selectorFrames, publicOcr, nativeEvidence.origins) == ConditionCheck.Met
                     }
                 }
                 val inputLabelSources = if (!legacy && action is PlanAction.Type && clippedSources.isEmpty() &&
@@ -422,21 +434,23 @@ internal class PhoneInterpreter(
     private fun addCounts(first: Long?, second: Long?): Long? =
         if (first == null || second == null) null else first + second
 
-    private fun bindStep(step: PlanStep): Bound<PlanStep> = bindAction(step.action).flatMap { action ->
-        val expected = step.expect?.let(::bindCondition) ?: Bound.Value(null)
+    private fun bindStep(step: PlanStep, onReference: (PlanSelector.Literal, RuntimeFrame) -> Unit): Bound<PlanStep> =
+        bindAction(step.action, onReference).flatMap { action ->
+        val expected = step.expect?.let { bindCondition(it, onReference) } ?: Bound.Value(null)
         expected.map { step.copy(action = action, expect = it) }
     }
 
-    private fun bindAction(action: PlanAction): Bound<PlanAction> = when (action) {
-        is PlanAction.Tap -> bindSelector(action.on, actionScope = true).target().map { action.copy(on = it) }
-        is PlanAction.Type -> if (action.on == null) Bound.Value(action) else bindSelector(action.on, actionScope = true).target().map { action.copy(on = it) }
-        is PlanAction.Scroll -> if (action.on == null) Bound.Value(action) else bindSelector(action.on, actionScope = true).target().map { action.copy(on = it) }
-        is PlanAction.Collect -> bindSelector(action.on, actionScope = true).target().map { action.copy(on = it) }
-        is PlanAction.Wait -> bindCondition(action.until).map { action.copy(until = it) }
+    private fun bindAction(action: PlanAction, onReference: (PlanSelector.Literal, RuntimeFrame) -> Unit): Bound<PlanAction> = when (action) {
+        is PlanAction.Tap -> bindSelector(action.on, onReference, actionScope = true).target().map { action.copy(on = it) }
+        is PlanAction.Type -> if (action.on == null) Bound.Value(action) else bindSelector(action.on, onReference, actionScope = true).target().map { action.copy(on = it) }
+        is PlanAction.Scroll -> if (action.on == null) Bound.Value(action) else bindSelector(action.on, onReference, actionScope = true).target().map { action.copy(on = it) }
+        is PlanAction.Collect -> bindSelector(action.on, onReference, actionScope = true).target().map { action.copy(on = it) }
+        is PlanAction.Wait -> bindCondition(action.until, onReference).map { action.copy(until = it) }
         else -> Bound.Value(action)
     }
 
-    private fun bindSelector(selector: PlanSelector, actionScope: Boolean = false): Bound<PlanSelector.Literal> {
+    private fun bindSelector(selector: PlanSelector, onReference: (PlanSelector.Literal, RuntimeFrame) -> Unit,
+                             actionScope: Boolean = false): Bound<PlanSelector.Literal> {
         fun referenceId(value: PlanSelector): PlanSelector.Id? = when (value) {
             is PlanSelector.Id -> value
             is PlanSelector.Literal -> value.within?.let(::referenceId)
@@ -452,21 +466,22 @@ internal class PhoneInterpreter(
         }
         val literal = PhoneSelector.bind(selector, reference.snapshot.id, reference.formatted)
             ?: return Bound.Failed(PlanOutcome.NOT_FOUND)
+        onReference(literal, reference)
         return Bound.Value(literal)
     }
 
-    private fun bindCondition(condition: PlanCondition): Bound<PlanCondition> = when (condition) {
-        is PlanCondition.Exists -> bindSelector(condition.selector).map { condition.copy(selector = it) }
-        is PlanCondition.Gone -> bindSelector(condition.selector).map { condition.copy(selector = it) }
-        is PlanCondition.TextEquals -> bindSelector(condition.selector).map { condition.copy(selector = it) }
-        is PlanCondition.AnyOf -> bindConditions(condition.conditions).map { condition.copy(conditions = it) }
-        is PlanCondition.AllOf -> bindConditions(condition.conditions).map { condition.copy(conditions = it) }
+    private fun bindCondition(condition: PlanCondition, onReference: (PlanSelector.Literal, RuntimeFrame) -> Unit): Bound<PlanCondition> = when (condition) {
+        is PlanCondition.Exists -> bindSelector(condition.selector, onReference).map { condition.copy(selector = it) }
+        is PlanCondition.Gone -> bindSelector(condition.selector, onReference).map { condition.copy(selector = it) }
+        is PlanCondition.TextEquals -> bindSelector(condition.selector, onReference).map { condition.copy(selector = it) }
+        is PlanCondition.AnyOf -> bindConditions(condition.conditions, onReference).map { condition.copy(conditions = it) }
+        is PlanCondition.AllOf -> bindConditions(condition.conditions, onReference).map { condition.copy(conditions = it) }
         else -> Bound.Value(condition)
     }
 
-    private fun bindConditions(conditions: List<PlanCondition>): Bound<List<PlanCondition>> {
+    private fun bindConditions(conditions: List<PlanCondition>, onReference: (PlanSelector.Literal, RuntimeFrame) -> Unit): Bound<List<PlanCondition>> {
         val result = mutableListOf<PlanCondition>()
-        for (condition in conditions) when (val bound = bindCondition(condition)) {
+        for (condition in conditions) when (val bound = bindCondition(condition, onReference)) {
             is Bound.Value -> result += bound.value
             is Bound.Failed -> return bound
         }
