@@ -654,7 +654,8 @@ class PhoneInterpreterTest {
         val partial = frame(complete = false)
         val statusSelector = PlanSelector.Literal(viewId = "example.app:id/status")
         val statusEquals = PlanCondition.TextEquals(statusSelector, "marker")
-        fun status(text: String) = frame(nodes = listOf(button("next"), button(text, 100).copy(viewId = statusSelector.viewId)))
+        fun status(text: String) = frame(nodes = listOf(button("next"), UiNode(text = text, clickable = true,
+            viewId = statusSelector.viewId, bounds = Box(20, 100, 380, 150))))
         val exists = PlanCondition.Exists(marker)
         val equal = PlanCondition.TextEquals(marker, "marker")
         val app = PlanCondition.App("example.app")
