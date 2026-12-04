@@ -197,11 +197,15 @@ void main() {
     ('请你先别再看我的屏幕了，好吗？！', 'pause'),
     ('麻烦你，不要看屏幕了，可以吗？', 'pause'),
     ('  你能不能先别看我屏幕了 ？ ', 'pause'),
+    ('麻烦你，能不能先别看我的屏幕了？', 'pause'),
+    ('请你,能不能别看我屏幕了，好吗？', 'pause'),
     ('先别吵', 'mute'),
     ('安静会儿', 'mute'),
     ('请先安静一会儿，好吗？', 'mute'),
     ('麻烦你，先别吵我了。', 'mute'),
     ('  能不能安静一会？  ', 'mute'),
+    ('请你，能不能先安静会儿？', 'mute'),
+    ('麻烦你,能不能安静一会儿？', 'mute'),
     ('不要停止看我的屏幕。', null),
     ('别安静，继续陪我聊。', null),
     ('不是让你别看我屏幕了。', null),
@@ -212,6 +216,8 @@ void main() {
     ('我们来聊聊安静会儿这句话。', null),
     ('请你不要安静会儿。', null),
     ('不要别看我屏幕了。', null),
+    ('麻烦你，能不能解释一下“先别看我的屏幕了”？', null),
+    ('请你,能不能不要停止看我的屏幕？', null),
   ]) {
     testWidgets('a direct screen request controls watching without treating discussion as an order: $words', (tester) async {
       const phone = MethodChannel('dsh/phone');
