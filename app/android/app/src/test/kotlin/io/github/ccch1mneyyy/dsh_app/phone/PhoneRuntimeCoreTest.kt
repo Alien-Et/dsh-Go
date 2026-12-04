@@ -509,37 +509,6 @@ class PhoneRuntimeCoreTest {
                 }
     }
 
-    @Test fun trailingPartialReadKeepsTheEarlierTapReceiptWithItsOriginalSources() {
-        for (screen in PhoneScreen.entries) for (revoke in listOf(false, true)) Fixture().use { f ->
-            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
-            val receipt = "accepted at the original capture"
-            driver.nodes = listOf(button("Continue"))
-            driver.actionReceipt = ActionResult(true, receipt)
-            driver.actionReadPackages = setOf("capture.app")
-            f.afterAction = {
-                driver.completeRead = false
-                if (revoke) {
-                    f.policyReadDeniedPackages = listOf("capture.app")
-                    f.policyReadCountdown = 1
-                }
-            }
-            f.runOn(screen, tap("Continue"), mapOf("do" to "read"))
-            val output = checkNotNull(f.lastOutput)
-            val result = checkNotNull(output.nativePlanResult)
-            assertEquals(PlanOutcome.STOPPED, result.outcome)
-            assertEquals(2, result.stoppedAt)
-            val message = checkNotNull(result.message)
-            assertEquals(message, !revoke, message.contains(receipt))
-            if (revoke) assertTrue(message, message.contains("本步动作已获系统确认"))
-            assertTrue(message, message.contains("尚不能确认计划完成"))
-            assertEquals(message, (Json.parseStrict(mcpText(output)) as Map<*, *>)["message"])
-            assertEquals(1, f.actions.size)
-            assertEquals(2, driver.observeCalls)
-            assertEquals(2, driver.reads)
-            assertEquals(9L, f.time.get() - 1000)
-        }
-    }
-
     @Test fun identicalInputAndTapReceiptsRetainTheFinalCaptureSource() {
         for (screen in PhoneScreen.entries) for (revoke in listOf(false, true)) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
@@ -585,6 +554,48 @@ class PhoneRuntimeCoreTest {
             assertFalse(result.message!!.contains("已获系统确认"))
             assertEquals(1, driver.reads)
         }
+    }
+
+    @Test fun trailingPartialReadKeepsTheEarlierTapReceiptWithItsOriginalSources() {
+        for (screen in PhoneScreen.entries) for (collect in listOf(false, true))
+            for (revoke in listOf(false, true)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                val receipt = "accepted at the original capture"
+                driver.nodes = listOf(button("Continue"), UiNode(ref = 5, className = "android.widget.ListView",
+                    scrollable = true, bounds = bounds, children = listOf(button("Item", 100))))
+                driver.actionReceipt = ActionResult(true, receipt)
+                driver.actionReadPackages = setOf("capture.app")
+                fun partialRead() {
+                    driver.completeRead = false
+                    if (revoke) {
+                        f.policyReadDeniedPackages = listOf("capture.app")
+                        f.policyReadCountdown = 1
+                    }
+                }
+                val read = mapOf("do" to "read")
+                if (collect) {
+                    driver.afterCollect = ::partialRead
+                    f.runOn(screen, tap("Continue"), mapOf("do" to "collect", "on" to mapOf("role" to "list")), read)
+                } else {
+                    f.afterAction = { partialRead() }
+                    f.runOn(screen, tap("Continue"), read)
+                }
+                val output = checkNotNull(f.lastOutput)
+                val result = checkNotNull(output.nativePlanResult)
+                val message = checkNotNull(result.message)
+                assertEquals(message, PlanOutcome.STOPPED, result.outcome)
+                assertEquals(if (collect) 3 else 2, result.stoppedAt)
+                assertEquals(message, !revoke, message.contains(receipt))
+                if (revoke) assertTrue(message, message.contains("本步动作已获系统确认"))
+                assertTrue(message, message.contains("尚不能确认计划完成"))
+                assertFalse(message, message.contains("row one"))
+                assertEquals(message, (Json.parseStrict(mcpText(output)) as Map<*, *>)["message"])
+                assertEquals(1, f.actions.size)
+                assertEquals(if (collect) 1 else 0, driver.collectRequests.size)
+                assertEquals(if (collect) 3 else 2, driver.observeCalls)
+                assertEquals(if (collect) 4 else 2, driver.reads)
+                assertEquals(if (collect) 13L else 9L, f.time.get() - 1000)
+            }
     }
 
     @Test fun missingOrUnconfirmedReceiptsAreNotPromotedByPartialFinalization() {
