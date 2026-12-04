@@ -1054,14 +1054,34 @@ class PhoneOperatorBridgeTest {
     @Test fun recoveryReportsOnlyAnObservedReadableWriteBaseline() {
         for (fact in listOf(true, false, null)) for (action in listOf("tap", "type", "scroll", "key")) {
             val row = PlanStepResult(1, action)
-            val plan = PhonePlanResult(PlanOutcome.EXPECT_FAILED, 1, steps = listOf(row), recoveryExpectMetAtDispatch = fact)
+            val plan = PhonePlanResult(PlanOutcome.EXPECT_FAILED, 1, steps = listOf(row), recoveryExpectMetAtDispatch = fact,
+                recoveryDispatchPackage = "dispatch.app")
             fun wire(value: PhonePlanResult) = PhoneOperatorBridge.output(ToolOutput("opaque", true).also {
                 it.nativePlanResult = value
             }, "run")
             assertEquals(fact.takeUnless { action == "key" }, wire(plan)["expectMetAtDispatch"])
+            assertEquals("dispatch.app".takeIf { fact == false && action != "key" }, wire(plan)["verificationPackage"])
             for (refused in listOf(plan.copy(sourceReadDenied = true), plan.copy(steps = listOf(row.copy(skipped = true))),
                 plan.copy(steps = listOf(row.copy(stoppedBeforeDispatch = true))), plan.copy(steps = listOf(row, row)))) {
                 assertFalse(wire(refused).containsKey("expectMetAtDispatch"))
+                assertFalse(wire(refused).containsKey("verificationPackage"))
+            }
+        }
+    }
+
+    @Test fun onlyTheCheckedNativeObservationPublishesItsPackageToThePrivateBridge() {
+        for (action in listOf("read", "wait")) {
+            val row = PlanStepResult(1, action, packageAfter = "checked.app")
+            val plan = PhonePlanResult(PlanOutcome.DONE, screen = "屏幕 s2 · Shop", steps = listOf(row))
+            fun wire(receipt: PhonePlanResult, tool: String = "observeForVerification") =
+                PhoneOperatorBridge.output(ToolOutput("opaque").also { it.nativePlanResult = receipt }, tool)
+            assertEquals("checked.app", wire(plan)["verificationPackage"])
+            assertFalse(Json.write(plan.toJson()).contains("checked.app"))
+            assertFalse(wire(plan, "run").containsKey("verificationPackage"))
+            for (unproven in listOf(plan.copy(sourceReadDenied = true), plan.copy(screen = null),
+                plan.copy(outcome = PlanOutcome.STOPPED), plan.copy(steps = listOf(row.copy(packageAfter = null))),
+                plan.copy(steps = listOf(row.copy(skipped = true))), plan.copy(steps = listOf(row, row)))) {
+                assertFalse(wire(unproven).containsKey("verificationPackage"))
             }
         }
     }

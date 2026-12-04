@@ -828,6 +828,29 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun recoveryPackageComesFromTheSameAllowedDispatchCaptureAsTheMissingExpectation() {
+        for (screen in PhoneScreen.entries) for (state in listOf("allowed", "missing", "revoked", "owner")) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.dispatchCapture = {
+                driver.latest?.let { fresh ->
+                    fresh.copy(snapshot = fresh.snapshot.copy(packageName = "dispatch.app".takeUnless { state == "missing" },
+                        readPackages = setOf("dispatch.source")))
+                }
+            }
+            f.afterAction = {
+                if (state == "revoked") f.policies = f.policies.copy(denyPackages = listOf("dispatch.source"))
+                if (state == "owner") f.tasks.stop("ended")
+            }
+            f.runOn(screen, tap("继续", "expect" to mapOf("exists" to mapOf("text" to "missing"))))
+            val out = checkNotNull(f.lastOutput)
+            val wire = PhoneOperatorBridge.output(out, "run")
+            assertEquals(state, if (state == "allowed") "dispatch.app" else null, wire["verificationPackage"])
+            assertFalse(Json.write(out.nativePlanResult!!.toJson()).contains("dispatch.app"))
+            assertFalse(mcpText(out).contains("dispatch.app"))
+            assertEquals(1, f.actions.size)
+        }
+    }
+
     @Test fun goneDispatchFactDistinguishesApprovalExpiryWithoutChangingThePublicReceipt() {
         var publicText: String? = null
         var publicResult: Map<String, Any?>? = null
