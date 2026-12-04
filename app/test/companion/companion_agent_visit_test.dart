@@ -2168,8 +2168,12 @@ void main() {
         expect(native.seriousUsed, 10);
         expect(visit.requests, hasLength(aside ? 2 : 1));
         expect(visit.memory.store.messages().where((row) => (row['id']! as String).startsWith('screen:')), isEmpty);
-        expect(logs.where((message) => message.contains('fixture screen save')), isNotEmpty,
+        final diagnostics = logs.join('\n');
+        expect(diagnostics, contains('could not finish saving its shown line'),
           reason: 'the visible line is counted without reporting the failed save as successful');
+        expect(diagnostics, isNot(contains(line)));
+        expect(diagnostics, isNot(contains('INSERT INTO memory_messages')));
+        expect(diagnostics, isNot(contains('parameters:')));
         await Future<void>.delayed(const Duration(seconds: 3));
         expect(native.samples, 1, reason: 'a shown line starts its glance interval even when SQLite rejects the save');
         expect(native.finishCalls, 1);
