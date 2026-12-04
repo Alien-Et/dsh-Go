@@ -206,7 +206,7 @@ class CompanionScreenObserver {
     final now = DateTime.now().millisecondsSinceEpoch;
     final muted = next['muted_until_ms'] as num? ?? 0;
     final confirmsEnabled = next['error'] == null &&
-        (next['enabled'] == false || ((resume || (orderedRead && enabledCommand != null)) && next['enabled'] == true));
+        (next['enabled'] == false || (enabledCommand != null && (resume || orderedRead) && next['enabled'] == true));
     final confirmsMute = next['error'] == null && ((orderedRead && muteCommand != null) || (resume ? muted <= now : muted > now));
     if (generation is num && previous is num && generation < previous) {
       // Native may coalesce the quiet and a later float resume into one event.
