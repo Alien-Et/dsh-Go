@@ -182,7 +182,7 @@ String companionScreenSaw(Object? value) {
   if (value is! String || !companionScalarText(value, controls: true)) return '';
   var words = value;
   for (;;) {
-    final clean = companionWithoutMarks(words.replaceAll(RegExp(r'[\x00-\x1f\x7f\s]+'), ' '));
+    final clean = companionWithoutMarks(words.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f\s]+'), ' '));
     if (clean == words) break;
     words = clean;
   }
