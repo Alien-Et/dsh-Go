@@ -1,5 +1,7 @@
-package io.github.ccch1mneyyy.dsh_app.phone
+package io.github.ccch1mneyyy.dsh_app.phone.skills
 
+import io.github.ccch1mneyyy.dsh_app.phone.Json
+import io.github.ccch1mneyyy.dsh_app.phone.McpServer
 import org.junit.Assert.*
 import org.junit.Test
 
