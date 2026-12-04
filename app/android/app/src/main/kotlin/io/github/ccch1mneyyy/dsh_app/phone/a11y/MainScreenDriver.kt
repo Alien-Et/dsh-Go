@@ -1312,6 +1312,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             var navigation = if (!a.long) MarkorNavigation.before(service, r.cap, r.found.ref)
                 ?.takeIf { typedCurrent(r.cap) } else null
             val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = true)
+            var admittedTap: ScreenObservation? = null
             val before = clock.count
             val admission = MainTapAdmission(
                 localDismiss = runtimeWaits.current()?.request?.localDismissAction == true,
@@ -1319,15 +1320,19 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 withCapture = { accept ->
                     val fresh = capture()
                     try {
-                        val frame = runtimeCapture(fresh, observation(fresh))
+                        val current = observation(fresh)
+                        val frame = runtimeCapture(fresh, current)
                         val target = LocalDismissCandidates.find(frame)
-                        accept(frame, target?.let { fresh.native(it.ref) })
+                        val permitted = accept(frame, target?.let { fresh.native(it.ref) })
+                        if (permitted) admittedTap = current
+                        permitted
                     } finally { fresh.recycle() }
                 },
                 allowed = { currentSources -> !cancelled(gen) && allowed() && actionSourcesAllowed(currentSources) },
             )
             val out = actuator.click(r.node, r.el.bounds, r.cap.screen, a.long, deadline) { native ->
                 val admitted = admission.permits(native)
+                if (admitted && admittedTap == null) admittedTap = dispatchObservation
                 if (!typedCurrent(r.cap)) navigation = null
                 admitted
             }
@@ -1335,11 +1340,13 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             // l10n:keep agent screen result
             if (!out.accepted) return after(before, r.snap, gen,
                 "系统未确认这次${if (a.long) "长按" else "点击"}「$what」完成，可能已有部分效果；请先核对新屏幕，不要直接重试。", ok = false,
-                beforeDispatch = dispatchObservation, dispatchDeadline = deadline, numberedTap = true)
+                beforeDispatch = dispatchObservation, dispatchDeadline = deadline,
+                numberedTap = true, admittedTap = admittedTap)
             // l10n:keep agent screen result
             return after(before, r.snap, gen, "已提交${if (a.long) "长按" else "点击"}「$what」。",
                 navigation = navigation.takeIf { out.via == Actuator.Via.NODE },
-                beforeDispatch = dispatchObservation, dispatchDeadline = deadline, numberedTap = true)
+                beforeDispatch = dispatchObservation, dispatchDeadline = deadline,
+                numberedTap = true, admittedTap = admittedTap)
         } finally { r.cap.recycle() }
     }
 
@@ -1764,7 +1771,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private fun after(before: Long, previous: Snapshot?, gen: Long, message: String, scrolled: Boolean = false, previousImage: ImageObservation? = actionBeforeImage, ok: Boolean = true,
                       navigation: MarkorNavigation.Before? = null, navigationPost: ((SkillReplayPost) -> Unit)? = null,
                       beforeDispatch: ScreenObservation? = null, dispatchDeadline: ActionDeadline? = null,
-                      numberedTap: Boolean = false): ActionResult {
+                      numberedTap: Boolean = false, admittedTap: ScreenObservation? = beforeDispatch): ActionResult {
         if (cancelled(gen)) throw InterruptedException()
         if (dispatchDeadline?.blocked == true) return ActionResult(ok, message, deadlineReached = true)
         val observations = ActionObservations(previous?.observation, beforeDispatch)
@@ -1787,7 +1794,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             // A same-looking tree is not "nothing happened" when the app itself reported updates.
             val appReported = clock.contentChangedSince(observation.packageName, before)
             // Missing content still needs an explicit warning, even when app/window/IME changed.
-            val effect = ScreenVerdict.effect(observations, observation, numberedTap, ok, scrolled, appReported)
+            val effect = ScreenVerdict.effect(observations, observation, numberedTap, ok, scrolled, appReported, admittedTap)
             val canReuse = old != null && observation.comparableTo(old) && observation.sameContext(old) &&
                 observation.keyboardShown == old.keyboardShown
             var ocrText = if (snap.screen.poorTree) "\n" + LocalOcrBoundary.message(shooter.localTextWithoutFrame()) else ""

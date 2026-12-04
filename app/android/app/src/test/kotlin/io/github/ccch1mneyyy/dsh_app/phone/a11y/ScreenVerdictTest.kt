@@ -38,6 +38,35 @@ class ScreenVerdictTest {
         assertEquals(ScreenVerdict.KEYBOARD_HIDDEN, other.note)
     }
 
+    @Test fun aLocalDismissalComparesItsEffectWithTheCaptureThatActuallyPermittedIt() {
+        val retained = observation("retained")
+        val resolved = observation("resolved")
+        val admitted = observation("updated before admission", keyboard = true)
+        val observations = ActionObservations(retained, resolved)
+
+        val unchanged = ScreenVerdict.effect(observations, observation("updated before admission", keyboard = true),
+            numberedTap = true, ok = true, scrolled = false, appReported = false, admittedTap = admitted)
+        assertEquals(false, unchanged.screenChanged)
+        assertEquals(ScreenVerdict.UNCHANGED, unchanged.note)
+
+        val returned = ScreenVerdict.effect(observations, observation("resolved"),
+            numberedTap = true, ok = true, scrolled = false, appReported = false, admittedTap = admitted)
+        assertEquals(true, returned.screenChanged)
+        assertEquals(ScreenVerdict.KEYBOARD_HIDDEN, returned.note)
+
+        val ordinary = ScreenVerdict.effect(observations, observation("resolved"),
+            numberedTap = true, ok = true, scrolled = false, appReported = false)
+        assertEquals(false, ordinary.screenChanged)
+        assertEquals(ScreenVerdict.UNCHANGED, ordinary.note)
+        assertTrue(observations.waitBaseline!!.sameState(resolved))
+        assertFalse(observations.waitBaseline!!.sameState(admitted))
+
+        val refused = ScreenVerdict.effect(observations, admitted, numberedTap = true,
+            ok = false, scrolled = false, appReported = false, admittedTap = null)
+        assertNull(refused.screenChanged)
+        assertTrue(refused.note, refused.note.contains("未确认"))
+    }
+
     @Test fun returningToTheRetainedPageCanBeARealChangeAfterDispatch() {
         val retained = observation("old row", keyboard = true)
         val dispatch = observation("updated row")

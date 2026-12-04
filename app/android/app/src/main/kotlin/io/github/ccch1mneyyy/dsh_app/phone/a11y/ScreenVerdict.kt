@@ -44,9 +44,10 @@ internal object ScreenVerdict {
     data class Effect(val note: String, val screenChanged: Boolean?)
 
     fun effect(observations: ActionObservations, current: ScreenObservation, numberedTap: Boolean,
-               ok: Boolean, scrolled: Boolean, appReported: Boolean): Effect {
+               ok: Boolean, scrolled: Boolean, appReported: Boolean,
+               admittedTap: ScreenObservation? = observations.beforeDispatch): Effect {
         // A retained number binds the target; its page may have changed before the tap.
-        val before = if (numberedTap) observations.beforeDispatch else observations.published
+        val before = if (numberedTap) admittedTap else observations.published
         val comparable = before != null && current.comparableTo(before)
         val changed = before != null && current.changedFrom(before)
         val keyboard = before?.let(current::keyboardChange)
