@@ -305,6 +305,11 @@ class _FirstScreenBinding extends CompanionSessions {
   }
 }
 
+class _RestoredTestHost extends ActiveHostController {
+  @override
+  HostRef build() => const HostRef.ssh('restored-fixture');
+}
+
 class _HeldOrigins extends CompanionScreenOrigins {
   final entered = Completer<void>();
   final release = Completer<void>();
@@ -6103,6 +6108,40 @@ void main() {
       await opening;
     }
   });
+
+  test('retiring one saved Host preserves the surviving room ambiguity on cold reopen',
+      () => HttpOverrides.runWithHttpOverrides(() async {
+    const room = 'first-screen-session';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('companion_sessions', jsonEncode({
+      'local:local': const CompanionBinding(room).toJson(),
+      'ssh:restored-fixture': const CompanionBinding(room).toJson(),
+    }));
+    // The original source is durable; the previous process left no per-source
+    // preference. Only the two saved bindings can still witness the overlap.
+    final setup = await _FirstScreenVisit.open(loadSavedBindings: true);
+    final earlier = setup.screen(1, _now - 1000, host: room);
+    final removing = ProviderContainer(overrides: [
+      activeHostProvider.overrideWith(_RestoredTestHost.new),
+      activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null)),
+    ]);
+    try {
+      final bindings = removing.read(companionSessionsProvider.notifier);
+      await bindings.ready;
+      await bindings.forgetCharacter(companionBundledCharacterKey);
+    } finally {
+      removing.dispose();
+    }
+    final saved = jsonDecode(prefs.getString('companion_sessions')!) as Map;
+    expect(saved.keys, ['local:local']);
+    final cold = await _FirstScreenVisit.open(loadSavedBindings: true);
+    // Use the same surviving row in the reopened controlled phone store.
+    final reloaded = cold.screen(1, _now - 1000, host: room);
+    expect(reloaded['id'], earlier['id']);
+    await cold.visit.attachment.submit('继续。');
+    expect(cold.peer.prompts.single.session, room);
+    expect(cold.writes, isEmpty);
+  }, _Loopback()));
 
   for (final sharedRoom in [false, true]) {
     test('saved host bindings select legacy screen speech on a real input (shared: $sharedRoom)',
