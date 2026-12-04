@@ -2,6 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.skills
 
 import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
 import io.github.ccch1mneyyy.dsh_app.phone.PhonePolicies
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneUnlocks
@@ -10,6 +11,11 @@ import io.github.ccch1mneyyy.dsh_app.phone.SafetyRules
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
 import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundReadObservation
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundRuntime
+import io.github.ccch1mneyyy.dsh_app.phone.background.Element
+import io.github.ccch1mneyyy.dsh_app.phone.background.ElementBounds
+import io.github.ccch1mneyyy.dsh_app.phone.background.Region
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import java.io.File
 import java.nio.file.Files
@@ -80,8 +86,9 @@ class PhoneSkillKnowledgeServiceTest {
     }
 
     /** The real interpreter verifies the returned frames; this host supplies only local fixtures. */
-    private inner class Host(private val frames: List<RuntimeFrame>, private val observeDispatch: Boolean) : RuntimeHost {
-        private var current = frame()
+    private inner class Host(private val frames: List<RuntimeFrame>, private val observeDispatch: Boolean,
+                             initial: RuntimeFrame) : RuntimeHost {
+        private var current = initial
         private var count = 0
         private var clock = 0L
         override fun nowMs() = clock
@@ -91,8 +98,8 @@ class PhoneSkillKnowledgeServiceTest {
         override fun await(frame: RuntimeFrame, wait: RuntimeWait) = RuntimeDispatch(frame = current)
         override fun dispatch(action: PlanAction, frame: RuntimeFrame?, target: ScreenElement?, wait: RuntimeWait): RuntimeDispatch {
             val call = when (action) {
-                is PlanAction.Type -> PhoneAction.Type("s1", target!!.id, action.text, action.submit)
-                is PlanAction.Tap -> PhoneAction.Tap("s1", target!!.id, action.long)
+                is PlanAction.Type -> PhoneAction.Type(current.snapshot.id, target!!.id, action.text, action.submit)
+                is PlanAction.Tap -> PhoneAction.Tap(current.snapshot.id, target!!.id, action.long)
                 else -> error("Unexpected fixture action")
             }
             trace.finish(trace.beginAction(owner, call, null, current.snapshot.packageName ?: app), true, false, true)
@@ -107,10 +114,11 @@ class PhoneSkillKnowledgeServiceTest {
     private fun execute(conditions: List<PlanCondition> = List(3) { conjunction },
                         frames: List<RuntimeFrame> = conditions.map { frame() },
                         actions: List<PlanAction> = conditions.map { PlanAction.Tap(next) }, record: Boolean = true,
-                        observeDispatch: Boolean = false): PhonePlanResult {
+                        observeDispatch: Boolean = false, screen: PhoneScreen = PhoneScreen.MAIN,
+                        initial: RuntimeFrame = frame()): PhonePlanResult {
         val start = trace.snapshot(owner)!!.steps.size
-        val plan = PhonePlan(conditions.mapIndexed { index, condition -> PlanStep(actions[index], condition) })
-        val result = PhoneInterpreter(Host(frames, observeDispatch)).run(plan, { 10_000L })
+        val plan = PhonePlan(conditions.mapIndexed { index, condition -> PlanStep(actions[index], condition) }, screen)
+        val result = PhoneInterpreter(Host(frames, observeDispatch, initial)).run(plan, { 10_000L })
         if (record) runs.recordPlan(owner, plan, result, start, trace.snapshot(owner)!!.steps.size)
         return result
     }
@@ -139,6 +147,40 @@ class PhoneSkillKnowledgeServiceTest {
         val reopened = store()
         if (secondPackage != app) assertEquals(emptyList<Any>(), read(reopened, secondPackage)["groups"])
         return read(reopened)["groups"] as List<*>
+    }
+
+    private fun backgroundPageGroup(withRead: Boolean): List<*> {
+        val builder = NativeReadObservation.Builder()
+        val nodes = mutableListOf<Int>()
+        val facts = listOf("Next" to next, "First" to first, "Second" to second).mapIndexed { index, (label, selector) ->
+            val top = 20 + index * 60
+            val box = Box(20, top, 380, top + 45)
+            nodes += builder.add(NativeReadObservation.Key(4, app, box, "Button", selector.viewId), -1, true)
+            // Published background rows have no individual package field on the flat wire.
+            val element = Element(index + 1, "按钮", label, Region.MIDDLE, viewId = selector.viewId,
+                bounds = ElementBounds(box.left, box.top, box.right, box.bottom))
+            BackgroundRuntime.Fact(element, clickable = true, longClickable = false, focused = false)
+        }
+        val bytes = if (withRead) BackgroundReadObservation.encodePrefix(builder, nodes, facts.size) else null
+        val page = BackgroundRuntime.frame(ScreenSnapshot("b1", "Background notes", "Notes", app), facts, true, 0,
+            portrait = true, keyboardUp = false, nativeRead = BackgroundReadObservation.decode(bytes, facts.size))
+        val s = store()
+        val epoch = runs.start(owner, key.session, key.run)!!
+        val result = execute(frames = List(3) { page }, screen = PhoneScreen.BACKGROUND, initial = page)
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertTrue(result.steps.all { it.satisfiedExpect == conjunction })
+        val reply = finish(s, epoch).second
+        assertNotNull(runs.take(reply["ticket"] as String, epoch)!!.script)
+        return read(store())["groups"] as List<*>
+    }
+
+    @Test fun backgroundGroupsUseTheNativeOwnerOfThePublishedRows() {
+        val group = mapOf("screen" to "background", "selectors" to listOf(first, second).map { mapOf("view_id" to it.viewId) })
+        assertEquals(listOf(group), backgroundPageGroup(withRead = true))
+    }
+
+    @Test fun aBackgroundSnapshotPackageAloneCannotAttributeUnownedRows() {
+        assertTrue(backgroundPageGroup(withRead = false).isEmpty())
     }
 
     @Test fun aSecondAppsMarkerDoesNotBecomeForegroundPageKnowledge() {
