@@ -151,7 +151,15 @@ class NativeReadObservation internal constructor(
                 }
                 if (used > 0) digest.update(buffer, 0, used)
             }
-            return digest.digest().joinToString("") { "%02x".format(it) }
+            val bytes = digest.digest()
+            return buildString(bytes.size * 2) {
+                val hex = "0123456789abcdef"
+                for (byte in bytes) {
+                    val value = byte.toInt() and 0xff
+                    append(hex[value ushr 4])
+                    append(hex[value and 15])
+                }
+            }
         }
     }
 }

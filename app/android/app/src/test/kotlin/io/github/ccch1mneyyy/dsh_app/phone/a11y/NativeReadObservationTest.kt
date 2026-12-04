@@ -46,6 +46,8 @@ class NativeReadObservationTest {
         assertNotEquals(digest("a|b", "c"), digest("a", "b|c"))
         assertNotEquals(digest("\uD800"), digest("\uD801"))
         assertEquals(digest("same", true), digest("same", true))
+        assertEquals("6c3836014c86cb8fb7091300449e70c3167501684ac6f9979c3e4ab16ac75a33",
+            digest(null, "a|b", "\uD83D\uDE42", "\uD800", true))
     }
 
     @Test fun onlyProcessedChildSlotsCloseASubtree() {
