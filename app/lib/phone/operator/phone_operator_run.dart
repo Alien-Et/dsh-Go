@@ -20,6 +20,7 @@ bool _otherRunPlane(Object? value, String prefix) => switch (value) {
 };
 
 bool _conflictingWriteFrame(String raw, String prefix) {
+  if (_headerStart.hasMatch(raw) && !raw.startsWith('屏幕 $prefix')) return true;
   final lines = const LineSplitter().convert(raw);
   if (_ambiguousHeaders(lines)) return true;
   final start = lines.indexWhere(_header.hasMatch);
@@ -203,8 +204,7 @@ Future<PhoneOperatorStepResult> _runOne(
       );
     }
     if (verifyWrite) {
-      if (source != null && source != before.id[0] ||
-          after == null && raw is String && _conflictingWriteFrame(raw, before.id[0])) {
+      if (after == null && raw is String && _conflictingWriteFrame(raw, before.id[0])) {
         return unknown();
       }
       // A failure's raw screen can be the interpreter's pre-action baseline.

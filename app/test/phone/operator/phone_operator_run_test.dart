@@ -116,6 +116,7 @@ void main() {
           ('native receipt\n\n$digest', false),
           ('$initial\n\n$foreign', false),
           ('提示：${foreign.split('\n').first}', true),
+          ('屏幕 ${other}2xyz 只是文字', true),
           (null, true),
           (detail.replaceFirst('s2', '${prefix}2'), true),
         ]) {
