@@ -69,16 +69,8 @@ class PhoneOperatorScreen {
   late final _quoted = const LineSplitter().convert(text).firstOrNull?.endsWith('（歧义原文加引号）') == true;
 
   bool _supportsQuote(String row, String? quote) {
-    final background = text.startsWith('屏幕 b');
-    final fields = PhoneOperatorElement.visibleFields(row, background: background, quoted: _quoted).toList();
-    final trimmed = row.trim();
-    final native = !PhoneOperatorElement.visualLine.hasMatch(trimmed);
-    if (native && fields.any((s) => PhoneOperatorElement.mayBeClipped(
-          s,
-          background: background && !PhoneOperatorElement.ocrRow.hasMatch(trimmed),
-        ))) {
-      return false;
-    }
+    final fields = PhoneOperatorElement.visibleFields(row, background: text.startsWith('屏幕 b'), quoted: _quoted);
+    if (fields == null) return false;
     return !_hasNegative(row) &&
         !fields.any(_hasNegative) &&
         fields.any((field) => field.isNotEmpty && (quote == null || field.contains(quote)));

@@ -52,24 +52,42 @@ class PhoneOperatorElement {
 
   /// Only the label and input value are visible evidence. OCR coordinates and
   /// native row decorations stay in the source row we return to the caller.
-  static Iterable<String> visibleFields(String source, {required bool background, required bool quoted}) sync* {
+  static List<String>? visibleFields(String source, {required bool background, required bool quoted}) {
     final line = source.trim();
     final region = ocrRow.firstMatch(line);
     final ocr = region ?? visualLine.firstMatch(line);
     if (ocr != null) {
       try {
-        yield jsonDecode(ocr[region == null ? 1 : 2]!) as String;
+        final label = jsonDecode(ocr[region == null ? 1 : 2]!) as String;
+        if (region != null && mayBeClipped(label, background: false)) return null;
+        return [label];
       } on FormatException {
-        return;
+        return null;
       }
-      return;
     }
+    final fields = <String>[];
     for (final part in background ? [line] : line.split(joined)) {
       final element = parse(quoted ? part : part.replaceFirst(_legacyCoordinates, ''), background, quoted: quoted);
       if (element == null) continue;
-      if (element.label.isNotEmpty) yield element.label;
-      if (element.value case final value? when value.isNotEmpty) yield value;
+      var label = element.label;
+      if (mayBeClipped(label, background: background)) return null;
+      if (!background && !quoted) {
+        // Legacy ScreenFormat did not escape its label/state separator.
+        // The clipped label may precede a short, app-provided state description.
+        for (final length in [nativeLabelCap - 1, nativeLabelCap]) {
+          if (label.length > length && label.startsWith('… · ', length - 1)) return null;
+        }
+        if (label.startsWith('· ')) label = '';
+        final separator = label.indexOf(' · ');
+        if (separator >= 0) label = label.substring(0, separator);
+      }
+      if (label.isNotEmpty) fields.add(label);
+      if (element.value case final value? when value.isNotEmpty) {
+        if (mayBeClipped(value, background: background)) return null;
+        fields.add(value);
+      }
     }
+    return fields;
   }
 
   static PhoneOperatorElement? parse(String part, bool background, {bool quoted = false}) {
