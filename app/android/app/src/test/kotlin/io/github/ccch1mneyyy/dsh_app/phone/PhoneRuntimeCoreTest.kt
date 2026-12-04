@@ -2576,11 +2576,12 @@ class PhoneRuntimeCoreTest {
     }
 
     @Test fun aRenamedAndMovedIdlessEditorCannotBeTreatedAsNewFocus() {
-        for (screen in PhoneScreen.entries) for (onlyInOriginal in listOf(false, true)) Fixture().use { f ->
+        for (screen in PhoneScreen.entries) for (onlyInOriginal in listOf(false, true))
+            for ((beforeId, afterId) in listOf(null to null, null to "sample.app:id/loaded", "sample.app:id/query" to null)) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             val button = button("搜索")
-            val old = input(hint = "备注").copy(viewId = null)
-            val after = input(hint = "备注（已自动保存）", offset = 1).copy(viewId = null)
+            val old = input(hint = "备注").copy(viewId = beforeId)
+            val after = input(hint = "备注（已自动保存）", offset = 1).copy(viewId = afterId)
             driver.nodes = if (onlyInOriginal) listOf(button, old) else listOf(button)
             driver.beforeAction = { action, _ -> if (action is PhoneAction.Tap)
                 driver.nodes = if (onlyInOriginal) listOf(button) else listOf(button, old) }
@@ -2592,6 +2593,28 @@ class PhoneRuntimeCoreTest {
             assertTrue(out.text, out.isError)
             assertTrue(out.text, out.text.contains("Tap done"))
             assertEquals(driver.latest!!.snapshot.text, out.nativePlanResult!!.screen)
+            assertTrue(f.actions.single() is PhoneAction.Tap)
+        }
+    }
+
+    @Test fun aDuplicateMovingToTheOldEditorsPositionCannotProveItWasReplaced() {
+        for (screen in PhoneScreen.entries) for (duplicateBefore in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            val button = button("搜索")
+            val old = input(hint = "备注").copy(viewId = null)
+            val other = input(hint = "备注", offset = 1, focused = false).copy(viewId = null)
+            driver.nodes = if (duplicateBefore) listOf(button, old, other) else listOf(button, old)
+            f.afterAction = { action -> if (action is PhoneAction.Tap) {
+                val stillFocused = old.copy(hint = "备注（已自动保存）", bounds = Box(0, 300, 300, 340))
+                val atOldPosition = other.copy(bounds = old.bounds)
+                driver.nodes = if (duplicateBefore) listOf(button, atOldPosition, stillFocused) else
+                    listOf(button, atOldPosition, other.copy(ref = 93), stillFocused)
+            } }
+            f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"),
+                "text" to "replacement", "submit" to true))
+            val out = f.lastOutput!!
+            assertTrue(out.text, out.isError)
+            assertTrue(out.text, out.text.contains("Tap done"))
             assertTrue(f.actions.single() is PhoneAction.Tap)
         }
     }
