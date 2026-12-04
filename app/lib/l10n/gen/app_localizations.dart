@@ -30048,6 +30048,12 @@ abstract class L10n {
   /// **'重启后生效'**
   String get pluginsAfterRestart;
 
+  /// No description provided for @pluginsPhoneSkillNeedsConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'已导入，在「手机技能」里确认后才能用'**
+  String get pluginsPhoneSkillNeedsConfirm;
+
   /// No description provided for @pluginsSettingsChanged.
   ///
   /// In zh, this message translates to:

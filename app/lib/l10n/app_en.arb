@@ -4989,6 +4989,7 @@
   "pluginsHostInstallBlocked": "Can’t install plugins on this host from here",
   "pluginsInstallFailed": "Installation failed",
   "pluginsAfterRestart": "Takes effect after restart",
+  "pluginsPhoneSkillNeedsConfirm": "Imported. Confirm it in Phone skills before it can run",
   "pluginsSettingsChanged": "Settings just changed",
   "pluginsWriteFailed": "Couldn’t write",
   "pluginsHostUnreachable": "Can’t reach the host",

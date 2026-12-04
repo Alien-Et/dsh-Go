@@ -16238,6 +16238,9 @@ class L10nZh extends L10n {
   String get pluginsAfterRestart => '重启后生效';
 
   @override
+  String get pluginsPhoneSkillNeedsConfirm => '已导入，在「手机技能」里确认后才能用';
+
+  @override
   String get pluginsSettingsChanged => '设置刚被改过';
 
   @override

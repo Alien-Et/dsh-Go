@@ -17084,6 +17084,9 @@ class L10nEn extends L10n {
   String get pluginsAfterRestart => 'Takes effect after restart';
 
   @override
+  String get pluginsPhoneSkillNeedsConfirm => 'Imported. Confirm it in Phone skills before it can run';
+
+  @override
   String get pluginsSettingsChanged => 'Settings just changed';
 
   @override
