@@ -2297,7 +2297,7 @@ private fun typedForm(s: String, ignoreSpaces: Boolean): String = buildString {
             if (ignoreSpaces || (c == '\r' && s.getOrNull(i + 1) == '\n')) continue
             // Before a submit a line break turned into a space is a different message.
             val space = if (c == '\n' || c == '\r' || c == ' ' || c == ' ') '\n' else ' '
-            if (isNotEmpty() && last() != space) append(space)
+            if (space == '\n' || isNotEmpty() && last() != space) append(space)
             continue
         }
         append(when (c) {
@@ -2308,7 +2308,7 @@ private fun typedForm(s: String, ignoreSpaces: Boolean): String = buildString {
             else -> c
         })
     }
-}.trim()
+}.trim(' ')
 
 /** What `type` says before any submit, for a read-back that did not contradict the text. */
 internal fun typedNote(name: String, match: ReadBackMatch): String = when (match) {
