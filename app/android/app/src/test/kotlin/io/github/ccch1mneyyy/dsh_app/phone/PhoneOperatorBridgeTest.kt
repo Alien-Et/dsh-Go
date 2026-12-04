@@ -1143,6 +1143,149 @@ class PhoneOperatorBridgeTest {
         assertFalse(toolResult(reply.get(3, TimeUnit.SECONDS)).isError)
     }
 
+    @Test fun aLateRefusalCanSettleOnlyItsOwnDriverStage() {
+        val reserved = mutableSetOf<Pair<String?, String>>()
+        fun tracker() = OperatorWriteRetry({ _, _ -> false }, { reserved.add(it) }, { reserved.remove(it) })
+        val direct = tracker()
+        direct.needsConfirmation("example.app", "pay")
+        direct.enterDriver()
+        direct.driverReturned(ActionResult(false, "opaque result"))
+        direct.noWrite() // Core reports its admission verdict after driverReturned.
+        direct.conclude(verified = false, uncertain = true)
+        assertTrue(direct.stoppedBeforeWrite())
+        assertTrue(reserved.isEmpty())
+
+        val composite = tracker()
+        composite.needsConfirmation("example.app", "pay")
+        composite.enterDriver()
+        composite.driverReturned(ActionResult(true, "preparation accepted"))
+        composite.needsConfirmation("example.app", "submit")
+        composite.enterDriver()
+        composite.driverReturned(ActionResult(false, "opaque result"))
+        composite.noWrite()
+        composite.conclude(verified = false, uncertain = true)
+        assertFalse(composite.stoppedBeforeWrite())
+        assertEquals(setOf("example.app" to "pay"), reserved)
+    }
+
+    @Test fun refusedTapHasAZeroWriteReceipt() = refusedPreparingInput(type = false, tapRefused = true)
+    @Test fun refusedPreparationTapHasAZeroWriteReceipt() = refusedPreparingInput(type = true, tapRefused = true)
+    @Test fun confirmedPreparationCannotBecomeAZeroWriteWhenTypingIsRefused() = refusedPreparingInput(type = true, tapRefused = false)
+
+    private fun refusedPreparingInput(type: Boolean, tapRefused: Boolean) {
+        val main = drivers.getValue(PhoneScreen.MAIN)
+        val box = Box(0, 0, 400, 800)
+        fun page(id: String, editable: Boolean): RuntimeFrame {
+            val node = if (editable) UiNode(ref = 2, className = "android.widget.EditText",
+                hint = "关键字", text = "old", editable = true, focused = true, viewId = "example.app:id/query", bounds = box)
+                else UiNode(ref = 1, className = "android.widget.Button", text = "搜索", clickable = true, bounds = box)
+            val formatted = ScreenFormat.format(ScreenInput(id, "Example", "example.app", 400, 800, false,
+                listOf(UiWindow(1, WindowKind.APP, "example.app", null, box, UiNode(bounds = box, children = listOf(node))))))
+            return RuntimeFrame(ScreenSnapshot(id, formatted.text, "Example", "example.app"), formatted,
+                formatted.elements.map { it.observationKey }, true)
+        }
+        var current = page("s1", false)
+        val editor = page("s2", true)
+        var currentWait: RuntimeWait? = null
+        val invoked = mutableListOf<String>()
+        val accepted = mutableListOf<String>()
+        val driver = object : PhoneDriver by main {
+            override fun observe(detail: Boolean, image: Boolean) = current.snapshot
+            override fun runtimeFrame(screenId: String) = current.takeIf { it.snapshot.id == screenId }
+            override fun target(screenId: String, elementId: Int): TargetInfo? {
+                val el = runtimeFrame(screenId)?.formatted?.element(elementId) ?: return null
+                return TargetInfo(screenId, el.id, el.role, el.label, "example.app", "Example", el.password, el.secret,
+                    el.editable, el.viewId, el.label.takeIf { el.editable && it.isNotBlank() })
+            }
+            override fun resolveTarget(screenId: String, elementId: Int): Either<ActionResult, TargetInfo> =
+                target(screenId, elementId)?.let { Either.Right(it) } ?: Either.Left(ActionResult(false, "", staleSnapshot = true))
+            override fun <T> withRuntimeWait(wait: RuntimeWait, block: () -> T): RuntimeDriverResult<T> {
+                val previous = currentWait
+                currentWait = wait
+                return try { RuntimeDriverResult(block()) } finally { currentWait = previous }
+            }
+            override fun perform(action: PhoneAction, allowed: () -> Boolean, coordinateAdmission: ((() -> Boolean) -> Boolean)?,
+                                 actionSourcesAllowed: (Set<String>) -> Boolean): ActionResult {
+                check(allowed())
+                val name = action.javaClass.simpleName
+                invoked += name
+                if (action is PhoneAction.Tap && tapRefused) return io.github.ccch1mneyyy.dsh_app.phone.a11y.undispatchedMainTap(false, null)
+                if (action is PhoneAction.Type) {
+                    assertTrue(action.requiresPreparedFocus)
+                    return ActionResult(false, "typing refused before dispatch").beforeWrite()
+                }
+                check(action is PhoneAction.Tap)
+                currentWait?.onDispatchObservation?.invoke(current)
+                accepted += name
+                current = editor
+                return ActionResult(true, "Preparation tap confirmed", current.snapshot)
+            }
+        }
+        decision = Decision.ALLOW_ONCE
+        driverLookup = { if (it == PhoneScreen.MAIN) driver else null }
+        val (_, reply) = startRun()
+        val id = invocation()
+        try {
+            val selected = mutableMapOf<String, Any?>("do" to if (type) "type" else "tap", "on" to mapOf("text" to "搜索"))
+            if (type) selected["text"] = "replacement"
+            val out = step(id, "run", mapOf("screen" to "main", "steps" to listOf(selected)))
+            val row = checkNotNull(out.nativePlanResult).steps.single()
+            assertEquals(out.text, PlanOutcome.STOPPED, out.nativePlanResult!!.outcome)
+            assertEquals(if (tapRefused) listOf("Tap") else listOf("Tap", "Type"), invoked)
+            assertEquals(if (tapRefused) emptyList<String>() else listOf("Tap"), accepted)
+            assertEquals(tapRefused, row.stoppedBeforeDispatch)
+            assertEquals(if (tapRefused) true else null, PhoneOperatorBridge.output(out, "run")["writeNotDispatched"])
+        } finally {
+            finish(ToolOutput("done"))
+            reply.get(3, TimeUnit.SECONDS)
+        }
+    }
+
+
+    @Test fun backgroundScrollReportsAPreInjectionRefusal() = refusedBackgroundScroll(preflight = true)
+    @Test fun backgroundScrollKeepsAnUnconfirmedInjectionUnresolved() = refusedBackgroundScroll(preflight = false)
+
+    private fun refusedBackgroundScroll(preflight: Boolean) {
+        val inherited = drivers.getValue(PhoneScreen.BACKGROUND)
+        val bounds = Box(0, 0, 400, 800)
+        val list = UiNode(className = "androidx.recyclerview.widget.RecyclerView", scrollable = true, bounds = bounds,
+            children = listOf(UiNode(ref = 2, text = "Item", bounds = bounds)))
+        val formatted = ScreenFormat.format(ScreenInput("b1", "Example", "example.app", 400, 800, false,
+            listOf(UiWindow(1, WindowKind.APP, "example.app", null, bounds, list))))
+        val frame = RuntimeFrame(ScreenSnapshot("b1", formatted.text, "Example", "example.app"), formatted,
+            formatted.elements.map { it.observationKey }, true)
+        var calls = 0
+        val error = if (preflight) "inputNotDispatched" else "inputRejected"
+        val driver = object : PhoneDriver by inherited {
+            override fun observe(detail: Boolean, image: Boolean) = frame.snapshot
+            override fun runtimeFrame(screenId: String) = frame.takeIf { it.snapshot.id == screenId }
+            override fun perform(action: PhoneAction, allowed: () -> Boolean, coordinateAdmission: ((() -> Boolean) -> Boolean)?,
+                                 actionSourcesAllowed: (Set<String>) -> Boolean): ActionResult {
+                check(action is PhoneAction.Scroll && allowed())
+                calls++
+                val result = ActionResult(false, "background scroll receipt")
+                return if (io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundRuntime.stoppedBeforeWrite(error, null, null))
+                    result.beforeWrite() else result
+            }
+        }
+        decision = Decision.ALLOW_ONCE
+        driverLookup = { if (it == PhoneScreen.BACKGROUND) driver else drivers.getValue(it) }
+        val (_, reply) = startRun()
+        val id = invocation()
+        try {
+            val result = step(id, "run", mapOf("screen" to "background",
+                "steps" to listOf(mapOf("do" to "scroll", "dir" to "down"))))
+            assertEquals(result.text, 1, calls)
+            assertEquals(PlanOutcome.STOPPED, result.nativePlanResult!!.outcome)
+            assertEquals(preflight, result.nativePlanResult!!.steps.single().stoppedBeforeDispatch)
+            assertEquals(if (preflight) true else null, PhoneOperatorBridge.output(result, "run")["writeNotDispatched"])
+        } finally {
+            finish(ToolOutput("done"))
+            reply.get(3, TimeUnit.SECONDS)
+        }
+    }
+
+
     @Test fun theOperatorAdvertisesTypedSingletonPlansAndRejectsBatchActionsBeforeAnyWrite() {
         val (_, reply) = startRun()
         val id = invocation()
@@ -1935,24 +2078,34 @@ class PhoneOperatorBridgeTest {
     @Test fun aRejectedSearchChangeBeforeInputDoesNotRegisterARetry() = rejectedSearchInput(false)
     @Test fun aRejectedSearchChangeAfterTextKeepsTheUnverifiedWrite() = rejectedSearchInput(true)
 
-    private fun rejectedSearchInput(applied: Boolean) {
+    @Test fun aLocalSubmitDeadlineBeforeTypingCarriesAZeroWriteReceipt() = rejectedSearchInput(applied = false, localDeadline = true)
+    @Test fun aLocalSubmitDeadlineAfterTypingKeepsTheEarlierWrite() = rejectedSearchInput(applied = true, localDeadline = true)
+
+    private fun rejectedSearchInput(applied: Boolean, localDeadline: Boolean = false) {
         val driver = drivers.getValue(PhoneScreen.MAIN)
         driver.tapInput = true
         driver.searchInput = true
         val (_, reply) = startRun()
         val task = sessions.all().single { it.sessionId == caller.sessionId }.tasks
         task.approve("example.app")
+        if (localDeadline) decision = Decision.ALLOW_ONCE
+        var continuationCalls = 0
         actionResult = ActionResult(false, "await ordinary consent", pendingSearchSubmit = object : PendingSearchSubmit {
             override val target = driver.target("s1", 1).copy(isSearchField = false)
             override val inputApplied = applied
-            override fun perform(allowed: () -> Boolean): ActionResult = error("submit was denied")
+            override fun perform(allowed: () -> Boolean): ActionResult {
+                check(localDeadline && allowed())
+                continuationCalls++
+                return ActionResult(false, "local action deadline", deadlineReached = true).beforeWrite(!inputApplied)
+            }
             override fun close() {}
         })
-        val denied = step(invocation(), "run", mapOf("steps" to listOf(mapOf("do" to "type", "on" to mapOf("role" to "input"),
+        val result = step(invocation(), "run", mapOf("steps" to listOf(mapOf("do" to "type", "on" to mapOf("role" to "input"),
             "text" to "coffee", "submit" to true))))
-        assertEquals(denied.text, PlanOutcome.DENIED, denied.nativePlanResult?.outcome)
+        assertEquals(if (localDeadline) 1 else 0, continuationCalls)
+        assertEquals(result.text, if (localDeadline) PlanOutcome.TIMEOUT else PlanOutcome.DENIED, result.nativePlanResult?.outcome)
         assertEquals(applied, task.operatorRetry(checkNotNull(task.activeOwner())).needsConfirmation("example.app", "submit"))
-        assertEquals(if (applied) null else true, PhoneOperatorBridge.output(denied, "run")["writeNotDispatched"])
+        assertEquals(if (applied) null else true, PhoneOperatorBridge.output(result, "run")["writeNotDispatched"])
         assertEquals(1, confirms.get())
         finish(null)
         reply.get(3, TimeUnit.SECONDS)

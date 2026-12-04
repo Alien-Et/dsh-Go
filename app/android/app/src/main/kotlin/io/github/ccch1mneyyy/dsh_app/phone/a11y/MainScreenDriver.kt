@@ -1357,7 +1357,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 // Core's userWait pauses the active budget; the original absolute deadline still applies.
                 actionDeadline = SystemClock.uptimeMillis() + remainingBudget
                 if (remainingBudget <= 0L || !deadline.permits())
-                    return refused(ACTION_DEADLINE, deadlineReached = true)
+                    return refused(ACTION_DEADLINE, deadlineReached = true).beforeWrite(!inputApplied)
                 val fresh = submitTarget(snapshot, element, witness, sameFingerprint = true)
                     ?: return refused(SUBMIT_CHANGED)
                 try {
