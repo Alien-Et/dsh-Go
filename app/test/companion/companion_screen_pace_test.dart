@@ -737,7 +737,7 @@ void main() {
     }
   });
 
-  for (final blocked in ['unchanged', 'protected', 'phone_busy']) {
+  for (final blocked in ['unchanged', 'protected', 'phone_busy', 'ocr_unavailable']) {
     testWidgets('active $blocked capture backs off, then recovers and cancels its retry', (tester) async {
       const phone = MethodChannel('dsh/phone');
       const states = MethodChannel('dsh/companion_screen/state');
@@ -748,10 +748,12 @@ void main() {
       var captures = 0;
       var app = 'test.first';
       var visionAttempts = 0;
+      final permits = <String>[];
       messenger.setMockMethodCallHandler(states, (_) async => null);
       messenger.setMockMethodCallHandler(phone, (call) async {
         final args = call.arguments as Map?;
         if (call.method == 'companionScreenState') {
+          if (args?['op'] == 'permit') permits.add(args!['tier'] as String);
           if (args?['op'] == 'resident') {
             resident = args?['active'] == true;
             generation++;
@@ -762,7 +764,13 @@ void main() {
         if (call.method == 'companionScreenSample') {
           if (args?['probe'] == true) return {'status': 'active', 'package_name': app};
           captures++;
-          return {'status': status};
+          return {
+            'status': status,
+            if (status == 'observed') ...{
+              'sample_id': 'readable', 'text': '阅读页', 'package_name': 'reader',
+              'capture_method': 'tree', 'observed_at_ms': 1000,
+            },
+          };
         }
         return null;
       });
@@ -790,6 +798,7 @@ void main() {
         await advance(60);
         expect(captures, inInclusiveRange(3, 7), reason: 'retry is bounded but still discovers recovery');
         expect(visionAttempts, captures);
+        expect(permits, isEmpty, reason: 'an unreadable sample has no model or presentation permit');
 
         // The old package is still blocked. A different package gets one fresh capture.
         final beforeSwitch = captures;
@@ -809,6 +818,9 @@ void main() {
         expect(captures, before + 1);
         await advance(2);
         expect(captures, before + 2);
+        status = 'observed';
+        await advance(2);
+        expect(permits, ['cheap'], reason: 'a readable tree can request its first glance after recovery');
         status = blocked;
         await advance(2);
         final stopped = captures;
