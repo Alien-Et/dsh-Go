@@ -2701,12 +2701,11 @@ void main() {
       await _until(() => native.reportedReasons.isNotEmpty);
       elapsed += 19999;
       await _until(() => native.samples >= 2);
-      await pumpEventQueue(times: 100);
-      expect(visit.requests, hasLength(1), reason: 'new capture tokens and timestamps do not change the visible tree');
-
       native.text = '换到了另一集。';
-      await _until(() => native.reportedReasons.length >= 2);
-      expect(visit.requests, hasLength(2), reason: 'changed text in the same app is eligible immediately');
+      await _until(() => visit.requests.any((body) => jsonEncode(body).contains(native.text)) &&
+          native.reportedReasons.length == visit.requests.length);
+      expect(visit.requests, hasLength(2),
+          reason: 'a fresh token for the same text stays free; the next sample with changed text is eligible');
       elapsed += 20000;
       await _until(() => native.reportedReasons.length >= 3);
       final receipts = visit.memory.store.requests();
