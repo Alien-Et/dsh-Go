@@ -1046,7 +1046,7 @@ class CompanionMemoryStore {
     }
     if (idPrefix != null) {
       where.add('substr(m.id,1,?)=?');
-      values.addAll([idPrefix.length, idPrefix]);
+      values.addAll([idPrefix.runes.length, idPrefix]);
     }
     if (sinceUtcMs != null) {
       where.add('m.said_at_utc>=?');
