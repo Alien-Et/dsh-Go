@@ -143,6 +143,8 @@ void main() {
       const label = '订单已保存';
       const numbered = '[1] 文字区域 "订单已保存"';
       const readOnly = 'V1 "订单已保存" [只读文字，未提供点击点]';
+      const escaped = r'V1 "Saved \"Trip\"" [只读文字，未提供点击点]';
+      const escapedFailure = r'V1 "Saved \"Trip\": no" [只读文字，未提供点击点]';
       final route = background ? '屏幕 b1 · 后台屏 · App' : '屏幕 s1 · App';
       final scan = background ? '\n（树扫描完整；已读元素全列出）' : '';
       final base = '$route · 竖屏 · 键盘收起 · 共 0 项$scan';
@@ -160,6 +162,13 @@ void main() {
       for (final (body, quote, accepted) in [
         ('$base\n$header\n$numbered', label, true),
         ('$base\n$header\n$readOnly', label, true),
+        ('$base\n$header\n$escaped', r'Saved \"Trip\"', true),
+        ('$base\n$header\n$escaped', 'Saved "Trip"', true),
+        ('$base\n$header\n$escaped', r'\u0053aved', false),
+        ('$base\n$header\n$escaped', '点击点', false),
+        ('$base\n$header\n$escapedFailure', r'Saved \"Trip\"', false),
+        ('$base\n$header\nV1 "Payment unsuccessful" [只读文字，未提供点击点]', 'successful', false),
+        ('$base\n$header\nV1 "Payment successful" [只读文字，未提供点击点]', 'successful', true),
         ('$base\n$header\nV1 "订单已保存：否" [只读文字，未提供点击点]', label, false),
         ('$base\n$header\n$readOnly', '点击点', false),
         ('$base\n$header\n$numbered', '1', false),
