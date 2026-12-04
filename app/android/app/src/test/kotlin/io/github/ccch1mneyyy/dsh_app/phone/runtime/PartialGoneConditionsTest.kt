@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import org.junit.Assert.*
@@ -240,7 +241,7 @@ class PartialGoneConditionsTest {
         }
         val result = PhoneInterpreter(host).run(PhonePlan(listOf(
             PlanStep(PlanAction.Wait(PlanCondition.Gone(loading.copy(within = PlanSelector.Id("s8", 1)))), timeoutMs = 10),
-            PlanStep(PlanAction.Back))), { 1000 - time })
+            PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK)))), { 1000 - time })
         assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
         assertEquals(1, reads)
         assertEquals(1, waits)
