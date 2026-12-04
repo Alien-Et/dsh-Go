@@ -571,7 +571,7 @@ void main() {
     });
   }
 
-  Future<void> shownWhileVoiceWaits({bool checkScreenPace = false}) async {
+  Future<void> shownWhileVoiceWaits({bool checkScreenPace = false, bool hushBeforeShown = false}) async {
     SharedPreferences.setMockInitialValues({});
     final root = await Directory.systemTemp.createTemp('screen-display-receipt-');
     final database = sqlite3.openInMemory();
@@ -581,6 +581,8 @@ void main() {
       CompanionLocal.at(root, nowMilliseconds: () => now),
       nowMilliseconds: () => now,
     );
+    final offered = Completer<void>();
+    final receipt = Completer<bool>();
     final preparing = Completer<void>();
     final ready = Completer<bool>();
     final displayed = <String>[];
@@ -601,6 +603,10 @@ void main() {
     messenger.setMockMethodCallHandler(overlayChannel, (call) async {
       if (call.method == 'companionLine') {
         displayed.add((call.arguments! as Map)['text']! as String);
+        if (hushBeforeShown) {
+          offered.complete();
+          return receipt.future;
+        }
         return true;
       }
       if (call.method == 'status') {
@@ -694,6 +700,24 @@ void main() {
         },
         isCurrentObservation: () async => true,
       );
+      if (hushBeforeShown) {
+        await offered.future.timeout(const Duration(seconds: 5));
+        // Opening her composer hushes speech while the actual overlay receipt is pending.
+        await messenger.handlePlatformMessage(
+          overlayChannel.name,
+          overlayChannel.codec.encodeMethodCall(const MethodCall('companionAskTarget')),
+          (_) {},
+        );
+        receipt.complete(true);
+        expect(await observation, isTrue);
+        expect(displayed, [_line]);
+        expect(memory.store.messages().where((row) => row['text'] == _line), hasLength(1));
+        expect(preparing.isCompleted, isFalse, reason: 'a retired line must not start voice preparation');
+        await resident.owner.screen.configure(enabled: true);
+        await captured.future.timeout(const Duration(seconds: 5));
+        expect(spoken, isEmpty);
+        return;
+      }
       await preparing.future;
       await Future<void>.delayed(Duration.zero);
       expect(displayed, [_line]);
@@ -746,6 +770,7 @@ void main() {
       }
       expect(memory.store.messages().where((row) => (row['id']! as String).startsWith('screen:')), hasLength(1));
     } finally {
+      if (!receipt.isCompleted) receipt.complete(false);
       if (!ready.isCompleted) ready.complete(false);
       if (observation != null) await observation;
       keep.close();
@@ -768,6 +793,8 @@ void main() {
     }
   }
 
+  test('a shown receipt after hush leaves capture available without warming a retired voice',
+    () => shownWhileVoiceWaits(hushBeforeShown: true));
   test('a shown screen line is recorded before voice preparation settles', () => shownWhileVoiceWaits());
   test('screen observing waits for voice warm-up, speech and the actual remaining bubble',
     () => shownWhileVoiceWaits(checkScreenPace: true));
