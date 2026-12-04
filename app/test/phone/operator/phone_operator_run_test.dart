@@ -120,6 +120,21 @@ void main() {
     }
   });
 
+  test('a lost native transport receipt cannot authorize a second read or write', () async {
+    final calls = <String>[];
+    final adapter = PhoneOperatorLegacy(supportsRun: true, call: (name, _) async {
+      calls.add(name);
+      throw StateError('native delivery lost');
+    });
+    final result = await adapter.execute(
+      step({'do': 'tap', 'on': {'text': 'Send'}}),
+      PhoneOperatorScreen(start), PhoneOperatorCancellation(),
+    );
+    expect(result.outcome, PhoneOperatorOutcome.unknown);
+    expect(result.verifyBeforeWrite, isFalse);
+    expect(calls, ['run']);
+  });
+
   test('a native pre-dispatch refusal replans without another read or a repeated write barrier', () async {
     final actions = <String>[];
     var requests = 0;

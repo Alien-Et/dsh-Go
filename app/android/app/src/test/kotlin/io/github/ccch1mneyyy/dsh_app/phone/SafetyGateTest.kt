@@ -13,10 +13,13 @@ class SafetyGateTest {
         val gate = SafetyGate({ policy }, tasks, { null })
         val pkg = "example.app"
         for ((first, retry) in listOf("发送" to "Send", "付款" to "支付", "删除" to "Delete")) {
-            val attempted = OperatorWriteRetry(emptySet())
+            val owner = checkNotNull(tasks.activeOwner())
+            val attempted = tasks.operatorRetry(owner)
             assertSame(SafetyGate.Verdict.Allow, gate.checkWrite(WriteKind.TAP, target(first), pkg, null,
                 retryConsent = attempted::needsConfirmation))
-            val recovery = OperatorWriteRetry(setOf(checkNotNull(attempted.target)))
+            attempted.enterDriver()
+            attempted.conclude(verified = false, uncertain = true)
+            val recovery = tasks.operatorRetry(owner)
             val verdict = gate.checkWrite(WriteKind.TAP, target(retry), pkg, null,
                 retryConsent = recovery::needsConfirmation) as SafetyGate.Verdict.Confirm
             assertTrue(verdict.onlyOnce)
@@ -32,15 +35,42 @@ class SafetyGateTest {
         val tasks = PhoneTasks()
         tasks.begin()
         val first = checkNotNull(tasks.activeOwner())
-        tasks.recordOperatorRetry(first, "app" to "submit", uncertain = true)
+        val firstWrite = tasks.operatorRetry(first)
+        assertFalse(firstWrite.needsConfirmation("app", "发送"))
+        firstWrite.enterDriver()
+        firstWrite.conclude(verified = false, uncertain = true)
         assertTrue(tasks.operatorRetry(first).needsConfirmation("app", "发送"))
         tasks.finish()
         tasks.begin()
         val second = checkNotNull(tasks.activeOwner())
-        assertFalse(tasks.operatorRetry(second).needsConfirmation("app", "发送"))
-        tasks.recordOperatorRetry(second, "app" to "submit", uncertain = true)
-        tasks.recordOperatorRetry(first, "app" to "submit", uncertain = false)
+        val secondWrite = tasks.operatorRetry(second)
+        assertFalse(secondWrite.needsConfirmation("app", "发送"))
+        secondWrite.enterDriver()
+        secondWrite.conclude(verified = false, uncertain = true)
+        firstWrite.conclude(verified = true, uncertain = false)
         assertTrue(tasks.operatorRetry(second).needsConfirmation("app", "发送"))
+        secondWrite.conclude(verified = true, uncertain = false)
+        assertFalse(tasks.operatorRetry(second).needsConfirmation("app", "发送"))
+    }
+
+    @Test fun aDriverPreflightCannotReserveOrEraseAMatchedEarlierWrite() {
+        val tasks = PhoneTasks().apply { begin() }
+        val owner = checkNotNull(tasks.activeOwner())
+        fun refused() {
+            val write = tasks.operatorRetry(owner)
+            write.needsConfirmation("app", "发送")
+            write.enterDriver()
+            write.driverReturned(ActionResult(false, "changed target", targetMatchRefused = true))
+            write.conclude(verified = false, uncertain = true)
+        }
+        refused()
+        assertFalse(tasks.operatorRetry(owner).needsConfirmation("app", "发送"))
+        val earlier = tasks.operatorRetry(owner)
+        earlier.needsConfirmation("app", "发送")
+        earlier.enterDriver()
+        earlier.conclude(verified = false, uncertain = true)
+        refused()
+        assertTrue(tasks.operatorRetry(owner).needsConfirmation("app", "发送"))
     }
 
     @Test fun hardRulesRefuseWhileLockedEvenWhenConfirmationsAreWaived() {

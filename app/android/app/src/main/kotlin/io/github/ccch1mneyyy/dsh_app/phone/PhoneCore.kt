@@ -2275,6 +2275,11 @@ class PhoneCore(
             PhoneAction.TapXY(sid, coordinate.first, coordinate.second,
                 if (requestedAction.long) PhoneAction.CoordinateGesture.LONG else PhoneAction.CoordinateGesture.TAP)
         else requestedAction
+        // Keep the original public image sources across confirmation and driver consumption.
+        val originalImageSources = if (which == PhoneScreen.MAIN && action is PhoneAction.TapXY) {
+            cachedFrame(owner, action.screenId)?.snapshot?.takeIf { it.image != null }
+                ?.imageReadPackages?.toSet().orEmpty()
+        } else emptySet()
         val kind = if (coordinate != null) WriteKind.TAP_XY else requestedKind
         if (coordinate != null) point = coordinate
         // OCR supplies a point, never native evidence. A real ordinary target may keep its
@@ -2413,7 +2418,7 @@ class PhoneCore(
         if (!current(owner)) return stoppedOut(summary)
         fun actionSourcesAllowed(sources: Set<String>): Boolean {
             if (policyFailure.get() != null) return false
-            val packages = buildSet { pkg?.let(::add); addAll(sources) }
+            val packages = buildSet { pkg?.let(::add); addAll(sources); addAll(originalImageSources) }
             val refusal = safety.checkReadSources(env.policies(), packages)
             if (refusal != null) {
                 // Main coordinates check these sources before their single dispatch.
@@ -2430,8 +2435,10 @@ class PhoneCore(
         fun dispatchAllowed() = current(owner) && !env.isLocked() && deadline?.reached?.get() != true &&
             deadline?.cancelled?.get() != true && policyAllowed() && deadline?.allowed() != false
         val res = traceResult(ticket) {
-            var result = if (deadline?.allowed() == false) dispatchRefusal(deadline, summary)
-                else driver.perform(dispatchedAction, ::dispatchAllowed, null, ::actionSourcesAllowed)
+            var result = if (deadline?.allowed() == false) dispatchRefusal(deadline, summary) else {
+                operatorWriteRetry?.enterDriver()
+                driver.perform(dispatchedAction, ::dispatchAllowed, null, ::actionSourcesAllowed)
+            }
             result.pendingSearchSubmit?.let { pending ->
                 // Native locks and channel admission have returned. Keep the same owner, action
                 // trace and deadline while the existing user-wait path asks about this exact input.
@@ -2451,7 +2458,7 @@ class PhoneCore(
                             is SafetyGate.Result.No -> {
                                 submitDecision = resolved.decision
                                 val prefix = if (pending.inputApplied) "文字已输入，尚未提交。" else "尚未输入或提交。" // l10n:keep agent input receipt
-                                ActionResult(false, prefix + resolved.message)
+                                ActionResult(false, prefix + resolved.message).beforeWrite(!pending.inputApplied)
                             }
                             is SafetyGate.Result.Go -> {
                                 ordinaryConfirmed = ordinary is SafetyGate.Verdict.Confirm
@@ -2465,6 +2472,7 @@ class PhoneCore(
                     }
                 } finally { pending.close() }
             }
+            operatorWriteRetry?.driverReturned(result)
             result = result.copy(pendingSearchSubmit = null)
             policyFailure.get()?.let {
                 // A later gate (e.g. submit after text entry) can refuse after a prior side effect.
@@ -2477,6 +2485,7 @@ class PhoneCore(
                     deadlineReached = true, staleSnapshot = false)
             else result
         }
+        if (targetRefusedBeforeDispatch) operatorWriteRetry?.noWrite()
         if (!res.ok && res.staleSnapshot) return stale(driver, sid, summary, owner, res.message)
         val matchingFailure = res.takeIf { it.targetMatchRefused }?.let { targetMatchRefusal(driver, it, summary, owner) }
         return Out(

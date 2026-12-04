@@ -1,25 +1,5 @@
 package io.github.ccch1mneyyy.dsh_app.phone
 
-/** Native risk categories evaluated for this action. Recovery never grants permission to write. */
-internal class OperatorWriteRetry(private val pending: Set<Pair<String?, String>>) {
-    var target: Pair<String?, String>? = null
-        private set
-
-    val isRetry: Boolean get() = target in pending
-
-    fun needsConfirmation(pkg: String?, word: String): Boolean {
-        val kind = when (word) {
-            "发送", "提交", "send", "submit" -> "submit" // l10n:keep native target classification
-            "付款", "支付", "pay", "payment" -> "pay" // l10n:keep native target classification
-            "删除", "delete" -> "delete" // l10n:keep native target classification
-            else -> word
-        }
-        val actual = pkg to kind
-        target = actual
-        return actual in pending
-    }
-}
-
 /**
  * The person-editable part of the rules: apps the agent may neither read nor
  * operate, apps where every write is confirmed, how much is asked, and the hard rules the
@@ -309,7 +289,7 @@ class SafetyGate(
         screen: PhoneScreen = PhoneScreen.MAIN,
         visual: VisualTarget? = null,
         inputApplied: Boolean = false,
-        retryConsent: ((String?, String) -> Boolean)? = null,
+        retryConsent: ((String?, String?) -> Boolean)? = null,
     ): Verdict {
         val app = labelOf(pkg, appLabel)
         if (kind == WriteKind.KEY) return Verdict.Allow // back / home / recents / shade: always a way out
@@ -340,7 +320,7 @@ class SafetyGate(
         val firstInApp = !forceOnce && !everyWrite && (pkg == null || !tasks.isApproved(pkg))
         val word = if (kind == WriteKind.TAP || kind == WriteKind.LONG_TAP || kind == WriteKind.TAP_XY) SafetyRules.sensitiveWord(target?.label, target?.viewId) else null
         val retryKey = word ?: "submit".takeIf { kind == WriteKind.TYPE && submit && !SafetyRules.isSearchTarget(target) }
-        val retryOnce = retryKey != null && retryConsent?.invoke(pkg, retryKey) == true
+        val retryOnce = retryConsent?.invoke(pkg, retryKey) == true
         val reason = when {
             forceOnce -> "tap_xy"
             kind == WriteKind.TYPE && submit && !SafetyRules.isSearchTarget(target) -> "submit"

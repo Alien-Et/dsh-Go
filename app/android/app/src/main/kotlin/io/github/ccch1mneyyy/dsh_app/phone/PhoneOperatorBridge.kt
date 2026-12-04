@@ -257,17 +257,21 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
             val step = activeStep ?: return
             if (result == null) return
             activeStep = null
-            val retry = active?.operatorWriteRetry
-            val owner = initialOwner
-            if (owner != null) retry?.target?.let { target ->
+            active?.operatorWriteRetry?.let { retry ->
                 val plan = result.nativePlanResult
-                val row = plan?.steps?.singleOrNull()
-                if (plan?.outcome == PlanOutcome.DONE && row?.completed == true && !row.skipped) {
-                    if (retry.isRetry) task.recordOperatorRetry(owner, target, uncertain = false)
-                } else if (row?.stoppedBeforeDispatch != true && (plan?.outcome == PlanOutcome.DONE && row?.completed == false ||
-                    plan?.outcome in setOf(PlanOutcome.TIMEOUT, PlanOutcome.AMBIGUOUS, PlanOutcome.EXPECT_FAILED, PlanOutcome.NOT_FOUND))) {
-                    task.recordOperatorRetry(owner, target, uncertain = true)
+                val row = plan?.steps?.singleOrNull()?.takeIf { it.step == 1 && it.action == step.action && !it.skipped }
+                if (row?.stoppedBeforeDispatch == true) retry.noWrite()
+                if (plan != null && row != null && retry.stoppedBeforeWrite() && !row.stoppedBeforeDispatch) {
+                    result.nativePlanResult = plan.copy(steps = listOf(row.copy(stoppedBeforeDispatch = true)))
                 }
+                val route = if (step.arguments["screen"] == "background") "b" else "s"
+                val verified = plan != null && row != null && !result.isError && !result.readRestricted(step.name) &&
+                    plan.stoppedAt == null && plan.confirmedPostScreen()?.let {
+                        it.startsWith("屏幕 $route") && it.getOrNull(4)?.isDigit() == true
+                    } == true
+                val uncertain = plan == null || row != null && (!row.completed || plan.outcome in setOf(
+                    PlanOutcome.DONE, PlanOutcome.TIMEOUT, PlanOutcome.AMBIGUOUS, PlanOutcome.EXPECT_FAILED, PlanOutcome.NOT_FOUND))
+                retry.conclude(verified, uncertain)
             }
             val restricted = rememberReceiptMetadata(step.name, result)
             // A cancelled invocation still reports its own completed launch. Never infer the destination from text.

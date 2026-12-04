@@ -352,6 +352,7 @@ Future<PhoneOperatorStepResult> _runOne(
     }
     return PhoneOperatorStepResult(outcome, screen, data: data, warnings: warnings);
   } catch (_) {
+    // No native receipt establishes permission to resume this invocation or read its source.
     return unknown();
   }
   // l10n:keep-end
