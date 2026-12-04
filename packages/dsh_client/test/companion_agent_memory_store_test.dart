@@ -413,6 +413,14 @@ void main() {
       });
     }
 
+    test('an intact equivalent title retains its mask after an unrelated outside edit', () {
+      withdraw();
+      const edited = '新开场 《前句。 i  LIKE tea。 后句》 开场。 I like tea。 I swim.';
+      store.editMessage(id: 'mixed', expectedSourceRev: 1, text: edited);
+      reopen();
+      expect(projected(), '新开场 $redacted');
+    });
+
     test('a later independent original may repeat a removed fact', () {
       withdraw();
       store.editMessage(id: 'mixed', expectedSourceRev: 1, text: 'I swim.');
