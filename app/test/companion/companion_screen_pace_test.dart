@@ -574,8 +574,12 @@ void main() {
   }
 
   for (final (words, op) in [('别看了', 'pause'), ('先别吵', 'mute')]) {
-    for (final (applied, manual) in [(false, false), (true, false), (false, true), (true, true)]) {
-      testWidgets('a failed $op reconciles native state (applied: $applied, manual refresh: $manual)', (tester) async {
+    for (final (applied, manual, overlaps, failsAgain) in [
+      (false, false, false, false), (true, false, false, false),
+      (false, true, false, false), (true, true, false, false),
+      (false, false, true, false), (false, true, true, false), (false, true, true, true),
+    ]) {
+      testWidgets('failed $op: applied=$applied manual=$manual overlaps=$overlaps failsAgain=$failsAgain', (tester) async {
         const phone = MethodChannel('dsh/phone');
         const states = MethodChannel('dsh/companion_screen/state');
         final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -628,25 +632,45 @@ void main() {
           await tester.pump();
           expect(reads, hasLength(1));
           expect(quiet(), isTrue);
+          var refreshed = false;
+          Future<void>? refresh;
+          if (overlaps) {
+            generation++;
+            if (manual) {
+              refresh = observer.refresh().then((_) { refreshed = true; });
+              await tester.pump();
+            } else {
+              await event(snapshot(cost: 4));
+            }
+            expect(reads, hasLength(1), reason: 'share the first recovery read while it is pending');
+          }
           reads.first.completeError(PlatformException(code: 'unavailable'));
           await tester.pump(const Duration(seconds: 2));
           expect(quiet(), isTrue);
           expect(captures, 0);
-          generation++;
-          Future<void>? refresh;
-          if (manual) {
-            // No event follows the failure. Opening settings reads native state.
-            refresh = observer.refresh();
-            await tester.pump();
-          } else {
-            await event(snapshot(cost: 4));
-            var refreshed = false;
-            refresh = observer.refresh().then((_) { refreshed = true; });
-            await tester.pump();
-            expect(refreshed, isFalse, reason: 'settings awaits the native read already in flight');
+          if (!overlaps) {
+            generation++;
+            if (manual) {
+              refresh = observer.refresh();
+              await tester.pump();
+            } else {
+              await event(snapshot(cost: 4));
+              refresh = observer.refresh().then((_) { refreshed = true; });
+              await tester.pump();
+            }
           }
           expect(reads, hasLength(2));
+          expect(refreshed, isFalse, reason: 'settings waits for a usable native snapshot');
           expect(quiet(), isTrue);
+          if (failsAgain) {
+            reads.last.completeError(PlatformException(code: 'still_unavailable'));
+            await refresh!;
+            await tester.pump(const Duration(seconds: 2));
+            expect(reads, hasLength(2), reason: 'another read needs a new trigger');
+            expect(quiet(), isTrue);
+            expect(captures, 0);
+            return;
+          }
           final ordered = snapshot(quiet: applied, cost: 5);
           if (!manual) {
             generation++;
