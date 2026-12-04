@@ -361,7 +361,18 @@ class CompanionScreenObserver {
       'tier': tier,
       'sample_id': sample,
     });
+    _acceptState(raw);
     return raw?['allowed'] == true;
+  }
+
+  Future<void> _noteFailure(String reason, int generation) async {
+    if (!_enabled || generation != _generation) return;
+    final raw = await _channel.invokeMethod<Object?>('companionScreenState', {
+      'op': 'note',
+      'generation': state.value['generation'],
+      'reason': reason,
+    });
+    if (_enabled && generation == _generation) _acceptState(raw);
   }
 
   void _setInactive(bool value) {
@@ -399,7 +410,12 @@ class CompanionScreenObserver {
       // before and after capture; a non-inactive reply restores normal ticks.
       // A missing reply is not evidence of recovery.
       if (status is String) _setInactive(status == 'inactive');
-      if (status != 'observed') return;
+      if (status != 'observed') {
+        if (status == 'projection_required' || status == 'usage_access_required') {
+          await _noteFailure('permission_required', generation);
+        }
+        return;
+      }
       final token = sample!['sample_id'];
       final now = agent.screenElapsedMs;
       if (token is! String ||
@@ -423,17 +439,32 @@ class CompanionScreenObserver {
       if (!await _permit('cheap', token) || !_enabled || generation != _generation) return;
       _pace.cheapStarted(now);
       if (!await _valid(token, generation)) return;
+      String? failure;
       final classification = await agent.classifyScreen(
         context: context,
         vision: image == null ? null : vision,
         image: image,
         isCurrentObservation: () => _valid(token, generation),
+        onFailure: (reason) {
+          failure = reason;
+        },
       );
-      if (classification == null) return;
+      if (classification == null) {
+        if (failure case final reason?) await _noteFailure(reason, generation);
+        return;
+      }
       final reading = CompanionScreenReading.parse(classification.reading);
-      if (reading == null || !await _valid(token, generation)) return;
+      if (reading == null) {
+        await _noteFailure('request_failed', generation);
+        return;
+      }
+      if (!await _valid(token, generation)) return;
       // This is only a local same-day activity label; no screenshot or source text.
-      await _channel.invokeMethod<Object?>('companionScreenState', {'op': 'note', 'scene': reading.scene});
+      _acceptState(
+        await _channel.invokeMethod<Object?>('companionScreenState', {
+          'op': 'note', 'scene': reading.scene, 'reason': null, 'generation': state.value['generation'],
+        }),
+      );
       if (!_enabled || generation != _generation) return;
       var linePermitted = false;
       if (_pace.quipIsNew(reading.quip) &&
@@ -461,6 +492,7 @@ class CompanionScreenObserver {
           _enabled &&
           generation == _generation) {
         _pace.seriousStarted(spokeAt);
+        failure = null;
         final shown = await agent.observeScreen(
           context: {
             ...context,
@@ -472,8 +504,12 @@ class CompanionScreenObserver {
             if (classification.reading['saw'] case final String saw) 'saw': saw,
           },
           isCurrentObservation: () => _valid(token, generation, requireIdle: _pace.waitsForIdle(reading)),
+          onFailure: (reason) {
+            failure = reason;
+          },
         );
         if (shown) _pace.shown(spokeAt, reading, quip: false);
+        if (!shown && failure != null) await _noteFailure(failure!, generation);
       }
     } on Object {
       // Physical receipts stay with the Agent. A failed/absent result is not a
