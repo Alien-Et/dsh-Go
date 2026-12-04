@@ -113,12 +113,16 @@ function userHint(messages) {
 export function selectSkills(skills, hint) {
   const available = skills.filter(skill => skill.state !== 'suspended');
   if (available.length < 2) return available;
-  const tokens = new Set([...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(hint)]
-    .filter(part => part.isWordLike && part.segment.length > 1).map(part => part.segment));
+  const tokens = new Set();
+  for (const { segment, isWordLike } of new Intl.Segmenter(undefined, { granularity: 'word' }).segment(hint)) {
+    if (isWordLike && segment.length > 1) tokens.add(segment);
+  }
   const score = skill => {
     const words = (skill.name + ' ' + skill.display + ' ' + skill.description + ' ' + skill.whenToUse).toLowerCase();
-    return skill.apps.filter(app => hint.includes(app.toLowerCase())).length * 20 +
-      [...tokens].filter(word => words.includes(word)).length * 2;
+    let points = 0;
+    for (const app of skill.apps) if (hint.includes(app.toLowerCase())) points += 20;
+    for (const word of tokens) if (words.includes(word)) points += 2;
+    return points;
   };
   const scores = new Map();
   for (const skill of available) scores.set(skill, score(skill));
