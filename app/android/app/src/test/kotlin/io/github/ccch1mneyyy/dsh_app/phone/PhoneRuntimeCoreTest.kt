@@ -13,6 +13,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.Element as BackgroundEleme
 import io.github.ccch1mneyyy.dsh_app.phone.background.Region as BackgroundRegion
 import io.github.ccch1mneyyy.dsh_app.phone.background.Proto
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources
+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillRuns
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillScriptCompiler
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
@@ -59,6 +60,7 @@ class PhoneRuntimeCoreTest {
         var installedApps = listOf(AppEntry("Sample", PhoneAppIdentity("sample.app", 10123)))
         var skillPlan: (String, Map<String, Any?>) -> Either<String, PhonePlan> = { _, _ -> Either.Left("skill has no script") }
         var repairTarget: PlanAction.Tap? = null
+        var recordPlan: (PhoneTasks.Owner, PhonePlan, PhonePlanResult, Int?, Int?) -> Unit = { _, _, _, _, _ -> }
         var lastOutput: ToolOutput? = null
         val recordedRuns = mutableListOf<PhonePlanResult>()
         val main = Driver(PhoneScreen.MAIN)
@@ -255,7 +257,10 @@ class PhoneRuntimeCoreTest {
             }
             override fun skillRepairTarget(owner: PhoneTasks.Owner) = repairTarget
             override fun recordPlanRun(owner: PhoneTasks.Owner, plan: PhonePlan, result: PhonePlanResult,
-                                       traceStart: Int?, traceEnd: Int?) { recordedRuns += result }
+                                       traceStart: Int?, traceEnd: Int?) {
+                recordedRuns += result
+                recordPlan(owner, plan, result, traceStart, traceEnd)
+            }
             override fun driver(screen: PhoneScreen) = if (screen == PhoneScreen.MAIN) main else background
             override fun driver(screen: PhoneScreen, owner: PhoneTasks.Owner) = ledger.bind(driver(screen), owner)
             override fun gate() = object : UserGate {
@@ -1590,6 +1595,15 @@ class PhoneRuntimeCoreTest {
         val privateScope = "PRIVATE_DISPATCH_SCOPE"
         val viewId = "sample.app:id/query"
         for (revoke in listOf(false, true)) Fixture().use { f ->
+            val runs = PhoneSkillRuns(f.core.skillTrace)
+            val key = PhoneSkillRuns.Key("chat", "dispatch-source-cleanup")
+            val owner = (f.tasks.begin() as PhoneTasks.Begin.Go).owner
+            val epoch = checkNotNull(runs.start(owner, key.session, key.run))
+            val recordedPlans = mutableListOf<PhonePlan>()
+            f.recordPlan = { actualOwner, plan, result, start, end ->
+                recordedPlans += plan
+                runs.recordPlan(actualOwner, plan, result, start, end)
+            }
             val driver = f.background
             driver.nodes = listOf(UiNode(ref = 1, text = "Active", scrollable = true,
                 className = "android.widget.ListView", viewId = "active", bounds = bounds,
@@ -1640,6 +1654,7 @@ class PhoneRuntimeCoreTest {
             val result = checkNotNull(f.lastOutput!!.nativePlanResult)
             assertEquals(PlanOutcome.DONE, result.outcome)
             val step = result.steps.single()
+            assertEquals(setOf("sample.app", "capture.app"), step.resolvedReadPackages)
             assertEquals(!revoke, step.targetRecordable)
             if (revoke) assertNull(step.resolved)
             else assertEquals(privateScope, (step.resolved!!.within as PlanSelector.Literal).text)
@@ -1649,6 +1664,22 @@ class PhoneRuntimeCoreTest {
             assertEquals(2, driver.reads)
             assertEquals(1, f.actions.size)
             assertEquals(1, f.prompts.size)
+            val prepared = PhoneSkillScriptCompiler.prepareRun(recordedPlans.single(), result)
+            val appended = PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared).single()
+            assertEquals(if (revoke) PhoneSkillScriptCompiler.Reason.MISSING_RESOLUTION else null,
+                prepared.record.rejection)
+            assertEquals(prepared.record.rejection, appended.record.rejection)
+            assertTrue(runs.complete(owner, epoch, "completed"))
+            f.tasks.finish(owner.taskId)
+            val drained = checkNotNull(runs.awaitFinish(key, epoch))
+            assertTrue(drained.planCoverageComplete)
+            val records = mapOf("prepared" to prepared.record, "appended" to appended.record,
+                "drained" to drained.plans.single())
+            println("receiptSources revoke=$revoke raw=${step.resolvedReadPackages?.size} retained=" +
+                records.mapValues { it.value.result.steps.single().resolvedReadPackages?.size ?: 0 })
+            assertEquals(listOf(1, 2, 1), listOf(f.actions.size, driver.reads, f.prompts.size))
+            for ((stage, record) in records)
+                assertNull("$stage revoke=$revoke", record.result.steps.single().resolvedReadPackages)
         }
     }
 
@@ -1757,6 +1788,44 @@ class PhoneRuntimeCoreTest {
             assertFalse(Json.write(result.toJson()).contains("inputLabelSources"))
             assertEquals(1, f.actions.size)
             assertEquals(3, f.main.reads)
+        }
+    }
+
+    @Test fun revokingOnlyAnInputNameCaptureKeepsIndependentSelectorDigests() {
+        val name = "Query: " + "x".repeat(400)
+        val next = "Continue: " + "y".repeat(400)
+        for (revoke in listOf(false, true)) Fixture().use { f ->
+            f.main.nodes = listOf(input(focused = false, hint = name))
+            // Model submit's existing target capture and the later tap's passive observation.
+            f.main.reportDispatchObservation = false
+            f.main.dispatchCapture = {
+                f.main.additionalReadPackages = if (f.actions.isEmpty()) setOf("capture.app") else emptySet()
+                try { f.main.runtimeBaseline() } finally { f.main.additionalReadPackages = emptySet() }
+            }
+            f.afterAction = {
+                f.main.reportDispatchObservation = true
+                f.main.nodes = if (f.actions.size == 1)
+                    listOf(button(next, viewId = "sample.app:id/continue")) else listOf(button("Done"))
+                if (revoke && f.actions.size == 2)
+                    f.policies = f.policies.copy(denyPackages = listOf("capture.app"))
+            }
+            f.run(mapOf("do" to "type", "on" to mapOf("view_id" to "sample.app:id/query"),
+                "text" to "private input", "submit" to true, "expect" to mapOf("app" to "sample.app")),
+                mapOf("do" to "tap", "on" to mapOf("view_id" to "sample.app:id/continue",
+                    "text" to ScreenFormat.clip(next, ScreenFormat.LABEL_CAP)),
+                    "expect" to mapOf("exists" to mapOf("text" to "Done"))))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(2, result.steps.size)
+            assertEquals(2, f.actions.size)
+            assertEquals(5, f.main.reads)
+            assertEquals(0, f.background.reads)
+            assertEquals(1034L, f.time.get())
+            println("labelSourceCleanup revoke=$revoke actions=${f.actions.size} reads=${f.main.reads} elapsedMs=${f.time.get() - 1000}")
+            assertEquals(revoke, result.steps.first().inputLabelSources.isEmpty())
+            assertTrue(result.steps.first().clippedSources.isEmpty())
+            assertTrue("the tap only observed sample.app; label source revoked=$revoke", result.steps.last().clippedSources.isNotEmpty())
+            assertFalse(Json.write(result.toJson()).contains("clippedSources"))
         }
     }
 
