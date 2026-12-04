@@ -278,6 +278,13 @@ void main() {
       ('室外探头一直显示当前温度－．５°C', '室外探头一直显示当前温度．５°C', false),
       ('温度－．５°C', '温度-.5°C', true),
       ('温度＋.５°C', '温度+.5°C', true),
+      ('这一圈跑完了，时间是：1:10。', '这一圈跑完了，时间是：1:05。', false),
+      ('这一圈跑完了，时间是：１：１０。', '这一圈跑完了，时间是：１：０５。', false),
+      ('构建跑完了，18项失败。', '构建跑完了...18项失败。', true),
+      ('构建跑完了，１８项失败。', '构建跑完了．．．１８项失败。', true),
+      ('占用.5%', '占用5%', false),
+      ('还有...18项。', '还有...19项。', false),
+      ('时钟显示：１２：０１。', '时钟显示：１２：０２。', true),
     ]) {
       expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), repeats, reason: '$earlier → $line');
       final pace = CompanionScreenPace()..shown(0, reading(quip: earlier), quip: true);
