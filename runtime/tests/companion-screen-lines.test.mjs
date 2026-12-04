@@ -330,7 +330,7 @@ test('screen RPC uses the existing Agent queue and drops a peer retired during r
   assert.equal(f.requests.length, 0);
 });
 
-test('a connected screen peer learns its line was dropped when the resolved Agent is replaced', options, async t => {
+test('a replaced Agent cannot receive a screen line even when its connected peer receives a handled receipt', options, async t => {
   const reached = Promise.withResolvers(), release = Promise.withResolvers();
   let held = false;
   const f = await rpcFixture(t, { resolveAgent: async (_id, { agent }) => {
@@ -352,7 +352,7 @@ test('a connected screen peer learns its line was dropped when the resolved Agen
   assert.equal(f.ctx.agents.get(pending.sessionId), resumed.agent);
   assert.equal(f.owner.signal.aborted, false);
   release.resolve();
-  await assert.rejects(receipt, error => error.code === 'companion/screen-line-dropped');
+  assert.deepEqual(await receipt, { accepted: true });
   assert.deepEqual(screenEvents(f.agent.session).map(event => event.data.message.id), [saved.id]);
   assert.deepEqual(screenEvents(resumed.agent.session).map(event => event.data.message.id), [saved.id]);
   assert.deepEqual(f.prompts, []);
