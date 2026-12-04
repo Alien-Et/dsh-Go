@@ -1407,8 +1407,8 @@ class PhoneCore(
                 val mainOpenReceipt = action is PlanAction.Open && plan.screen == PhoneScreen.MAIN && !out.error
                 collectedSources += out.readSources
                 out.inputPackage?.let(inputSources::add)
-                if (action is PlanAction.Type || out.decision == "timeout" || out.decision == "stopped")
-                    rememberReceipt(out, input = action is PlanAction.Type)
+                // A later read may need this receipt after another dispatch replaces lastOut.
+                rememberReceipt(out, input = action is PlanAction.Type)
                 returnedCollectionPolicy = out.readPolicy.takeIf { legacy && action is PlanAction.Collect }
                 val policy = returnedCollectionPolicy ?: env.policies()
                 val actual = finalFrame(out.screen, policy)
