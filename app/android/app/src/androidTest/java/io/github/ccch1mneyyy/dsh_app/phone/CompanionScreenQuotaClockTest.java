@@ -72,6 +72,17 @@ public class CompanionScreenQuotaClockTest extends AndroidTestCase {
         assertEquals(1, times().size());
     }
 
+    public void testLimitedAdmissionStillCountsWhenShownWithTheLimitOff() {
+        assertTrue(prefs.edit().putBoolean("enabled", true).putInt("serious_per_hour", 1).commit());
+        ScreenSettings settings = new ScreenSettings(isolated);
+        assertTrue(settings.permit("serious"));
+        assertTrue(settings.configure(Collections.singletonMap("serious_per_hour", 0)));
+        assertTrue(settings.shown());
+        assertEquals("the line was admitted under a limit", 1, times().size());
+        assertTrue(settings.configure(Collections.singletonMap("serious_per_hour", 1)));
+        assertFalse(new ScreenSettings(isolated).permit("serious"));
+    }
+
     public void testOnlyFutureTimesMoveAndNormalForwardTimeExpiresOldSlots() {
         long now = System.currentTimeMillis();
         List<Long> mixed = new ArrayList<>(Collections.nCopies(8, now - HOUR / 2));
