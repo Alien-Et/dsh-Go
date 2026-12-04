@@ -30,9 +30,10 @@ class PhoneRuntimeCoreTest {
     private fun button(text: String, y: Int = 10, viewId: String? = null) = UiNode(ref = y, className = "android.widget.Button",
         text = text, clickable = true, viewId = viewId, bounds = Box(0, y, 300, y + 40))
     private fun input(text: String = "old", secret: Boolean = false, focused: Boolean = true,
-        hint: String = if (secret) "密码" else "搜索", desc: String? = null, offset: Int = 0) = UiNode(
+        hint: String = if (secret) "密码" else "搜索", desc: String? = null, offset: Int = 0,
+        viewId: String? = "sample.app:id/query") = UiNode(
         ref = 90 + offset, className = "android.widget.EditText", text = text, hint = hint, desc = desc,
-        editable = true, focused = focused, password = secret, viewId = "sample.app:id/query",
+        editable = true, focused = focused, password = secret, viewId = viewId,
         bounds = Box(0, 100 + offset * 100, 300, 140 + offset * 100))
 
     private inner class Fixture : AutoCloseable {
@@ -2581,8 +2582,8 @@ class PhoneRuntimeCoreTest {
         for (screen in PhoneScreen.entries) for (onlyInOriginal in listOf(false, true)) for ((beforeId, afterId) in ids) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             val button = button("搜索")
-            val old = input(hint = "备注").copy(viewId = beforeId)
-            val after = input(hint = "备注（已自动保存）", offset = 1).copy(viewId = afterId)
+            val old = input(hint = "备注", viewId = beforeId)
+            val after = input(hint = "备注（已自动保存）", offset = 1, viewId = afterId)
             driver.nodes = if (onlyInOriginal) listOf(button, old) else listOf(button)
             driver.beforeAction = { action, _ -> if (action is PhoneAction.Tap)
                 driver.nodes = if (onlyInOriginal) listOf(button) else listOf(button, old) }
@@ -2602,14 +2603,14 @@ class PhoneRuntimeCoreTest {
         for (screen in PhoneScreen.entries) for (duplicateBefore in listOf(false, true)) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             val button = button("搜索")
-            val old = input(hint = "备注").copy(viewId = null)
-            val other = input(hint = "备注", offset = 1, focused = false).copy(viewId = null)
+            val old = input(hint = "备注", viewId = null)
+            val other = input(hint = "备注", offset = 1, focused = false, viewId = null)
             driver.nodes = if (duplicateBefore) listOf(button, old, other) else listOf(button, old)
             f.afterAction = { action -> if (action is PhoneAction.Tap) {
-                val stillFocused = old.copy(hint = "备注（已自动保存）", bounds = Box(0, 300, 300, 340))
-                val atOldPosition = other.copy(bounds = old.bounds)
+                val stillFocused = input(hint = "备注（已自动保存）", offset = 2, viewId = null)
+                val atOldPosition = input(hint = "备注", focused = false, viewId = null)
                 driver.nodes = if (duplicateBefore) listOf(button, atOldPosition, stillFocused) else
-                    listOf(button, atOldPosition, other.copy(ref = 93), stillFocused)
+                    listOf(button, atOldPosition, other, stillFocused)
             } }
             f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"),
                 "text" to "replacement", "submit" to true))
@@ -2624,11 +2625,11 @@ class PhoneRuntimeCoreTest {
         for (screen in PhoneScreen.entries) for (absent in listOf(null, "", "  ")) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             val button = button("搜索")
-            val old = input(hint = "备注").copy(viewId = absent)
-            val fresh = input(hint = "搜索关键词", offset = 1).copy(viewId = absent)
+            val old = input(hint = "备注", viewId = absent)
+            val fresh = input(hint = "搜索关键词", offset = 1, viewId = absent)
             driver.nodes = listOf(button, old)
             f.afterAction = { action -> if (action is PhoneAction.Tap)
-                driver.nodes = listOf(button, old.copy(focused = false), fresh) }
+                driver.nodes = listOf(button, input(hint = "备注", focused = false, viewId = absent), fresh) }
             val result = f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "key"))
             assertEquals(result.toString(), "done", result["outcome"])
             assertEquals(listOf("Tap", "Type"), f.actions.map { it.javaClass.simpleName })
