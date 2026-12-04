@@ -131,6 +131,10 @@ Future<PhoneOperatorStepResult> _runOne(
         outcome == PhoneOperatorOutcome.done &&
         reply.postScreenConfirmed &&
         after != null;
+    final settleDetail = actionConfirmed && outcome == PhoneOperatorOutcome.done && reply.postScreenConfirmed &&
+            after != null && row['waited_for'] == 'timeout' && step.json['expect'] == null && step.json['until'] == null
+        ? '屏幕还在变化。'
+        : '';
     final risk =
         step.json['submit'] == true ||
         step.action == 'tap' && (outcome != PhoneOperatorOutcome.done || reply.targetSensitive != false);
@@ -345,7 +349,7 @@ Future<PhoneOperatorStepResult> _runOne(
         warnings: warnings,
       );
     }
-    if (nativeTapVerified) return PhoneOperatorStepResult(outcome, screen, data: data, warnings: warnings);
+    if (nativeTapVerified) return PhoneOperatorStepResult(outcome, screen, detail: settleDetail, data: data, warnings: warnings);
     if (after == null) {
       if (!actionConfirmed) return unknown();
       return PhoneOperatorStepResult(
@@ -390,7 +394,7 @@ Future<PhoneOperatorStepResult> _runOne(
         return unknown();
       }
     }
-    return PhoneOperatorStepResult(outcome, screen, data: data, warnings: warnings,
+    return PhoneOperatorStepResult(outcome, screen, detail: settleDetail, data: data, warnings: warnings,
         verifiedObservation: verifiedObservation);
   } catch (_) {
     // No native receipt establishes permission to resume this invocation or read its source.

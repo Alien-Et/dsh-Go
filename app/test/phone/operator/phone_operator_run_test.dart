@@ -348,6 +348,37 @@ void main() {
     expect(requests, 2);
   });
 
+  test('the next model request sees a completed step whose screen is still changing', () async {
+    for (final action in ['tap', 'key']) {
+      for (final state in ['moving', 'stable', 'explicit']) {
+        final requests = <String>[];
+        final calls = <String>[];
+        final adapter = PhoneOperatorLegacy(supportsRun: true, call: (name, args) async {
+          calls.add(name);
+          final reply = result(action, detail, rows: [
+            {'step': 1, 'do': action, 'skipped': false, 'resolved': null, 'waited_for': state == 'stable' ? 'stable' : 'timeout'},
+          ]);
+          return PhoneOperatorToolOutput('屏幕还在变化。', planResult: reply.planResult,
+              postScreenConfirmed: true, targetSensitive: false);
+        });
+        final command = {
+          'do': action,
+          if (action == 'tap') 'on': {'text': 'Next'} else 'key': 'back',
+          if (state == 'explicit') 'expect': {'exists': {'text': 'Detail'}},
+        };
+        await runPhoneOperator(goal: '继续', initialScreen: PhoneOperatorScreen(start), execute: adapter.execute,
+          cancellation: PhoneOperatorCancellation(), maxSteps: 3, timeBudget: const Duration(seconds: 2),
+          request: (_, input, _) {
+            requests.add(input);
+            return Stream.value(requests.length == 1 ? '${jsonEncode(command)}\n' : '{"handoff":"完成"}\n');
+          });
+        expect(calls, ['run']);
+        expect(requests, hasLength(2));
+        expect('屏幕还在变化。'.allMatches(requests.last).length, state == 'moving' ? 1 : 0);
+      }
+    }
+  });
+
   test('a native acknowledgement survives an unparseable post-action screen', () async {
     const before = '屏幕 b1 · 后台屏 · Example · 竖屏 · 键盘收起 · 共 1 项\n中部\n  [1] 按钮 Send\n（树扫描完整；已读元素全列出）';
     const closed = '屏幕 b2 · 后台屏 · 现在没有应用界面。可以用 open 重新打开应用。';
