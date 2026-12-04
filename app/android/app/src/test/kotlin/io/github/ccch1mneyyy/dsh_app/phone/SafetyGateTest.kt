@@ -86,6 +86,41 @@ class SafetyGateTest {
         }
     }
 
+    @Test fun aRepeatedNativeCheckCannotSettleOrReplaceANewerWrite() {
+        val pkg = "example.app"
+        for (existingOnly in listOf(false, true)) for (initiallyPending in listOf(false, true)) {
+            for (verified in listOf(false, true)) {
+                val tasks = PhoneTasks().apply { begin() }
+                val owner = checkNotNull(tasks.activeOwner())
+                val gate = SafetyGate({ PhonePolicies(confirmMode = ConfirmMode.ALWAYS) }, tasks, { null })
+                fun check(retry: OperatorWriteRetry) = gate.checkWrite(WriteKind.TAP, target("发送"), pkg, null,
+                    retryConsent = retry::needsConfirmation) is SafetyGate.Verdict.Confirm
+                if (initiallyPending) {
+                    tasks.operatorRetry(owner).apply {
+                        assertFalse(check(this))
+                        enterDriver()
+                        conclude(verified = false, uncertain = true)
+                    }
+                }
+                val earlier = tasks.operatorRetry(owner, existingOnly)
+                assertEquals(initiallyPending, check(earlier))
+                earlier.enterDriver()
+                val newer = tasks.operatorRetry(owner)
+                assertEquals(initiallyPending, check(newer))
+                newer.enterDriver()
+                newer.conclude(verified = false, uncertain = true)
+
+                // The same admission sees the new requirement during its live policy recheck.
+                assertTrue(check(earlier))
+                earlier.conclude(verified = verified, uncertain = !verified)
+                val scenario = "direct=$existingOnly initial=$initiallyPending verified=$verified"
+                assertTrue(scenario, check(tasks.operatorRetry(owner)))
+                newer.conclude(verified = true, uncertain = false)
+                assertFalse(scenario, check(tasks.operatorRetry(owner)))
+            }
+        }
+    }
+
     @Test fun aNewNativeAdmissionCannotClearAnotherTasksUncertainWrite() {
         val tasks = PhoneTasks()
         tasks.begin()
