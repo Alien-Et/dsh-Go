@@ -49,6 +49,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import 'companion_notice_triage_test.dart' show FakeCompanionNotices;
 import '../support/companion_session_peer.dart';
@@ -1520,10 +1521,13 @@ void main() {
 
 
   group('screen wall time', () {
-    final fallback = DateTime.utc(2031, 4, 5, 6, 45);
+    final east = tz.Location('ACST', const [], const [], const [
+      tz.TimeZone(Duration(hours: 9, minutes: 30), isDst: false, abbreviation: 'ACST'),
+    ]);
+    final fallback = tz.TZDateTime.from(DateTime.utc(2031, 4, 5, 6, 45), east);
     final native = DateTime.utc(2027, 11, 6, 23, 30);
     for (final sample in [
-      (mono: -1, offset: 0, local: '2031-04-05T06:45+00:00'),
+      (mono: -1, offset: 570, local: '2031-04-05T16:15+09:30'),
       (mono: 17, offset: 345, local: '2027-11-07T05:15+05:45'),
       (mono: 17, offset: -240, local: '2027-11-06T19:30-04:00'),
     ]) {
@@ -1535,7 +1539,7 @@ void main() {
               _message(words: classify ? jsonEncode({'scene': 'reading', 'quip': '这页的纸船折好了。'}) : '海边的画重新挂好了。'),
             ], clock: () => CompanionInitiativeClock(
               wallMs: sample.mono < 0 ? 0 : native.millisecondsSinceEpoch,
-              monoMs: sample.mono, offsetMinutes: sample.offset,
+              monoMs: sample.mono, offsetMinutes: sample.mono < 0 ? 0 : sample.offset,
             ));
             final resident = _screenStoryResident(visit, _AmbientUi());
             await resident.openMemory();
