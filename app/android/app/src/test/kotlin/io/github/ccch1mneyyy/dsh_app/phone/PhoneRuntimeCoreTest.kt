@@ -283,7 +283,10 @@ class PhoneRuntimeCoreTest {
                     else -> null
                 }
                 var nativeCapture: RuntimeFrame? = null
-                if (reference != null && id != null) {
+                var selectedFingerprint: String? = null
+                if (request?.nativeReference != null && id != null) {
+                    if (reference == null || reference.issuer !== this || reference.screenId != action.screenId)
+                        return ActionResult(false, "reference not issued for screen")
                     val (fresh, matched) = nativeSelection(reference, id)
                     val found = (matched as? DispatchTargetMatch.Result.Found)?.target
                         ?: return nativeRefusal(fresh, matched)
@@ -300,13 +303,17 @@ class PhoneRuntimeCoreTest {
                         return ActionResult(false, "not admitted", fresh.snapshot)
                     request.onDispatchTargetObserved?.invoke(actual)
                     if (!reference.allowed()) return ActionResult(false, "reference revoked")
-                    nativeSelections += found.fingerprint
+                    selectedFingerprint = found.fingerprint
                 }
                 // Model the native action's existing capture independently of the diagnostic consumer.
                 val observed = nativeCapture ?: dispatchCapture?.invoke()
                 waiting.current()?.request?.onExistingDispatchCapture?.invoke(observed)
                 if (reportDispatchObservation) waiting.current()?.request?.onDispatchObservation?.invoke(observed)
                 waiting.current()?.request?.onBeforeDispatch?.let { it(runtimeBaseline()) }
+                if (selectedFingerprint != null) {
+                    if (!checkNotNull(reference).allowed()) return ActionResult(false, "reference revoked")
+                    nativeSelections += selectedFingerprint
+                }
                 actions += action
                 time.addAndGet(5)
                 afterAcknowledgement?.invoke(waiting.current()?.request)
@@ -2725,6 +2732,48 @@ class PhoneRuntimeCoreTest {
             assertTrue(action.submit)
             assertEquals("text_1", steps(result).single()["text_parameter"])
             assertFalse(Json.write(steps(result)).contains("replacement"))
+        }
+    }
+
+    @Test fun fixtureRejectsReferencesForAnotherDriverOrScreenBeforeRecordingATap() {
+        for (kind in listOf("own", "wrong-id", "other-driver", "other-route")) Fixture().use { f ->
+            Fixture().use { other ->
+                val consumer = f.main
+                val issuer = when (kind) {
+                    "other-driver" -> other.main // Same screen ID and native contents, distinct driver.
+                    "other-route" -> f.background
+                    else -> consumer
+                }
+                val shown = consumer.observe(false, false)
+                val issued = if (issuer === consumer) shown else issuer.observe(false, false)
+                assertTrue(issuer.commitReturnedObservation(issued.id))
+                val reference = checkNotNull(issuer.nativeReference(issued.id) { true })
+                val requested = if (kind == "wrong-id") consumer.observe(false, false).id else shown.id
+                val result = consumer.withRuntimeWait(RuntimeWait({ 100L }, nativeReference = reference)) {
+                    consumer.perform(PhoneAction.Tap(requested, 1))
+                }.value
+                assertEquals(kind, kind == "own", result.ok)
+                assertEquals(kind, if (kind == "own") 1 else 0, consumer.nativeSelections.size)
+                assertEquals(kind, if (kind == "own") 1 else 0, f.actions.size)
+            }
+        }
+    }
+
+    @Test fun fixtureRechecksTheGrantAfterDispatchCallbacksBeforeRecordingTheSelection() {
+        for (screen in PhoneScreen.entries) for (revoke in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            val shown = driver.observe(false, false)
+            assertTrue(driver.commitReturnedObservation(shown.id))
+            var allowed = true
+            val reference = checkNotNull(driver.nativeReference(shown.id) { allowed })
+            var callbacks = 0
+            driver.afterBaseline = { if (revoke) allowed = false }
+            val wait = RuntimeWait({ 100L }, nativeReference = reference, onBeforeDispatch = { callbacks++ })
+            val result = driver.withRuntimeWait(wait) { driver.perform(PhoneAction.Tap(shown.id, 1)) }.value
+            assertEquals(1, callbacks)
+            assertEquals(!revoke, result.ok)
+            assertEquals(if (revoke) 0 else 1, driver.nativeSelections.size)
+            assertEquals(if (revoke) 0 else 1, f.actions.size)
         }
     }
 
