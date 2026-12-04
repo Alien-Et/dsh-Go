@@ -648,15 +648,9 @@ class PhoneCore(
         try {
             if (tasks.isPaused) {
                 if (admitted != null) return Out("用户已暂停本任务，没有执行。请等待用户恢复。", error = true, summary = name, decision = "paused") // l10n:keep agent pause result
-                val go = scope.userWait { tasks.awaitResume(PAUSE_WAIT_MS) }
-                if (!go) {
-                    // Stopped, or the task ended under the wait (the engine went away): never go on.
-                    return if (tasks.isStopped() || !tasks.isActive) {
-                        Out(PhoneTasks.STOPPED_MESSAGE + "。", error = true, summary = name, decision = "stopped")
-                    } else {
-                        // l10n:keep agent tool result
-                        Out("用户暂停了手机操作，超过 10 分钟没有恢复。停下来，告诉用户可以恢复后再继续。", error = true, summary = name, decision = "paused")
-                    }
+                val go = scope.userWait { tasks.awaitResumeForCall(PAUSE_WAIT_MS) }
+                tasks.pauseWaitRefusal(owner, go)?.let { (message, decision) ->
+                    return Out(message, error = true, summary = name, decision = decision)
                 }
             }
             if (!current(owner)) return stoppedOut(name)
