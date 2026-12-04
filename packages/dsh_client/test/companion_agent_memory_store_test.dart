@@ -363,12 +363,13 @@ void main() {
     say('mixed', 'I like tea. I swim.');
     store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
     store.editMessage(id: 'mixed', expectedSourceRev: 1, text: 'I like tea!');
+    store.editMessage(id: 'retired', expectedSourceRev: 1, text: 'I like tea?');
     expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
     reopen();
     store.editMessage(id: 'mixed', expectedSourceRev: 2, text: 'I like tea?');
     expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
     reopen();
-    store.editMessage(id: 'retired', expectedSourceRev: 1, text: 'I like tea. I play chess.');
+    store.editMessage(id: 'retired', expectedSourceRev: 2, text: 'I like tea. I play chess.');
     store.editMessage(id: 'mixed', expectedSourceRev: 3, text: 'I like tea. I play chess.');
     final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
     expect(batch, isNotNull);
