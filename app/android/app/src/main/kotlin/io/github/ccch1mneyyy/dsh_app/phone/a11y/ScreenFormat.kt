@@ -535,6 +535,7 @@ object ScreenFormat {
             if (check.label.isNotEmpty() && check.label !in texts) {
                 texts += check.label
                 textSources += check.directSources
+                if (check.node !== checkNode) textSources += check.node
             }
         }
 
