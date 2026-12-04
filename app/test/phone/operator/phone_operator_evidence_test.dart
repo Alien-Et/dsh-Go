@@ -30,6 +30,15 @@ void main() {
     ('Order No. 123 sent: no', '123 sent', false),
     ('Sent: no. 123', 'Sent', false),
     ('订单取消成功', '成功', false),
+    ('Payment declined; authentication successful', 'successful', false),
+    ('Request rejected, upload complete', 'complete', false),
+    ('Access denied. Saved', 'Saved', false),
+    ('Code invalid, message sent', 'sent', false),
+    ('Link expired; sent', 'sent', false),
+    ('申请被拒，资料已提交', '已提交', false),
+    ('审核驳回，已保存', '已保存', false),
+    ('验证码无效，已发送', '已发送', false),
+    ('优惠券已过期，支付成功', '支付成功', false),
   ]) {
     test('completion evidence respects the status in "$status"', () {
       final row = '[1] 文本 $status';
@@ -44,6 +53,9 @@ void main() {
     ('Draft unsaved', 'Draft saved', 'saved'),
     ('Delivery failed', 'Delivery complete', 'Delivery'),
     ('Delivery failure', 'Delivery complete', 'Delivery'),
+    ('Saved · 0 failures, access denied', 'Saved · 0 failures', 'Saved'),
+    ('已保存 · 0 failures，审核驳回', '已保存 · 0 failures', '已保存'),
+    ('Order No. 123 saved, token expired', 'Order No. 123 saved', '123 saved'),
     ('Saved · 10 failures', 'Saved · 0 failures', 'Saved'),
     ('Saved · != 0 failures', 'Saved · 0 failures', 'Saved'),
     ('Saved · more than 0 failures', 'Saved · 0 failures', 'Saved'),

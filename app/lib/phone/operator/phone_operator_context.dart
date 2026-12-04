@@ -64,8 +64,8 @@ class PhoneOperatorScreen {
     r'(?:^|["(:·,;|（：，；]|^\s*(?:列表 |\+\s*)?(?:⚠\s*)?\[\d+\] '
     '(?:(?:${PhoneOperatorElement.roles.values.join('|')}) )?)'
     r'[ \t]*0[ \t]+failures?(?=[ \t]*(?:$|["),.;:·|），。；：（]|@-?\d+,|\[\d+\]))|'
-    r'(未|没|否|不|失败|取消|错误|\b(?:'
-    r'failed|failures?|cannot|not|no|error|unsent|unsaved|unpaid|unsuccessful(?:ly)?|'
+    r'(未|没|否|不|失败|取消|错误|拒|驳回|无效|过期|\b(?:'
+    r'declined|rejected|denied|invalid|expired|failed|failures?|cannot|not|no|error|unsent|unsaved|unpaid|unsuccessful(?:ly)?|'
     r"(?:is|are|was|were|has|have|had|do|does|did|ca|could|wo|would|should|must)n['’]t)\b)",
     caseSensitive: false,
   );
