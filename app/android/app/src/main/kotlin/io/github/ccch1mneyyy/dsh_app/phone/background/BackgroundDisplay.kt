@@ -354,7 +354,7 @@ class BackgroundDisplay internal constructor(
         }
         val index = coordinateImage.targetAt(action.screenId, action.x, action.y) ?: return null
         val target = target(action.screenId, index) ?: return null
-        return VisualTarget(scope, target)
+        return VisualTarget(scope, target.copy(packageName = scope.packageName))
     }
 
     /** A failed read is not an empty snapshot; old element numbers are no longer actionable. */
