@@ -1,0 +1,64 @@
+import 'dart:convert';
+
+import 'package:dsh_app/phone/operator/phone_operator_legacy.dart';
+import 'package:dsh_app/phone/operator/phone_operator_loop.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  for (final background in [false, true]) {
+    for (final partial in [false, true]) {
+      for (final field in ['evidence', 'evidence_rows']) {
+        test('$field needs a complete native ${background ? 'background' : 'main'} observation: $partial', () async {
+          var reads = 0;
+          final native = PhoneOperatorLegacy(
+            call: (_, _) {
+              reads++;
+              throw StateError('unexpected read');
+            },
+          );
+          const row = '  [1] 文本 Order 123 saved';
+          final initial = await native.initial(
+            PhoneOperatorToolOutput(
+              background
+                  ? '屏幕 b1 · 后台屏 · App · 竖屏 · 键盘收起 · 共 1 项\n$row\n'
+                        '${partial ? '（控件树扫描未完整结束；未读取的节点数量未知）' : '（树扫描完整；已读元素全列出）'}'
+                  : '屏幕 s1 · App · 竖屏 · 键盘收起 · 共 1 项\n$row'
+                        '${partial ? '\n提示：部分窗口或元素读不到' : ''}',
+            ),
+            PhoneOperatorCancellation(),
+            background: background,
+          );
+          expect(initial.outcome, PhoneOperatorOutcome.done);
+          var requests = 0;
+          var actions = 0;
+          final result = await runPhoneOperator(
+            goal: 'Save order',
+            initialScreen: initial.screen,
+            cancellation: PhoneOperatorCancellation(),
+            maxSteps: 2,
+            timeBudget: const Duration(seconds: 2),
+            request: (_, _, _) {
+              requests++;
+              return Stream.value(
+                '${jsonEncode({
+                  'done': true,
+                  field: [field == 'evidence' ? '123 saved' : '[9] 文本 Order 123 saved'],
+                })}\n',
+              );
+            },
+            execute: (_, _, _) {
+              actions++;
+              throw StateError('unexpected action');
+            },
+          );
+          expect(result.completed, !partial);
+          expect(requests, 1);
+          expect(reads, 0);
+          expect(actions, 0);
+          expect(result.confirmedActions, isEmpty);
+          expect(result.evidence, partial ? isEmpty : [row]);
+        });
+      }
+    }
+  }
+}
