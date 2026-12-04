@@ -451,6 +451,37 @@ void main() {
       expect([first['card_id'], second['card_id']], unorderedEquals([parent['id'], derived.targetId]));
     });
 
+    test('a story date reads only evidence belonging to that story', () {
+      now = DateTime.utc(2026, 3, 8, 18).millisecondsSinceEpoch;
+      final saved = screenStory([(spring, -300)]);
+      // Real planner statistics for many unrelated originals and proof rows.
+      database.execute('''
+        WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<4000)
+        INSERT INTO memory_messages(id,session_id,first_seq,source_rev,event_seq,role,scope,text,said_at_utc,offset_minutes)
+        SELECT 'other:'||n,'old',10000+n,1,10000+n,'user','real','其他话题',10000+n,0 FROM numbers
+      ''');
+      database.execute('''
+        INSERT INTO memory_cards(id,row_rev,kind,text,eligible,manual,topic_id,source_at_ms,created_at_ms,updated_at_ms)
+        SELECT id,1,'fact',text,1,0,?,said_at_utc,said_at_utc,said_at_utc FROM memory_messages WHERE session_id='old'
+      ''', [saved['topic_id']]);
+      database.execute('''
+        INSERT INTO memory_card_sources(card_id,support_group,message_id,source_rev,quote)
+        SELECT id,'g',id,1,text FROM memory_messages WHERE session_id='old'
+      ''');
+      database.execute('ANALYZE');
+      var unrelated = 0;
+      database.createFunction(functionName: 'observe_story_time', argumentCount: const AllowedArgumentCount(2),
+        directOnly: false, function: (args) {
+          if ((args[0]! as String).startsWith('other:')) unrelated++;
+          return args[1];
+        });
+      final columns = database.select('PRAGMA table_info(memory_messages)').map((row) => row['name'] as String);
+      final projection = columns.map((name) => name == 'said_at_utc' ? 'observe_story_time(id,said_at_utc) AS said_at_utc' : name);
+      database.execute('CREATE TEMP VIEW memory_messages AS SELECT ${projection.join(',')} FROM main.memory_messages');
+      expect(choose(offsetMinutes: -240)?['card_id'], saved['id']);
+      expect(unrelated, 0, reason: 'the idle-room read must follow the chosen card and its proof to the source');
+    });
+
     test('an edit instant does not borrow the offset recorded for the original speech', () {
       now = spring.millisecondsSinceEpoch;
       final source = store.submitMessage(
