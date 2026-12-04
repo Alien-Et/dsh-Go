@@ -368,11 +368,12 @@ private class ScreenSettings(private val app: Context) {
 
     fun unmute() {
         val changed = synchronized(lock) {
-            if (mutedUntil <= System.currentTimeMillis()) false else {
-                mutedUntil = 0; generation++; captureGeneration++
-                prefs.edit().putLong("muted_until_ms", 0).commit()
-                true
-            }
+            if (mutedUntil == 0L) return
+            val wasMuted = mutedUntil > System.currentTimeMillis()
+            mutedUntil = 0
+            prefs.edit().putLong("muted_until_ms", 0).commit()
+            if (wasMuted) { generation++; captureGeneration++ }
+            wasMuted
         }
         if (changed) signal()
     }
