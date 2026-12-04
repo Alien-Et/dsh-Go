@@ -2869,9 +2869,10 @@ class PhoneRuntimeCoreTest {
     }
 
     @Test fun callerInterruptionDuringInputOrDismissalPublishesOnlyTheReturnedSystemReceipts() {
-        for (screen in PhoneScreen.entries) for (stopAt in 2..3) Fixture().use { f ->
+        for (screen in PhoneScreen.entries) for (prepare in listOf(false, true)) for (typed in listOf(false, true)) Fixture().use { f ->
+            val stopAt = (if (prepare) 1 else 0) + (if (typed) 2 else 1)
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
-            driver.nodes = listOf(button("private_search_label"))
+            driver.nodes = listOf(if (prepare) button("private_search_label") else input(hint = "private_search_label"))
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val caller = AtomicReference<Thread>()
@@ -2900,11 +2901,11 @@ class PhoneRuntimeCoreTest {
                 assertTrue(out.text, out.isError)
                 assertEquals(1L, release.count)
                 assertEquals(stopAt, f.actions.size)
-                assertTrue(out.text, out.text.contains("输入前的点击已获系统确认"))
-                assertEquals(out.text, stopAt == 3, out.text.contains("输入操作已获系统确认"))
+                assertEquals(out.text, prepare, out.text.contains("输入前的点击已获系统确认"))
+                assertEquals(out.text, typed, out.text.contains("输入操作已获系统确认"))
                 val plan = checkNotNull(out.nativePlanResult)
                 assertEquals(PlanOutcome.STOPPED, plan.outcome)
-                assertEquals(stopAt == 3, plan.steps.single().completed)
+                assertEquals(typed, plan.steps.single().completed)
                 assertNull(plan.screen)
                 assertNull(plan.steps.single().resolved)
                 assertFalse(out.text + plan.toJson(), (out.text + plan.toJson()).contains("private"))
