@@ -569,7 +569,7 @@ class CompanionScreenObserver {
       };
       // Re-sample the tree on every due tick. Only the paid classification
       // waits, and only while its visible input is unchanged.
-      late final String? textDigest = sample['capture_method'] == 'tree' && sample['image'] == null && vision?.available != true
+      late final String? textDigest = sample['capture_method'] == 'tree' && sample['image'] == null
           ? sha256.convert(utf8.encode(jsonEncode([
               app, sample['app_label'], sample['window_title'], sample['text'], sample['element_texts'],
             ]))).toString()
