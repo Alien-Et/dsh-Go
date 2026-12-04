@@ -2293,11 +2293,13 @@ private fun typedForm(s: String, ignoreSpaces: Boolean): String = buildString {
     for ((i, c) in s.withIndex()) {
         // Invisible marks such as U+200E; the joiners U+200C/U+200D change what is shown, so they count.
         if (Character.getType(c) == Character.FORMAT.toInt() && c != '‌' && c != '‍') continue
+        if (!ignoreSpaces && c in "\n\r\u000B\u000C\u0085\u2028\u2029") {
+            // A CRLF is one line break; every other vertical separator stands on its own.
+            if (c != '\r' || s.getOrNull(i + 1) != '\n') append('\n')
+            continue
+        }
         if (c.isWhitespace()) {
-            if (ignoreSpaces || (c == '\r' && s.getOrNull(i + 1) == '\n')) continue
-            // Before a submit a line break turned into a space is a different message.
-            val space = if (c == '\n' || c == '\r' || c == ' ' || c == ' ') '\n' else ' '
-            if (space == '\n' || isNotEmpty() && last() != space) append(space)
+            if (!ignoreSpaces && isNotEmpty() && last() != ' ') append(' ')
             continue
         }
         append(when (c) {
