@@ -1286,6 +1286,8 @@ class PhoneCore(
                         completeInputFrame(named) && named.formatted.element(numbered.id)?.dispatchIdentityCount == 1
                     } == true
                     if (!uniqueWhenNamed || !completeInputFrame(original) || published.dispatchIdentityCount != 1) {
+                        // A direct multi-step run can share a tracker with an earlier write.
+                        if (plan.steps.size == 1) call.operatorWriteRetry?.noWrite()
                         val refusal = ActionResult(false, "原屏上的输入目标不唯一或页面不完整，未点击，未输入。", // l10n:keep
                             screen = original.snapshot, targetMatchRefused = true, targetMatchAmbiguous = true)
                         return send(args, refusal = refusal to original.snapshot.readPackages)

@@ -2876,6 +2876,44 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun onlyAnUntouchedSingletonReportsInputPreparationAsUndispatched() {
+        for (screen in PhoneScreen.entries) for (state in listOf("duplicate", "partial", "after-tap", "ready", "previous-step"))
+            Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                val search = button("Search")
+                val duplicate = listOf(search, button("Search", 60))
+                val multi = state == "previous-step"
+                driver.nodes = when {
+                    multi -> listOf(button("Start"))
+                    state == "duplicate" -> duplicate
+                    else -> listOf(search)
+                }
+                driver.completeRead = state != "partial"
+                f.afterAction = { action -> if (action is PhoneAction.Tap) driver.nodes = when (state) {
+                    "previous-step" -> duplicate
+                    "after-tap" -> listOf(button("No input here"))
+                    else -> listOf(input(hint = "Edit"))
+                } }
+                val indexed = multi || state == "duplicate"
+                val selector = if (indexed) mapOf("text" to "Search", "index" to 0) else mapOf("text" to "Search")
+                val type = mapOf("do" to "type", "on" to selector, "text" to "replacement")
+                val args = mapOf("screen" to screen.name.lowercase(), "steps" to if (multi) listOf(tap("Start"), type) else listOf(type))
+                val owner = (f.tasks.begin() as PhoneTasks.Begin.Go).owner
+                val retry = f.tasks.operatorRetry(owner)
+                val prepared = (f.core.prepareCall(PhoneToolCatalog.RUN, args, owner) as Either.Right).value
+                prepared.operatorWriteRetry = retry
+                val out = f.core.call(prepared, f.worker)
+                PhoneOperatorBridge.settleWrite(retry, out, if (multi) "run" else "type", screen == PhoneScreen.BACKGROUND,
+                    reportPreflight = !multi)
+                val untouched = state == "duplicate" || state == "partial"
+                assertEquals("$screen $state", untouched, retry.stoppedBeforeWrite())
+                assertEquals(true.takeIf { untouched }, PhoneOperatorBridge.output(out, "run")["writeNotDispatched"])
+                assertEquals(if (untouched) 0 else 1, f.actions.count { it is PhoneAction.Tap })
+                assertEquals(if (state == "ready") 1 else 0, f.actions.count { it is PhoneAction.Type })
+                assertEquals(state != "ready", out.isError)
+            }
+    }
+
     @Test fun numberedInputUsesTheFrameThatOriginallyNamedItsPreparationTarget() {
         for (screen in PhoneScreen.entries) for (original in listOf("unique", "duplicate", "partial", "partial-window"))
             for (editable in listOf(false, true)) Fixture().use { f ->
