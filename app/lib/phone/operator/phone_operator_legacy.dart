@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'phone_operator_context.dart';
+import 'phone_operator_element.dart';
 import 'phone_operator_loop.dart';
 import 'phone_operator_plan.dart';
 
@@ -308,7 +309,7 @@ class PhoneOperatorLegacy {
     final limit = json['timeout_ms'] as int? ?? (wait ? 3000 : 0);
     final timeout = Duration(milliseconds: limit);
     var started = _now();
-    _Element? target;
+    PhoneOperatorElement? target;
     var screen = current;
     var detail = '';
     String? data;

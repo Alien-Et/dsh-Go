@@ -22,7 +22,11 @@ final model = PhoneOperatorModel(
   apiKey: '',
 );
 
-String page(String id, String label) => '屏幕 $id · Example · 竖屏 · 键盘收起 · 共 1 项\n中部\n  [1] 文本 $label';
+String page(String id, String label) {
+  final background = id.startsWith('b');
+  return '屏幕 $id${background ? ' · 后台屏' : ''} · Example · 竖屏 · 键盘收起 · 共 1 项\n中部\n  [1] 文本 $label'
+      '${background ? '\n（树扫描完整；已读元素全列出）' : ''}';
+}
 
 Map<String, Object?> start(String id, {int budget = 10000}) => {
   'invocation': id,
