@@ -56,7 +56,8 @@ internal object RuntimeConditions {
 
     /** Only direct exists/gone expectations are eligible for passive recovery. The ordinary
      * condition check establishes absence. Any observed presence must have an app-owned native row. */
-    fun recoveryPackage(condition: PlanCondition, frame: RuntimeFrame, met: Boolean): String? {
+    fun recoveryPackage(condition: PlanCondition, frame: RuntimeFrame, met: Boolean,
+                        nativeOrigins: Map<PlanSelector, List<NativeGoneConditions.Origin>>): String? {
         val pkg = frame.snapshot.packageName?.takeIf { it.isNotBlank() } ?: return null
         val read = frame.formatted.nativeRead
         fun owned(element: ScreenElement): Boolean {
@@ -65,13 +66,25 @@ internal object RuntimeConditions {
             return owner == pkg
         }
         val selector = when (condition) {
-            is PlanCondition.Exists -> condition.selector.takeIf { met }
-            is PlanCondition.Gone -> condition.selector.takeUnless { met }
+            is PlanCondition.Exists -> condition.selector
+            is PlanCondition.Gone -> condition.selector
             else -> return null
         }
-        // Absence in a complete observation says nothing about an app that had no visible window.
-        if (selector == null) return pkg.takeIf {
-            read?.nodes?.any { it.parent < 0 && it.key.packageName == pkg } == true || frame.formatted.elements.any(::owned)
+        val present = (condition is PlanCondition.Exists) == met
+        if (!present) {
+            val visible = read?.nodes?.any { it.parent < 0 && it.key.packageName == pkg } == true ||
+                frame.formatted.elements.any(::owned)
+            if (!visible) return null
+            if (frame.complete && frame.targetComplete && frame.formatted.hidden == 0) return pkg
+            // A partial global search cannot establish absence. An explicit, still visible native
+            // scope can: the same witnessed container must cover every one of its current children.
+            val origins = nativeOrigins[selector].orEmpty()
+            return pkg.takeIf { read != null && origins.isNotEmpty() && origins.all { origin ->
+                val scope = origin.scope ?: return@all false
+                val matched = (resolve(scope.selector, frame) as? SelectorResolution.Found)?.element
+                matched != null && owned(matched) && origin.targets.regions.all { it.key.packageName == pkg } &&
+                    read.sameRegion(matched.id, scope.targets) && read.closed(matched.id)
+            } }
         }
         return pkg.takeIf {
             when (val match = resolve(selector, frame)) {

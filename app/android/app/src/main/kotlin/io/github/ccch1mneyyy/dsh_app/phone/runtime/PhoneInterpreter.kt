@@ -279,7 +279,7 @@ internal class PhoneInterpreter(
                             }
                         } }
                         recoveryPackage = if (fresh != null && dispatchExpectation != null && expectMetAtDispatch == false)
-                            RuntimeConditions.recoveryPackage(dispatchExpectation, fresh, met = false) else null
+                            RuntimeConditions.recoveryPackage(dispatchExpectation, fresh, met = false, nativeEvidence.origins) else null
                     } else null,
                     onExistingDispatchCapture = if (!legacy) { fresh ->
                         rememberConditions(fresh)
@@ -389,7 +389,7 @@ internal class PhoneInterpreter(
                         listOfNotNull(step.expect, (action as? PlanAction.Wait)?.until)
                             .filter { it is PlanCondition.Exists || it is PlanCondition.Gone }
                             .let { eligible -> eligible.isNotEmpty() && eligible.all {
-                                RuntimeConditions.recoveryPackage(it, afterFrame, met = true) != null
+                                RuntimeConditions.recoveryPackage(it, afterFrame, met = true, nativeEvidence.origins) != null
                             } },
                     satisfiedExpect = publishedCondition(step.expect),
                     satisfiedUntil = publishedCondition((action as? PlanAction.Wait)?.until),
