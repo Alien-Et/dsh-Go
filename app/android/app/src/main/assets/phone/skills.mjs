@@ -231,6 +231,8 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
       release: () => {}, off: () => {} };
     states.set(agent, state);
     sessions.set(agent.session.id, state);
+    let lookupSequence = 0;
+    state.lookups = new Map();
     state.ready = (async () => {
       try { state.quarantine = await guestNames(); }
       catch { warn('NAMESPACE_UNAVAILABLE'); }
@@ -251,14 +253,20 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
                   invocation: { modelInvocable: false, userInvocable: false } })),
               ];
             },
-            async get(candidate) {
-              const readTurn = state.turn?.number;
+            async get(candidate, { signal }) {
+              const lookups = state.lookups;
+              const sequence = ++lookupSequence;
               const skill = await bridge.call({ op: 'get', name: candidate.name });
               if (!skill || skill.error) return undefined;
               const value = { ...summary(skill, state), content: skillContent(skill) };
-              // Returning a disabled definition also closes a list/get suspension race.
-              state.loaded.set(skill.name, { name: skill.name, fingerprint: skill.readFingerprint, turn: readTurn,
-                content: value.content, rendered: renderSkillContent(value) });
+              // A cancelled or superseded lookup can receive its native reply after a newer get.
+              if (signal?.aborted || state.lookups.get(skill.name)?.sequence > sequence ||
+                state.loaded.get(skill.name)?.sequence > sequence) return value;
+              const suspended = skill.state === 'suspended';
+              if (lookups === state.lookups) lookups.set(skill.name, { sequence,
+                fingerprint: suspended ? undefined : skill.readFingerprint });
+              if (!suspended) state.loaded.set(skill.name, { name: skill.name, fingerprint: skill.readFingerprint,
+                sequence, content: value.content, rendered: renderSkillContent(value) });
               return value;
             },
           };
@@ -310,6 +318,7 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
           const catalog = await bridge.call({ op: 'catalog' });
           if (!Array.isArray(catalog?.skills)) throw new Error('PHONE_SKILLS_UNAVAILABLE');
           state.catalog = catalog.skills;
+          state.lookups = new Map();
           state.quarantine = catalog.quarantined ?? [];
           state.enabled = catalog.control !== false;
           select(state, userHint(context.agent.session.deriveMessages()));
@@ -354,8 +363,9 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
       const reads = new Map(), loaded = new Map(), proofs = new Map(), instructions = new Map();
       const catalog = new Map(state.catalog.map(skill => [skill.name, skill]));
       const eligible = proof => {
-        // This turn's slash get can be newer than its catalog; native validates fresh reads.
-        if (proof.turn === run.number) return true;
+        // A successful get after the catalog can already have observed a new version or suspension.
+        const latest = state.lookups.get(proof.name);
+        if (latest) return latest.fingerprint === proof.fingerprint;
         const current = catalog.get(proof.name);
         return current !== undefined && current.state !== 'suspended' &&
           current.readFingerprint === proof.fingerprint;
