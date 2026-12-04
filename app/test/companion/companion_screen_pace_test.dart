@@ -184,7 +184,7 @@ void main() {
     for (final entry in cases.entries) {
       final clean = companionScreenSaw(entry.key);
       expect(clean, entry.value);
-      expect(CompanionScreenReading.parse({'saw': entry.key})!.saw, clean);
+      expect(CompanionScreenReading.parse({'scene': 'reading', 'saw': entry.key})!.saw, clean);
       expect(companionScreenSaw(clean), clean, reason: 'parsing and later persistence must retain the same detail');
       expect(clean, clean.trim());
       expect(clean.runes.length, lessThanOrEqualTo(20));
