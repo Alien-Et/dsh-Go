@@ -58,7 +58,7 @@ void main() {
           final observed = detail.replaceFirst('s2', '${prefix}2');
           final confirmed = end.replaceFirst('s3', '${prefix}3');
           const tap = '{"do":"tap","on":{"text":"Send"}}';
-          final adapter = PhoneOperatorLegacy(supportsRun: true, call: (name, args) async {
+          final adapter = PhoneOperatorLegacy(supportsRun: true, supportsVerificationWait: true, call: (name, args) async {
             if (name == 'screen') {
               expect(args['background'], prefix == 'b' ? true : null);
               commands.add('screen');
@@ -98,6 +98,56 @@ void main() {
         }
       });
     }
+  }
+
+  for (final prefix in ['s', 'b']) {
+    test('$prefix passive recovery must establish the original write effect before another write', () async {
+      for (final (expected, probe, shown, mayContinue) in <(String?, String?, String, bool)>[
+        (null, null, 'Clock', false),
+        (null, 'Clock', 'Clock', false),
+        ('Sent', null, 'Clock', false),
+        ('Sent', 'Clock', 'Clock', false),
+        ('Next', 'Next', 'Next', false), // The condition was true before the write.
+        ('Sent', 'Sent', 'Sent', true),
+      ]) {
+        var writes = 0;
+        var rounds = 0;
+        final tools = <String>[];
+        final before = start.replaceFirst('s1', '${prefix}1');
+        final after = page('${prefix}3', '  [1] 文本 $shown', 1);
+        final adapter = PhoneOperatorLegacy(supportsRun: true, supportsVerificationWait: true,
+          call: (name, args) async {
+            tools.add(name);
+            if (name == 'screen') return PhoneOperatorToolOutput(detail.replaceFirst('s2', '${prefix}2'));
+            final action = (args['steps'] as List).single['do'] as String;
+            if (action == 'key' && ++writes == 1) {
+              return result(action, null, outcome: 'timeout', completed: false);
+            }
+            return result(action, after);
+          },
+        );
+        final task = await runPhoneOperator(
+          goal: 'check original write', initialScreen: PhoneOperatorScreen(before),
+          cancellation: PhoneOperatorCancellation(), execute: adapter.execute,
+          maxSteps: 5, timeBudget: const Duration(seconds: 2),
+          request: (_, _, _) {
+            rounds++;
+            final command = switch (rounds) {
+              1 => {'do': 'key', 'key': 'back', if (expected != null) 'expect': {'exists': {'text': expected}}},
+              2 => {'do': 'read', if (probe != null) 'expect': {'exists': {'text': probe}}},
+              _ => {'do': 'key', 'key': mayContinue ? 'home' : 'back'},
+            };
+            final plan = [jsonEncode(command), if (rounds == 2) '{"do":"key","key":"back"}',
+              if (rounds == 3) '{"handoff":"checked"}'];
+            return Stream.value('${plan.join('\n')}\n');
+          },
+        );
+        expect(writes, mayContinue ? 2 : 1, reason: '$expected / $probe / $shown');
+        expect(tools, ['run', 'screen', 'observeForVerification', if (mayContinue) 'run']);
+        expect(rounds, 3);
+        expect(task.reason, mayContinue ? 'checked' : contains('结果未核实'));
+      }
+    });
   }
 
   test('an incomplete write row cannot authorize recovery from a native refusal', () async {
