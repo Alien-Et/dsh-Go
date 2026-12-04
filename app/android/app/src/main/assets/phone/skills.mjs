@@ -208,6 +208,9 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
   let disposed = false, adapterRevision = 0;
   const warn = code => ctx.logger.warn('phone skills: ' + code);
   const lookup = agent => states.get(agent);
+  function catalogByName(state) {
+    return state.catalogByName ??= new Map(state.catalog.map(skill => [skill.name, skill]));
+  }
   ctx.on('llm/adapters-updated', () => { adapterRevision++; });
   const key = caller => JSON.stringify([caller.sessionId, caller.runId]);
   function select(state, hint) {
@@ -246,7 +249,7 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
             async list() {
               return [
                 ...state.catalog.map(skill => summary(skill, state)),
-                ...state.quarantine.filter(name => !state.catalog.some(skill => skill.name === name))
+                ...state.quarantine.filter(name => !catalogByName(state).has(name))
                   .map(name => ({ name, description: 'Unreviewed phone procedure.', whenToUse: '',
                   provider: PROVIDER, source: 'user-dsh', rank: -1, locator: name,
                   invocation: { modelInvocable: false, userInvocable: false } })),
@@ -318,6 +321,7 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
           const catalog = await bridge.call({ op: 'catalog' });
           if (!Array.isArray(catalog?.skills)) throw new Error('PHONE_SKILLS_UNAVAILABLE');
           state.catalog = catalog.skills;
+          state.catalogByName = undefined;
           state.lookups = new Map();
           state.quarantine = catalog.quarantined ?? [];
           state.enabled = catalog.control !== false;
@@ -361,12 +365,11 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
       // Discard any proof whose tool result never reached the session.
       state.pendingResults.clear();
       const reads = new Map(), loaded = new Map(), proofs = new Map(), instructions = new Map();
-      const catalog = new Map(state.catalog.map(skill => [skill.name, skill]));
       const eligible = proof => {
         // A successful get after the catalog can already have observed a new version or suspension.
         const latest = state.lookups.get(proof.name);
         if (latest) return latest.fingerprint === proof.fingerprint;
-        const current = catalog.get(proof.name);
+        const current = catalogByName(state).get(proof.name);
         return current !== undefined && current.state !== 'suspended' &&
           current.readFingerprint === proof.fingerprint;
       };
