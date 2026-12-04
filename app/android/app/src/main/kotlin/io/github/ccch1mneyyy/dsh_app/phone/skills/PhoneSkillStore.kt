@@ -178,8 +178,8 @@ internal class PhoneSkillStore(
     }
 
     fun discard(id: String) {
-        val pending = drafts()
-        writeDrafts(pending.filter { it.id != id })
+        val pending = drafts().toMutableList()
+        if (pending.removeAll { it.id == id }) writeDrafts(pending)
     }
 
     fun save(name: String, display: String? = null, description: String? = null, whenToUse: String? = null,
