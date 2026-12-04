@@ -7,12 +7,13 @@ import org.junit.Test
 
 /** Pure formatter/publication contract; no screen acquisition or action dispatch. */
 class PhoneOcrReadOnlyIndexTest {
+    private fun nativeButton() = ScreenFormat.format(ScreenInput("s1", "Example", PKG, 300, 200, false,
+        listOf(UiWindow(1, WindowKind.APP, PKG, null, Box(0, 0, 300, 200), UiNode(ref = 1,
+            className = "android.widget.Button", text = "Continue", clickable = true,
+            actionClick = true, bounds = Box(10, 40, 120, 70))))))
+
     private fun nativeMatchedFrame(): RuntimeFrame {
-        val native = ScreenFormat.format(ScreenInput(screenId = "s1", appLabel = "Example", packageName = PKG,
-            screenWidth = 300, screenHeight = 200, keyboardShown = false, windows = listOf(
-                UiWindow(1, WindowKind.APP, PKG, null, Box(0, 0, 300, 200), UiNode(ref = 1,
-                    className = "android.widget.Button", text = "Continue", clickable = true,
-                    actionClick = true, bounds = Box(10, 40, 120, 70))))))
+        val native = nativeButton()
         val button = native.elements.single()
         val raw = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(
             LocalOcrResult.Line("Continue", 20, 45, 100, 65),
@@ -57,6 +58,30 @@ class PhoneOcrReadOnlyIndexTest {
         assertEquals(original.formatted.elements.filter { it.coordinate == null }, withdrawn.formatted.elements)
         assertEquals(setOf("Details"), withdrawn.unpublishedOcrTexts)
         assertTrue(withdrawn.withoutOcrTargets(shown.copy()).formatted.readOnlyOcrTexts.isEmpty())
+    }
+
+    @Test fun retainingTheNativeBlockPreservesItsObservedRegions() {
+        val original = nativeMatchedFrame()
+        val publication = checkNotNull(original.snapshot.ocrPublication)
+        val id = original.formatted.elements.first().id
+        val targets = checkNotNull(original.formatted.nativeRead?.targets(listOf(id)))
+        for (text in listOf(publication.readOnlyText, publication.nativeText + "\nObservation note")) {
+            val shown = original.snapshot.copy(text = text, ocrPublication = null, image = null)
+            val observed = original.withoutOcrTargets(shown).formatted.nativeRead
+            assertTrue(observed?.sameRegion(id, targets) == true)
+        }
+    }
+
+    @Test fun aLaterCopyCannotKeepNativeCoverageAfterItsBlockIsRemoved() {
+        val native = nativeButton()
+        val id = native.elements.single().id
+        val source = ScreenSnapshot("s1", native.text, "Example", PKG)
+        val frame = RuntimeFrame(source, native, emptyList(), complete = false)
+        val targets = checkNotNull(native.nativeRead?.targets(listOf(id)))
+        val same = frame.withoutOcrTargets(source.copy(text = native.text + "\nObservation note"))
+        assertTrue(same.formatted.nativeRead?.sameRegion(id, targets) == true)
+        assertNull(same.withoutOcrTargets(same.snapshot.copy(text = "No native rows")).formatted.nativeRead)
+        assertNull(frame.withoutOcrTargets(source.copy(id = "s2")).formatted.nativeRead)
     }
 
     companion object {
