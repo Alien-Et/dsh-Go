@@ -51,7 +51,7 @@ class PhoneTargetResolutionTest {
         assertEquals(0, replacement.resolutions)
     }
 
-    @Test fun aFreshMatchingRefusalRegistersOnlyItsReturnedScreenForTheSameOwner() {
+    @Test fun aFreshMatchingRefusalKeepsTwoReturnedScreensForTheSameOwner() {
         val tasks = PhoneTasks()
         val physical = Driver()
         val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
@@ -62,9 +62,20 @@ class PhoneTargetResolutionTest {
         physical.next = Either.Left(refusal)
         assertSame(refusal, (bound.resolveTarget("s1", 1) as Either.Left).value)
         assertSame(fresh, bound.runtimeFrame("s2"))
-        assertNull(bound.target("s1", 1))
+        assertNotNull(bound.target("s1", 1))
         assertNotNull(bound.target("s2", 1))
         assertEquals(1, physical.resolutions)
+
+        val latest = frame("s3")
+        physical.frame = latest
+        val nextRefusal = refusal.copy(screen = latest.snapshot)
+        physical.next = Either.Left(nextRefusal)
+        assertSame(nextRefusal, (bound.resolveTarget("s1", 1) as Either.Left).value)
+        assertSame(latest, bound.runtimeFrame("s3"))
+        assertNull(bound.target("s1", 1))
+        assertNotNull(bound.target("s2", 1))
+        assertNotNull(bound.target("s3", 1))
+        assertEquals(2, physical.resolutions)
     }
 
     @Test fun retiringDuringResolutionCannotPublishItsLateFrameOrReturnATarget() {

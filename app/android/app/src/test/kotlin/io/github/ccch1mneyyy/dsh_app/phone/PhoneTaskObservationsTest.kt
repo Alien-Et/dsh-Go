@@ -290,14 +290,22 @@ class PhoneTaskObservationsTest {
         bound.observe(false, true)
         PhoneTaskObservations(b).bind(physical, owner(b)).acceptVisualObservation("s1")
         assertTrue(physical.imageCommits.isEmpty())
+        bound.acceptVisualObservation("s1")
+        assertEquals(listOf("s1"), physical.imageCommits)
         val replacement = Driver()
-        ledger.bind(replacement, checkNotNull(a.activeOwner())).acceptVisualObservation("s1")
+        val rebound = ledger.bind(replacement, checkNotNull(a.activeOwner()))
+        rebound.acceptVisualObservation("s1")
         assertTrue(replacement.imageCommits.isEmpty())
         bound.acceptVisualObservation("s1")
         assertEquals(listOf("s1"), physical.imageCommits)
+        rebound.observe(false, true)
+        rebound.acceptVisualObservation("s1")
+        assertEquals(listOf("s1"), replacement.imageCommits)
         a.stop("stop"); a.clearStop(); a.begin()
         assertThrows(InterruptedException::class.java) { bound.acceptVisualObservation("s1") }
         assertEquals(1, physical.imageCommits.size)
+        assertThrows(InterruptedException::class.java) { rebound.acceptVisualObservation("s1") }
+        assertEquals(1, replacement.imageCommits.size)
     }
 
     @Test fun actualWrapperCoordinateClaimCannotUseARetiredOrPausedOwner() {
