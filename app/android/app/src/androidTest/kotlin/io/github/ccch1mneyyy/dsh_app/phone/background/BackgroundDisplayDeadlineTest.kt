@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.test.AndroidTestCase
 import io.github.ccch1mneyyy.dsh_app.phone.A11yState
 import io.github.ccch1mneyyy.dsh_app.phone.ActionLog
+import io.github.ccch1mneyyy.dsh_app.phone.CollectRejection
 import io.github.ccch1mneyyy.dsh_app.phone.ConfirmRequest
 import io.github.ccch1mneyyy.dsh_app.phone.Decision
 import io.github.ccch1mneyyy.dsh_app.phone.HandoffResult
@@ -242,6 +243,98 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             assertFalse(Thread.currentThread().isInterrupted)
             assertEquals(listOf(Proto.OP_OBSERVE), f.operations())
         } finally { Thread.interrupted(); f.close() }
+    }
+
+    fun testRetainedCollectionUsesOnlyTheRequestedAppWhenUidIsMissing() {
+        checkFirstRetainedPage("example.app", null)
+        checkFirstRetainedPage("example.app", null, latestApp = PhoneAppIdentity("example.app", 20234),
+            conflictingProfiles = true)
+    }
+
+    fun testRetainedCollectionUsesAnExplicitUidAndDoesNotAcquireACoordinateImage() {
+        checkFirstRetainedPage("example.app", 10123)
+        checkFirstRetainedPage("example.app", 10124, CollectRejection.INVALID_TARGET)
+        val otherProfile = PhoneAppIdentity("example.app", 20234)
+        checkFirstRetainedPage("example.app", 10123, latestApp = otherProfile)
+        checkFirstRetainedPage("example.app", otherProfile.uid, CollectRejection.INVALID_TARGET, otherProfile)
+    }
+
+    fun testRetainedCollectionRejectsAnotherNamedPackageAndRespectsReadPermission() {
+        checkFirstRetainedPage("other.app", null, CollectRejection.INVALID_TARGET)
+        checkFirstRetainedPage("other.app", 20234, CollectRejection.INVALID_TARGET)
+        checkFirstRetainedPage("example.app", null, CollectRejection.READ_REFUSED)
+    }
+
+    private fun checkFirstRetainedPage(pkg: String, uid: Int?, expected: CollectRejection? = null,
+                                       latestApp: PhoneAppIdentity = PhoneAppIdentity("other.app", 20234),
+                                       conflictingProfiles: Boolean = false) {
+        val f = Fixture()
+        try {
+            val original = f.openList()
+            val retained = checkNotNull(f.display.nativeReference(original) { true })
+            val listReply = f.respond
+            f.respond = { request -> listReply(request).apply {
+                putString(Proto.PKG, latestApp.packageName)
+                putInt(Proto.TARGET_UID, latestApp.uid)
+            } }
+            val latest = f.display.observe(detail = true, image = false)
+            assertEquals(latestApp.packageName, latest.packageName)
+            assertTrue(f.display.commitReturnedObservation(latest.id))
+            f.requests.clear()
+
+            f.respond = { request -> listReply(request).apply {
+                putString(Proto.PKG, pkg)
+                if (uid == null) remove(Proto.TARGET_UID) else putInt(Proto.TARGET_UID, uid)
+                putInt(Proto.COUNT, 2)
+                putStringArray(Proto.A_ROLE, arrayOf("列表", "文本"))
+                putStringArray(Proto.A_LABEL, arrayOf("rows", "item"))
+                putIntArray(Proto.A_FLAGS, intArrayOf(Proto.FLAG_SCROLLABLE, 0))
+                putIntArray(Proto.A_INDENT, intArrayOf(0, 1))
+                val bounds = intArrayOf(0, 0, 100, 100, 0, 0, 100, 40)
+                putIntArray(Proto.A_BOUNDS, bounds)
+                putIntArray(Proto.A_NATIVE_BOUNDS, bounds)
+                putIntArray(Proto.A_WINDOW_ID, intArrayOf(1, 1))
+                putIntArray(Proto.A_CHECKED, intArrayOf(-1, -1))
+                putStringArray(Proto.A_LABEL_HASH, arrayOf("rows", "item"))
+                putIntArray(Proto.A_MATCH_COUNT, intArrayOf(1, 1))
+                putStringArray(Proto.A_CLASS_NAME, arrayOf("android.widget.ListView", "android.widget.TextView"))
+                putInt(Proto.COORDINATE_SCOPE_VERSION, 1)
+                putBoolean(Proto.COORDINATE_SCOPE_KNOWN, true)
+            } }
+            fun collect() = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 100L }, nativeReference = retained)) {
+                f.display.collect(original, 1, 1, null, { true }, { expected != CollectRejection.READ_REFUSED })
+            }.value
+            if (conflictingProfiles) {
+                val failure = runCatching { collect() }.exceptionOrNull()
+                assertTrue(failure is IllegalStateException)
+                assertEquals(Reasons.of("targetIdentityUnavailable"), failure?.message)
+                assertEquals(listOf(Proto.OP_OBSERVE), f.operations())
+                // The ambiguous reply must not replace the latest returned profile.
+                f.requests.clear()
+                f.respond = listReply
+                f.display.observe(detail = false, image = false)
+                assertEquals(latestApp.uid, f.requests.single().get(Proto.TARGET_UID))
+                return
+            }
+            val result = collect()
+            assertEquals(expected, result.rejection)
+            assertEquals(if (expected == null) listOf("item") else emptyList<String>(), result.items)
+            assertEquals(if (expected == null) 1 else 0, result.pages)
+            if (expected == CollectRejection.READ_REFUSED) {
+                assertTrue(f.operations().isEmpty())
+                assertNull(result.screen)
+                return
+            }
+            assertEquals(listOf(Proto.OP_OBSERVE), f.operations())
+            val request = f.requests.single()
+            assertEquals(f.target.packageName, request.getString(Proto.PKG))
+            assertEquals(f.target.uid, request.get(Proto.TARGET_UID))
+            assertEquals(1, request.get(Proto.OBSERVE_TARGET_VERSION))
+            val screen = checkNotNull(result.screen)
+            assertEquals(pkg, screen.packageName)
+            assertEquals(uid != null, f.display.visualScope(screen.id) != null)
+            assertNull(f.display.coordinateTarget(PhoneAction.TapXY(screen.id, 10, 10)))
+        } finally { f.close() }
     }
 
     fun testCollectionBaselineChecksItsDeadlineAtTheChannelSend() {
