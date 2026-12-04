@@ -188,7 +188,7 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
   function addAgent(agent) {
     if (states.has(agent)) return states.get(agent).ready;
     const state = { agent, enabled: false, catalog: [], quarantine: [], selected: new Set(),
-      loaded: new Map(), proofs: new Map(), pendingResults: new Map(), invalidate: () => {}, closed: false,
+      loaded: new Map(), proofs: new Map(), instructions: new Map(), pendingResults: new Map(), invalidate: () => {}, closed: false,
       release: () => {}, off: () => {} };
     states.set(agent, state);
     sessions.set(agent.session.id, state);
@@ -312,7 +312,7 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
       run.route = route;
       // Discard any proof whose tool result never reached the session.
       state.pendingResults.clear();
-      const reads = new Map(), loaded = new Map(), proofs = new Map();
+      const reads = new Map(), loaded = new Map(), proofs = new Map(), instructions = new Map();
       const catalog = new Map(state.catalog.map(skill => [skill.name, skill]));
       const eligible = proof => {
         // This turn's slash get can be newer than its catalog; native validates fresh reads.
@@ -334,10 +334,13 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
           }
         } else if (message.role === 'user' && message.source?.kind === 'skill-invocation' &&
           message.source.form === 'instructions') {
-          const proof = state.loaded.get(message.source.name);
-          if (proof) {
-            loaded.set(message.source.name, proof);
-            if (eligible(proof) && plainText(message) === proof.rendered) reads.set(proof.name, proof);
+          const current = state.loaded.get(message.source.name), rendered = plainText(message);
+          if (current) loaded.set(message.source.name, current);
+          const proof = state.instructions.get(message.id) ??
+            (current && rendered === current.rendered ? current : undefined);
+          if (proof && proof.name === message.source.name) {
+            instructions.set(message.id, proof);
+            if (eligible(proof) && rendered === proof.rendered) reads.set(proof.name, proof);
           }
         }
       }
@@ -345,6 +348,7 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
       // A content projection may later restore the exact body without another skill read.
       state.loaded = loaded;
       state.proofs = proofs;
+      state.instructions = instructions;
       run.pending = { ...route, step: run.step,
         reads: [...reads.values()].map(({ name, fingerprint }) => ({ name, fingerprint })) };
     }

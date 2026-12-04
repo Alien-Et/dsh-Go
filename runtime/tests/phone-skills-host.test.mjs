@@ -351,6 +351,73 @@ for (const source of ['tool', 'slash']) {
   });
 }
 
+test('slash witnesses keep distinct approved versions until their messages leave the request', async t => {
+  const original = item(), revised = { ...original, readFingerprint: 'b'.repeat(64),
+    body: original.body.replace('Search and verify.', 'Filter, search and verify.') };
+  const skills = [original];
+  const script = Array.from({ length: 4 }, () => [
+    [tool('mcp__phone__tap')], [{ type: 'text', text: 'Finished.' }],
+  ]).flat();
+  const f = await fixture(t, { skills, script, nativeFinish: {}, nativeRead({ reads }) {
+    const current = skills[0];
+    return reads.every(read => read.name === current.name && read.fingerprint === current.readFingerprint)
+      ? {} : { error: 'changed' };
+  } });
+  const nextTurn = async text => {
+    const first = f.requests.length, finishes = f.calls.filter(call => call.op === 'finish').length;
+    await f.send(text);
+    await until(() => f.calls.filter(call => call.op === 'finish').length === finishes + 1);
+    assert.equal(f.requests.length - first, 2);
+    return f.requests[first];
+  };
+  const first = await nextTurn('/phone-search');
+  const originalMessage = first.messages.find(message => message.source?.kind === 'skill-invocation' &&
+    message.source.form === 'instructions');
+  assert(originalMessage);
+  assert.deepEqual(f.actions, [1]);
+
+  // Native snapshots model a normal edit, then a restore of the same approved body.
+  skills[0] = revised;
+  const second = await nextTurn('/phone-search');
+  const revisedMessage = second.messages.find(message => message.source?.kind === 'skill-invocation' &&
+    message.source.form === 'instructions' && message.id !== originalMessage.id);
+  assert(revisedMessage);
+  assert.notEqual(revisedMessage.content[0].text, originalMessage.content[0].text);
+  assert.deepEqual(second.messages.find(message => message.id === originalMessage.id), originalMessage);
+  assert.deepEqual(f.actions, [1, 2]);
+
+  skills[0] = original;
+  const restored = await nextTurn('Continue with the restored phone procedure.');
+  assert.deepEqual(restored.messages.find(message => message.id === originalMessage.id), originalMessage);
+  assert.deepEqual(restored.messages.find(message => message.id === revisedMessage.id), revisedMessage);
+  assert.deepEqual(f.actions, [1, 2, 3]);
+
+  const removed = f.events.find(event => event.type === 'user/message' && event.data.id === originalMessage.id);
+  assert(removed);
+  f.agent.session.append('user/message', createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: 'The original procedure context has been removed.' }] }), {
+    surfaceOp: { op: 'replace', startSeq: removed.seq, endSeq: removed.seq },
+    sourceEventSeqs: [removed.seq],
+  });
+  const remaining = await nextTurn('Continue with the current conversation context.');
+  assert(!remaining.messages.some(message => message.id === originalMessage.id));
+  assert.deepEqual(remaining.messages.find(message => message.id === revisedMessage.id), revisedMessage);
+  assert.deepEqual(f.actions, [1, 2, 3, 3]);
+  assert.equal(f.calls.filter(call => call.op === 'get').length, 2);
+  const reads = f.calls.filter(call => call.op === 'read');
+  assert.deepEqual(reads.map(call => call.reads), [original, revised, original].map(skill =>
+    [{ name: skill.name, fingerprint: skill.readFingerprint }]));
+  assert.equal(new Set(reads.map(call => call.runId)).size, 3);
+  assert(reads.every(call => call.sessionId === f.agent.session.id));
+  const finishes = f.calls.filter(call => call.op === 'finish');
+  assert.equal(new Set(finishes.map(call => call.runId)).size, 4);
+  assert(finishes.every(call => call.completion === 'completed' && call.observationComplete === true));
+  assert.equal(f.requests.length, 8);
+  assert.equal(f.requests.filter(request => request.sessionId === undefined).length, 0);
+  assert.equal(f.calls.filter(call => call.op === 'offer').length, 0);
+  assert.deepEqual(f.warnings, []);
+});
+
 test('separate tool results remain attributable when two turns reuse a tool call id', async t => {
   const books = item('phone-books'), music = { ...item('phone-music'),
     apps: ['example.music'], readFingerprint: 'c'.repeat(64),
