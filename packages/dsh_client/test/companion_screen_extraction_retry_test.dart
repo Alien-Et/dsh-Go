@@ -174,7 +174,11 @@ void main() {
       // retain the independent clause of the same pending original.
       final otherSource = action == 'edit' ? show('screen::later', character) : source;
       final retry = start(character);
-      expect(remember(retry, 'old-fact', source, firstFact).changedCardIds, isEmpty);
+      final oldFact = store.applyAgentMemoryTool(
+        turnId: retry, callId: 'old-fact', toolName: 'remember',
+        input: {'sources': [source], 'collection': 'our_story', 'kind': 'episode', 'text': firstFact},
+      );
+      expect(oldFact.changedCardIds, isEmpty);
       expect(remember(retry, 'independent-fact', otherSource, secondFact).applied, isTrue);
       store.finishAgentMaintenance(turnId: retry, complete: true);
       expect(store.cards().map((row) => row['text']), unorderedEquals([if (action == 'edit') replacement, secondFact]));
