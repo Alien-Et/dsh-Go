@@ -2770,7 +2770,10 @@ class PhoneCore(
                         (it.dispatchIdentity == null || it.dispatchIdentity.windowId == focus.dispatchIdentity?.windowId &&
                             (it.viewId != null && it.viewId == focus.viewId || it.bounds == focus.bounds))
                 }
-                is DispatchTargetMatch.Result.Found -> if (!previous.target.focused) true else {
+                is DispatchTargetMatch.Result.Found -> if (!previous.target.focused) {
+                    frame.formatted.elements.none { it.focused && it.packageName == focus.packageName &&
+                        it.dispatchIdentity == focus.dispatchIdentity }
+                } else {
                     val clicked = if (frame === original) target else
                         (match(target, original, frame) as? DispatchTargetMatch.Result.Found)?.target
                     clicked != null && generateSequence(previous.target) { element ->

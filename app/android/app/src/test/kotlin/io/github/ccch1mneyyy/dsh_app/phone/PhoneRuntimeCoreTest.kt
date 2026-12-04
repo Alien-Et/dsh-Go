@@ -2646,11 +2646,11 @@ class PhoneRuntimeCoreTest {
     }
 
     @Test fun preparingInputDoesNotPickAMovedCopyFromDuplicateOriginalInputs() {
-        for (screen in PhoneScreen.entries) Fixture().use { f ->
+        for (screen in PhoneScreen.entries) for (offset in listOf(1, 2)) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             val prior = input(hint = "备注")
             driver.nodes = listOf(button("搜索"), prior, input(hint = "备注", offset = 1, focused = false))
-            f.afterAction = { driver.nodes = listOf(button("搜索"), input(hint = "备注", offset = 2)) }
+            f.afterAction = { driver.nodes = listOf(button("搜索"), input(hint = "备注", offset = offset)) }
             f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
             assertTrue(f.lastOutput!!.isError)
             assertTrue(f.actions.single() is PhoneAction.Tap)
