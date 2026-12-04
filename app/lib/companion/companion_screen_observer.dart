@@ -305,7 +305,7 @@ class CompanionScreenObserver {
     final command = words.trim()
         .replaceAll(RegExp(r'\s+'), '')
         .replaceAll(RegExp(r'[。！!？?]+$'), '')
-        .replaceFirst(RegExp(r'^(?:(?:请|麻烦)你?|你)?(?:能不能)?[，,]?'), '')
+        .replaceFirst(RegExp(r'^(?:(?:请|麻烦)你?|你)?(?:[，,]?能不能)?[，,]?'), '')
         .replaceFirst(RegExp(r'[，,]?(?:好吗|好不好|可以吗|行吗)$'), '');
     final op = RegExp(r'^(?:先)?(?:别看了|(?:别|不要)(?:再)?看(?:我(?:的)?)?屏幕(?:了)?)$').hasMatch(command)
         ? 'pause'
