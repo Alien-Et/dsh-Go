@@ -1124,12 +1124,12 @@ class _CompanionAgentVisit {
     changed();
   }
 
-  void remember(String kind, String? note) {
+  void remember(String kind, String? note, {String? id}) {
     if (!active || note == null) return;
     final now = DateTime.now();
     events = companionRecentEvents([
       ...events,
-      CompanionContextEvent(id: 'e-${now.microsecondsSinceEpoch}-${++eventSerial}', kind: kind, at: now, detail: note),
+      CompanionContextEvent(id: id ?? 'e-${now.microsecondsSinceEpoch}-${++eventSerial}', kind: kind, at: now, detail: note),
     ], now: now);
   }
 
@@ -1162,9 +1162,9 @@ class _CompanionAgentVisit {
     final detail = companionScreenSaw(saw);
     final label = app?.replaceAll(RegExp(r'[\x00-\x1f\x7f\s]+'), ' ').trim();
     final owner = memory;
+    final id = companionScreenLineId(place.host);
     if (owner != null && said.isNotEmpty) {
       final now = clock();
-      final id = companionScreenLineId(place.host);
       final saved = owner.store.submitMessage(
         id: id,
         sessionId: place.phone ?? owner.store.lightSessionId,
@@ -1223,7 +1223,7 @@ class _CompanionAgentVisit {
       final dropped = earlier.sublist(0, earlier.length - 2).toSet();
       events = [for (final event in events) if (!dropped.contains(event)) event];
     }
-    remember('screen', companionScreenNote(said, app: label, scene: scene, saw: detail));
+    remember('screen', companionScreenNote(said, app: label, scene: scene, saw: detail), id: id);
   }
 
   Future<CompanionSnapshot?> refreshKeeper() async {

@@ -581,8 +581,22 @@ class CompanionAgent extends ChangeNotifier {
                 'said_at_utc': row['said_at_utc'],
               },
       ];
-      final context = screenDetails.isEmpty ? run.context : CompanionTurnContext(
-        {...?run.context?.data, 'screenLines': screenDetails}, run.context?.eventIds ?? const [],
+      final data = {...?run.context?.data, if (screenDetails.isNotEmpty) 'screenLines': screenDetails};
+      // A live screen note and the stored line are the same observation.
+      // After forgetting, restart, or budget trimming, neither may outlive the other.
+      if (data['events'] case final List events) {
+        final retained = {for (final row in priorRows.skip(skip)) row['id']};
+        final visible = events.cast<Map>().where((event) =>
+            event['kind'] != 'screen' || !(event['id'] as String).startsWith(companionScreenLinePrefix) ||
+            retained.contains(event['id'])).toList();
+        if (visible.isEmpty) {
+          data.remove('events');
+        } else {
+          data['events'] = visible;
+        }
+      }
+      final context = data.isEmpty ? null : CompanionTurnContext(
+        data, run.context?.eventIds ?? const [],
         sampledAt: run.context?.sampledAt ?? DateTime.fromMillisecondsSinceEpoch(run.source['said_at_utc']! as int, isUtc: true),
         hasClock: run.context?.hasClock ?? false,
       );
