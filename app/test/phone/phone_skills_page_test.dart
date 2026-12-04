@@ -176,6 +176,30 @@ void main() {
     expect(find.byType(PhoneSkillDraftCard), findsOneWidget);
   });
 
+  testWidgets('above the keyboard the chat draft keeps its name and buttons and drops the details', (tester) async {
+    final native = FakePhoneNative()..drafts['d1'] = _draft();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+    addTearDown(tester.view.resetViewInsets);
+    // Like ChatScreen, rebuild from above the Scaffold when the keyboard moves.
+    await pumpPhone(
+      tester,
+      Builder(
+        builder: (context) {
+          MediaQuery.viewInsetsOf(context);
+          return Scaffold(body: PhoneSkillBanner(sessionId: 'session-A'));
+        },
+      ),
+      native: native,
+    );
+    expect(find.text('微信发语音'), findsOneWidget);
+    expect(find.text('在微信里给某人发语音消息'), findsNothing);
+    expect(find.byKey(const ValueKey('phone-skill-draft-accept')), findsOneWidget);
+
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(find.text('在微信里给某人发语音消息'), findsOneWidget);
+  });
+
   testWidgets('a malformed skill event refreshes the listing and later outcomes still reach the banner', (tester) async {
     final native = FakePhoneNative();
     await pumpPhone(
