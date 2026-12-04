@@ -1429,8 +1429,9 @@ class PhoneChannel {
   Future<void> discardSkill(String draftId) => _skill<void>('skills.discard', (_) {}, {'draftId': draftId});
 
   Future<PhoneSkill> saveSkill(String name, {String? display, String? description, String? whenToUse,
-      PhoneSkillSections? sections}) => _skill('skills.save', PhoneSkill.fromMap, {
-    'name': name, 'display': ?display, 'description': ?description, 'whenToUse': ?whenToUse, 'sections': ?sections?.toMap(),
+      PhoneSkillSections? sections, Map<String, String>? sectionEdits}) => _skill('skills.save', PhoneSkill.fromMap, {
+    'name': name, 'display': ?display, 'description': ?description, 'whenToUse': ?whenToUse,
+    'sections': ?sections?.toMap(), 'sectionEdits': ?sectionEdits,
   });
 
   Future<PhoneSkill> setSkillEnabled(String name, bool on) =>

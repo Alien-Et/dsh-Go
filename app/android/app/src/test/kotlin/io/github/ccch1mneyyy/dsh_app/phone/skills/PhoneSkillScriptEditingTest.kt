@@ -56,6 +56,52 @@ class PhoneSkillScriptEditingTest {
         catch (problem: PhoneSkillProblem) { assertEquals(code, problem.code) }
     }
 
+    @Test fun partialSavedEditsKeepTheRestoredFieldsAndOnlyDetachAChangedProcedure() {
+        val s = store()
+        val previous = install(s)
+        val oldForm = previous.document.copy(display = "Original form name", description = "Old form description",
+            whenToUse = "Old form trigger", sections = previous.document.sections.mapValues { (key, _) -> "Old $key." })
+        s.accept(s.putDraft(oldForm, PhoneSkillOrigin("chat", 8), previous.targetSnapshot(), script = previous.script).id)
+        s.restore(name)
+        val restored = s.get(name)
+        call("skills.save", s)
+        assertEquals(restored, store().get(name))
+        call("skills.save", s, mapOf("sectionEdits" to mapOf("steps" to restored.document.sections.getValue("steps"))))
+        assertEquals(restored, store().get(name))
+
+        call("skills.save", s, mapOf("display" to "New name"))
+        val renamed = store().get(name)
+        assertEquals(restored.document.copy(display = "New name"), renamed.document)
+        assertNotNull(renamed.script)
+        assertEquals(restored.script, renamed.script)
+        assertEquals(restored.history.size + 1, renamed.history.size)
+
+        call("skills.save", s, mapOf("sectionEdits" to mapOf("steps" to "My edited steps.")))
+        val edited = store().get(name)
+        assertEquals(renamed.document.copy(sections = renamed.document.sections + ("steps" to "My edited steps.")), edited.document)
+        assertNull(edited.script)
+        assertEquals(renamed.history.size + 1, edited.history.size)
+        assertEquals(renamed.from, edited.from)
+        assertEquals(renamed.status, edited.status)
+    }
+
+    @Test fun partialSavedEditsAndFullReplacementsKeepTheirValidationContracts() {
+        val s = store()
+        install(s)
+        val before = s.get(name)
+        for (args in listOf(
+            mapOf("sections" to mapOf("steps" to "Only one section.")),
+            mapOf("sectionEdits" to mapOf("other" to "Unknown section.")),
+            mapOf("sectionEdits" to mapOf("steps" to 3)),
+            mapOf("sectionEdits" to mapOf("steps" to " ")),
+            mapOf("sectionEdits" to "steps"),
+            mapOf("sections" to before.document.sections, "sectionEdits" to emptyMap<String, String>()),
+        )) fails("invalid") { call("skills.save", s, args) }
+        assertEquals(before, store().get(name))
+        call("skills.save", s, mapOf("sections" to before.document.sections))
+        assertEquals(before, store().get(name))
+    }
+
     @Test fun removeKeepsTheSkillAndArchivesItsScriptForRestore() {
         val s = store()
         install(s)
