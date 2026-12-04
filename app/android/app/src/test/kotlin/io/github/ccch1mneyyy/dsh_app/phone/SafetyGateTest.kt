@@ -31,6 +31,61 @@ class SafetyGateTest {
         }
     }
 
+    @Test fun anUnverifiedOperationKeepsItsConsentBoundaryAcrossNativeLabelsAndIds() {
+        val pkg = "example.app"
+        fun icon(id: String) = target("").copy(viewId = "$pkg:id/btn_$id")
+        for ((first, aliases) in listOf(
+            "购买" to listOf(icon("buy"), target("Purchase")),
+            "下单" to listOf(target("Place order")),
+            "Checkout" to listOf(icon("checkout")),
+            "发布" to listOf(icon("publish"), target("Post")),
+            "转账" to listOf(icon("transfer")),
+            "发红包" to listOf(target("发红包")),
+            "塞钱进红包" to listOf(target("塞钱进红包")),
+            "清空" to listOf(target("Clear all")),
+            "卸载" to listOf(icon("uninstall")),
+            "注销" to listOf(icon("unregister")),
+            "退出登录" to listOf(icon("logout"), icon("signout"), target("Log out"), target("Sign out")),
+            "授权" to listOf(icon("authorize")),
+            "拨打" to listOf(icon("dial"), target("Call")),
+        )) {
+            for (alias in aliases) {
+                val tasks = PhoneTasks().apply { begin() }
+                val owner = checkNotNull(tasks.activeOwner())
+                val gate = SafetyGate({ PhonePolicies(confirmMode = ConfirmMode.ALWAYS) }, tasks, { null })
+                val firstWrite = tasks.operatorRetry(owner)
+                assertSame(SafetyGate.Verdict.Allow, gate.checkWrite(WriteKind.TAP, target(first), pkg, null,
+                    retryConsent = firstWrite::needsConfirmation))
+                firstWrite.enterDriver()
+                firstWrite.conclude(verified = false, uncertain = true)
+
+                val recovery = tasks.operatorRetry(owner)
+                val differentOperation = when (first) {
+                    "购买" -> "下单"
+                    "下单" -> "Checkout"
+                    "Checkout" -> "付款"
+                    "发红包" -> "塞钱进红包"
+                    "塞钱进红包" -> "发红包"
+                    "发布" -> "发送"
+                    "清空" -> "删除"
+                    "注销" -> "退出登录"
+                    "退出登录" -> "注销"
+                    else -> "付款"
+                }
+                assertSame(SafetyGate.Verdict.Allow, gate.checkWrite(WriteKind.TAP, target(differentOperation), pkg, null,
+                    retryConsent = recovery::needsConfirmation))
+                val verdict = gate.checkWrite(WriteKind.TAP, alias, pkg, null,
+                    retryConsent = recovery::needsConfirmation) as SafetyGate.Verdict.Confirm
+                assertTrue(verdict.onlyOnce)
+                assertFalse(verdict.request.allowRound)
+                recovery.enterDriver()
+                recovery.conclude(verified = true, uncertain = false)
+                assertSame(SafetyGate.Verdict.Allow, gate.checkWrite(WriteKind.TAP, target(first), pkg, null,
+                    retryConsent = tasks.operatorRetry(owner)::needsConfirmation))
+            }
+        }
+    }
+
     @Test fun aNewNativeAdmissionCannotClearAnotherTasksUncertainWrite() {
         val tasks = PhoneTasks()
         tasks.begin()
