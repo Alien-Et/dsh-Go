@@ -4,7 +4,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /** Native risk categories evaluated for this action. Recovery never grants permission to write. */
 internal class OperatorWriteRetry(
-    private val alreadyPending: (Pair<String?, String>) -> Boolean,
+    private val alreadyPending: (target: Pair<String?, String>, beforeDriver: Boolean) -> Boolean,
     private val reserve: (Pair<String?, String>) -> Unit,
     private val settle: (Pair<String?, String>) -> Unit,
 ) {
@@ -34,7 +34,7 @@ internal class OperatorWriteRetry(
         }
         selected = kind?.let { pkg to it }
         val target = selected ?: return false
-        if (alreadyPending(target)) reconfirm.add(target)
+        if (alreadyPending(target, !enteredDriver)) reconfirm.add(target)
         return target in reconfirm
     }
 
@@ -315,17 +315,18 @@ class PhoneTasks(
 
     internal fun operatorRetry(owner: Owner, existingOnly: Boolean = false): OperatorWriteRetry {
         val token = Any()
-        val observed = mutableMapOf<Pair<String?, String>, Any>()
+        val observed = mutableMapOf<Pair<String?, String>, Any?>()
         return OperatorWriteRetry(
-            alreadyPending = { target -> synchronized(lock) {
-                currentLocked(owner) && uncertainOperatorWrites[target]?.let {
-                    observed[target] = it
-                    it !== token
-                } == true
+            alreadyPending = { target, beforeDriver -> synchronized(lock) {
+                currentLocked(owner) && uncertainOperatorWrites[target].let { latest ->
+                    // A live recheck can request consent without adopting another write's receipt.
+                    if (beforeDriver) observed[target] = latest
+                    latest != null && latest !== token
+                }
             } },
             reserve = { target -> synchronized(lock) {
-                // Direct calls can renew only the exact outstanding write they observed.
-                if (currentLocked(owner) && (!existingOnly || observed[target]?.let { it === uncertainOperatorWrites[target] } == true)) {
+                val latest = uncertainOperatorWrites[target]
+                if (currentLocked(owner) && (if (latest == null) !existingOnly else latest === observed[target])) {
                     uncertainOperatorWrites[target] = token
                 }
             } },
