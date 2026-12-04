@@ -794,6 +794,7 @@ class PhoneCore(
         }
         val collectedSources = mutableSetOf<String>()
         val inputSources = mutableSetOf<String>()
+        val inputLabelReadSources = mutableSetOf<String>()
         val dispatchReadSources = mutableSetOf<String>()
         val postconditionSources = mutableSetOf<String>()
         val localSources = mutableSetOf<String>()
@@ -959,7 +960,7 @@ class PhoneCore(
                     observed?.snapshot?.let {
                         val sources = it.readPackages + listOfNotNull(it.packageName)
                         postconditionSources += sources
-                        if (inputLabelSource) dispatchReadSources += sources
+                        if (inputLabelSource) inputLabelReadSources += sources
                     }
                     accept(observed)
                 } },
@@ -1345,6 +1346,7 @@ class PhoneCore(
             val screenReadable = latestShown?.hidden != true && readRefusal(latestShown, policy) == null
             val candidatesReadable = candidateReadSources?.let { safety.checkReadSources(policy, it) == null } ?: screenReadable
             val inputReadable = screenReadable && safety.checkReadSources(policy, inputSources) == null
+            val inputLabelsReadable = inputReadable && safety.checkReadSources(policy, inputLabelReadSources) == null
             val dispatchReadable = screenReadable && safety.checkReadSources(policy, dispatchReadSources) == null
             val postconditionsReadable = dispatchReadable && safety.checkReadSources(policy, postconditionSources) == null
             val localReadable = current(owner) && latestShown?.hidden != true && readRefusal(latestShown, policy) == null &&
@@ -1361,7 +1363,7 @@ class PhoneCore(
             lastOut = lastOut?.let { it.copy(text = filteredReceipt(it.text, policy, screenReadable).orEmpty()) }
             val readable = traced.copy(message = filteredReceipt(traced.message, policy, screenReadable),
                 candidates = if (candidatesReadable) traced.candidates else emptyList(),
-                steps = if (inputReadable && dispatchReadable && postconditionsReadable) traced.steps else traced.steps.map {
+                steps = if (inputLabelsReadable && dispatchReadable && postconditionsReadable) traced.steps else traced.steps.map {
                     it.copy(inputLabel = it.inputLabel.takeIf { inputReadable },
                         expectMetAtDispatch = it.expectMetAtDispatch.takeIf { dispatchReadable },
                         observedPostconditions = it.observedPostconditions.takeIf { postconditionsReadable }.orEmpty(),
@@ -1369,7 +1371,7 @@ class PhoneCore(
                         projectionConflicts = it.projectionConflicts.takeIf { dispatchReadable }.orEmpty(),
                         clippedSources = it.clippedSources.takeIf { dispatchReadable }.orEmpty(),
                         repairRegionAtDispatch = it.repairRegionAtDispatch.takeIf { dispatchReadable },
-                        inputLabelSources = it.inputLabelSources.takeIf { inputReadable && dispatchReadable }.orEmpty())
+                        inputLabelSources = it.inputLabelSources.takeIf { inputLabelsReadable && dispatchReadable }.orEmpty())
                 })
             val it = if (finalSourceRefusal == null) readable else readable.copy(
                 outcome = if (raw.outcome == PlanOutcome.DONE) PlanOutcome.DENIED else raw.outcome,
@@ -2274,9 +2276,9 @@ class PhoneCore(
         if (coordinate != null) point = coordinate
         // OCR supplies a point, never native evidence. A real ordinary target may keep its
         // existing visual grant, but cannot erase sensitive text from the recognized region.
-        val visual = (action as? PhoneAction.TapXY)?.let { driver.coordinateTarget(it) }?.takeUnless {
-            coordinate != null && (SafetyRules.isSecretTarget(elementTarget) ||
-                SafetyRules.sensitiveWord(elementTarget?.label, elementTarget?.viewId) != null)
+        val visual = (action as? PhoneAction.TapXY)?.let { driver.coordinateTarget(it) }?.let {
+            if (coordinate != null && (SafetyRules.isSecretTarget(elementTarget) ||
+                SafetyRules.sensitiveWord(elementTarget?.label, elementTarget?.viewId) != null)) it.copy(scope = null) else it
         }
         var target = elementTarget ?: visual?.target
         var secret = kind == WriteKind.TYPE && SafetyRules.isSecretTarget(target)
