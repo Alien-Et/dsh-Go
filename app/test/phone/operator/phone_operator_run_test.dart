@@ -23,6 +23,7 @@ PhoneOperatorToolOutput result(
   bool postScreenConfirmed = true,
   bool writeNotDispatched = false,
   bool? expectMetAtDispatch,
+  String? verificationPackage,
   bool? targetSensitive,
   String raw = 'opaque public wrapper',
   List<Map<String, Object?>>? rows,
@@ -34,6 +35,7 @@ PhoneOperatorToolOutput result(
   postScreenConfirmed: postScreenConfirmed,
   writeNotDispatched: writeNotDispatched,
   expectMetAtDispatch: expectMetAtDispatch,
+  verificationPackage: verificationPackage,
   targetSensitive: targetSensitive,
   planResult: {
     'outcome': outcome,
@@ -181,41 +183,56 @@ void main() {
 
   for (final prefix in ['s', 'b']) {
     test('$prefix passive recovery must establish the original write effect before another write', () async {
-      for (final (write, expected, probe, shown, baseline, mayContinue, otherApp)
-          in <(String, String?, String?, String, bool?, bool, bool)>[
-        ('tap', null, null, 'Clock', null, false, false),
-        ('tap', null, 'Clock', 'Clock', false, false, false),
-        ('tap', 'Sent', null, 'Clock', false, false, false),
-        ('tap', 'Sent', 'Clock', 'Clock', false, false, false),
-        ('tap', 'Sent', null, '按钮 Sent', false, false, false), // An old unquoted row can look like the required label.
-        ('tap', 'Sent', 'Clock', '按钮 Sent', false, false, false),
-        ('tap', 'Sent', 'Sent', 'Sent', null, false, false),
-        ('tap', 'Sent', 'Sent', 'Sent', true, false, false),
-        ('tap', 'Next', 'Next', 'Next', true, false, false),
-        ('key', 'Sent', 'Sent', 'Sent', null, false, false),
-        ('key', 'Sent', 'Sent', 'Sent', false, false, false),
-        ('tap', 'Sent', 'Sent', 'Sent', false, true, false),
+      for (final (write, expected, probe, shown, baseline, mayContinue, identity)
+          in <(String, String?, String?, String, bool?, bool, String)>[
+        ('tap', null, null, 'Clock', null, false, 'same'),
+        ('tap', null, 'Clock', 'Clock', false, false, 'same'),
+        ('tap', 'Sent', null, 'Clock', false, false, 'same'),
+        ('tap', 'Sent', 'Clock', 'Clock', false, false, 'same'),
+        ('tap', 'Sent', null, '按钮 Sent', false, false, 'same'), // An old unquoted row can look like the required label.
+        ('tap', 'Sent', 'Clock', '按钮 Sent', false, false, 'same'),
+        ('tap', 'Sent', 'Sent', 'Sent', null, false, 'same'),
+        ('tap', 'Sent', 'Sent', 'Sent', true, false, 'same'),
+        ('tap', 'Next', 'Next', 'Next', true, false, 'same'),
+        ('key', 'Sent', 'Sent', 'Sent', null, false, 'same'),
+        ('key', 'Sent', 'Sent', 'Sent', false, false, 'same'),
+        ('tap', 'Sent', 'Sent', 'Sent', false, true, 'same'),
         // Another app in front showing the expected text does not establish the original write.
-        ('tap', 'Sent', 'Sent', 'Sent', false, false, true),
+        ('tap', 'Sent', 'Sent', 'Sent', false, false, 'different'),
+        ('tap', 'Sent', 'Sent', 'Sent', false, false, 'same-label'),
+        ('tap', 'Sent', 'Sent', 'Sent', false, true, 'renamed'),
+        ('tap', 'Sent', 'Sent', 'Sent', false, false, 'missing-write'),
+        ('tap', 'Sent', 'Sent', 'Sent', false, false, 'missing-read'),
+        ('tap', 'Sent', 'Sent', 'Sent', false, false, 'unnamed-different'),
       ]) {
         var writes = 0;
         var rounds = 0;
         final tools = <String>[];
         String complete(String screen) => prefix == 'b' ? '$screen\n（树扫描完整；已读元素全列出）' : screen;
-        final before = complete(start.replaceFirst('s1', '${prefix}1'));
+        final initial = start.replaceFirst('s1', '${prefix}1');
+        final before = complete(identity == 'unnamed-different' ? initial.replaceFirst('商店', '后台屏') : initial);
         final shownPage = shown == '按钮 Sent'
             ? page('${prefix}3', '  [1] 按钮 Sent\n  [2] 文本 Clock', 2)
             : page('${prefix}3', '  [1] 文本 $shown', 1);
-        final after = complete(otherApp ? shownPage.replaceFirst(' · 商店 · ', ' · 闹钟 · ') : shownPage);
+        final after = complete(switch (identity) {
+          'different' || 'renamed' => shownPage.replaceFirst('商店', '闹钟'),
+          'unnamed-different' => shownPage.replaceFirst('商店', '后台屏'),
+          _ => shownPage,
+        });
         final adapter = PhoneOperatorLegacy(supportsRun: true, supportsVerificationWait: true,
           call: (name, args) async {
             tools.add(name);
             if (name == 'screen') return PhoneOperatorToolOutput(complete(detail.replaceFirst('s2', '${prefix}2')));
             final action = (args['steps'] as List).single['do'] as String;
             if ((action == 'key' || action == 'tap') && ++writes == 1) {
-              return result(action, null, outcome: 'timeout', completed: false, expectMetAtDispatch: baseline);
+              return result(action, null, outcome: 'timeout', completed: false, expectMetAtDispatch: baseline,
+                  verificationPackage: identity == 'missing-write' ? null : 'app.store');
             }
-            return result(action, after);
+            return result(action, after, verificationPackage: switch (identity) {
+              'missing-read' => null,
+              'different' || 'same-label' || 'unnamed-different' => 'app.clock',
+              _ => 'app.store',
+            });
           },
         );
         final task = await runPhoneOperator(
@@ -263,7 +280,7 @@ void main() {
             if (action == 'tap' || action == 'key') {
               writes++;
               return writes == 1
-                  ? result(action, null, outcome: 'expect_failed', completed: false, expectMetAtDispatch: false)
+                  ? result(action, null, outcome: 'expect_failed', completed: false, expectMetAtDispatch: false, verificationPackage: 'app.draft')
                   : result(action, screen(4, '已保存'));
             }
             expect(tool, 'observeForVerification');
@@ -272,7 +289,7 @@ void main() {
                 ? '${screen(3, clipped)}\n提示：部分窗口或元素读不到'
                 : screen(3, clipped);
             final output = result(action, after, outcome: state == 'clipped' ? 'expect_failed' : 'done',
-                postScreenConfirmed: state != 'no-post');
+                postScreenConfirmed: state != 'no-post', verificationPackage: 'app.draft');
             if (state != 'withdrawn') return output;
             return PhoneOperatorToolOutput('', readRestricted: true, planResult: output.planResult);
           },
