@@ -135,7 +135,7 @@ jobs:
       - *node
       - &flutter
         # The local runner already has Flutter 3.47.7 on PATH and FLUTTER_ROOT set.
-        if: runner.name != 'dshgo-arch'
+        if: ${{ !startsWith(runner.name, 'dshgo-arch') }}
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -188,7 +188,7 @@ jobs:
       - &download-fonts
         # The local runner already has these exact fonts.
         name: Download the fonts
-        if: steps.fonts.outputs.cache-hit != 'true' && runner.name != 'dshgo-arch'
+        if: steps.fonts.outputs.cache-hit != 'true' && !startsWith(runner.name, 'dshgo-arch')
         working-directory: ${{ runner.temp }}
         run: |
           sudo apt-get update -q
@@ -200,14 +200,14 @@ jobs:
           echo "72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b  $HOME/test-fonts/NotoColorEmoji.ttf" | sha256sum -c -
       - &save-fonts
         name: Save the fonts
-        if: steps.fonts.outputs.cache-hit != 'true' && runner.name != 'dshgo-arch'
+        if: steps.fonts.outputs.cache-hit != 'true' && !startsWith(runner.name, 'dshgo-arch')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/test-fonts
           key: ${{ steps.fonts.outputs.cache-primary-key }}
       - &install-fonts
         # The local runner already installed them under /usr/share/fonts.
-        if: runner.name != 'dshgo-arch'
+        if: ${{ !startsWith(runner.name, 'dshgo-arch') }}
         name: Install the fonts
         run: |
           sudo install -Dm644 -t "$DSH_TEST_FONT_DIR" ~/test-fonts/NotoSansCJK-*.ttc
@@ -226,7 +226,7 @@ jobs:
           key: test-shells-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}
       - name: Download the shells
         # fish/zsh are installed on the local runner already.
-        if: steps.shells.outputs.cache-hit != 'true' && runner.name != 'dshgo-arch'
+        if: steps.shells.outputs.cache-hit != 'true' && !startsWith(runner.name, 'dshgo-arch')
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends --download-only fish zsh
@@ -234,13 +234,13 @@ jobs:
           echo "$ImageVersion" > ~/test-shells/image
           find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp {} ~/test-shells/ \;
       - name: Save the shells
-        if: steps.shells.outputs.cache-hit != 'true' && runner.name != 'dshgo-arch'
+        if: steps.shells.outputs.cache-hit != 'true' && !startsWith(runner.name, 'dshgo-arch')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/test-shells
           key: ${{ steps.shells.outputs.cache-primary-key }}
       - name: Install the shells
-        if: runner.name != 'dshgo-arch'
+        if: ${{ !startsWith(runner.name, 'dshgo-arch') }}
         run: |
           debs=(~/test-shells/*.deb)
           [ ! -e "${debs[0]}" ] || sudo dpkg -i "${debs[@]}"
@@ -469,7 +469,10 @@ jobs:
 
   android:
     name: Android JVM
-    needs: changes
+    # Gradle starts several JVMs (~4.5 GB here). Running it beside the three
+    # Flutter shards peaks past this machine's 14 GB and the kernel starts
+    # killing processes, so it waits for them instead of shrinking the shards.
+    needs: [changes, flutter]
     if: needs.changes.outputs.app_tests == 'true'
     runs-on: ${{ vars.CI_RUNNER_ANDROID || vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 25
@@ -480,11 +483,11 @@ jobs:
       # The local runner sits on the same network as Aliyun, so it keeps the
       # mirrors on; a US-hosted runner pays for them and turns them off.
       - name: Use the Aliyun mirrors on the local runner
-        if: runner.name == 'dshgo-arch'
+        if: startsWith(runner.name, 'dshgo-arch')
         run: echo "DSH_MAVEN_MIRRORS=1" >> "$GITHUB_ENV"
       - &java
         # The local runner already has Temurin 17 through JAVA_HOME.
-        if: runner.name != 'dshgo-arch'
+        if: ${{ !startsWith(runner.name, 'dshgo-arch') }}
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
