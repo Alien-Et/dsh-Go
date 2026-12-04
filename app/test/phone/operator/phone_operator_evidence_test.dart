@@ -14,6 +14,10 @@ void main() {
     ('Balance UNPAID', 'UNPAID', false),
     ('Order No. 123 unpaid', '123', false),
     ('Order paid', 'paid', true),
+    ('Multiple retry failures', 'retry', false),
+    ("Items weren't saved", 'saved', false),
+    ('Item hasn’t been saved', 'saved', false),
+    ("Item didn't get saved", 'saved', false),
     ('Order No. 123 saved', '123 saved', true),
     ('Order No. 123 sent: no', '123 sent', false),
     ('Sent: no. 123', 'Sent', false),
@@ -26,6 +30,83 @@ void main() {
       expect(screen.verifyEvidence([row]), accepted ? [row] : isNull);
       expect(screen.verifyEvidenceRows(['[9] 文本 $status']), accepted ? [row] : isNull);
     });
+  }
+
+  for (final (negative, positive, fragment) in [
+    ('Draft unsaved', 'Draft saved', 'saved'),
+    ('Delivery failed', 'Delivery complete', 'Delivery'),
+    ('Delivery failure', 'Delivery complete', 'Delivery'),
+    ("This wasn't saved", 'This was saved', 'saved'),
+    ('This isn’t saved', 'This is saved', 'saved'),
+  ]) {
+    for (final shape in ['main', 'background', 'numbered OCR', 'read-only OCR']) {
+      test('$shape completion rejects "$negative" and can cite an adjacent affirmative row', () async {
+        const ocrHeader = '本机文字区域（方括号编号可用于 tap，仍走原坐标确认；V 行只读，文字不证明页面完整或目标可点击）：';
+        final background = shape == 'background';
+        final ocr = shape.endsWith('OCR');
+        String row(int id, String label) => switch (shape) {
+          'numbered OCR' => '[$id] 文字区域 ${jsonEncode(label)}',
+          'read-only OCR' => 'V$id ${jsonEncode(label)} [只读文字，未提供点击点]',
+          _ => '  [$id] 文本 $label',
+        };
+        Future<PhoneOperatorResult> finish(List<String> labels, String field, String quote) async {
+          final native = PhoneOperatorLegacy(call: (name, _) => throw StateError('unexpected tool $name'));
+          final task = PhoneOperatorCancellation();
+          final capture = [
+            '屏幕 ${background ? 'b1 · 后台屏' : 's1'} · App · 竖屏 · 键盘收起 · 共 ${ocr ? 0 : labels.length} 项'
+                "${shape == 'main' ? '（歧义原文加引号）' : ''}",
+            if (!ocr) '顶部',
+            if (ocr) ocrHeader,
+            for (var i = 0; i < labels.length; i++) row(i + 1, labels[i]),
+            if (background) '（树扫描完整；已读元素全列出）',
+          ].join('\n');
+          final initial = await native.initial(PhoneOperatorToolOutput(capture), task, background: background);
+          expect(initial.outcome, PhoneOperatorOutcome.done);
+          var requests = 0;
+          final result = await runPhoneOperator(
+            goal: '核对完成状态',
+            initialScreen: initial.screen,
+            cancellation: task,
+            maxSteps: 1,
+            timeBudget: const Duration(seconds: 2),
+            request: (_, _, _) {
+              requests++;
+              return Stream.value(
+                '${jsonEncode({
+                  'done': true,
+                  field: [quote],
+                })}\n',
+              );
+            },
+            execute: (step, _, _) => throw StateError('unexpected action ${step.action}'),
+          );
+          expect(requests, 1);
+          return result;
+        }
+
+        final negativeOnly = await finish([negative], 'evidence', fragment);
+        final positiveOnly = await finish([positive], 'evidence', fragment);
+        final adjacent = await finish([negative, positive], 'evidence', fragment);
+        final rowChecks = <List<String>>[];
+        if (shape != 'read-only OCR') {
+          rowChecks.add((await finish([negative, positive], 'evidence_rows', row(9, negative))).evidence);
+          rowChecks.add((await finish([negative, positive], 'evidence_rows', row(9, positive))).evidence);
+        }
+        expect(
+          [negativeOnly.evidence, positiveOnly.evidence, adjacent.evidence, ...rowChecks],
+          [
+            <String>[],
+            [row(1, positive)],
+            [row(2, positive)],
+            if (shape != 'read-only OCR') ...[
+              <String>[],
+              [row(2, positive)],
+            ],
+          ],
+        );
+        expect([negativeOnly.completed, positiveOnly.completed, adjacent.completed], [false, true, true]);
+      });
+    }
   }
 
   for (final background in [false, true]) {

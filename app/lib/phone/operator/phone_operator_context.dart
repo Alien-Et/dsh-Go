@@ -58,7 +58,9 @@ class PhoneOperatorScreen {
   // "No." in a numbered order reference is an abbreviation. A separate "no"
   // elsewhere in the same status must still invalidate the row.
   static final _statusWords = RegExp(
-    r'\border\s+no\.(?=\s*[0-9])|(未|没|否|不|失败|取消|错误|\b(?:failed|not|no|error|unsent|unpaid|unsuccessful(?:ly)?)\b)',
+    r'\border\s+no\.(?=\s*[0-9])|(未|没|否|不|失败|取消|错误|\b(?:'
+    r'failed|failures?|not|no|error|unsent|unsaved|unpaid|unsuccessful(?:ly)?|'
+    r"(?:is|are|was|were|has|have|had|do|does|did)n['’]t)\b)",
     caseSensitive: false,
   );
 
