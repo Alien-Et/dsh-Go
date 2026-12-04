@@ -3133,6 +3133,38 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun optionalIdsRequireAbsenceFromTheDeliveredNumberRange() {
+        for (screen in PhoneScreen.entries) for (nativeStorage in listOf(false, true))
+            for (mode in listOf("displayed", "beyond", "partial", "read_only")) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                driver.nativeCommitAvailable = nativeStorage
+                driver.keepRecentRuntime = true
+                driver.completeRead = mode != "partial"
+                driver.nodes = listOf(button("One", 30), button("Two", 100))
+                val line = if (mode == "read_only") LocalOcrResult.Line("Continue", 1, 1, 2, 2)
+                    else LocalOcrResult.Line("Continue", 20, 40, 100, 60)
+                driver.localOcr = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(line)), 400, 800,
+                    VisualBounds(0, 0, 400, 800), ImageGeometry(0, 0, .5f, .5f, 200, 400))
+                val args = mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false)
+                f.core.call(PhoneToolCatalog.SCREEN, args)
+                val first = checkNotNull(driver.latest)
+                val nativeId = first.formatted.elements.last { it.coordinate == null }.id
+                val lostId = nativeId + 1
+                assertEquals(mode != "read_only", first.formatted.element(lostId)?.coordinate != null)
+                driver.localOcr = null
+                driver.completeRead = true
+                f.core.call(PhoneToolCatalog.SCREEN, args)
+                val id = if (mode == "beyond" || mode == "partial") lostId + 1 else lostId
+                val result = f.runOn(screen, mapOf("do" to "tap", "optional" to true,
+                    "on" to mapOf("screen" to first.snapshot.id, "id" to id)), mapOf("do" to "key", "key" to "back"))
+                val skip = mode == "beyond" || mode == "read_only"
+                val case = "$screen/$nativeStorage/$mode"
+                assertEquals(case, if (skip) "done" else "not_found", result["outcome"])
+                assertEquals(case, if (skip) 1 else 0, f.actions.size)
+                assertTrue(case, driver.issuedReferences.isEmpty())
+            }
+    }
+
     @Test fun invalidPlanAndMixedLiteralArgumentsNeverEnterTheDevice() {
         Fixture().use { f ->
             assertTrue(f.core.call(PhoneToolCatalog.RUN, mapOf("steps" to listOf(mapOf("do" to "repeat")))).isError)

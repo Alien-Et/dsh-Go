@@ -2030,8 +2030,10 @@ class PhoneCore(
             val sameContext = previousId != null && published?.context != null &&
                 driver.returnedObservationContext(previousId) === published.context
             val previous = previousId?.takeIf { sameContext }?.let { id ->
-                driver.runtimeFrame(id)?.let { nativeReferenceFrame(it, keepNativeRead = true) }
-                    ?: published?.frames()?.firstOrNull { it.snapshot.id == id }?.let { nativeReferenceFrame(it) }
+                val returned = published?.frames()?.firstOrNull { it.snapshot.id == id }
+                driver.runtimeFrame(id)?.let { nativeReferenceFrame(it, keepNativeRead = true)
+                    .copy(lastReturnedElementId = returned?.lastReturnedElementId ?: 0) }
+                    ?: returned?.let { nativeReferenceFrame(it) }
             }
             val previousReadable = previous == null || !previous.snapshot.hidden && safety.checkReadSources(policy,
                 previous.snapshot.readPackages + listOfNotNull(previous.snapshot.packageName)) == null
@@ -2080,7 +2082,9 @@ class PhoneCore(
             synchronized(runtimeFrames) {
                 if (runtimeFrames[screen] === entry) {
                     publishedFrames[screen] = SeenFrame(owner, entry.driver, snapshot.id,
-                        entry.frame?.copy(snapshot = snapshot), entry.previous, context)
+                        entry.frame?.let { frame -> frame.copy(snapshot = snapshot,
+                            lastReturnedElementId = maxOf(frame.lastReturnedElementId, frame.formatted.elements.maxOfOrNull { it.id } ?: 0)) },
+                        entry.previous, context)
                     observedScreen = owner to screen
                 }
             }

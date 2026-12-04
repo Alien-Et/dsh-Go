@@ -21,6 +21,8 @@ data class RuntimeFrame(
     val targetComplete: Boolean = complete,
     /** Withheld OCR only prevents a disappearance claim; it is not public presence evidence. */
     internal val unpublishedOcrTexts: Set<String> = emptySet(),
+    /** Last displayed element number. A native-only copy can drop an issued OCR number. */
+    internal val lastReturnedElementId: Int = 0,
 ) {
     /** A visual refusal drops selectors; only the returned V lines remain public OCR evidence. */
     internal fun withoutOcrTargets(shown: ScreenSnapshot = snapshot): RuntimeFrame {

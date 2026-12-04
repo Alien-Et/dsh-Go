@@ -40,7 +40,8 @@ internal class PhoneInterpreter(
                     val target = reference?.formatted?.element(requested.id)
                     if (reference == null) Bound.Failed(PlanOutcome.NOT_FOUND)
                     else if (target == null) Bound.Failed(PlanOutcome.NOT_FOUND,
-                        target = reference.complete && reference.targetComplete && reference.formatted.hidden == 0)
+                        target = requested.id > reference.lastReturnedElementId && reference.complete &&
+                            reference.targetComplete && reference.formatted.hidden == 0)
                     else if (target.coordinate != null) bindStep(step, ::rememberReference) // Existing latest OCR path; no retained native grant.
                     else {
                         val issued = host.nativeReference(requested.screen)
@@ -468,7 +469,7 @@ internal class PhoneInterpreter(
                 return Bound.Failed(PlanOutcome.AMBIGUOUS)
         }
         val literal = PhoneSelector.bind(selector, reference.snapshot.id, reference.formatted)
-            ?: return Bound.Failed(PlanOutcome.NOT_FOUND, target = actionScope && complete && reference.formatted.element(id.id) == null)
+            ?: return Bound.Failed(PlanOutcome.NOT_FOUND, target = actionScope && complete && id.id > reference.lastReturnedElementId && reference.formatted.element(id.id) == null)
         onReference(literal, reference)
         return Bound.Value(literal)
     }
