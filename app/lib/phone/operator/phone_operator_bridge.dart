@@ -129,7 +129,7 @@ class PhoneOperatorBridge {
         return {..._unavailable, 'text': '${_unavailable['text']}\n${initial.text.substring(0, offset).trimRight()}'};
       }
       final targetSensitivity = args['supportsTargetSensitivity'] == true;
-      final expectAction = targetSensitivity ? '敏感或风险不明的 tap、提交操作' : '每次 tap'; // l10n:keep model protocol
+      final fallbackTap = targetSensitivity ? '敏感或风险不明的 tap' : '所有 tap'; // l10n:keep model protocol
       final legacy = PhoneOperatorLegacy(
         supportsRun: args['supportsRun'] == true && args['runResultVersion'] is int && args['runResultVersion'] == 1,
         supportsVerificationWait: args['supportsVerificationWait'] == true,
@@ -236,7 +236,8 @@ class PhoneOperatorBridge {
             model: model,
             // l10n:keep model protocol
             rules: legacy.supportsRun
-                ? '$rules $expectAction 都要带 expect，写明目标新出现、消失或文字变为指定值。单用 changed 或点击前已满足的条件无法确认结果。'
+                ? '$rules tap 收到原生 DONE 并确认本次同路线后屏时，沿用原生核验，包括 changed 或点击前已满足的 expect。'
+                      '缺少该核验的$fallbackTap 须用 expect 指明目标新出现、消失或文字变更。提交输入也须满足这项变化。'
                 : rules,
             context: input,
             cancellation: round,

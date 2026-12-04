@@ -429,7 +429,7 @@ void main() {
     }
   });
 
-  test('a public effect selector failure keeps the acknowledged action and stops the buffered suffix', () async {
+  test('without an attested post-screen a public effect selector failure keeps the acknowledgement and stops', () async {
     for (final condition in <Map<String, Object?>>[
       {
         'exists': {'view_id': 'sample:id/completed'},
@@ -471,9 +471,13 @@ void main() {
       final adapter = PhoneOperatorLegacy(
         supportsRun: true,
         call: (name, args) async {
+          if (name == 'screen') {
+            calls.add(name);
+            return PhoneOperatorToolOutput(detail);
+          }
           final command = (args['steps'] as List).single as Map;
           calls.add(command['do'] as String);
-          return result('tap', detail, completed: true);
+          return result('tap', detail, completed: true, postScreenConfirmed: false);
         },
       );
       late PhoneOperatorStepResult observed;
@@ -499,7 +503,7 @@ void main() {
       expect(finish.steps.single, contains('acknowledged'));
       expect(finish.message, contains('效果未核实，勿重试'));
       expect(finish.screen.text, detail);
-      expect(calls, ['tap']);
+      expect(calls, ['tap', 'screen']);
     }
   });
 
@@ -532,7 +536,7 @@ void main() {
     }
   });
 
-  group('indexed gone beside numbered OCR', () {
+  group('public fallback for indexed gone beside numbered OCR', () {
     const ocr = '本机文字区域（方括号编号可用于 tap，仍走原坐标确认；V 行只读，文字不证明页面完整或目标可点击）：';
     const readOnly = '本机文字区域（截图像素 100×100）：V 编号不是 tap 的原生 id；坐标仅供 tap_xy，仍须原有确认。文字不证明完整、安全或可点击。';
     const truncated = '文字识别列表已截断，结果不完整；不能据此证明页面安全。';
@@ -554,7 +558,9 @@ void main() {
         supportsRun: true,
         call: (name, _) async {
           calls.add(name);
-          return result('tap', post ?? after, expectMetAtDispatch: expectMetAtDispatch);
+          return name == 'run'
+              ? result('tap', post ?? after, expectMetAtDispatch: expectMetAtDispatch, postScreenConfirmed: false)
+              : PhoneOperatorToolOutput(post ?? after);
         },
       );
       final observed = await adapter.execute(
@@ -570,7 +576,7 @@ void main() {
         PhoneOperatorScreen(source),
         PhoneOperatorCancellation(),
       );
-      expect(calls, ['run']);
+      expect(calls, ['run', 'screen']);
       return observed;
     }
 
@@ -628,10 +634,14 @@ void main() {
         final calls = <String>[];
         final adapter = PhoneOperatorLegacy(
           supportsRun: true,
-          call: (_, args) async {
+          call: (name, args) async {
+            if (name == 'screen') {
+              calls.add(name);
+              return PhoneOperatorToolOutput(after);
+            }
             final command = (args['steps'] as List).single as Map;
             calls.add(command['do'] as String);
-            return result(command['do'] as String, after, expectMetAtDispatch: fact);
+            return result(command['do'] as String, after, expectMetAtDispatch: fact, postScreenConfirmed: false);
           },
         );
         PhoneOperatorStepResult? observed;
@@ -658,7 +668,7 @@ void main() {
         expect(finish.confirmedActions, ['tap']);
         expect(finish.steps.single, contains('acknowledged'));
         expect(finish.message, contains('效果未核实，勿重试'));
-        expect(calls, ['tap']);
+        expect(calls, ['tap', 'screen']);
       }
     });
 
@@ -685,16 +695,25 @@ void main() {
     });
   });
 
-  test('an expectation already met at dispatch cannot confirm the effect of a risky tap', () async {
+  test('an expectation already met at dispatch cannot replace a missing native post-screen attestation', () async {
     for (final fact in [true, false, null]) {
       for (final markerAppears in [true, false]) {
         final calls = <String>[];
         final adapter = PhoneOperatorLegacy(
           supportsRun: true,
           call: (name, args) async {
+            if (name == 'screen') {
+              calls.add(name);
+              return PhoneOperatorToolOutput(markerAppears ? end : start);
+            }
             final command = (args['steps'] as List).single as Map;
             calls.add(command['do'] as String);
-            return result(command['do'] as String, markerAppears ? end : start, expectMetAtDispatch: fact);
+            return result(
+              command['do'] as String,
+              markerAppears ? end : start,
+              expectMetAtDispatch: fact,
+              postScreenConfirmed: command['do'] != 'tap',
+            );
           },
         );
         final r = await runPhoneOperator(
@@ -711,7 +730,7 @@ void main() {
         );
         final done = fact != true && markerAppears;
         expect(r.completed, done);
-        expect(calls, done ? ['tap', 'read'] : ['tap']);
+        expect(calls, done ? ['tap', 'screen', 'read'] : ['tap', 'screen']);
         if (fact == true) {
           expect(r.confirmedActions, ['tap']);
           expect(r.steps.single, contains('acknowledged'));
@@ -1239,7 +1258,7 @@ void main() {
     expect(r.screen.text, detail);
     expect(r.screen.verifyEvidence([data]), isNull);
   });
-  test('native done cannot confirm submit or risky tap using stale evidence or an unrelated change', () async {
+  test('native tap verification does not change submitted input verification', () async {
     final before = page('s1', '  ⚠[1] 按钮 Send\n  [2] 文本 Sent\n  [3] 输入框 Search "x" 已聚焦', 3);
     final clock = page('s2', '  ⚠[1] 按钮 Send\n  [2] 文本 Sent\n  [3] 文本 Clock 2', 3);
     for (final action in ['tap', 'type']) {
@@ -1265,10 +1284,10 @@ void main() {
           'expect': ?cond,
         });
         final r = await adapter.execute(cmd, PhoneOperatorScreen(before), PhoneOperatorCancellation());
-        expect(r.outcome, PhoneOperatorOutcome.unknown);
-        expect(r.actionConfirmed, isTrue);
-        expect(r.effectUnverified, isTrue);
-        expect(r.detail, contains('动作已执行，效果未核实，勿重试'));
+        expect(r.outcome, action == 'tap' ? PhoneOperatorOutcome.done : PhoneOperatorOutcome.unknown);
+        expect(r.actionConfirmed, action == 'type');
+        expect(r.effectUnverified, action == 'type');
+        if (action == 'type') expect(r.detail, contains('动作已执行，效果未核实，勿重试'));
         expect(calls, 1);
       }
     }
@@ -1606,9 +1625,11 @@ void main() {
       var calls = 0;
       final adapter = PhoneOperatorLegacy(
         supportsRun: true,
-        call: (_, _) async {
+        call: (name, _) async {
           calls++;
-          return result('tap', detail, resolved: selector);
+          return name == 'run'
+              ? result('tap', detail, resolved: selector, postScreenConfirmed: false)
+              : PhoneOperatorToolOutput(detail);
         },
       );
       final stepText = selector.containsKey('text') ? '{"text":"Next","role":"button"}' : '{"role":"button","index":0}';
@@ -1625,7 +1646,7 @@ void main() {
       expect(r.confirmedActions, ['tap']);
       expect(r.steps.single, contains('acknowledged'));
       expect(r.message, contains('效果未核实，勿重试'));
-      expect(calls, 1);
+      expect(calls, 2);
     }
   });
 
@@ -1901,14 +1922,14 @@ void main() {
       expect(r.detail, action == 'tap' ? '$post\n动作已执行，效果未核实，勿重试' : post);
     });
   }
-  test('advanced selector with opaque risk needs a newly visible postcondition', () async {
+  test('native confirmation verifies opaque selectors including changed', () async {
     final original = PhoneOperatorScreen(start);
     final adapter = PhoneOperatorLegacy(
       supportsRun: true,
       call: (_, _) async => result('tap', detail, resolved: {'view_id': 'sample:id/target'}),
     );
     for (final entry in [
-      (condition: {'changed': true}, outcome: PhoneOperatorOutcome.unknown),
+      (condition: {'changed': true}, outcome: PhoneOperatorOutcome.done),
       (
         condition: {
           'exists': {'text': 'Detail'},

@@ -99,7 +99,7 @@ void main() {
     }
   });
 
-  test('number-independent completion cannot bypass native effect or disclosure checks', () async {
+  test('number-independent completion accepts native tap confirmation and respects disclosure checks', () async {
     const before = '屏幕 s1 · App · 竖屏 · 键盘收起 · 共 1 项\n  [1] 按钮 Send';
     const after = '屏幕 s2 · App · 竖屏 · 键盘收起 · 共 2 项\n  [1] 文本 Other\n  [2] 文本 Completed';
     for (final mode in ['verified', 'missing-expect', 'already-met', 'protected', 'restricted']) {
@@ -147,13 +147,13 @@ void main() {
           return Stream.value('${jsonEncode(command)}\n{"done":true,"evidence_rows":["[1] 文本 Completed"]}\n');
         },
       );
-      expect(result.completed, mode == 'verified', reason: mode);
+      final confirmed = const {'verified', 'missing-expect', 'already-met'}.contains(mode);
+      expect(result.completed, confirmed, reason: mode);
       expect(nativeCalls, 1);
       expect(requests, 1);
-      if (mode == 'verified') expect(result.evidence, ['  [2] 文本 Completed']);
-      if (mode == 'missing-expect' || mode == 'already-met') expect(result.message, contains('勿重试'));
+      if (confirmed) expect(result.evidence, ['  [2] 文本 Completed']);
       if (mode == 'protected') expect(result.screen.text, isEmpty);
-      if (mode != 'verified') expect(result.evidence, isEmpty);
+      if (!confirmed) expect(result.evidence, isEmpty);
     }
   });
 

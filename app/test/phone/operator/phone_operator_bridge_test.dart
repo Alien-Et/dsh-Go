@@ -270,8 +270,9 @@ void main() {
     }
   }
 
-  test('an unsupported public effect keeps the native action in continuation history', () async {
+  test('a later passive read cannot attest a tap whose public effect is unsupported', () async {
     final actions = <String>[];
+    var passiveReads = 0;
     final command = {
       'do': 'tap',
       'on': {'text': 'Send'},
@@ -281,12 +282,16 @@ void main() {
     };
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method != 'operatorStep') return true;
+      if (call.arguments['name'] == 'screen') {
+        passiveReads++;
+        return {'text': page('s3', 'Completed'), 'isError': false};
+      }
       final step = (call.arguments['arguments']['steps'] as List).single as Map;
       actions.add(step['do'] as String);
       return {
         'text': '完成 1 步',
         'isError': false,
-        'postScreenConfirmed': true,
+        'postScreenConfirmed': false,
         'targetSensitive': true,
         'planResult': {
           'outcome': 'done',
@@ -318,6 +323,7 @@ void main() {
       'supportsContinuation': true,
     }) as Map;
     expect(actions, ['tap']);
+    expect(passiveReads, 1);
     expect(output['isError'], isFalse);
     expect(output['continuationSteps'], ['tap']);
     expect(output['text'], contains('acknowledged'));
@@ -584,18 +590,24 @@ void main() {
     }
   });
 
-  test('only the current native ordinary tap can release the next buffered action without an expectation', () async {
+  test('a native post-screen verifies a tap while its absence preserves ordinary-target checks', () async {
     final actions = <String>[], rules = <String>[];
     var action = 'tap';
     Object? classification;
+    var confirmedPost = false;
+    var reads = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method != 'operatorStep') return true;
+      if (call.arguments['name'] == 'screen') {
+        reads++;
+        return {'text': page('s9', '详情'), 'isError': false};
+      }
       final step = (call.arguments['arguments']['steps'] as List).single as Map;
       actions.add(step['do'] as String);
       return {
         'text': '完成 1 步',
         'isError': false,
-        'postScreenConfirmed': true,
+        'postScreenConfirmed': step['do'] == 'key' || confirmedPost,
         'targetSensitive': ?classification,
         'planResult': {
           'outcome': 'done',
@@ -627,16 +639,20 @@ void main() {
         return response('${jsonEncode(first)}\n{"do":"key","key":"back"}\n{"handoff":"后续步骤已收到"}\n');
       }),
     )..attach();
-    for (final (kind, risk, capability, allowed) in [
-      ('tap', false, true, true),
-      ('tap', true, true, false),
-      ('tap', null, true, false),
-      ('tap', 'false', true, false),
-      ('tap', false, 'true', false),
-      ('type', false, true, false),
+    for (final (kind, risk, capability, post, allowed) in [
+      ('tap', false, true, false, true),
+      ('tap', true, true, false, false),
+      ('tap', null, true, false, false),
+      ('tap', 'false', true, false, false),
+      ('tap', false, 'true', false, false),
+      ('tap', true, true, true, true),
+      ('tap', null, true, true, true),
+      ('type', false, true, true, false),
     ]) {
       action = kind;
       classification = risk;
+      confirmedPost = post;
+      reads = 0;
       actions.clear();
       final result = await push('operatorStart', {
         ...start('classification'),
@@ -645,13 +661,17 @@ void main() {
         'supportsTargetSensitivity': capability,
         'supportsContinuation': true,
       }) as Map;
-      expect(actions, allowed ? [kind, 'key'] : [kind], reason: '$kind/$risk/$capability');
+      expect(reads, post ? 0 : 1);
+      expect(actions, allowed ? [kind, 'key'] : [kind], reason: '$kind/$risk/$capability/$post');
       expect(result['text'], contains(allowed ? '后续步骤已收到' : 'acknowledged'));
       expect((result['text'] as String).contains('效果未核实，勿重试'), !allowed);
       expect(result['continuationSteps'], allowed ? ['tap', 'key'] : [kind]);
-      expect(rules.last.contains('每次 tap 都要带 expect'), capability != true);
+      expect(rules.last, contains('原生 DONE 并确认本次同路线后屏'));
+      expect(rules.last, contains('包括 changed 或点击前已满足的 expect'));
+      expect(rules.last, contains(capability == true ? '缺少该核验的敏感或风险不明的 tap' : '缺少该核验的所有 tap'));
+      expect(rules.last, contains('提交输入也须满足这项变化'));
     }
-    expect(rules, hasLength(6));
+    expect(rules, hasLength(8));
   });
 
   test('prelaunch publishes one step and carries only a confirmed open across handoff', () async {
@@ -1286,7 +1306,9 @@ void main() {
         clientFactory: () => MockClient((request) async {
           final system = (jsonDecode(request.body)['messages'] as List).first['content'] as String;
           rules.add(system);
-          expect(system.contains('每次 tap 都要带 expect'), typed);
+          expect(system.contains('原生 DONE 并确认本次同路线后屏'), typed);
+          expect(system.contains('缺少该核验的所有 tap'), typed);
+          expect(system.contains('提交输入也须满足这项变化'), typed);
           return response(
             rules.length == 1 ? '{"do":"key","key":"back"}\n' : '{"done":true,"evidence":["[1] 文本 详情"]}\n',
           );
