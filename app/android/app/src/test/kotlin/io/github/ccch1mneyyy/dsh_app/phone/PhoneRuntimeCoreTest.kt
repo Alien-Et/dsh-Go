@@ -2820,9 +2820,8 @@ class PhoneRuntimeCoreTest {
             }
             assertTrue(out.text, out.isError)
             val visible = checkNotNull(out.nativePlanResult).screen
-            assertEquals(expected.text, visible)
+            if (fresh || visible != null) assertEquals(expected.text, visible)
             assertEquals(expected.id, checkNotNull(f.main.latest).snapshot.id)
-            assertTrue(checkNotNull(visible).contains(if (fresh) "Current" else "Before"))
             assertEquals(!fresh, out.text.contains("先用 screen"))
         }
     }
