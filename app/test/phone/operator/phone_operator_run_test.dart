@@ -1404,7 +1404,7 @@ void main() {
       if (interrupt) expect(r.message, contains(note));
     }
   });
-  test('two identical failed expectations cancel both buffered tails and return the typed public screen', () async {
+  test('three identical failed expectations cancel every buffered tail and return the typed public screen', () async {
     var calls = 0, requests = 0, aborts = 0;
     final adapter = PhoneOperatorLegacy(
       supportsRun: true,
@@ -1429,17 +1429,25 @@ void main() {
     );
     expect(r.completed, false);
     expect(r.reason, contains('expectFailed'));
-    expect([requests, calls, aborts], [2, 2, 2]);
-    expect(r.screen.text, start.replaceFirst('s1', 's3'));
+    expect([requests, calls, aborts], [3, 3, 3]);
+    expect(r.screen.text, start.replaceFirst('s1', 's4'));
   });
-  test('revisits from actual per-step observations stop before a fourth command', () async {
-    final frames = [detail, start.replaceFirst('s1', 's3'), detail.replaceFirst('s2', 's4')].iterator;
-    var requests = 0;
+  test('three revisits from actual key observations stop before a fifth command', () async {
+    final frames = [
+      detail,
+      start.replaceFirst('s1', 's3'),
+      detail.replaceFirst('s2', 's4'),
+      start.replaceFirst('s1', 's5'),
+    ].iterator;
+    var requests = 0, calls = 0;
     final adapter = PhoneOperatorLegacy(
       supportsRun: true,
-      call: (_, _) async {
+      call: (name, args) async {
+        calls++;
+        expect(name, 'run');
+        expect((args['steps'] as List).single, {'do': 'key', 'key': 'back'});
         expect(frames.moveNext(), true);
-        return result('read', frames.current);
+        return result('key', frames.current);
       },
     );
     final r = await runPhoneOperator(
@@ -1451,12 +1459,13 @@ void main() {
       execute: adapter.execute,
       request: (_, _, _) {
         requests++;
-        return Stream.value('{"do":"read"}\n' * 4);
+        return Stream.value('{"do":"key","key":"back"}\n' * 5);
       },
     );
     expect(r.completed, false);
-    expect(r.reason, contains('连续两屏重复'));
-    expect(r.steps.length, 3);
+    expect(r.reason, contains('连续三次屏幕重复'));
+    expect(r.steps.length, 4);
+    expect(calls, 4);
     expect(requests, 1);
   });
   test('cancellation before dispatch sends nothing; during a dispatched call its real collection survives', () async {
