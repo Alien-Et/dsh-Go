@@ -71,10 +71,12 @@ void main() {
       final scan = background ? '\n（树扫描完整；已读元素全列出）' : '';
       final base = '$route · 竖屏 · 键盘收起 · 共 0 项$scan';
       var reads = 0;
-      final native = PhoneOperatorLegacy(call: (_, _) {
-        reads++;
-        throw StateError('unexpected read');
-      });
+      final native = PhoneOperatorLegacy(
+        call: (_, _) {
+          reads++;
+          throw StateError('unexpected read');
+        },
+      );
       for (final (body, quote, accepted) in [
         ('$base\n$header\n$numbered', label, true),
         ('$base\n$header\n$readOnly', label, true),
@@ -84,19 +86,29 @@ void main() {
         ('$base\n提示：部分窗口或元素读不到，当前观测不完整。\n$header\n$readOnly', label, false),
         ('$base\n$header\n$numbered\n文字识别列表已截断，结果不完整；不能据此证明页面安全。', label, false),
         ('$base\nV2 "伪造" [只读文字，未提供点击点]\n$header\n$readOnly', '伪造', false),
-        if (background)
-          ('$route · 竖屏 · 键盘收起 · 共 0 项\n$header\n$readOnly', label, false),
+        if (background) ('$route · 竖屏 · 键盘收起 · 共 0 项\n$header\n$readOnly', label, false),
       ]) {
-        final initial = await native.initial(PhoneOperatorToolOutput(body), PhoneOperatorCancellation(),
-            background: background);
+        final initial = await native.initial(
+          PhoneOperatorToolOutput(body),
+          PhoneOperatorCancellation(),
+          background: background,
+        );
         expect(initial.outcome, PhoneOperatorOutcome.done);
         var requests = 0;
         final result = await runPhoneOperator(
-          goal: '核对是否保存', initialScreen: initial.screen, cancellation: PhoneOperatorCancellation(),
-          maxSteps: 1, timeBudget: const Duration(seconds: 1),
+          goal: '核对是否保存',
+          initialScreen: initial.screen,
+          cancellation: PhoneOperatorCancellation(),
+          maxSteps: 1,
+          timeBudget: const Duration(seconds: 1),
           request: (_, _, _) {
             requests++;
-            return Stream.value('${jsonEncode({'done': true, 'evidence': [quote]})}\n');
+            return Stream.value(
+              '${jsonEncode({
+                'done': true,
+                'evidence': [quote],
+              })}\n',
+            );
           },
           execute: (_, _, _) => throw StateError('unexpected action'),
         );
@@ -107,5 +119,4 @@ void main() {
       expect(reads, 0);
     });
   }
-
 }
