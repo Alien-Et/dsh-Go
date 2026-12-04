@@ -47,7 +47,7 @@ Future<PhoneOperatorStepResult> _runOne(
     warnings: warnings,
   );
   try {
-    final reply = await native.call('run', {
+    final reply = await native.call(step.verificationOnly ? 'observeForVerification' : 'run', {
       if (before.id.startsWith('b')) 'screen': 'background',
       'steps': [step.json],
     });

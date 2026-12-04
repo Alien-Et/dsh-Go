@@ -92,6 +92,7 @@ class PhoneTaskSessions(
         // Set only by the operator before dispatch. Publish the original receipt before cleanup observers run.
         internal var operatorReceipt: AtomicReference<ToolOutput>? = null
         internal var operatorWriteRetry: OperatorWriteRetry? = null
+        internal var operatorObservationOnly = false
         internal var runner: Thread? = null // Protected by this Admission, including interrupt and detach.
     }
 
@@ -403,6 +404,7 @@ class PhoneTaskSessions(
                 is Either.Right -> result.value
             }
             call.operatorWriteRetry = admission.operatorWriteRetry
+            call.operatorObservationOnly = admission.operatorObservationOnly
             prepared = call
             synchronized(admission) {
                 if (!admission.expired) admission.planWarnings = call.runtimePlan?.warnings.orEmpty()

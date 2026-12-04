@@ -303,7 +303,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
               final before = context.current;
               PhoneOperatorStepResult result;
               try {
-                result = await execute(step, before, task);
+                result = await execute(verificationPending ? step.forVerification() : step, before, task);
               } catch (_) {
                 // The action may have happened. Never redispatch it on transport failure.
                 context.record('${step.action} → unknown', context.current);
