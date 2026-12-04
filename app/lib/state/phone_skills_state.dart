@@ -44,7 +44,8 @@ class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
     try {
       listing = await channel.listSkills();
     } catch (_) {
-      await early?.cancel();
+      // Release the listener now. The original list error starts the retry timer.
+      unawaited(early?.cancel());
       rethrow;
     }
     if (!owner.mounted) return listing;

@@ -199,6 +199,7 @@ void main() {
     final h = await _pump(tester, native: native);
     try {
       expect(native.reads, 1);
+      expect(native.listening, isFalse);
       var expected = 1;
       // Riverpod 3.4.3 defaultRetry: initial request plus ten real retries.
       for (final ms in [200, 400, 800, 1600, 3200, 6400, 6400, 6400, 6400, 6400]) {
