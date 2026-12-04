@@ -88,10 +88,73 @@ void main() {
         expect(PhoneOperatorScreen('$header\n$row\n$later').verifyEvidence(['Saved']), [later]);
       }
     }
-    for (final value in ['said "yes"', 'Saved "x…', 'Saved "${'x' * 52}!']) {
+    for (final (value, quote) in [('said "yes"', 'yes'), ('Saved "x…', 'x…'), ('Saved "${'x' * 52}!', 'Saved')]) {
       final row = '[1] 输入框 Field "$value" 已聚焦';
-      expect(PhoneOperatorScreen('$header\n$row').verifyEvidence([value]), [row]);
+      expect(PhoneOperatorScreen('$header\n$row').verifyEvidence([quote]), [row]);
     }
+  });
+
+  test('old input evidence must fit a real field in every possible split', () {
+    const header = '屏幕 s1 · App';
+    const a = ('Field', 'said "yes"');
+    const b = ('Field "said', 'yes"');
+    String render((String, String) fields) =>
+        '[1] 输入框${fields.$1.isEmpty ? '' : ' ${fields.$1}'} "${fields.$2}" 已聚焦 @10,20';
+    final row = render(a);
+    expect(render(b), row);
+    final screen = PhoneOperatorScreen('$header\n$row');
+    for (final quote in ['Field', 'said', 'yes']) {
+      expect(screen.verifyEvidence([quote]), [row]);
+    }
+    for (final quote in ['Field "said', 'said "yes"', 'yes"" 已聚焦', '已聚焦', '10,20']) {
+      expect(screen.verifyEvidence([quote]), isNull);
+    }
+    expect(screen.verifyEvidence([row]), [row]);
+    expect(screen.verifyEvidenceRows([row.replaceFirst('[1]', '[7]')]), [row]);
+    final unique = render(('F' * 60, 'said "yes"'));
+    expect(PhoneOperatorScreen('$header\n$unique').verifyEvidence(['said "yes"']), [unique]);
+
+    final names = <String>[''];
+    void generate(String word) {
+      if (word.isNotEmpty && word == word.trim() && !word.contains('  ')) names.add(word);
+      if (word.length == 4) return;
+      for (final char in ['a', 'b', ' ', '"']) {
+        generate('$word$char');
+      }
+    }
+    generate('');
+    final variants = <String, List<(String, String)>>{};
+    for (final name in names) {
+      for (final value in names.skip(1)) {
+        (variants[render((name, value))] ??= []).add((name, value));
+      }
+    }
+    var collisions = 0, supported = 0, rejected = 0;
+    for (final entry in variants.entries.where((entry) => entry.value.length > 1)) {
+      collisions++;
+      final screen = PhoneOperatorScreen('$header\n${entry.key}');
+      final fragments = <String>{};
+      for (final fields in entry.value) {
+        for (final field in [fields.$1, fields.$2]) {
+          for (var i = 0; i < field.length; i++) {
+            for (var j = i + 1; j <= field.length; j++) {
+              final part = field.substring(i, j).trim();
+              if (part.isNotEmpty) fragments.add(part);
+            }
+          }
+        }
+      }
+      for (final part in fragments) {
+        final common = entry.value.every((pair) => pair.$1.contains(part) || pair.$2.contains(part));
+        expect(screen.verifyEvidence([part]), common ? [entry.key] : isNull, reason: '${entry.key} / $part');
+        if (common) {
+          supported++;
+        } else {
+          rejected++;
+        }
+      }
+    }
+    expect([names.length, variants.length, collisions, supported, rejected], [184, 33636, 36, 108, 150]);
   });
 
   test('the printed spelling belongs to the same quoted native label or input value', () {
