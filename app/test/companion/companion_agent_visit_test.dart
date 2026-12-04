@@ -4931,7 +4931,7 @@ void main() {
         reason: 'the same stored revision is consumed, beyond the current UI opportunity as well');
   });
 
-  for (final outcome in ['shown', 'declined', 'corrected', 'forgotten', 'restarted', 'expired', 'replaced', 'replacement declined']) {
+  for (final outcome in ['shown', 'declined', 'corrected', 'forgotten', 'restarted', 'expired', 'replaced', 'replacement declined', 'voice', 'farewell']) {
     test('answer to a screen story followup carries her exact displayed wording: $outcome', () async {
       SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': true});
       const wording = '刚才想到个暗号，我们把那段叫作蓝门牌邮局怎么样？';
@@ -4955,6 +4955,7 @@ void main() {
       );
       visit.attachment.updateCharacter(const CompanionCharacter(name: '伙伴'), const CompanionMoves(),
           sourceKey: companionBundledCharacterKey);
+      if (outcome == 'voice') _screenStoryResident(visit, _AmbientUi());
       final story = _rememberScreenStory(visit, visit.attachment.characterId!, 1,
           '昨天一起看了灯塔开门的画面。', ['灯塔'], at: wall - 86400000);
       visit.memory.changed();
@@ -4993,11 +4994,18 @@ void main() {
         expect(room.showRoomLine(later), room.accepts);
         expect(room.lines.last, room.accepts ? later : wording);
       }
-      await visit.attachment.submit(answer);
+      if (outcome == 'voice') {
+        // The room owns its call while the opaque call page covers its stage.
+        room.visible = false;
+        visit.attachment.observe(room.initiativeView);
+      }
+      final reply = outcome == 'farewell' ? '再见' : answer;
+      await visit.attachment.submit(reply, voiceCall: outcome == 'voice');
       expect(visit.attachment.error, isNull);
       final request = jsonEncode(visit.requests.single);
-      expect(request, contains(answer));
-      final latest = outcome == 'shown' || outcome == 'replacement declined';
+      expect(request, contains(reply));
+      if (outcome == 'voice') expect(_context(visit.requests.single)['window'], 'voice');
+      final latest = ['shown', 'replacement declined', 'voice', 'farewell'].contains(outcome);
       expect(request, latest ? contains(wording) : isNot(contains(wording)));
       if (latest) {
         expect(jsonEncode(_context(visit.requests.single)), contains(wording));
