@@ -470,6 +470,115 @@ void main() {
     });
   }
 
+  for (final (words, op) in [('别看了', 'pause'), ('先别吵', 'mute')]) {
+    for (final external in [false, true]) {
+      testWidgets('a late snapshot respects $op then resumes watching (native action: $external)', (tester) async {
+        const phone = MethodChannel('dsh/phone');
+        const states = MethodChannel('dsh/companion_screen/state');
+        final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final outstanding = <Completer<Map<String, Object?>>>[];
+        final get = Completer<Map<String, Object?>>();
+        var generation = 1;
+        var captures = 0;
+        final deadline = DateTime.now().millisecondsSinceEpoch + 3600000;
+        Map<String, Object?> snapshot({bool enabled = true, int mute = 0, double cost = 0}) => {
+          'enabled': enabled, 'muted_until_ms': mute, 'resident_active': true, 'generation': generation,
+          'frequency': 'live', 'vision_enabled': false, 'today_estimated_cny': cost,
+        };
+        messenger.setMockMethodCallHandler(states, (_) async => null);
+        messenger.setMockMethodCallHandler(phone, (call) async {
+          final args = call.arguments as Map?;
+          if (call.method == 'companionScreenSample') {
+            captures++;
+            return {'status': 'unknown_application'};
+          }
+          if (call.method != 'companionScreenState') return null;
+          final command = args?['op'];
+          if (command == null) return get.future;
+          if (command == 'mute' || command == 'pause') {
+            final pending = Completer<Map<String, Object?>>();
+            outstanding.add(pending);
+            return pending.future;
+          }
+          if (command == 'configure' || command == 'unmute') generation++;
+          return snapshot();
+        });
+        final agent = CompanionAgent(client: http.Client.new, apiKey: () => '');
+        final observer = CompanionScreenObserver(agent: agent);
+        bool quiet() => op == 'pause' ? observer.state.value['enabled'] == false :
+            (observer.state.value['muted_until_ms']! as int) > DateTime.now().millisecondsSinceEpoch;
+        try {
+          observer.start();
+          await tester.pump();
+          final stale = snapshot(cost: 2.5);
+          final refresh = observer.refresh();
+          agent.onScreenUserText!(words);
+          await tester.pump();
+          get.complete(stale);
+          await refresh;
+          expect(observer.state.value['today_estimated_cny'], 2.5);
+          expect(quiet(), isTrue);
+          await tester.pump(const Duration(seconds: 2));
+          expect(captures, 0);
+
+          // A later quiet command owns its field even if the first reply arrives.
+          agent.onScreenUserText!(words);
+          await tester.pump();
+          expect(outstanding, hasLength(2));
+          outstanding.first.complete(snapshot(enabled: op != 'pause', mute: op == 'mute' ? deadline : 0));
+          await tester.pump();
+          await messenger.handlePlatformMessage(states.name,
+              const StandardMethodCodec().encodeSuccessEnvelope(snapshot(cost: 3.5)), (_) {});
+          await tester.pump(const Duration(seconds: 2));
+          expect(observer.state.value['today_estimated_cny'], 3.5);
+          expect(quiet(), isTrue);
+          expect(captures, 0);
+
+          generation++;
+          if (external) {
+            // Other settings can advance the generation without serving this command.
+            await messenger.handlePlatformMessage(states.name,
+                const StandardMethodCodec().encodeSuccessEnvelope(snapshot(cost: 4.5)), (_) {});
+            await tester.pump();
+            expect(quiet(), isTrue);
+            expect(observer.state.value['today_estimated_cny'], 4.5);
+          }
+          generation++;
+          final oldReply = snapshot(enabled: !external && op != 'pause', mute: op == 'mute' ? deadline : 0);
+          if (external) {
+            // Native applied quiet, then the owner chose to watch again in the
+            // float. Both events may deliver the latest snapshot before the RPC reply.
+            generation++;
+            await messenger.handlePlatformMessage(states.name,
+                const StandardMethodCodec().encodeSuccessEnvelope(snapshot(cost: 5.5, mute: op == 'pause' ? 1 : 0)), (_) {});
+            await tester.pump();
+            expect(quiet(), isTrue, reason: 'the later generation alone cannot confirm which command ran');
+          } else if (op == 'pause') {
+            await observer.configure(enabled: true);
+          } else {
+            await observer.unmute();
+          }
+          outstanding.last.complete(oldReply);
+          await tester.pump(const Duration(seconds: 2));
+          expect(observer.state.value['enabled'], isTrue);
+          expect(observer.state.value['muted_until_ms'], external && op == 'pause' ? 1 : 0);
+          expect(captures, 1);
+          if (external) expect(observer.state.value['today_estimated_cny'], 5.5);
+        } finally {
+          if (!get.isCompleted) get.complete(snapshot());
+          for (final reply in outstanding) {
+            if (!reply.isCompleted) reply.complete(snapshot());
+          }
+          observer.dispose();
+          await tester.pump();
+          agent.dispose();
+          messenger.setMockMethodCallHandler(phone, null);
+          messenger.setMockMethodCallHandler(states, null);
+        }
+      });
+    }
+  }
+
   testWidgets('inactive screen polling backs off, skips vision checks and resumes after wake or restart', (tester) async {
     const phone = MethodChannel('dsh/phone');
     const states = MethodChannel('dsh/companion_screen/state');
