@@ -29,10 +29,15 @@ data class RuntimeFrame(
         val keepsReadOnlyText = snapshot.ocrPublication?.let {
             it.sameText(snapshot) && (shown.text == it.readOnlyText || shown.text.startsWith(it.readOnlyText + "\n"))
         } == true
-        val readOnly = if (keepsReadOnlyText) ocrTexts else emptyList()
+        val readOnly = when {
+            keepsReadOnlyText -> ocrTexts
+            snapshot.ocrPublication == null && shown.id == snapshot.id && shown.text == snapshot.text ->
+                formatted.readOnlyOcrTexts
+            else -> emptyList()
+        }
         if (removed.isEmpty() && readOnly == formatted.readOnlyOcrTexts) return copy(snapshot = shown)
         return copy(snapshot = shown,
-            unpublishedOcrTexts = if (keepsReadOnlyText) unpublishedOcrTexts else unpublishedOcrTexts + ocrTexts,
+            unpublishedOcrTexts = unpublishedOcrTexts + (ocrTexts.toSet() - readOnly.toSet()),
             formatted = FormattedScreen(shown.text,
                 formatted.elements.filter { it.coordinate == null }, formatted.textNodes, formatted.poorTree,
                 formatted.keys - removed.map { it.key }.toSet(), formatted.hidden, readOnly))
