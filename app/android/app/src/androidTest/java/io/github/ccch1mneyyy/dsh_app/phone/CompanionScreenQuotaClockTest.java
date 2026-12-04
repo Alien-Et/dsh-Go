@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.test.AndroidTestCase;
 import android.text.TextUtils;
 
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -87,5 +88,42 @@ public class CompanionScreenQuotaClockTest extends AndroidTestCase {
         seed(Collections.nCopies(10, now - 2 * HOUR));
         assertTrue(new ScreenSettings(isolated).reserve("serious"));
         assertEquals(1, times().size());
+    }
+
+    public void testDeniedReservationRetriesTheSameCorrectionAfterWriteFailure() {
+        long future = System.currentTimeMillis() + 48 * HOUR;
+        seed(Collections.nCopies(10, future));
+        List<String> writes = new ArrayList<>();
+        SharedPreferences flaky = (SharedPreferences) Proxy.newProxyInstance(
+                SharedPreferences.class.getClassLoader(), new Class<?>[] {SharedPreferences.class},
+                (proxy, method, args) -> {
+                    if (!method.getName().equals("edit")) return method.invoke(prefs, args);
+                    SharedPreferences.Editor delegate = prefs.edit();
+                    return Proxy.newProxyInstance(SharedPreferences.Editor.class.getClassLoader(),
+                            new Class<?>[] {SharedPreferences.Editor.class}, (editor, call, values) -> {
+                                if (call.getName().equals("putString") && "serious".equals(values[0])) {
+                                    writes.add((String) values[1]);
+                                }
+                                if (call.getName().equals("commit") && writes.size() == 1) return false;
+                                Object result = call.invoke(delegate, values);
+                                return result == delegate ? editor : result;
+                            });
+                });
+        ScreenSettings settings = new ScreenSettings(new ContextWrapper(isolated) {
+            @Override
+            public SharedPreferences getSharedPreferences(String key, int mode) {
+                return flaky;
+            }
+        });
+
+        assertFalse(settings.reserve("serious"));
+        assertEquals(Collections.nCopies(10, future), times());
+        assertFalse(settings.reserve("serious"));
+        assertEquals("retry a failed correction while still at the limit", 2, writes.size());
+        assertEquals(writes.get(0), writes.get(1));
+        assertEquals(writes.get(0), prefs.getString("serious", ""));
+        assertFalse(settings.reserve("serious"));
+        assertFalse(new ScreenSettings(isolated).reserve("serious"));
+        assertEquals(2, writes.size());
     }
 }
