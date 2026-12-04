@@ -48,6 +48,45 @@ internal class PhoneSkillScript private constructor(
         }))
     }
 
+    /** An earlier action can lead to a different field even when its label and selector are reused. */
+    fun matchesRenameTarget(name: String, shown: Map<*, *>): Boolean {
+        val parameter = parameters.find { it.name == name } ?: return false
+        val displayedSteps = shown["steps"] as? List<*> ?: return false
+        return parameter.label == shown["label"] && (document["screen"] ?: "main") == shown["screen"] &&
+            parameterPrefix(name, steps) == parameterPrefix(name, displayedSteps)
+    }
+
+    private fun parameterPrefix(name: String, steps: List<*>): List<Any?> {
+        val prefix = mutableListOf<Any?>()
+        var lastUse = 0
+        for (value in steps) {
+            val step = objectValue(value)
+            var used = false
+            fun shape(node: Any?, depth: Int): Any? {
+                require(depth <= MAX_DEPTH)
+                return when (node) {
+                    is Map<*, *> -> if ("parameter" in node) {
+                        val selected = node["parameter"] == name
+                        if (selected) used = true
+                        mapOf("parameter" to selected) // Another row's alias may have changed independently.
+                    } else node.mapValues { shape(it.value, depth + 1) }
+                    is List<*> -> node.map { shape(it, depth + 1) }
+                    is Int -> node.toLong() // MethodChannel and disk use different integer widths.
+                    else -> node
+                }
+            }
+            val action = shape(step - setOf("expect", "timeout_ms", "optional"), 0)
+            val usedByAction = used
+            used = false
+            val expectation = shape(step["expect"], 0)
+            if (usedByAction || used || step["do"] != "read" && step["do"] != "wait") {
+                prefix.add(listOf(action, expectation.takeIf { used }))
+            }
+            if (usedByAction || used) lastUse = prefix.size
+        }
+        return prefix.subList(0, lastUse)
+    }
+
     fun bind(values: Map<String, String>): PhonePlan {
         require(values.keys == parameters.map { it.name }.toSet()) { "Script parameters do not match." }
         fun fill(value: Any?): Any? = when (value) {

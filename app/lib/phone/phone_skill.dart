@@ -92,6 +92,29 @@ class PhoneSkillScript {
   final List<PhoneSkillScriptParameter> parameters;
   final List<SkillWireMap> steps;
   final List<PhoneSkillScriptApp> apps;
+
+  /// Carry the actions leading up to the last use. Other parameters may be renamed in another view.
+  Map<String, Object?> renameTarget(PhoneSkillScriptParameter parameter) {
+    bool uses(Object? value) => switch (value) {
+      Map() => value['parameter'] == parameter.name || value.values.any(uses),
+      List() => value.any(uses),
+      _ => false,
+    };
+    final end = steps.lastIndexWhere(uses) + 1;
+    return {
+      'label': parameter.label,
+      'screen': screen,
+      'steps': [
+        for (final step in steps.take(end))
+          if (uses(step) || step['do'] != 'read' && step['do'] != 'wait')
+            {
+              for (final entry in step.entries)
+                if (entry.key != 'timeout_ms' && entry.key != 'optional' && (entry.key != 'expect' || uses(entry.value)))
+                  entry.key: entry.value,
+            },
+      ],
+    };
+  }
 }
 
 class PhoneSkill {
