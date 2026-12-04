@@ -17,6 +17,7 @@ import android.content.Intent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Point
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
@@ -26,6 +27,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.EditorInfo
 import io.github.ccch1mneyyy.dsh_app.phone.ActionDeadline
 import io.github.ccch1mneyyy.dsh_app.phone.ActionResult
@@ -1093,7 +1095,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     }
                     val before = clock.count
                     val out = actuator.scroll(node, el.scroll, el.horizontal, list.bounds, cap.screen, direction, dispatchDeadline) {
-                        if (!notificationScrollAllowed(scrollSources, list.bounds) || cancelled(gen) || !allowed()) false
+                        if (!notificationScrollAllowed(list.bounds) || cancelled(gen) || !allowed()) false
                         else if (!canRead(source) || !scrollSourcesAllowed(scrollSources)) {
                             sourceDenied = true
                             false
@@ -1346,8 +1348,18 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         } finally { if (!kept) cap.recycle() }
     }
 
-    private fun notificationScrollAllowed(sources: Set<String>, area: Box): Boolean {
-        if (ProtectedPages.SYSTEM_UI !in sources) return true
+    private fun notificationScrollAllowed(area: Box): Boolean {
+        // A shade or heads-up can appear after the capture. Check the live windows (cheap) and
+        // read the tree only when a system window covers the scroll area.
+        val target = Rect(area.left, area.top, area.right, area.bottom)
+        val covered = try {
+            val bounds = Rect()
+            service.windows.any { window ->
+                window.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
+                    run { window.getBoundsInScreen(bounds); Rect.intersects(bounds, target) }
+            }
+        } catch (_: Throwable) { true }
+        if (!covered) return true
         val fresh = capture()
         try { return !ProtectedPages.ownNotificationIn(fresh.windows, ownPackage, area) }
         finally { fresh.recycle() }
@@ -1545,7 +1557,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 val before = clock.count
                 val out = actuator.scroll(null, 0, a.direction == PhoneAction.Direction.LEFT || a.direction == PhoneAction.Direction.RIGHT,
                     area, screen, a.direction, deadline) {
-                    notificationScrollAllowed(sources, area) && !cancelled(gen) && allowed() && actionSourcesAllowed(sources)
+                    notificationScrollAllowed(area) && !cancelled(gen) && allowed() && actionSourcesAllowed(sources)
                 }
                 // l10n:keep agent screen result
                 if (!out.accepted) return after(before, snap, gen,
@@ -1567,7 +1579,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = true)
             val before = clock.count
             val out = actuator.scroll(r.node, r.el.scroll, r.el.horizontal, r.el.bounds, r.cap.screen, a.direction, deadline) {
-                notificationScrollAllowed(sources, r.el.bounds) && !cancelled(gen) && allowed() && actionSourcesAllowed(sources)
+                notificationScrollAllowed(r.el.bounds) && !cancelled(gen) && allowed() && actionSourcesAllowed(sources)
             }
             // l10n:keep agent screen result
             if (!out.accepted) return after(before, r.snap, gen,
