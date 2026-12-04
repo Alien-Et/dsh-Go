@@ -3248,6 +3248,46 @@ void main() {
     });
   }
 
+  test('a repeated screen aside finishes the glance without spending a line', () async {
+    const words = '刚才那场重逢，镜头给得很慢。';
+    final native = _ScreenSamplePort(frequency: 'normal', seriousPerHour: 10, seriousUsed: 3);
+    final visit = await _Visit.open([
+      _message(words: jsonEncode({'scene': 'video', 'salience': .9, 'busy': false, 'quip': ''})),
+      _message(words: words),
+    ], screenElapsedMilliseconds: () => 100000);
+    final ambient = _AmbientUi();
+    final resident = _screenStoryResident(visit, ambient);
+    await resident.openMemory();
+    visit.memory.store.submitMessage(
+      id: 'screen::11111111-1111-4111-8111-111111111111', role: 'assistant',
+      sessionId: visit.memory.store.lightSessionId, characterId: visit.attachment.characterId,
+      text: words, saidAtUtc: _now, offsetMinutes: 0,
+    );
+    expect(visit.agent.screenLineRepeats(words), isTrue);
+    native.install();
+    final observer = CompanionScreenObserver(agent: visit.agent);
+    try {
+      observer.start();
+      await native.noted.future.timeout(const Duration(seconds: 5));
+      native.releaseNote.complete();
+      await _until(() => native.finished.isNotEmpty || native.samples > 1);
+      expect(native.finished, [{'sample_id': 'screen-sample-1', 'outcome': 'skipped'}]);
+      final probes = native.probes;
+      await _until(() => native.probes > probes || native.samples > 1);
+      expect(native.samples, 1);
+      expect(visit.requests, hasLength(2));
+      expect(ambient.presented, isEmpty);
+      expect(native.seriousUsed, 3);
+    } finally {
+      if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+      observer.dispose();
+      await pumpEventQueue();
+      native.close();
+      resident.close();
+      await visit.close();
+    }
+  });
+
   test('a refused skipped reading leaves the same app eligible', () async {
     final native = _ScreenSamplePort(frequency: 'quiet')..acceptFinish = false;
     final visit = await _Visit.open([
