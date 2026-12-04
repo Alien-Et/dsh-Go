@@ -151,6 +151,7 @@ class PhoneCore(
         // Only Sessions reads/writes acquisition under its registry lock; never a Core-wide grant.
         internal var borrowedMainForBackgroundOpen = false
         internal var operatorWriteRetry: OperatorWriteRetry? = null
+        internal var operatorObservationOnly = false
         @Volatile internal var backgroundOpenConfirmed = false
         // The new plan approval exited before any interpreter step could dispatch.
         @Volatile internal var planPreflightRejected = false
@@ -456,7 +457,7 @@ class PhoneCore(
         }
         val terminal = (interrupted ?: out).let { value ->
             if (owner != null && !current(owner) && value.planResult != null) value.copy(planResult = value.planResult.copy(
-                steps = value.planResult.steps.map { step -> step.copy(observedPostconditions = emptyList(), postconditionClippedSources = emptyList(),
+                recoveryExpectMetAtDispatch = null, steps = value.planResult.steps.map { step -> step.copy(observedPostconditions = emptyList(), postconditionClippedSources = emptyList(),
                     projectionConflicts = emptyList(), clippedSources = emptyList(), inputLabelSources = emptyList(), repairRegionAtDispatch = null,
                     localActions = step.localActions.map { action -> action.copy(resolved = null) }) })) else value
         }.let { withPlanWarnings(it, completion) }
@@ -513,7 +514,7 @@ class PhoneCore(
                 return if (!changed) text else text.filterIndexed { index, _ -> !hidden[index] }.trim().takeIf { it.isNotEmpty() }
             }
             out.copy(text = withoutCollections(out.text).orEmpty(), screen = null, openedPackage = null,
-                planResult = out.planResult?.let { result -> result.copy(screen = null, candidates = emptyList(),
+                planResult = out.planResult?.let { result -> result.copy(screen = null, candidates = emptyList(), recoveryExpectMetAtDispatch = null,
                     message = withoutCollections(result.message), steps = result.steps.map { step -> step.copy(
                         resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null, expectMetAtDispatch = null, repairRegionAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(), inputLabelSources = emptyList(),
                         localActions = step.localActions.map { action -> action.copy(resolved = null) }) }) })
@@ -1016,7 +1017,7 @@ class PhoneCore(
 
             private fun localWait(wait: RuntimeWait, attempted: Set<List<String?>>): RuntimeWait = wait.copy(
                 deadlineElapsedMs = deadlineElapsedMs,
-                onLocalAction = { frame ->
+                onLocalAction = if (call.operatorObservationOnly) null else { frame ->
                     val candidate = LocalDismissCandidates.find(frame)
                     if (candidate == null || localKey(candidate) in attempted || attempted.size >= 3 || interrupted() != null) false
                     else env.policies().let { policy -> policy.autoDismissEnabled && readRefusal(frame.snapshot, policy) == null }
@@ -1100,7 +1101,7 @@ class PhoneCore(
                         candidates = (check as? ConditionCheck.Ambiguous)?.candidates.orEmpty())
                     if (remainingWait() == 0L) return result.copy(
                         waitedFor = WaitedFor.TIMEOUT, yieldedForLocalAction = false, localActions = actions.toList())
-                    val candidate = if (allowMore && attempted.size < 3 && returnedCollectionPolicy?.autoDismissEnabled != false)
+                    val candidate = if (!call.operatorObservationOnly && allowMore && attempted.size < 3 && returnedCollectionPolicy?.autoDismissEnabled != false)
                         LocalDismissCandidates.find(frame) else null
                     val target = candidate?.takeIf { localKey(it) !in attempted }?.takeIf {
                         val policy = env.policies()
@@ -1376,6 +1377,7 @@ class PhoneCore(
             })
             lastOut = lastOut?.let { it.copy(text = filteredReceipt(it.text, policy, screenReadable).orEmpty()) }
             val readable = traced.copy(message = filteredReceipt(traced.message, policy, screenReadable),
+                recoveryExpectMetAtDispatch = traced.recoveryExpectMetAtDispatch.takeIf { dispatchReadable },
                 candidates = if (candidatesReadable) traced.candidates else emptyList(),
                 steps = if (inputLabelsReadable && dispatchReadable && postconditionsReadable) traced.steps else traced.steps.map {
                     it.copy(inputLabel = it.inputLabel.takeIf { inputReadable },
@@ -1390,11 +1392,12 @@ class PhoneCore(
             val it = if (finalSourceRefusal == null) readable else readable.copy(
                 outcome = if (raw.outcome == PlanOutcome.DONE) PlanOutcome.DENIED else raw.outcome,
                 message = finalSourceRefusal!!.message,
-                sourceReadDenied = true,
+                sourceReadDenied = true, recoveryExpectMetAtDispatch = null,
                 steps = readable.steps.map { step -> step.copy(output = null, inputLabel = null, expectMetAtDispatch = null, repairRegionAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(), inputLabelSources = emptyList()) })
             when {
                 !legacy && !current(owner) -> it.copy(outcome = if (it.outcome == PlanOutcome.TIMEOUT) PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                     stoppedAt = it.stoppedAt ?: latestProgress?.currentStep, screen = null, candidates = emptyList(),
+                    recoveryExpectMetAtDispatch = null,
                     steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null, expectMetAtDispatch = null, repairRegionAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(), inputLabelSources = emptyList()) }, message = PhoneTasks.STOPPED_MESSAGE)
                 latestShown != null -> it.copy(screen = latestShown!!.text)
                 else -> it

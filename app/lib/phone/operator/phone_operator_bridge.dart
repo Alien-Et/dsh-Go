@@ -132,6 +132,7 @@ class PhoneOperatorBridge {
       final expectAction = targetSensitivity ? '敏感或风险不明的 tap、提交操作' : '每次 tap'; // l10n:keep model protocol
       final legacy = PhoneOperatorLegacy(
         supportsRun: args['supportsRun'] == true && args['runResultVersion'] is int && args['runResultVersion'] == 1,
+        supportsVerificationWait: args['supportsVerificationWait'] == true,
         call: (name, arguments) async {
           if (task.isCancelled) throw StateError('operator invocation was cancelled');
           final output = _output(

@@ -56,7 +56,7 @@ Future<PhoneOperatorStepResult> _runOne(
     warnings: warnings,
   );
   try {
-    final reply = await native.call('run', {
+    final reply = await native.call(step.verificationOnly ? 'observeForVerification' : 'run', {
       if (before.id.startsWith('b')) 'screen': 'background',
       'steps': [step.json],
     });
@@ -220,11 +220,22 @@ Future<PhoneOperatorStepResult> _runOne(
           warnings: warnings,
         );
       }
+      final expected = step.json['expect'];
+      final absentAtDispatch = reply.expectMetAtDispatch == false && const {'tap', 'type', 'scroll'}.contains(step.action);
       return PhoneOperatorStepResult(
         pendingReceipt ? PhoneOperatorOutcome.unknown : outcome,
         read.screen,
         detail: phoneOperatorUnverifiedWrite,
-        verifyBeforeWrite: true,
+        verifiesWriteEffect: (observed) {
+          // Only the original write's postcondition can confirm its effect on a later public read.
+          if (!absentAtDispatch || expected is! Map<String, Object?> || observed is! _Frame ||
+              before.partial || observed.partial || observed.id[0] != before.id[0]) return false;
+          try {
+            return _matches(expected, observed, before) && _newExpectedState(expected, observed, before);
+          } on _StepStop {
+            return false;
+          }
+        },
         warnings: warnings,
       );
     }

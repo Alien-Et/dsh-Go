@@ -96,6 +96,8 @@ data class PhonePlanResult(
     internal val sourceReadDenied: Boolean = false,
     /** Parser adjustments, separate from execution evidence and action messages. */
     val warnings: List<String> = emptyList(),
+    /** Private singleton recovery receipt. Unknown without an observed dispatch baseline. */
+    internal val recoveryExpectMetAtDispatch: Boolean? = null,
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "outcome" to outcome.wire, "stopped_at" to stoppedAt, "candidates" to candidates.map { it.toJson() },
