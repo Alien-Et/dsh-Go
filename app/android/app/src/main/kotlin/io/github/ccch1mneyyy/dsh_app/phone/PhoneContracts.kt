@@ -211,6 +211,10 @@ interface PhoneDriver {
     /** Opaque task/driver context for a recently delivered id; this is never a native action grant. */
     fun returnedObservationContext(screenId: String): Any? = null
 
+    /** Revokes an expected old context while retaining its current capture privately for final delivery.
+     * A different owner, driver, context or current id must not be adopted. Memory only; no grant is issued. */
+    fun replaceObservationContext(screenId: String, previousContext: Any): Boolean = false
+
     /** Revokes this task binding's returned ids and visual scope after a read refusal. Memory only. */
     fun forgetObservations() {}
 

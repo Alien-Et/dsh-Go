@@ -404,6 +404,67 @@ class PhoneRecentObservationsTest {
         assertEquals(1, physical.actions)
     }
 
+    @Test fun replacingARevokedContextKeepsTheCurrentCapturePrivateAndCancelsOldAdmissions() {
+        for (screen in PhoneScreen.entries) {
+            val tasks = PhoneTasks(); val physical = Driver(screen)
+            val original = owner(tasks); val bound = PhoneTaskObservations(tasks).bind(physical, original)
+            val first = "${screen.prefix}1"; val second = "${screen.prefix}2"
+            val visual: VisualScope = if (screen == PhoneScreen.MAIN) VisualScope.Main(Any(), Any(), 1, "app")
+                else VisualScope.Background("owner", PhoneAppIdentity("app", 1), Any())
+            physical.scope = visual; physical.observationId = first
+            bound.observeReturned(false, false)
+            val context = checkNotNull(bound.returnedObservationContext(first))
+            val reference = checkNotNull(bound.nativeReference(first) { true })
+            assertTrue(tasks.confirmVisualIfCurrent(original, visual))
+            physical.beforeCommit = {
+                physical.observationId = second
+                bound.observe(false, false)
+                assertTrue(bound.replaceObservationContext(second, context))
+                assertNull(bound.returnedObservationContext(first))
+                assertNull(bound.returnedObservationContext(second))
+                assertNull(bound.nativeReference(first) { true })
+                assertNull(bound.nativeReference(second) { true })
+                assertNull(bound.target(second, 1))
+                assertFalse(tasks.hasVisualGrant(original, visual))
+            }
+            assertFalse(bound.perform(PhoneAction.Tap(first, 1)).ok)
+            assertEquals(0, physical.actions)
+            assertFalse(checkNotNull(physical.capturedAllowed)())
+            assertTrue(bound.commitReturnedObservation(second))
+            assertNotSame(context, bound.returnedObservationContext(second))
+            assertNotNull(bound.nativeReference(second) { true })
+            assertNull(bound.target(first, 1))
+            assertFalse(checkNotNull(physical.capturedAllowed)())
+            assertThrows(InterruptedException::class.java) {
+                bound.withRuntimeWait(RuntimeWait({ 100 }, nativeReference = reference)) { fail("old reference revived") }
+            }
+            assertEquals(0, physical.nativeForgetCalls)
+        }
+    }
+
+    @Test fun replacingAContextCannotAdoptAnotherCaptureDriverOwnerOrLifetime() {
+        for (change in listOf("capture", "driver", "owner", "context")) {
+            val tasks = PhoneTasks(); val ledger = PhoneTaskObservations(tasks); val physical = Driver()
+            val original = owner(tasks); val bound = ledger.bind(physical, original)
+            bound.observeReturned(false, false)
+            val context = checkNotNull(bound.returnedObservationContext("s1"))
+            physical.observationId = "s2"
+            bound.observe(false, false)
+            val replacement = if (change == "driver") Driver().also { it.observationId = "s2" } else physical
+            if (change == "capture") replacement.observationId = "s3"
+            if (change == "owner") { tasks.stop("replacement"); tasks.clearStop(); tasks.begin() }
+            if (change == "context") bound.forgetObservations()
+            val current = ledger.bind(replacement, checkNotNull(tasks.activeOwner()))
+            current.observeReturned(false, false)
+            val currentId = replacement.observationId
+            val currentContext = checkNotNull(current.returnedObservationContext(currentId))
+            assertFalse(change, bound.replaceObservationContext("s2", context))
+            assertSame(change, currentContext, current.returnedObservationContext(currentId))
+            assertNotNull(change, current.nativeReference(currentId) { true })
+            assertEquals(0, physical.actions + if (replacement !== physical) replacement.actions else 0)
+        }
+    }
+
     @Test fun aReadRevocationNeverRevivesAnOldReferenceAfterANewObservation() {
         val tasks = PhoneTasks(); val physical = Driver()
         val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))

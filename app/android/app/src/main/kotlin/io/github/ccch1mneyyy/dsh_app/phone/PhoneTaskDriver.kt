@@ -146,6 +146,24 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
             return committed
         }
         override fun returnedObservationContext(screenId: String): Any? = observationContext(screenId, recent = true)
+        override fun replaceObservationContext(screenId: String, previousContext: Any): Boolean {
+            var replaced = false
+            tasks.runIfCurrent(owner) {
+                synchronized(seen) {
+                    val value = seen[driver.screen]
+                    if (value != null && value.driver === driver && value.id == screenId &&
+                        value.owner.taskId == owner.taskId && value.owner.lifecycle == owner.lifecycle &&
+                        value.context === previousContext) {
+                        seen[driver.screen] = Seen(driver, screenId, owner)
+                        // A newly readable capture does not inherit any confirmation from the revoked context.
+                        tasks.syncVisualScope(owner, driver.screen, null)
+                        tasks.syncVisualScope(owner, driver.screen, driver.visualScope(screenId))
+                        replaced = true
+                    }
+                }
+            }
+            return replaced
+        }
         override fun nativeReference(screenId: String, allowed: () -> Boolean): NativeReference? {
             current()
             val original = observationContext(screenId, recent = true) ?: return null

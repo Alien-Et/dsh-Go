@@ -2015,14 +2015,17 @@ class PhoneCore(
             }
             val previousReadable = previous == null || !previous.snapshot.hidden && safety.checkReadSources(policy,
                 previous.snapshot.readPackages + listOfNotNull(previous.snapshot.packageName)) == null
-            if (!previousReadable) {
-                forgetFrames(owner, driver.screen, driver = driver)
-            } else if (!tasks.runIfCurrent(owner) {
-                synchronized(runtimeFrames) {
-                    runtimeFrames[driver.screen] = SeenFrame(owner, driver, snapshot.id, frame?.copy(snapshot = shown),
-                        previous?.copy(snapshot = previous.snapshot.copy(image = null, imageMime = null, focus = null)))
-                }
-            }) throw InterruptedException()
+            val retainedPrevious = previous?.takeIf { previousReadable }
+            if (previousReadable || published?.context?.let { driver.replaceObservationContext(snapshot.id, it) } == true) {
+                if (!tasks.runIfCurrent(owner) {
+                    synchronized(runtimeFrames) {
+                        // The old source was revoked, but this already captured readable screen still awaits delivery.
+                        if (!previousReadable) publishedFrames.remove(driver.screen)
+                        runtimeFrames[driver.screen] = SeenFrame(owner, driver, snapshot.id, frame?.copy(snapshot = shown),
+                            retainedPrevious?.copy(snapshot = retainedPrevious.snapshot.copy(image = null, imageMime = null, focus = null)))
+                    }
+                }) throw InterruptedException()
+            } else forgetFrames(owner, driver.screen, driver = driver)
         }
         return shown
     }

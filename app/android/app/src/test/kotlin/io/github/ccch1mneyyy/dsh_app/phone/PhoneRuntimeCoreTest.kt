@@ -2733,6 +2733,78 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun revokingThePreviousAppKeepsTheAlreadyReadCurrentAppForDelivery() {
+        for (screen in PhoneScreen.entries) for (revokePrevious in listOf(false, true))
+            for (nativeStorage in listOf(false, true)) for (optional in listOf(false, true)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                driver.keepRecentRuntime = true
+                val read = mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false)
+                f.core.call(PhoneToolCatalog.SCREEN, read)
+                val previous = checkNotNull(driver.latest).snapshot.id
+                val bound = f.ledger.bind(driver, checkNotNull(f.tasks.activeOwner()))
+                val previousReference = checkNotNull(bound.nativeReference(previous) { true })
+                val previousContext = checkNotNull(bound.returnedObservationContext(previous))
+                if (revokePrevious) f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+                driver.packageName = "other.app"
+                driver.nativeCommitAvailable = nativeStorage
+                val shown = f.core.call(PhoneToolCatalog.SCREEN, read)
+                val target = checkNotNull(driver.latest).snapshot.id
+                val label = "$screen revokePrevious=$revokePrevious nativeStorage=$nativeStorage optional=$optional"
+                assertFalse(label, shown.isError)
+                assertTrue(label, shown.text.contains("[1]"))
+                assertEquals(label, 2, driver.reads)
+                assertEquals(label, 2, driver.observeCalls)
+                assertTrue(f.actions.isEmpty())
+                assertNotNull(label, bound.returnedObservationContext(target))
+                assertEquals(label, nativeStorage, bound.nativeReference(target) { true } != null)
+                assertEquals(label, !revokePrevious, bound.nativeReference(previous) { true } != null)
+                if (revokePrevious) {
+                    assertNotSame(previousContext, bound.returnedObservationContext(target))
+                    assertThrows(InterruptedException::class.java) {
+                        bound.withRuntimeWait(RuntimeWait({ 100 }, nativeReference = previousReference)) {
+                            fail("revoked app reference was revived by the new readable app")
+                        }
+                    }
+                } else assertSame(previousContext, bound.returnedObservationContext(target))
+                f.tasks.approve("other.app")
+                val result = f.runOn(screen, mapOf("do" to "tap",
+                    "on" to mapOf("screen" to target, "id" to 1), "optional" to optional))
+                assertEquals(label, if (nativeStorage) "done" else "denied", result["outcome"])
+                assertEquals(label, false, steps(result).single()["skipped"] ?: false)
+                assertEquals(label, if (nativeStorage) 1 else 0, f.actions.size)
+                assertEquals(label, if (nativeStorage) 6 else 3, driver.reads)
+                assertTrue(f.prompts.isEmpty())
+                if (!nativeStorage) assertTrue(f.lastOutput!!.text.contains("编号授权已不可用"))
+            }
+    }
+
+    @Test fun anUnreadableCurrentAppCannotBeRetainedWhenThePreviousAppWasRevoked() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.keepRecentRuntime = true
+            val read = mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false)
+            f.core.call(PhoneToolCatalog.SCREEN, read)
+            val previous = checkNotNull(driver.latest).snapshot.id
+            val bound = f.ledger.bind(driver, checkNotNull(f.tasks.activeOwner()))
+            val reference = checkNotNull(bound.nativeReference(previous) { true })
+            f.policies = f.policies.copy(denyPackages = listOf("sample.app", "other.app"))
+            driver.packageName = "other.app"
+            val shown = f.core.call(PhoneToolCatalog.SCREEN, read)
+            val current = checkNotNull(driver.latest).snapshot.id
+            assertTrue(shown.isError)
+            assertFalse(shown.text.contains("[1]"))
+            assertEquals(2, driver.reads)
+            for (id in listOf(previous, current)) {
+                assertNull(bound.returnedObservationContext(id))
+                assertNull(bound.nativeReference(id) { true })
+            }
+            assertThrows(InterruptedException::class.java) {
+                bound.withRuntimeWait(RuntimeWait({ 100 }, nativeReference = reference)) { fail("refused source revived") }
+            }
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
     @Test fun aDeliveredFrameWithoutNativeStorageStillRefusesOptionalNumberedActions() {
         for (screen in PhoneScreen.entries) for (previous in listOf(false, true))
             for (optional in listOf(false, true)) Fixture().use { f ->
