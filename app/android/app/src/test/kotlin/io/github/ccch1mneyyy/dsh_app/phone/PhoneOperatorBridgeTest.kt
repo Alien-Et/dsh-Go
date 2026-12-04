@@ -1068,7 +1068,8 @@ class PhoneOperatorBridgeTest {
         val main = drivers.getValue(PhoneScreen.MAIN)
         val box = Box(0, 0, 400, 800)
         fun frame(id: String, label: String): RuntimeFrame {
-            val button = UiNode(ref = 1, className = "android.widget.Button", text = label, clickable = true, bounds = box)
+            val button = UiNode(ref = 1, className = "android.widget.Button", text = label,
+                viewId = if (label == "Not now") "example.app:id/dismiss" else "example.app:id/ready", clickable = true, bounds = box)
             val page = ScreenFormat.format(ScreenInput(id, "Example", "example.app", 400, 800, false,
                 listOf(UiWindow(1, WindowKind.APP, "example.app", null, box, UiNode(bounds = box, children = listOf(button))))))
             return RuntimeFrame(ScreenSnapshot(id, page.text, "Example", "example.app"), page,
