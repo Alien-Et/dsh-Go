@@ -383,6 +383,8 @@ class PhoneCore(
         "本次手机调用总期限已到，已停止继续操作；已开始的步骤可能已有部分效果，请先核对，不要自动重试。", // l10n:keep
         error = true, summary = summary, decision = "timeout")
 
+    private data class WorkerCheckpoint(val progress: RuntimeProgress, val inputReceipt: String? = null)
+
     private fun runCall(name: String, args: Args, callOwner: AtomicReference<PhoneTasks.Owner?>, prepared: PreparedCall? = null,
                         executionWorker: SerialWorker = worker, remainingMs: () -> Long = { MAX_TOTAL_MS },
                         deadlineReached: () -> Boolean? = { null }, deadlineElapsedMs: Long? = null): ToolOutput {
@@ -395,8 +397,8 @@ class PhoneCore(
             return if (warnings.isEmpty()) it else ToolOutput(modelPlanText(stopped, emptyList()), it.isError)
                 .also { reply -> reply.nativePlanResult = stopped }
         }
-        val progress = AtomicReference<RuntimeProgress?>(
-            if (name == PhoneToolCatalog.RUN) RuntimeProgress(1, null, emptyList()) else null)
+        val progress = AtomicReference<WorkerCheckpoint?>(
+            if (name == PhoneToolCatalog.RUN) WorkerCheckpoint(RuntimeProgress(1, null, emptyList())) else null)
         val systemReceipt = AtomicReference<Out?>(null)
         val remaining = remainingMs()
         val workerOutcome = if (remaining <= 0) {
@@ -442,11 +444,14 @@ class PhoneCore(
         }
         // A later owner check can reject delivery after the system already returned a receipt.
         // Keep only that text and its audit identity, never a retired owner's screen or numbers.
-        val out = if (outcome is SerialWorker.Outcome.Done) completed else systemReceipt.get()?.let { receipt ->
+        val checkpoint = if (outcome is SerialWorker.Outcome.Done) null else progress.get()
+        val out = if (outcome is SerialWorker.Outcome.Done) completed else (
+            checkpoint?.inputReceipt?.let { Out(it, summary = PhoneToolCatalog.TYPE) } ?: systemReceipt.get()
+        )?.let { receipt ->
             completed.copy(text = listOf(completed.text, receipt.text).filter { it.isNotEmpty() }.joinToString("\n"),
                 app = receipt.app, summary = receipt.summary)
         } ?: completed
-        val interrupted = if (outcome is SerialWorker.Outcome.Done) null else progress.get()?.let {
+        val interrupted = checkpoint?.progress?.let {
             val result = PhonePlanResult(if (out.decision == "timeout") PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                 it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null,
                     expectMetAtDispatch = null, repairRegionAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(), inputLabelSources = emptyList(), localActions = step.localActions.map { action -> action.copy(resolved = null) }) },
@@ -590,7 +595,7 @@ class PhoneCore(
     }
 
     private fun execute(name: String, a: Args, scope: SerialWorker.Scope, callOwner: AtomicReference<PhoneTasks.Owner?>,
-                        prepared: PreparedCall?, progress: ((RuntimeProgress) -> Unit)? = null,
+                        prepared: PreparedCall?, progress: ((WorkerCheckpoint) -> Unit)? = null,
                         systemReceipt: ((Out) -> Unit)? = null,
                         completion: PlanCallCompletion? = null, deadline: DispatchDeadline, deadlineElapsedMs: Long?): Out {
         val admitted = callOwner.get()
@@ -762,7 +767,7 @@ class PhoneCore(
 
     private fun runPlan(call: PreparedCall, scope: SerialWorker.Scope, owner: PhoneTasks.Owner,
                         deadline: DispatchDeadline, deadlineElapsedMs: Long?, legacy: Boolean = false,
-                        progress: ((RuntimeProgress) -> Unit)? = null, systemReceipt: ((Out) -> Unit)? = null): Out {
+                        progress: ((WorkerCheckpoint) -> Unit)? = null, systemReceipt: ((Out) -> Unit)? = null): Out {
         if (call.planCompletion?.begin() == false) return stoppedOut(PhoneToolCatalog.RUN)
         val plan = checkNotNull(call.runtimePlan)
         val started = env.nowMs()
@@ -772,11 +777,10 @@ class PhoneCore(
         var latestShown: ScreenSnapshot? = null
         var latestProgress: RuntimeProgress? = null
         var inputReceipt: Pair<Int, String>? = null
-        fun publishInputReceipt(step: Int, message: String) {
+        fun rememberInputReceipt(step: Int, message: String) {
             val prior = inputReceipt?.takeIf { it.first == step }?.second
             val receipt = listOfNotNull(prior, message).joinToString("\n")
             inputReceipt = step to receipt
-            systemReceipt?.invoke(Out(receipt, summary = PhoneToolCatalog.TYPE))
         }
         val localHistory = mutableMapOf<Int, List<LocalActionResult>>()
         val localReceipts = mutableMapOf<Int, PlanStepResult>()
@@ -786,7 +790,10 @@ class PhoneCore(
         }
         fun updateProgress(state: RuntimeProgress) {
             latestProgress = state
-            progress?.invoke(state.copy(steps = localSteps(state.steps)))
+            val receipt = inputReceipt?.takeIf { it.first == state.currentStep }?.second
+            // The caller can return while the worker is still alive. Publish acknowledgement and
+            // completed-row status together, and retire this receipt when the interpreter advances.
+            progress?.invoke(WorkerCheckpoint(state.copy(steps = localSteps(state.steps)), receipt))
         }
         fun localCheckpoint(actions: List<LocalActionResult>, receipt: RuntimeDispatch? = null) {
             val state = latestProgress ?: return
@@ -796,7 +803,7 @@ class PhoneCore(
                 state.steps.lastOrNull { it.step == state.currentStep && !it.completed }?.let { step ->
                     // The primary action returned DONE before the auxiliary dismissal starts.
                     if (step.action == PhoneToolCatalog.TYPE)
-                        publishInputReceipt(step.step, "输入操作已获系统确认。") // l10n:keep
+                        rememberInputReceipt(step.step, "输入操作已获系统确认。") // l10n:keep
                     val recordable = step.targetRecordable && receipt.targetRecordable
                     localReceipts[state.currentStep] = step.copy(completed = true, output = receipt.output,
                         targetSensitive = receipt.targetSensitive, inputLabel = receipt.inputLabel,
@@ -804,7 +811,7 @@ class PhoneCore(
                 }
             }
             localHistory[state.currentStep] = actions.toList()
-            progress?.invoke(state.copy(steps = localSteps(state.steps)))
+            updateProgress(state)
         }
         val collectedSources = mutableSetOf<String>()
         val inputSources = mutableSetOf<String>()
@@ -1259,7 +1266,9 @@ class PhoneCore(
                     if (tapped.value.error)
                         return stopped("输入前的点击未完成，没有继续输入；请核对新屏幕。") // l10n:keep
                     // Preserve a confirmed preparation if the following input loses its receipt.
-                    publishInputReceipt(checkNotNull(latestProgress).currentStep, "输入前的点击已获系统确认。") // l10n:keep
+                    val state = checkNotNull(latestProgress)
+                    rememberInputReceipt(state.currentStep, "输入前的点击已获系统确认。") // l10n:keep
+                    updateProgress(state)
                     var fresh = outFrame(tapped.value)
                         ?: return stopped("点击后没有取得可定位的新屏幕，没有输入；请先看新屏幕。") // l10n:keep
                     if (!fresh.complete || !fresh.targetComplete || fresh.formatted.hidden != 0) {
