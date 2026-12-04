@@ -370,6 +370,95 @@ void main() {
     });
   }
 
+  testWidgets('a retained banner receives outcomes only from its current container', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final native = _Native()..install();
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final sinks = <String, MockStreamHandlerEventSink>{};
+    final handshakes = <String>[];
+    final runtime = _Runtime();
+    ProviderContainer scope(String name) {
+      final events = EventChannel('test/skill-outcomes/$name');
+      messenger.setMockStreamHandler(
+        events,
+        MockStreamHandler.inline(
+          onListen: (_, sink) {
+            handshakes.add('listen:$name');
+            sinks[name] = sink;
+          },
+          onCancel: (_) => handshakes.add('cancel:$name'),
+        ),
+      );
+      addTearDown(() => messenger.setMockStreamHandler(events, null));
+      return ProviderContainer(
+        overrides: [
+          phoneChannelProvider.overrideWithValue(PhoneChannel(events: events)),
+          runtimeBridgeProvider.overrideWithValue(runtime),
+        ],
+      );
+    }
+
+    final old = scope('old'), current = scope('current');
+    final selected = ValueNotifier(old);
+    try {
+      old.read(phoneSkillsProvider);
+      current.read(phoneSkillsProvider);
+      await tester.pumpWidget(
+        goldenApp(
+          brightness: Brightness.light,
+          home: Scaffold(
+            body: ValueListenableBuilder<ProviderContainer>(
+              valueListenable: selected,
+              builder: (_, container, child) => UncontrolledProviderScope(container: container, child: child!),
+              child: const PhoneSkillBanner(sessionId: _remoteSession),
+            ),
+          ),
+        ),
+      );
+      await _flush(tester);
+      final banner = tester.element(find.byType(PhoneSkillBanner));
+      expect(handshakes, unorderedEquals(['listen:old', 'listen:current']));
+      expect(native.reads, 2);
+      selected.value = current;
+      await _flush(tester);
+      expect(tester.element(find.byType(PhoneSkillBanner)), same(banner));
+      expect(native.reads, 2);
+
+      Future<bool> visibleFrom(String name) async {
+        sinks[name]!.success({
+          'type': 'skillOutcome',
+          'name': 'phone-$name',
+          'display': name,
+          'state': 'active',
+          'change': 'promoted',
+          'from': {'sessionId': _remoteSession, 'taskId': 7},
+        });
+        await _flush(tester);
+        final shown = find.textContaining(name).evaluate().isNotEmpty;
+        if (shown) {
+          ScaffoldMessenger.of(banner).removeCurrentSnackBar();
+          await _flush(tester);
+        }
+        return shown;
+      }
+
+      final oldShown = await visibleFrom('old');
+      final currentShown = await visibleFrom('current');
+      expect((oldShown, currentShown), (false, true));
+      expect(handshakes, unorderedEquals(['listen:old', 'listen:current']));
+      expect(native.reads, 4);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      old.dispose();
+      current.dispose();
+      await _flush(tester);
+      selected.dispose();
+      native.uninstall();
+      await runtime.stream.close();
+    }
+  });
+
   testWidgets('a retired initial read cannot add another skill event subscription', (tester) async {
     final native = _Native();
     final old = native.holdRead();

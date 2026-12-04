@@ -27,10 +27,15 @@ class PhoneSkillBanner extends ConsumerStatefulWidget {
 }
 
 class _PhoneSkillBannerState extends ConsumerState<PhoneSkillBanner> {
+  Stream<PhoneSkillOutcomeEvent>? _source;
   StreamSubscription<PhoneSkillOutcomeEvent>? _outcomes;
 
   void _listen() {
-    _outcomes ??= ref.read(phoneSkillsProvider.notifier).outcomes.listen((event) {
+    final source = ref.read(phoneSkillsProvider.notifier).outcomes;
+    if (_source == source) return;
+    unawaited(_outcomes?.cancel());
+    _source = source;
+    _outcomes = source.listen((event) {
       if (event.from.sessionId == widget.sessionId) _note(event);
     });
   }
