@@ -100,18 +100,14 @@ class PhoneSkillScript {
       List() => value.any(uses),
       _ => false,
     };
-    final end = steps.lastIndexWhere(uses) + 1;
+    final last = steps.lastIndexWhere(uses);
     return {
       'label': parameter.label,
       'screen': screen,
+      'apps': [for (final app in apps) app.packageName],
       'steps': [
-        for (final step in steps.take(end))
-          if (uses(step) || step['do'] != 'read' && step['do'] != 'wait')
-            {
-              for (final entry in step.entries)
-                if (entry.key != 'timeout_ms' && entry.key != 'optional' && (entry.key != 'expect' || uses(entry.value)))
-                  entry.key: entry.value,
-            },
+        ...steps.take(last < 0 ? 0 : last),
+        if (last >= 0) Map.of(steps[last])..removeWhere((key, value) => key == 'expect' && !uses(value)),
       ],
     };
   }

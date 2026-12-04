@@ -53,14 +53,14 @@ internal class PhoneSkillScript private constructor(
         val parameter = parameters.find { it.name == name } ?: return false
         val displayedSteps = shown["steps"] as? List<*> ?: return false
         return parameter.label == shown["label"] && (document["screen"] ?: "main") == shown["screen"] &&
+            apps.map { it.packageName }.toSet() == (shown["apps"] as? List<*>)?.toSet() &&
             parameterPrefix(name, steps) == parameterPrefix(name, displayedSteps)
     }
 
     private fun parameterPrefix(name: String, steps: List<*>): List<Any?> {
         val prefix = mutableListOf<Any?>()
         var lastUse = 0
-        for (value in steps) {
-            val step = objectValue(value)
+        fun append(stage: Any?) {
             var used = false
             fun shape(node: Any?, depth: Int): Any? {
                 require(depth <= MAX_DEPTH)
@@ -75,14 +75,14 @@ internal class PhoneSkillScript private constructor(
                     else -> node
                 }
             }
-            val action = shape(step - setOf("expect", "timeout_ms", "optional"), 0)
-            val usedByAction = used
-            used = false
-            val expectation = shape(step["expect"], 0)
-            if (usedByAction || used || step["do"] != "read" && step["do"] != "wait") {
-                prefix.add(listOf(action, expectation.takeIf { used }))
-            }
-            if (usedByAction || used) lastUse = prefix.size
+            prefix.add(shape(stage, 0))
+            if (used) lastUse = prefix.size
+        }
+        for (value in steps) {
+            val step = objectValue(value)
+            val optional = step["optional"] == true
+            if (step["do"] != "read") append(listOf(optional, step - setOf("expect", "timeout_ms", "optional")))
+            step["expect"]?.let { append(listOf(optional, mapOf("expect" to it))) }
         }
         return prefix.subList(0, lastUse)
     }

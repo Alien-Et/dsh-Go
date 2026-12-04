@@ -98,6 +98,7 @@ Map<String, Object?> _request(String parameter, String next) {
     'expectedTarget': {
       'label': scope ? '范围' : '搜索词',
       'screen': 'main',
+      'apps': ['example.app'],
       'steps': [
         if (scope)
           {

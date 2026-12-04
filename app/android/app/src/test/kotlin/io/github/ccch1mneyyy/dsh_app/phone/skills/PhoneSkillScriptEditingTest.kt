@@ -120,7 +120,7 @@ class PhoneSkillScriptEditingTest {
         val restored = s.get(name)
         fun renameFrom(label: String, field: String) = call("skills.renameScriptParameter", s,
             mapOf("parameter" to key, "newName" to "searchValue", "expectedTarget" to
-                mapOf("label" to label, "screen" to "main", "steps" to listOf(step(field)))))
+                mapOf("label" to label, "screen" to "main", "apps" to emptyList<String>(), "steps" to listOf(step(field)))))
         fails("changed") { renameFrom("Keyword", "keyword") }
         fails("changed") { renameFrom("Category", "keyword") } // Same label, different input.
         fails("changed") { renameFrom("Keyword", "category") } // Same input, different observed label.
@@ -142,10 +142,14 @@ class PhoneSkillScriptEditingTest {
         val program = PhoneSkillScript.parse(mapOf("version" to 1, "revision" to 1,
             "parameters" to listOf(mapOf("name" to "query", "label" to "")), "steps" to actual,
             "apps" to emptyList<Any>()))
-        fun matches(steps: List<Map<String, Any?>>) = program.matchesRenameTarget("query",
-            mapOf("label" to "", "screen" to "main", "steps" to steps))
+        fun matches(steps: List<Map<String, Any?>>, apps: List<String> = emptyList()) = program.matchesRenameTarget("query",
+            mapOf("label" to "", "screen" to "main", "apps" to apps, "steps" to steps))
         assertFalse(matches(listOf(open("example.mail"), actual[1], type)))
         assertFalse(matches(listOf(actual[0], enter("example:id/search"), type)))
+        assertFalse(matches(actual, listOf("example.other")))
+        val title = mapOf("exists" to mapOf("text" to "New folder"))
+        assertFalse(matches(listOf(actual[0], actual[1] + ("expect" to title), type)))
+        assertFalse(matches(listOf(actual[0], actual[1], mapOf("do" to "wait", "until" to title), type)))
         val tap = mapOf("do" to "tap", "on" to mapOf("text" to "Expand"))
         val read = mapOf("do" to "read")
         val reorderedType = type.entries.reversed().associate { it.key to it.value }
@@ -159,9 +163,11 @@ class PhoneSkillScriptEditingTest {
         val first = install(s, shown.toMap())
         val originalSteps = shown.steps
         // No references to query in the last step: its literal "query" is ordinary text.
-        val target = mapOf("label" to "Search query", "screen" to "background", "steps" to originalSteps.dropLast(1))
-        val tweaked = originalSteps.first() + mapOf("timeout_ms" to 1000, "optional" to true)
+        val target = mapOf("label" to "Search query", "screen" to "background", "apps" to listOf("example.app"),
+            "steps" to originalSteps.dropLast(1))
+        val tweaked = originalSteps.first() + mapOf("timeout_ms" to 1000, "optional" to false)
         val next = shown.toMap() + mapOf("revision" to 8,
+            "apps" to listOf(mapOf("package" to "example.app", "version" to 4, "signature" to "updated")),
             "steps" to listOf(mapOf("do" to "read"), tweaked) + originalSteps.drop(1))
         val update = s.putDraft(first.document, PhoneSkillOrigin("chat", 8), first.targetSnapshot(), script = next)
         call("skills.accept", s, mapOf("draftId" to update.id))
