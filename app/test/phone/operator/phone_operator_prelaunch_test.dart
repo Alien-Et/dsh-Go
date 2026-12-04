@@ -595,6 +595,70 @@ void main() {
     }
   });
 
+  test('a recovery plan can check an attested open without dispatching it again', () async {
+    const package = 'org.dsh.maps';
+    const unsupported = {'exists': {'view_id': 'org.dsh.maps:id/search'}};
+    const visible = {'exists': {'text': 'Next'}};
+    final page = after.replaceFirst('共 1 项', '共 1 项（歧义原文加引号）');
+    for (final (app, condition, refresh, twice, release) in <(String, Map<String, Object?>?, bool, bool, bool)>[
+      ('Maps', unsupported, false, false, false),
+      (package, null, false, false, false),
+      ('Maps', visible, false, false, true),
+      (package, visible, true, false, false),
+      ('Maps', visible, false, true, false),
+      ('org.dsh.settings', null, false, false, true),
+    ]) {
+      final initial = PhoneOperatorScreen(before);
+      final task = PhoneOperatorCancellation();
+      final calls = <String>[], requests = <Map>[];
+      final adapter = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (tool, arguments) async {
+          if (tool == 'openPackage') {
+            calls.add(tool);
+            return PhoneOperatorToolOutput(page, openedPackage: package);
+          }
+          final step = (arguments['steps'] as List).single;
+          calls.add("$tool ${step['app']}");
+          return nativePlan('open', done);
+        },
+      );
+      final launch = PhoneOperatorPrelaunch((
+        label: 'Maps',
+        package: package,
+      ), () => adapter.openForPlan(package, initial, task, background: false));
+      final result = await runPhoneOperator(
+        goal: '打开地图并核对搜索页',
+        initialScreen: initial,
+        maxSteps: 4,
+        timeBudget: const Duration(seconds: 5),
+        cancellation: task,
+        prelaunch: launch,
+        observeForRequest: (current, _) async => refresh && requests.length == 1
+            ? PhoneOperatorStepResult(PhoneOperatorOutcome.done, PhoneOperatorScreen(page.replaceFirst('s2', 's4')))
+            : null,
+        execute: adapter.execute,
+        request: (_, input, _) async* {
+          requests.add(jsonDecode(input) as Map);
+          if (requests.length == 1) {
+            launch.modelSent();
+            yield '${jsonEncode({'do': 'open', 'app': 'Maps', 'expect': unsupported})}\n{"handoff":"旧尾部"}\n';
+            return;
+          }
+          final retry = jsonEncode({'do': 'open', 'app': app, 'expect': ?condition});
+          yield '$retry\n${twice ? '$retry\n' : ''}{"handoff":"新计划继续"}\n';
+        },
+      );
+      final different = app == 'org.dsh.settings';
+      expect(requests, hasLength(2));
+      expect((requests.last['warnings'] as List).single, contains('预期未核实'));
+      expect(calls, ['openPackage', if (different) 'run org.dsh.settings']);
+      expect(result.confirmedActions, ['open', if (different) 'open']);
+      expect(result.steps, hasLength(different ? 2 : 1));
+      expect(result.reason, release ? '新计划继续' : contains('不要重复打开'));
+    }
+  });
+
   test('only reliable background rows can prove the page reached by a background open', () async {
     const package = 'org.dsh.maps';
     const header = '屏幕 b2 · 后台屏 · Maps · 竖屏 · 键盘收起 · 共 1 项';

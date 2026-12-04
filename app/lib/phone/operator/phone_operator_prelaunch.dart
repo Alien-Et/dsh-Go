@@ -5,6 +5,11 @@ import 'phone_operator_loop.dart';
 import 'phone_operator_plan.dart';
 
 typedef PhoneLaunchApp = ({String label, String package});
+typedef PhoneOperatorOpenRecovery = ({
+  PhoneLaunchApp app,
+  PhoneOperatorScreen screen,
+  bool Function(Map<String, Object?>) verifies,
+});
 
 /// Match only complete, unfiltered native listings. An app named in quoted data
 /// or a negative clause does not authorize an optimistic open.
@@ -113,8 +118,9 @@ class PhoneOperatorPrelaunch {
     Stream<PhoneOperatorCommand> stream,
     PhoneOperatorCancellation round,
     PhoneOperatorScreen requestScreen,
-    void Function(PhoneOperatorStepResult) record,
-  ) async* {
+    void Function(PhoneOperatorStepResult) record, {
+    void Function(PhoneOperatorOpenRecovery)? onUnverifiedOpen,
+  }) async* {
     final commands = StreamIterator(stream);
     final cancelled = Completer<void>();
     final unlink = round.onCancel(cancelled.complete);
@@ -147,14 +153,19 @@ class PhoneOperatorPrelaunch {
       var first = true;
       while (ready && !round.isCancelled) {
         final command = commands.current;
-        if (command is PhoneOperatorStep && _numbered(command.json)) return;
         if (command is PhoneOperatorStep && command.action == 'open') {
           final json = command.json;
           if (!first || json['app'] != app.package && json['app'] != app.label) return;
           final condition = json['expect'] as Map<String, Object?>?;
-          if (condition != null && result.openExpectationMet?.call(condition, requestScreen) != true) return;
+          bool verifies(Map<String, Object?> expected) =>
+              !_numbered(expected) && result.openExpectationMet?.call(expected, requestScreen) == true;
+          if (condition != null && !verifies(condition)) {
+            onUnverifiedOpen?.call((app: app, screen: result.screen, verifies: verifies));
+            return;
+          }
           // The attested native open already ran. Only its verified tail is eligible for dispatch.
         } else {
+          if (command is PhoneOperatorStep && _numbered(command.json)) return;
           yield command;
         }
         first = false;

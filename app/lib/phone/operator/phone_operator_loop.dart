@@ -185,6 +185,9 @@ Future<PhoneOperatorResult> runPhoneOperator({
   }
 
   var verificationPending = false;
+  PhoneOperatorOpenRecovery? unverifiedOpen;
+  var reusedOpen = false;
+  const openConditionUnverified = '目标应用已打开，但打开步骤的预期未核实。请核对当前屏幕，不要重复打开。'; // l10n:keep
   String? previousFailure;
   var consecutiveFailures = 0;
   String? openStopNotice;
@@ -260,6 +263,9 @@ Future<PhoneOperatorResult> runPhoneOperator({
                     // A canvas OPEN and its required image capture form one post-open observation.
                     repeatedScreens = !seen.add(result.screen.identity) && !result.replanAfterOpen ? 1 : 0;
                   }
+                }, onUnverifiedOpen: (recovery) {
+                  unverifiedOpen = recovery;
+                  context.warnings.add(openConditionUnverified);
                 }),
         );
         plan:
@@ -279,6 +285,21 @@ Future<PhoneOperatorResult> runPhoneOperator({
               if (verificationPending && step.action != 'read' && step.action != 'wait') {
                 return handoff(phoneOperatorUnverifiedWrite);
               }
+              final recovery = unverifiedOpen;
+              if (recovery != null &&
+                  step.action == 'open' &&
+                  (step.json['app'] == recovery.app.package || step.json['app'] == recovery.app.label)) {
+                final condition = step.json['expect'] as Map<String, Object?>?;
+                if (reusedOpen ||
+                    !identical(context.current, recovery.screen) ||
+                    condition == null ||
+                    !recovery.verifies(condition)) {
+                  return handoff(openConditionUnverified);
+                }
+                // The recovery plan may use its own proven condition, without issuing another OPEN.
+                reusedOpen = true;
+                continue plan;
+              }
               if (context.steps.length >= maxSteps) {
                 return handoff('步数预算已用完'); // l10n:keep
               }
@@ -294,6 +315,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
               context.warnings.addAll(result.warnings);
               if (result.outcome == PhoneOperatorOutcome.done || result.actionConfirmed) {
                 context.confirmedActions.add(step.action);
+                if (step.action != 'read' && step.action != 'wait') unverifiedOpen = null;
               }
               final summary = _summary(step, result);
               context.record(
