@@ -1316,6 +1316,8 @@ class BackgroundDisplay internal constructor(
         val indent = response.getIntArray(Proto.A_INDENT) ?: IntArray(n)
         val bounds = response.getIntArray(Proto.A_BOUNDS)?.takeIf { it.size == n * 4 }
         val native = BackgroundTargetMatch.native(n, response::get)
+        // Declared native metadata cannot silently fall back to the older three-field protocol.
+        if (response.containsKey(Proto.ELEMENT_MATCH_VERSION) && native == null) return emptyList()
         val out = ArrayList<Element>(n)
         for (i in 0 until n) {
             val lbl = label[i].orEmpty()
