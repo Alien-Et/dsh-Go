@@ -6134,13 +6134,15 @@ void main() {
     }
     final saved = jsonDecode(prefs.getString('companion_sessions')!) as Map;
     expect(saved.keys, ['local:local']);
-    final cold = await _FirstScreenVisit.open(loadSavedBindings: true);
-    // Use the same surviving row in the reopened controlled phone store.
-    final reloaded = cold.screen(1, _now - 1000, host: room);
-    expect(reloaded['id'], earlier['id']);
-    await cold.visit.attachment.submit('继续。');
-    expect(cold.peer.prompts.single.session, room);
-    expect(cold.writes, isEmpty);
+    // Reopen the persisted bindings while keeping the original phone archive,
+    // role and source row. No replacement message or archive is constructed.
+    setup.visit.container.invalidate(companionSessionsProvider);
+    final cold = setup.visit.container.read(companionSessionsProvider.notifier);
+    await cold.ready;
+    expect(setup.visit.memory.store.messages().single['id'], earlier['id']);
+    await setup.visit.attachment.submit('继续。');
+    expect(setup.peer.prompts.single.session, room);
+    expect(setup.writes, isEmpty);
   }, _Loopback()));
 
   for (final sharedRoom in [false, true]) {
