@@ -25,6 +25,18 @@ void main() {
     expect(companionScreenLineWords(spoken), spoken);
   });
 
+  test('parsed and direct screen speech keep broken characters apart across removed marks', () {
+    for (final (input, shown) in [
+      ('灯\uD83D[表情:开心]\uDC0B塔', '灯��塔'),
+      ('灯\uD83D\u0000\uDC0B塔', '灯��塔'),
+      ('灯🐋塔', '灯🐋塔'),
+    ]) {
+      final reading = CompanionScreenReading.parse({'quip': input})!;
+      expect(companionScreenLineWords(reading.quip), shown);
+      expect(companionScreenLineWords(input), shown);
+    }
+  });
+
   test('glances follow the chosen frequency; only quiet backs off, and a newer user reply resets it', () {
     final beforeAnyScreenLine = CompanionScreenPace()
       ..cheapStarted(0)
