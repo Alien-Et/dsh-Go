@@ -165,19 +165,16 @@ class CompanionScreenObserver {
     final enabledCommand = enabled == null ? null : ++_enabledCommand;
     // Turning watching back on after a pause also ends native quiet.
     final muteCommand = enabled == true ? ++_muteCommand : null;
-    _acceptState(
-      await _channel.invokeMethod<Object?>('companionScreenState', {
-        'op': 'configure',
-        'enabled': ?enabled,
-        'frequency': ?frequency,
-        'excluded_packages': ?excludedPackages,
-        'serious_per_hour': ?seriousPerHour,
-        'vision_enabled': ?visionEnabled,
-        'vision_selection': ?visionSelection,
-        'vision_host': ?visionHost,
-      }),
-      enabledCommand: enabledCommand, muteCommand: muteCommand, resume: enabled == true,
-    );
+    await _sendSetting({
+      'op': 'configure',
+      'enabled': ?enabled,
+      'frequency': ?frequency,
+      'excluded_packages': ?excludedPackages,
+      'serious_per_hour': ?seriousPerHour,
+      'vision_enabled': ?visionEnabled,
+      'vision_selection': ?visionSelection,
+      'vision_host': ?visionHost,
+    }, enabledCommand: enabledCommand, muteCommand: muteCommand, resume: enabled == true);
     await _refreshVision();
   }
 
@@ -191,8 +188,7 @@ class CompanionScreenObserver {
   Future<void> unmute() async {
     if (!_disposed) {
       final command = ++_muteCommand;
-      _acceptState(await _channel.invokeMethod<Object?>('companionScreenState', const {'op': 'unmute'}),
-          muteCommand: command, resume: true);
+      await _sendSetting(const {'op': 'unmute'}, muteCommand: command, resume: true);
     }
   }
 
@@ -390,22 +386,27 @@ class CompanionScreenObserver {
       });
       // The local quiet also ends on time when the native call never answers.
       _scheduleMuteEnd();
-      unawaited(_sendQuiet(op, enabledCommand, muteCommand));
+      unawaited(_sendSetting({'op': op}, enabledCommand: enabledCommand, muteCommand: muteCommand)
+          .catchError((Object _) {}));
     }
   }
 
-  Future<void> _sendQuiet(String op, int? enabledCommand, int? muteCommand) async {
+  Future<void> _sendSetting(Map<String, Object?> args, {int? enabledCommand, int? muteCommand, bool resume = false}) async {
+    var failed = true;
     try {
-      final raw = await _channel.invokeMethod<Object?>('companionScreenState', {'op': op});
-      _acceptState(raw, enabledCommand: enabledCommand, muteCommand: muteCommand);
-      if (raw is Map && raw['error'] == null) return;
-    } on Object {
-      // The native operation may already have changed its in-memory settings.
+      final raw = await _channel.invokeMethod<Object?>('companionScreenState', args);
+      _acceptState(raw, enabledCommand: enabledCommand, muteCommand: muteCommand, resume: resume);
+      failed = raw is! Map || raw['error'] != null;
+    } finally {
+      if (failed && !_disposed) {
+        // A failed settings resume supersedes the old quiet RPC as well.
+        final pause = enabledCommand == _enabledCommand && _pendingPause;
+        final mute = muteCommand == _muteCommand && _pendingMuteUntil != null;
+        if (pause) _failedPause = enabledCommand;
+        if (mute) _failedMute = muteCommand;
+        if (pause || mute) await _readNativeState(onlyFailed: true);
+      }
     }
-    if (_disposed) return;
-    if (enabledCommand == _enabledCommand && _pendingPause) _failedPause = enabledCommand;
-    if (muteCommand == _muteCommand && _pendingMuteUntil != null) _failedMute = muteCommand;
-    await _readNativeState(onlyFailed: true);
   }
 
   Future<void> _readNativeState({bool onlyFailed = false}) async {
