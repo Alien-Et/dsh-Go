@@ -177,11 +177,14 @@ void main() {
       '\ud800': '', '\udc00': '', '🐳': '🐳',
       '[表情:开\n心]灯塔': '灯塔',
       '\u0000[动作:点头]\t🐳标题': '🐳标题',
+      for (var control = 0x7f; control <= 0x9f; control++) '灯${String.fromCharCode(control)}塔': '灯 塔',
+      '灯\u0080\u009f\t 塔': '灯 塔',
       '${List.filled(20, '🐳').join()}后续': List.filled(20, '🐳').join(),
     };
     for (final entry in cases.entries) {
       final clean = companionScreenSaw(entry.key);
       expect(clean, entry.value);
+      expect(CompanionScreenReading.parse({'saw': entry.key})!.saw, clean);
       expect(companionScreenSaw(clean), clean, reason: 'parsing and later persistence must retain the same detail');
       expect(clean, clean.trim());
       expect(clean.runes.length, lessThanOrEqualTo(20));
