@@ -323,6 +323,48 @@ class RuntimeWaiterTest {
         assertEquals(2, clock.reads)
     }
 
+    @Test fun aMatchingReadSupersededByAnEventDoesNotSatisfyTheCondition() {
+        val clock = Clock(listOf(Event(20, "loading")), "done")
+        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 300, quietMs = 100, timeoutMs = 100,
+            cancelled = { false }, read = {
+                clock.read().also { if (clock.reads == 1) clock.awaitChange(0, 20) { false } }
+            }, ready = { true }, same = { a, b -> a == b }, changed = { true }, expect = { it == "done" })
+        assertEquals(WaitedFor.TIMEOUT, result.waitedFor)
+        assertEquals("loading", result.value)
+        assertEquals(3, clock.reads)
+    }
+
+    @Test fun anEventDuringTheConfirmingReadRequiresAStableCurrentSample() {
+        val clock = Clock(listOf(Event(101, "second")), "first")
+        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 300, quietMs = 100, timeoutMs = 500,
+            cancelled = { false }, read = {
+                clock.read().also { if (clock.reads == 2) clock.awaitChange(0, 101) { false } }
+            }, ready = { true }, same = { a, b -> a == b }, changed = { true })
+        assertEquals(WaitedFor.STABLE, result.waitedFor)
+        assertEquals("second", result.value)
+        assertEquals(201L, result.waitMs)
+        assertEquals(4, clock.reads)
+    }
+
+    @Test fun aMatchingConditionMustFinishWithinTheWaitAndRespectCancellation() {
+        val clock = Clock(emptyList(), "done")
+        fun checkAt(end: Long, cancel: Boolean): RuntimeWaitResult<String> {
+            clock.now = 0
+            var cancelled = false
+            return RuntimeWaiter(clock).await(since = 0, firstMs = 300, quietMs = 100, timeoutMs = 100,
+                cancelled = { cancelled }, read = clock::read, ready = { true }, same = { a, b -> a == b },
+                changed = { true }, expect = { clock.now = end; cancelled = cancel; true })
+        }
+        assertEquals(WaitedFor.EXPECT, checkAt(100, false).waitedFor)
+        assertEquals(WaitedFor.TIMEOUT, checkAt(101, false).waitedFor)
+        try {
+            checkAt(25, true)
+            throw AssertionError("expected cancellation")
+        } catch (_: InterruptedException) {
+            assertEquals(3, clock.reads)
+        }
+    }
+
     @Test fun cancellationStopsBeforeAnotherRead() {
         val clock = Clock(emptyList()).apply { stopAt = 80 }
         try {
