@@ -1513,7 +1513,9 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         sourceAt = math.max(sourceAt, retained['source_at_ms'] as int);
       }
     }
-    if (proofGroups.isEmpty && references.isEmpty) throw const _AgentMemoryRejected('source_not_in_turn');
+    if (proofGroups.any((group) => group.isEmpty) || (proofGroups.isEmpty && references.isEmpty)) {
+      throw const _AgentMemoryRejected('source_not_in_turn');
+    }
     if (_sourcesExcludeFact(text, proofSources)) throw const _AgentMemoryRejected('source_fact_forgotten');
     if (previous != null &&
         !canApplyMemoryCurrentValue(

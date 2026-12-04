@@ -923,7 +923,10 @@ class CompanionMemoryStore {
         firstSeq: previous['first_seq'] as int,
         pendingRevision: pendingRevision,
         retiredRevision: retiredRevision,
-        excludedFacts: equivalentText ? rows.single['excluded_facts'] as String : '[]',
+        excludedFacts: jsonEncode([
+          for (final fact in (jsonDecode(rows.single['excluded_facts'] as String) as List).cast<MemoryRow>())
+            if (_containsCardText(text, fact)) fact,
+        ]),
         at: at,
       );
       if (previous['scope'] == 'real') _bumpControl();
@@ -1739,7 +1742,8 @@ class CompanionMemoryStore {
 
   bool _containsCardText(String text, MemoryRow card) {
     final original = normalizeMemoryText(card['text'] as String);
-    if (_anchorWord(original) && _containsAnchor(normalizeMemoryText(text), original)) return true;
+    if (_anchorWord(original) &&
+        _containsAnchor(normalizeMemoryText(text), original, terminalPunctuation: true)) return true;
     final clause = normalizeMemoryText(original.replaceFirst(RegExp(r'[。.!！?？]+$'), ''));
     return clause != original &&
         clause.isNotEmpty &&
@@ -1760,10 +1764,13 @@ class CompanionMemoryStore {
     final folded = text.replaceAllMapped(RegExp(r'[A-Z]'), (match) => match.group(0)!.toLowerCase());
     final spans = <({int start, int end})>[];
     void locate(String word, int start, int end) {
-      final literal = RegExp(word.split(' ').map(RegExp.escape).join(r'\s+'));
-      for (final match in literal.allMatches(folded.substring(start, end))) {
-        final from = start + match.start, to = start + match.end;
-        if ((!_asciiWord.hasMatch(word[0]) || from == 0 || !_asciiWord.hasMatch(folded[from - 1])) &&
+      final literal = word.split(' ').map(RegExp.escape).join(r'\s+');
+      // Lookahead also visits overlaps after an earlier word boundary failed.
+      for (final match in RegExp('(?=($literal))').allMatches(folded.substring(start, end))) {
+        final from = start + match.start, to = from + match.group(1)!.length;
+        final decimal = word.endsWith('.') && to < folded.length && RegExp(r'\d').hasMatch(folded[to]);
+        if (!decimal &&
+            (!_asciiWord.hasMatch(word[0]) || from == 0 || !_asciiWord.hasMatch(folded[from - 1])) &&
             (!_asciiWord.hasMatch(word[word.length - 1]) || to == folded.length ||
                 !_asciiWord.hasMatch(folded[to]))) {
           spans.add((start: from, end: to));
@@ -4104,13 +4111,16 @@ final _asciiWord = RegExp(r'[a-z0-9_]');
 bool _anchorWord(String word) =>
     _wordCharacter.hasMatch(word) && (!_hanCharacter.hasMatch(word) || word.runes.length >= 2);
 
-bool _containsAnchor(String text, String word) {
+bool _containsAnchor(String text, String word, {bool terminalPunctuation = false}) {
   var start = 0;
   while (start <= text.length - word.length) {
     final at = text.indexOf(word, start);
     if (at < 0) return false;
     final end = at + word.length;
-    if ((!_asciiWord.hasMatch(word[0]) || at == 0 || !_asciiWord.hasMatch(text[at - 1])) &&
+    final decimal = terminalPunctuation && word.endsWith('.') &&
+        end < text.length && RegExp(r'\d').hasMatch(text[end]);
+    if (!decimal &&
+        (!_asciiWord.hasMatch(word[0]) || at == 0 || !_asciiWord.hasMatch(text[at - 1])) &&
         (!_asciiWord.hasMatch(word[word.length - 1]) || end == text.length || !_asciiWord.hasMatch(text[end]))) {
       return true;
     }
