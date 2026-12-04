@@ -26,7 +26,9 @@ void main() {
                         '${partial ? '\n提示：部分窗口或元素读不到' : ''}',
             ),
             PhoneOperatorCancellation(),
+            background: background,
           );
+          expect(initial.outcome, PhoneOperatorOutcome.done);
           var requests = 0;
           var actions = 0;
           final result = await runPhoneOperator(
