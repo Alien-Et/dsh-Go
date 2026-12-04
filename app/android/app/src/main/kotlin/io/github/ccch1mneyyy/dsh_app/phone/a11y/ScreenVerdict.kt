@@ -41,6 +41,19 @@ internal object ScreenVerdict {
         else -> UNCHANGED
     }
 
+    data class Effect(val note: String, val screenChanged: Boolean?)
+
+    fun effect(observations: ActionObservations, current: ScreenObservation, numberedTap: Boolean,
+               ok: Boolean, scrolled: Boolean, appReported: Boolean): Effect {
+        val before = observations.published
+        val comparable = before != null && current.comparableTo(before)
+        val changed = before != null && current.changedFrom(before)
+        val keyboard = before?.let(current::keyboardChange)
+        val note = if (ok) note(comparable, changed, keyboard, scrolled, appReported)
+            else unconfirmedActionNote(comparable, changed, keyboard)
+        return Effect(note, screenChanged(comparable, changed, appReported))
+    }
+
     /** What the step trace may record: an unseen change is neither "changed" nor "unchanged". */
     fun screenChanged(comparable: Boolean, changed: Boolean, appReported: Boolean): Boolean? = when {
         !comparable -> null
