@@ -58,6 +58,26 @@ void main() {
     expect(find.text('关着时不再起草新技能，已收下的照常用'), findsOneWidget);
   });
 
+  testWidgets('a switch rereads the saved state when writing its native mirror reports IO', (tester) async {
+    const name = 'phone-wechat-voice';
+    final native = FakePhoneNative()..skills[name] = _skill();
+    await pumpPhone(tester, const PhoneSkillsPage(), native: native);
+    final toggle = find.descendant(of: find.byKey(const ValueKey('phone-skill-$name')), matching: find.byType(Switch));
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    final reads = native.callsOf('skills.list').length;
+
+    // The store already committed the suspension. Only a subsequent list exposes it to the page.
+    native.skills[name] = _skill(state: 'suspended');
+    native.results['skills.setEnabled'] = {'error': 'io', 'detail': 'Phone skill storage is unavailable.'};
+    await tester.tap(toggle);
+    await settlePhone(tester);
+
+    expect(native.callsOf('skills.setEnabled').single.arguments, {'name': name, 'on': false});
+    expect(native.callsOf('skills.list').length, reads + 1);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    expect(find.text('手机技能暂时用不了，稍后再试。'), findsOneWidget);
+  });
+
   testWidgets('待确认: 收下 accepts the draft natively', (tester) async {
     final native = FakePhoneNative()
       ..drafts['d1'] = _draft()
