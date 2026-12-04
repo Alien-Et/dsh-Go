@@ -427,8 +427,10 @@ void main() {
   }
 
   for (final (words, op) in [('别看了', 'pause'), ('先别吵', 'mute')]) {
-    for (final external in [false, true]) {
-      testWidgets('a late snapshot respects $op then resumes watching (native action: $external)', (tester) async {
+    for (final restore in ['settings', 'native', 'native after failed settings']) {
+      final external = restore != 'settings';
+      final failedRestore = restore == 'native after failed settings';
+      testWidgets('a late snapshot respects $op then resumes watching ($restore)', (tester) async {
         const phone = MethodChannel('dsh/phone');
         const states = MethodChannel('dsh/companion_screen/state');
         final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -450,13 +452,24 @@ void main() {
           }
           if (call.method != 'companionScreenState') return null;
           final command = args?['op'];
-          if (command == null) return get.future;
+          if (command == null) {
+            if (failedRestore && get.isCompleted) {
+              return snapshot(enabled: op != 'pause', mute: op == 'mute' ? deadline : 0);
+            }
+            return get.future;
+          }
           if (command == 'mute' || command == 'pause') {
             final pending = Completer<Map<String, Object?>>();
             outstanding.add(pending);
             return pending.future;
           }
-          if (command == 'configure' || command == 'unmute') generation++;
+          if (command == 'configure' || command == 'unmute') {
+            generation++;
+            if (failedRestore) {
+              if (command == 'unmute') throw PlatformException(code: 'error');
+              return {...snapshot(enabled: false), 'error': 'invalid_or_unsaved_settings'};
+            }
+          }
           return snapshot();
         });
         final agent = CompanionAgent(client: http.Client.new, apiKey: () => '');
@@ -500,15 +513,25 @@ void main() {
             expect(observer.state.value['today_estimated_cny'], 4.5);
           }
           generation++;
-          final oldReply = snapshot(enabled: !external && op != 'pause', mute: op == 'mute' ? deadline : 0);
+          final oldReply = snapshot(enabled: (!external || failedRestore) && op != 'pause', mute: op == 'mute' ? deadline : 0);
           if (external) {
+            if (failedRestore) {
+              if (op == 'pause') {
+                await observer.configure(enabled: true);
+              } else {
+                await expectLater(observer.unmute(), throwsA(isA<PlatformException>()));
+              }
+              expect(quiet(), isTrue, reason: 'native still reports quiet after the failed settings change');
+            }
             // Native applied quiet, then the owner chose to watch again in the
             // float. Both events may deliver the latest snapshot before the RPC reply.
             generation++;
             await messenger.handlePlatformMessage(states.name,
                 const StandardMethodCodec().encodeSuccessEnvelope(snapshot(cost: 5.5, mute: op == 'pause' ? 1 : 0)), (_) {});
             await tester.pump();
-            expect(quiet(), isTrue, reason: 'the later generation alone cannot confirm which command ran');
+            if (!failedRestore) {
+              expect(quiet(), isTrue, reason: 'the later generation alone cannot confirm which command ran');
+            }
           } else if (op == 'pause') {
             await observer.configure(enabled: true);
           } else {
