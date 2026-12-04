@@ -804,6 +804,8 @@ class BackgroundDisplay internal constructor(
                 }
             } catch (error: Exception) { clearSnapshot(); throw error }
                 ?: return ActionResult(false, PhoneTasks.STOPPED_MESSAGE)
+            // A refusal from the second RPC cannot withdraw the first RPC's accepted text.
+            if (inputApplied) reply.putBoolean(Proto.ACCEPTED, true)
             toResult(reply, app, "已在原输入框提交", textAction = true, after = after) // l10n:keep agent input receipt
         }
     }
@@ -997,8 +999,10 @@ class BackgroundDisplay internal constructor(
         val accepted = response.get(Proto.ACCEPTED)
         val undispatched = !ok && BackgroundRuntime.stoppedBeforeWrite(code, attempted, accepted)
         val matchRefused = undispatched && code == "targetMatchRefused"
+        // An older peer can report a foreground change after focusing an editor, without an attempt bit.
+        val reason = if (code == "foregroundChanged" && !undispatched && accepted != true) "inputRejected" else code
         val message = if (ok) okMessage + actionVisualNote(response.get(Proto.VISUAL_CHANGE)) else Reasons.of(
-            code, response.getString(Proto.ERROR_DETAIL),
+            reason, response.getString(Proto.ERROR_DETAIL),
             textAccepted = textAction && accepted == true,
             actionAttempted = if (accepted == true) true else attempted as? Boolean,
         )

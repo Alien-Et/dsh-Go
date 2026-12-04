@@ -22,7 +22,7 @@ class PrivilegedInputReasonTest {
             assertTrue(Reasons.of(code, null, textAccepted = true, actionAttempted = false).contains("已接受文字请求"))
         }
         assertTrue(BackgroundRuntime.stoppedBeforeWrite("staleSnapshot", null, null))
-        assertTrue(BackgroundRuntime.stoppedBeforeWrite("foregroundChanged", null, null))
+        assertFalse(BackgroundRuntime.stoppedBeforeWrite("foregroundChanged", null, null))
         assertFalse(BackgroundRuntime.stoppedBeforeWrite("targetMatchRefused", null, null))
     }
 
