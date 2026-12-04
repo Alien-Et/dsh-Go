@@ -2,8 +2,10 @@
 // 收下 / 不要, and the draft card in the chat the task ran in.
 import 'dart:async';
 
+import 'package:dsh_app/phone/phone_skill.dart';
 import 'package:dsh_app/state/phone_skills_state.dart';
 import 'package:dsh_app/ui/chat/widgets/phone_skill_banner.dart';
+import 'package:dsh_app/ui/phone/phone_skill_detail_page.dart';
 import 'package:dsh_app/ui/phone/phone_skills_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -51,6 +53,40 @@ Map<String, Object?> _draft({String session = 'session-A'}) => {
 };
 
 void main() {
+  for (final field in [0, 4, -1]) {
+    testWidgets('saved form sends only the edited field ($field)', (tester) async {
+      final initial = _skill();
+      final name = initial['name']! as String;
+      final native = FakePhoneNative()..results['skills.save'] = {...initial, 'description': '另一版的说明'};
+      await pumpPhone(tester, PhoneSkillEditPage.skill(skill: PhoneSkill.fromMap(initial)), native: native);
+      if (field >= 0) {
+        final input = find.byType(TextField).at(field);
+        await tester.ensureVisible(input);
+        await tester.enterText(input, '  新内容  ');
+      }
+      await tester.tap(find.byKey(const ValueKey('phone-skill-save')));
+      await settlePhone(tester);
+      expect(native.callsOf('skills.save').single.arguments, {
+        'name': name,
+        if (field == 0) 'display': '新内容',
+        if (field == 4) 'sectionEdits': {'steps': '新内容'},
+      });
+      expect(native.callsOf('skills.get'), isEmpty);
+    });
+  }
+
+  testWidgets('draft editing still submits all five sections when accepted', (tester) async {
+    final native = FakePhoneNative()..results['skills.accept'] = _skill();
+    await pumpPhone(tester, PhoneSkillEditPage.draft(draft: PhoneSkillDraft.fromMap(_draft())), native: native);
+    await tester.enterText(find.byType(TextField).first, '新的起点');
+    await tester.tap(find.byKey(const ValueKey('phone-skill-save')));
+    await settlePhone(tester);
+    expect(native.callsOf('skills.accept').single.arguments, {
+      'draftId': 'd1', 'edited': {..._sections, 'entry': '新的起点'},
+    });
+    expect(native.callsOf('skills.save'), isEmpty);
+  });
+
   testWidgets('the page: 从做过的事里学 on by default, a learned skill with its state, turning learning off', (tester) async {
     final native = FakePhoneNative()..skills['phone-wechat-voice'] = _skill(state: 'active', uses: 12);
     await pumpPhone(tester, const PhoneSkillsPage(), native: native);

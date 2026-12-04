@@ -96,8 +96,10 @@ class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
     String? description,
     String? whenToUse,
     PhoneSkillSections? sections,
+    Map<String, String>? sectionEdits,
   }) => _then(
-    _channel.saveSkill(name, display: display, description: description, whenToUse: whenToUse, sections: sections),
+    _channel.saveSkill(name, display: display, description: description, whenToUse: whenToUse,
+        sections: sections, sectionEdits: sectionEdits),
   );
 
   Future<PhoneSkill> setEnabled(String name, bool on) => _then(_channel.setSkillEnabled(name, on));

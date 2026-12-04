@@ -193,12 +193,15 @@ internal class PhoneSkillStore(
     }
 
     fun save(name: String, display: String? = null, description: String? = null, whenToUse: String? = null,
-        sections: Map<String, String>? = null): PhoneSkillSaved {
+        sections: Map<String, String>? = null, sectionEdits: Map<String, String>? = null): PhoneSkillSaved {
+        if (sections != null && sectionEdits != null) invalidSkill("sections")
         val old = existing(name)
         val current = saved(old)
         val document = current.document
+        // Apply only the fields the user edited to the version current on this worker.
+        val updatedSections = sectionEdits?.let { document.sections + it } ?: sections ?: document.sections
         val safe = checked(document.copy(display = display ?: document.display, description = description ?: document.description,
-            whenToUse = whenToUse ?: document.whenToUse, sections = sections ?: document.sections))
+            whenToUse = whenToUse ?: document.whenToUse, sections = updatedSections))
         val body = safe.render(old.status.state, current.source, current.from)
         val hash = guestHash(name)
         if (hash != current.fingerprint) changedSkill()
