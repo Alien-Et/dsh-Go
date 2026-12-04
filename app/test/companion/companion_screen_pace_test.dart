@@ -174,6 +174,7 @@ void main() {
   test('screen detail cleaning stays idempotent across whitespace, marks and the scalar limit', () {
     final cases = <String, String>{
       'Practical Gardening demo': 'Practical Gardening',
+      '\ud800': '', '\udc00': '', '🐳': '🐳',
       '[表情:开\n心]灯塔': '灯塔',
       '\u0000[动作:点头]\t🐳标题': '🐳标题',
       '${List.filled(20, '🐳').join()}后续': List.filled(20, '🐳').join(),

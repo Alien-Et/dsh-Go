@@ -2260,6 +2260,24 @@ void main() {
     expect(visit.requests, isEmpty);
   });
 
+  test('an invalid optional observation still keeps the line that was shown', () async {
+    final visit = await _Visit.open(const []);
+    final ambient = _AmbientUi();
+    final resident = _screenStoryResident(visit, ambient);
+    await resident.openMemory();
+    final reading = CompanionScreenReading.parse(jsonDecode(
+      r'{"scene":"video","quip":"看到那个船锚了。","saw":"\ud800"}',
+    ) as Map<String, Object?>)!;
+    expect(await visit.agent.presentScreenQuip(
+      text: reading.quip, emotion: reading.emotion, observedAtMs: _now, saw: reading.saw,
+      source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'),
+    ), isTrue);
+    final saved = visit.memory.store.messages().single;
+    expect(ambient.presented.single.text, '看到那个船锚了。');
+    expect(saved['text'], ambient.presented.single.text);
+    expect(saved['screen_saw'], isNull);
+  });
+
   for (final control in ['forget', 'restart', 'keep']) {
     test('a pending screen event follows its actual conversation after $control', () async {
       const detail = '青铜灯上的船锚', spoken = '我看到那个细节啦。';
