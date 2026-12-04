@@ -1,3 +1,5 @@
+import 'package:dsh_client/companion.dart' show companionScalarText;
+
 import 'companion_reply.dart' show companionEmotionName, companionWithoutMarks;
 
 /// What each frequency the person picks means, in one place. [glance]: how
@@ -177,7 +179,7 @@ String companionScreenLinesSaid(List<CompanionScreenLine> lines, {required int n
 
 /// Model detail is a small piece of screen data, never another spoken line.
 String companionScreenSaw(Object? value) {
-  if (value is! String) return '';
+  if (value is! String || !companionScalarText(value, controls: true)) return '';
   var words = value;
   for (;;) {
     final clean = companionWithoutMarks(words.replaceAll(RegExp(r'[\x00-\x1f\x7f\s]+'), ' '));
