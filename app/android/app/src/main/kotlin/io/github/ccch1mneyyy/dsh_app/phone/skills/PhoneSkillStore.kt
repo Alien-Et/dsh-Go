@@ -401,8 +401,12 @@ internal class PhoneSkillStore(
 
     private fun writeDrafts(rows: List<PhoneSkillPending>) {
         // The stored rendering includes the actual source, origin and update state.
-        rows.forEach { unpack(it.body) }
-        atomic(pendingFile, Json.write(rows.map { it.disk() }))
+        val stored = rows.map { draft ->
+            val rendered = draft.body
+            unpack(rendered)
+            draft.disk(rendered)
+        }
+        atomic(pendingFile, Json.write(stored))
     }
 
     private fun load(name: String): Record? {
