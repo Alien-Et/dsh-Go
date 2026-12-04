@@ -376,6 +376,21 @@ void main() {
     });
   }
 
+  test('an automatic missing-model result preserves a failed download until the next inspection', () async {
+    shared('书店');
+    native = (call) async {
+      if (call.method == 'directory') throw PlatformException(code: 'embedding_unavailable');
+      return null;
+    };
+    await expectLater(embeddings.download(), throwsA(isA<PlatformException>()));
+    expect(embeddings.status, CompanionMemoryModelStatus.failed);
+    expect(await embeddings.rank(store: store, characterId: null, query: '书店', isCurrent: () => true), isNull);
+    expect(embeddings.status, CompanionMemoryModelStatus.failed);
+    expect(await embeddings.ensureReady(), isFalse);
+    expect(embeddings.status, CompanionMemoryModelStatus.notDownloaded);
+    expect(calls.map((call) => call.method), ['directory', 'load', 'load']);
+  });
+
   test('missing optional model is null without downloading and empty candidates need no native call', () async {
     expect(await embeddings.rank(store: store, characterId: null, query: '空', isCurrent: () => true), isEmpty);
     expect(calls, isEmpty);
