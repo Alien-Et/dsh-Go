@@ -151,4 +151,44 @@ void main() {
     expect(find.text('待确认 1'), findsOneWidget);
     expect(find.byType(PhoneSkillDraftCard), findsOneWidget);
   });
+
+  for (final refused in [false, true]) {
+    final outcome = refused ? 'shows the native error' : 'restores the skill';
+    testWidgets('the suspension action $outcome after leaving the chat', (tester) async {
+      final native = FakePhoneNative()
+        ..skills['phone-wechat-voice'] = _skill(state: 'suspended')
+        ..results['skills.setEnabled'] = refused ? {'error': 'changed', 'detail': 'changed'} : _skill(state: 'active');
+      final inChat = ValueNotifier(true);
+      addTearDown(inChat.dispose);
+      await pumpPhone(
+        tester,
+        Scaffold(
+          body: ValueListenableBuilder<bool>(
+            valueListenable: inChat,
+            builder: (_, visible, _) => visible ? const PhoneSkillBanner(sessionId: 'session-A') : const SizedBox(),
+          ),
+        ),
+        native: native,
+      );
+      final banner = tester.state(find.byType(PhoneSkillBanner));
+      native.pushSkill({
+        'type': 'skillOutcome',
+        'name': 'phone-wechat-voice',
+        'display': '微信发语音',
+        'state': 'suspended',
+        'change': 'suspended',
+        'from': {'sessionId': 'session-A', 'taskId': 7},
+      });
+      await settlePhone(tester);
+      inChat.value = false;
+      await tester.pumpAndSettle();
+      expect(banner.mounted, isFalse);
+      await tester.tap(find.text('恢复'));
+      await settlePhone(tester);
+      expect(native.callsOf('skills.setEnabled').single.arguments, {'name': 'phone-wechat-voice', 'on': true});
+      expect(native.skills['phone-wechat-voice']!['state'], refused ? 'suspended' : 'active');
+      expect(find.text('这项技能在你改的时候变了，这次修改没有覆盖它。回去重新看看。'), refused ? findsOneWidget : findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
