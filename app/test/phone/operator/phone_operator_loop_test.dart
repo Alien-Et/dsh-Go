@@ -462,8 +462,10 @@ void main() {
         (step, number) => switch (number) {
           3 => PhoneOperatorStepResult(
             PhoneOperatorOutcome.timeout, screen, verifyBeforeWrite: true, recoveryExpectation: expected,
+            verificationApp: ('s', 'app.store'),
           ),
-          4 => PhoneOperatorStepResult(PhoneOperatorOutcome.done, screen, verifiedObservation: step.verificationOnly),
+          4 => PhoneOperatorStepResult(PhoneOperatorOutcome.done, screen, verifiedObservation: step.verificationOnly,
+            verificationApp: ('s', 'app.store')),
           _ => PhoneOperatorStepResult(PhoneOperatorOutcome.expectFailed, screen),
         },
         maxSteps: 8,
