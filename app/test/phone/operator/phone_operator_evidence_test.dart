@@ -25,6 +25,35 @@ void main() {
   }
 
   for (final background in [false, true]) {
+    test('a native label clipped at the formatter limit cannot confirm a status: $background', () {
+      final route = background ? '屏幕 b1 · 后台屏 · App' : '屏幕 s1 · App';
+      for (final (label, accepted) in [
+        ('Saved${'x' * 54}…', false),
+        ('Saved${'x' * 53}…', false),
+        ('Saved…', true),
+      ]) {
+        final row = '[1] 文本 $label';
+        final screen = PhoneOperatorScreen('$route\n$row');
+        expect(screen.verifyEvidence(['Saved']), accepted ? [row] : isNull);
+        expect(screen.verifyEvidenceRows(['[8] 文本 $label']), accepted ? [row] : isNull);
+      }
+      const next = '[2] 文本 Saved in full';
+      final first = '[1] 文本 Saved${'x' * 54}…';
+      expect(PhoneOperatorScreen('$route\n$first\n$next').verifyEvidence(['Saved']), [next]);
+    });
+  }
+
+  test('background state words cannot supply a completion quote', () {
+    const row = '[1] 列表 Orders（已选，可滚动） @[12,34,56,78]';
+    final screen = PhoneOperatorScreen('屏幕 b1 · 后台屏 · App\n$row');
+    expect(screen.verifyEvidence(['可滚动']), isNull);
+    expect(screen.verifyEvidence(['Orders']), [row]);
+    expect(screen.verifyEvidence(['12']), isNull);
+    const literal = '[2] 文本 Orders（新订单）';
+    expect(PhoneOperatorScreen('屏幕 b2 · 后台屏 · App\n$literal').verifyEvidence(['新订单']), [literal]);
+  });
+
+  for (final background in [false, true]) {
     for (final partial in [false, true]) {
       for (final field in ['evidence', 'evidence_rows']) {
         test('$field needs a complete native ${background ? 'background' : 'main'} observation: $partial', () async {
