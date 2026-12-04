@@ -12,6 +12,7 @@ class PhoneCallWork(
     private val nativeReplyCommit: PhoneReplyCommit? = null,
 ) {
     private val lock = Any()
+    private val numbered = nativeReplyCommit?.let(::NumberedReply)
     private var committed = false
     private var timer: ScheduledFuture<*>? = null
 
@@ -34,6 +35,11 @@ class PhoneCallWork(
             drained()
         }
 
+        @Synchronized fun takeDrain(): (() -> Unit)? {
+            finished = true
+            return release.also { release = null }
+        }
+
         fun finish(normal: String?) {
             try {
                 if (normal != null && normal === encoded) encodedRegistration?.invoke()
@@ -44,12 +50,8 @@ class PhoneCallWork(
                 register = null
                 encoded = null
                 encodedRegistration = null
-                val drained = synchronized(this) {
-                    finished = true
-                    release.also { release = null }
-                }
-                // Resource cleanup has its own bookkeeping. It cannot discard an already chosen transport reply.
-                runCatching { drained?.invoke() }
+                // Resource cleanup cannot discard an already chosen transport reply.
+                takeDrain()?.let { runCatching(it) }
             }
         }
     }
@@ -81,7 +83,6 @@ class PhoneCallWork(
 
     fun run(): String? {
         val previous = invoking.get()
-        val numbered = nativeReplyCommit?.let(::NumberedReply)
         var normal: String? = null
         invoking.set(numbered)
         try {
@@ -105,12 +106,18 @@ class PhoneCallWork(
     }
 
     /** May be called before the body starts. Never executes device cleanup or socket IO. */
-    internal fun expire(): String? = synchronized(lock) {
-        if (committed || remainingMs == null || remainingMs.invoke() > 0) null else {
+    internal fun expire(): String? {
+        val reply = synchronized(lock) {
+            if (committed || remainingMs == null || remainingMs.invoke() > 0) return null
             committed = true
             timer?.cancel(false)
             checkNotNull(expiredReply).invoke()
         }
+        // A drained producer can still be paused after encoding. Free its slot off the deadline thread.
+        numbered?.takeDrain()?.let { drained ->
+            java.util.concurrent.ForkJoinPool.commonPool().execute { runCatching(drained) }
+        }
+        return reply
     }
 
     internal fun schedule(executor: ScheduledExecutorService, deliver: (String) -> Unit) {

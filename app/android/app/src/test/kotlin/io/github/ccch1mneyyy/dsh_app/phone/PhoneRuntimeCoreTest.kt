@@ -2788,6 +2788,51 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun timerWinnerAllowsTheNextSameTaskReadWhileTheOldEncodedCallerIsPaused() {
+        Fixture().use { f ->
+            f.main.keepRecentRuntime = true
+            val sessions = PhoneTaskSessions(f.time::get, f.time::incrementAndGet, { _, _ -> error("legacy only") }, f.tasks, f.core)
+            val args = mapOf("image" to false)
+            fun observe() = sessions.run(sessions.admit(null), PhoneToolCatalog.SCREEN, args)
+            repeat(2) { assertFalse(observe().isError) }
+            val second = checkNotNull(f.main.latest).snapshot.id
+            val admission = sessions.admit(null)
+            val server = McpServer(emptyList(), { name, input, _ -> sessions.run(admission, name, input) })
+            val ticket = PhoneReplyCommit()
+            val remaining = AtomicLong(1)
+            val encoded = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            val pool = Executors.newFixedThreadPool(2)
+            val work = PhoneCallWork({
+                server.runCall(3, PhoneToolCatalog.SCREEN, args, null, nativeReplyCommit = ticket).also {
+                    encoded.countDown()
+                    check(resume.await(10, TimeUnit.SECONDS))
+                }
+            }, remaining::get, { "timeout" }, ticket)
+            try {
+                val late = pool.submit<String?> { work.run() }
+                assertTrue(encoded.await(5, TimeUnit.SECONDS))
+                val third = checkNotNull(f.main.latest).snapshot.id
+                remaining.set(0)
+                assertEquals("timeout", work.expire())
+                val fourthReply = pool.submit<ToolOutput> { observe() }.get(5, TimeUnit.SECONDS)
+                assertFalse(fourthReply.isError)
+                val fourth = checkNotNull(f.main.latest).snapshot.id
+                assertFalse(late.isDone)
+                resume.countDown()
+                assertNull(late.get(5, TimeUnit.SECONDS))
+                assertNotNull(f.main.nativeReference(second) { true })
+                assertNull(f.main.nativeReference(third) { true })
+                assertNotNull(f.main.nativeReference(fourth) { true })
+                assertEquals(4, f.main.observeCalls)
+                assertTrue(f.actions.isEmpty())
+            } finally {
+                resume.countDown()
+                pool.shutdownNow()
+            }
+        }
+    }
+
     @Test fun optionalNativeMissingKeepsCoreReadAndStopPriorityForBothScreens() {
         for (screen in PhoneScreen.entries) for (collect in listOf(false, true))
             for (resultKind in listOf("missing", "read_denied", "stopped", "sensitive")) Fixture().use { f ->
