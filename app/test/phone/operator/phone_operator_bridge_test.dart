@@ -517,6 +517,43 @@ void main() {
     expect(events, isEmpty);
   });
 
+  test('the method channel exposes only the partial input stage without confirming submit', () async {
+    var route = 'main';
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'operatorStep') return true;
+      final row = (call.arguments['arguments']['steps'] as List).single as Map;
+      calls.add(row['do'] as String);
+      return {
+        'text': 'opaque envelope', 'isError': true, 'partialInputAcknowledgedOn': route,
+        'postScreenConfirmed': false,
+        'planResult': {
+          'outcome': 'stopped', 'stopped_at': 1, 'candidates': [], 'screen': page('s2', 'Search'),
+          'steps': [{'step': 1, 'do': 'type', 'skipped': false, 'resolved': null}],
+          'message': 'private target and entered text',
+        },
+      };
+    });
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => MockClient((_) async => response(
+        '{"do":"type","on":{"role":"input"},"text":"entered","submit":true}\n{"do":"key","key":"back"}\n')),
+    )..attach();
+    for (final value in ['main', 'background', 'invalid']) {
+      route = value;
+      calls.clear();
+      final out = await push('operatorStart', {
+        ...start('partial-input'), 'supportsRun': true, 'runResultVersion': 1, 'supportsContinuation': true,
+      }) as Map;
+      expect(calls, ['type']);
+      expect(out['continuationSteps'], isEmpty);
+      expect(out['text'], isNot(contains('private target')));
+      expect((out['text'] as String).contains('输入操作已获系统确认'), route == 'main');
+    }
+  });
+
+
   test('only the native acknowledgement retains a sensitive write and never runs the buffered suffix', () async {
     const protected = '提示：这是系统权限 / 安全相关页面，DSH 只看不操作；需要的话用 handoff 交给用户。';
     var action = 'key';
