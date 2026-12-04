@@ -1076,6 +1076,19 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         stop = "当前页面来源不允许滚动" // l10n:keep agent screen result
                         break
                     }
+                    if (SafetyRules.isOwnCollectTarget(source, ownPackage) ||
+                        SafetyRules.isOwnCollectTarget(node.packageName?.toString(), ownPackage)) {
+                        if (cancelled(gen) || !allowed()) {
+                            stop = "本任务已暂停或停止" // l10n:keep agent result
+                        } else if (!canRead(source) || !scrollSourcesAllowed(scrollSources)) {
+                            sourceDenied = true
+                            stop = "当前页面来源不允许滚动" // l10n:keep agent screen result
+                        } else if (!dispatchDeadline.permits()) {
+                            callScope?.recordStop(WAIT_DEADLINE_STOP)
+                            stop = ACTION_DEADLINE
+                        } else stop = SafetyRules.OWN_COLLECT_STOP
+                        break
+                    }
                     val before = clock.count
                     val out = actuator.scroll(node, el.scroll, el.horizontal, list.bounds, cap.screen, direction, dispatchDeadline) {
                         if (cancelled(gen) || !allowed()) false
