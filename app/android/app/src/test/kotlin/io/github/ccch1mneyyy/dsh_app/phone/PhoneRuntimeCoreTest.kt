@@ -509,6 +509,37 @@ class PhoneRuntimeCoreTest {
                 }
     }
 
+    @Test fun trailingPartialReadKeepsTheEarlierTapReceiptWithItsOriginalSources() {
+        for (screen in PhoneScreen.entries) for (revoke in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            val receipt = "accepted at the original capture"
+            driver.nodes = listOf(button("Continue"))
+            driver.actionReceipt = ActionResult(true, receipt)
+            driver.actionReadPackages = setOf("capture.app")
+            f.afterAction = {
+                driver.completeRead = false
+                if (revoke) {
+                    f.policyReadDeniedPackages = listOf("capture.app")
+                    f.policyReadCountdown = 1
+                }
+            }
+            f.runOn(screen, tap("Continue"), mapOf("do" to "read"))
+            val output = checkNotNull(f.lastOutput)
+            val result = checkNotNull(output.nativePlanResult)
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertEquals(2, result.stoppedAt)
+            val message = checkNotNull(result.message)
+            assertEquals(message, !revoke, message.contains(receipt))
+            if (revoke) assertTrue(message, message.contains("本步动作已获系统确认"))
+            assertTrue(message, message.contains("尚不能确认计划完成"))
+            assertEquals(message, (Json.parseStrict(mcpText(output)) as Map<*, *>)["message"])
+            assertEquals(1, f.actions.size)
+            assertEquals(2, driver.observeCalls)
+            assertEquals(2, driver.reads)
+            assertEquals(9L, f.time.get() - 1000)
+        }
+    }
+
     @Test fun identicalInputAndTapReceiptsRetainTheFinalCaptureSource() {
         for (screen in PhoneScreen.entries) for (revoke in listOf(false, true)) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
@@ -2845,7 +2876,7 @@ class PhoneRuntimeCoreTest {
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             driver.nodes = listOf(button("搜索"))
             driver.completeRead = !partialOriginal
-            driver.dispatchCapture = { driver.latest!!.copy(complete = partialOriginal) }
+            driver.dispatchCapture = { driver.latest!!.copy(complete = partialOriginal, targetComplete = partialOriginal) }
             f.afterAction = {
                 driver.nodes = listOf(input(hint = "关键字"))
                 driver.completeRead = true

@@ -61,6 +61,7 @@ class PhoneInterpreterTest {
         var observeFailure: RuntimeStop? = null
         var dispatchFailure: RuntimeStop? = null
         var dispatchMessage: String? = null
+        var collectionMessage: String? = null
         var dispatchObservation: (() -> RuntimeFrame?)? = null
         var collection: String? = null
         var observeTreeNodes: Long? = null
@@ -106,7 +107,8 @@ class PhoneInterpreterTest {
             // Driver snapshots may replace the reference cache; plans already bound their ids.
             references.clear()
             references[current.snapshot.id] = current
-            return await(current, wait).copy(message = dispatchMessage, output = collection.takeIf { action is PlanAction.Collect },
+            return await(current, wait).copy(message = if (action is PlanAction.Collect) collectionMessage ?: dispatchMessage else dispatchMessage,
+                output = collection.takeIf { action is PlanAction.Collect },
                 frame = current.takeUnless { actions.size == dispatchFrameNullAt })
         }
         private fun interrupt(): Nothing {
@@ -1295,6 +1297,7 @@ class PhoneInterpreterTest {
         val receipt = "same visible text"
         val host = Host(frame(complete = false, nodes = listOf(list))).apply {
             collection = receipt
+            collectionMessage = "collection returned"
             dispatchMessage = receipt
         }
         val result = execute(host, PlanStep(PlanAction.Collect(PlanSelector.Literal(role = "list"), 3)),
