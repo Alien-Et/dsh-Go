@@ -7,6 +7,24 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
+/** Native risk categories evaluated for this action. Recovery never grants permission to write. */
+internal class OperatorWriteRetry(private val pending: Set<Pair<String?, String>>) {
+    var target: Pair<String?, String>? = null
+        private set
+
+    fun needsConfirmation(pkg: String?, word: String): Boolean {
+        val kind = when (word) {
+            "发送", "提交", "send", "submit" -> "submit" // l10n:keep native target classification
+            "付款", "支付", "pay", "payment" -> "pay" // l10n:keep native target classification
+            "删除", "delete" -> "delete" // l10n:keep native target classification
+            else -> word
+        }
+        val actual = pkg to kind
+        target = actual
+        return actual in pending
+    }
+}
+
 /** The engine's original MCP call drives the loop, without occupying a device execution lane between steps. */
 internal class PhoneOperatorBridge(private val clock: () -> Long, private val traceProcessId: String? = null) {
     interface Client {
@@ -141,6 +159,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
         private var activeName: String? = null
         private var activeStep: Step? = null
         private val receipts = mutableListOf<String>()
+        private val uncertainWrites = mutableSetOf<Pair<String?, String>>()
         private var runNotice: String? = null
         private val screen = StringBuilder()
         private var hasDeltas = false
@@ -257,6 +276,16 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
             val step = activeStep ?: return
             if (result == null) return
             activeStep = null
+            active?.operatorWriteRetry?.target?.let { target ->
+                val plan = result.nativePlanResult
+                val row = plan?.steps?.singleOrNull()
+                if (plan?.outcome == PlanOutcome.DONE && row?.completed == true && !row.skipped) {
+                    uncertainWrites.remove(target)
+                } else if (row?.stoppedBeforeDispatch != true && (row?.completed == false ||
+                    plan?.outcome in setOf(PlanOutcome.TIMEOUT, PlanOutcome.AMBIGUOUS, PlanOutcome.EXPECT_FAILED, PlanOutcome.NOT_FOUND))) {
+                    uncertainWrites.add(target)
+                }
+            }
             val restricted = rememberReceiptMetadata(step.name, result)
             // A cancelled invocation still reports its own completed launch. Never infer the destination from text.
             val confirmedOpen = step.name == PhoneToolCatalog.OPEN && !result.isError &&
@@ -425,6 +454,9 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
                                 !task.isCurrent(checkNotNull(owner))) sessions.expire(child)
                             else {
                                 child.operatorReceipt = AtomicReference()
+                                if (step.name == PhoneToolCatalog.RUN && step.action in setOf("tap", "type")) {
+                                    child.operatorWriteRetry = OperatorWriteRetry(uncertainWrites.toSet())
+                                }
                                 active = child
                                 activeName = step.action
                             }
@@ -536,6 +568,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
                     put("planResult", plan.toJson())
                     put("postScreenConfirmed", plan.confirmedPostScreen() != null)
                     val step = plan.steps.singleOrNull()
+                    if (step?.stoppedBeforeDispatch == true) put("writeNotDispatched", true)
                     if (value.sensitiveWriteAcknowledged && value.isError && !plan.sourceReadDenied &&
                         plan.outcome == PlanOutcome.SENSITIVE && plan.stoppedAt == 1 && step?.step == 1 &&
                         step.completed && !step.skipped && step.action in setOf("open", "key", "tap", "type", "scroll")) {

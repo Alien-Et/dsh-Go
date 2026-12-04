@@ -143,7 +143,7 @@ Future<PhoneOperatorStepResult> _runOne(
         rows.length > 1 ||
         rows.isNotEmpty && !matches ||
         reply.isError != (outcome != PhoneOperatorOutcome.done) ||
-        matches && !acknowledged) {
+        matches && !acknowledged && row['completed'] != false) {
       return unknown();
     }
     if (!sourceReadDenied && raw is String && _protectedScreen(raw)) {
@@ -159,6 +159,16 @@ Future<PhoneOperatorStepResult> _runOne(
       );
     }
     final done = outcome == PhoneOperatorOutcome.done;
+    final pendingReceipt = matches && row['completed'] == false;
+    final verifyWrite =
+        !reply.writeNotDispatched &&
+        const {'tap', 'type', 'open', 'key', 'scroll'}.contains(step.action) &&
+        (pendingReceipt ||
+            outcome == PhoneOperatorOutcome.ambiguous ||
+            outcome == PhoneOperatorOutcome.timeout ||
+            outcome == PhoneOperatorOutcome.expectFailed ||
+            outcome == PhoneOperatorOutcome.notFound);
+    if (pendingReceipt && !verifyWrite) return unknown();
     if (done) {
       if (!matches || plan['stopped_at'] != null || row['skipped'] == true && step.json['optional'] != true) {
         return unknown();
@@ -171,7 +181,7 @@ Future<PhoneOperatorStepResult> _runOne(
     if (sourceReadDenied) {
       // Core can retain the original failure after discarding the source's data.
       // Replan only with this receipt's public frame. Never read again to rebuild it.
-      if (done ||
+      if (done || verifyWrite ||
           (outcome == PhoneOperatorOutcome.expectFailed || outcome == PhoneOperatorOutcome.notFound) && after == null) {
         return unknown();
       }
@@ -181,6 +191,27 @@ Future<PhoneOperatorStepResult> _runOne(
         detail: plan['message'] is String ? plan['message'] as String : '',
         withholdCollected: true,
         sourceReadDenied: true,
+        warnings: warnings,
+      );
+    }
+    if (verifyWrite) {
+      // A failure's raw screen can be the interpreter's pre-action baseline.
+      final read = await native._read(task, current, background: before.id.startsWith('b'));
+      if (read.outcome != PhoneOperatorOutcome.done) {
+        return PhoneOperatorStepResult(
+          read.outcome,
+          read.screen,
+          detail: '$phoneOperatorUnverifiedWrite\n${read.detail}'.trimRight(),
+          sourceReadDenied: read.sourceReadDenied,
+          withholdCollected: read.withholdCollected,
+          warnings: warnings,
+        );
+      }
+      return PhoneOperatorStepResult(
+        pendingReceipt ? PhoneOperatorOutcome.unknown : outcome,
+        read.screen,
+        detail: phoneOperatorUnverifiedWrite,
+        verifyBeforeWrite: true,
         warnings: warnings,
       );
     }

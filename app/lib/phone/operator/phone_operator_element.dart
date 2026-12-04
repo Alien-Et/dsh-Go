@@ -1,0 +1,162 @@
+import 'dart:convert';
+
+class PhoneOperatorElement {
+  static final row = RegExp(r'^(?:(列表) |(\+\s*)?(⚠\s*)?)\[(\d+)\](?: (.*))?$');
+  static final joined = RegExp(r' {3}(?=[+⚠]*\[\d+\])');
+  static const _quotedOcr = r'("(?:[^"\\\x00-\x1f]|\\.)*")';
+  static final ocrRow = RegExp(r'^\[(\d+)\] 文字区域 ' + _quotedOcr + r'(?: ⚠)?$');
+  static final visualLine = RegExp(r'^V\d+ ' + _quotedOcr + r'(?= |$)');
+  static final _input = RegExp(r'^输入框(?:\([^)]*\))?(?: |$)');
+  static final _quotedString = RegExp(r'^"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"');
+  static final _coordinates = RegExp(r' @-?\d+,-?\d+$');
+  static final _labelBoundary = RegExp(r' = | · | @-?\d+,-?\d+$');
+  static const roles = {
+    'button': '按钮',
+    'text': '文本',
+    'input': '输入框',
+    'list': '列表',
+    'tab': '标签',
+    'heading': '标题',
+    'image': '图片',
+    'switch': '开关',
+    'checkbox': '勾选框',
+    'radio': '单选',
+    'slider': '滑块',
+    'link': '链接',
+    'combobox': '下拉框',
+  };
+  static const _states = {'空', '已聚焦', '已选', '已勾选', '不可用', '开', '关', '✓', '可上滑', '可下滑', '可上下滑', '可左滑', '可右滑', '可左右滑'};
+
+  PhoneOperatorElement(this.id, this.role, this.label, this.value, this.focused, this.risky);
+  final int id;
+  final String role, label;
+  final String? value;
+  final bool focused, risky;
+
+  static final _legacyCoordinates = RegExp(r' @(?:-?\d+,-?\d+|\[-?\d+,-?\d+(?:,-?\d+,-?\d+)?\])$');
+
+  /// Only the label and input value are visible evidence. OCR coordinates and
+  /// native row decorations stay in the source row we return to the caller.
+  static Iterable<String> visibleFields(String source, {required bool background, required bool quoted}) sync* {
+    final line = source.trim();
+    final region = ocrRow.firstMatch(line);
+    final ocr = region ?? visualLine.firstMatch(line);
+    if (ocr != null) {
+      try {
+        yield jsonDecode(ocr[region == null ? 1 : 2]!) as String;
+      } on FormatException {
+        return;
+      }
+      return;
+    }
+    for (final part in background ? [line] : line.split(joined)) {
+      final element = parse(quoted ? part : part.replaceFirst(_legacyCoordinates, ''), background, quoted: quoted);
+      if (element == null) continue;
+      if (element.label.isNotEmpty) yield element.label;
+      if (element.value case final value? when value.isNotEmpty) yield value;
+    }
+  }
+
+  static PhoneOperatorElement? parse(String part, bool background, {bool quoted = false}) {
+    final m = row.firstMatch(part);
+    if (m == null) return null;
+    final id = int.parse(m[4]!);
+    var body = m[5] ?? '';
+    var role = '';
+    if (m[1] != null) {
+      role = '列表';
+    } else if (_input.firstMatch(body) case final match?) {
+      role = '输入框';
+      body = body.substring(match.end);
+      if (!quoted) body = body.trimLeft();
+    } else {
+      final first = body.split(' ').first.split('（').first;
+      if (roles.values.contains(first)) {
+        role = first;
+        body = body.substring(first.length);
+        // The marked producer inserts one ASCII separator. Other leading characters
+        // can belong to an uncleaned idTail fallback, including a BOM in an input name.
+        if (quoted) {
+          if (body.startsWith(' ')) body = body.substring(1);
+        } else {
+          body = body.trimLeft();
+        }
+      }
+    }
+    if (quoted) return _parseQuoted(id, role, body, m[3] != null);
+    final states = <String>[];
+    if (background) {
+      final suffix = RegExp(r'（([^（）]*)）$').firstMatch(body);
+      if (suffix != null && suffix[1]!.split('，').every(_states.contains)) {
+        states.addAll(suffix[1]!.split('，'));
+        body = body.substring(0, suffix.start);
+      }
+    } else {
+      final parts = (body.startsWith('· ') ? ' $body' : body).split(' · ');
+      while (parts.length > 1 && _states.contains(parts.last)) {
+        states.add(parts.removeLast());
+      }
+      if (parts.length == 1 && role == '列表' && parts.single.startsWith('可') && _states.contains(parts.single)) {
+        states.add(parts.removeLast());
+      }
+      body = parts.join(' · ');
+    }
+    String? value;
+    if (role == '输入框') {
+      // ScreenFormat does not escape quotes in its display of a field's value.
+      final content = RegExp(r'^(?:(.*?) )?"([^"]*)"(?: ((?:已聚焦|不可用)(?: · (?:已聚焦|不可用))*))?$').firstMatch(body);
+      if (content != null && !(content[1] ?? '').contains('"')) {
+        body = content[1] ?? '';
+        value = content[2];
+        if (content[3] != null) states.addAll(content[3]!.split(' · '));
+      } else if (states.contains('空')) {
+        value = '';
+      }
+    }
+    if (role.isNotEmpty && body == '(无文字)') body = '';
+    return PhoneOperatorElement(id, role, body, value, states.contains('已聚焦'), m[3] != null);
+  }
+
+  static PhoneOperatorElement? _parseQuoted(int id, String role, String body, bool risky) {
+    try {
+      String label;
+      var tail = body;
+      if (tail.startsWith('"')) {
+        final match = _quotedString.firstMatch(tail);
+        if (match == null) return null;
+        label = jsonDecode(match[0]!) as String;
+        tail = tail.substring(match.end);
+      } else {
+        final end = _labelBoundary.firstMatch(tail)?.start ?? tail.length;
+        label = tail.substring(0, end);
+        if (label.isEmpty) return null;
+        tail = tail.substring(end);
+      }
+      String? value;
+      if (tail.startsWith(' = ')) {
+        if (role != '输入框') return null;
+        tail = tail.substring(3);
+        final match = _quotedString.firstMatch(tail);
+        if (match == null) return null;
+        value = jsonDecode(match[0]!) as String;
+        tail = tail.substring(match.end);
+      }
+      final states = <String>[];
+      if (tail.startsWith(' · ')) {
+        // A state description may itself be "@1,2". Split the state delimiter
+        // before removing the producer's optional final detail coordinates.
+        states.addAll(tail.substring(3).split(' · '));
+        final coordinates = _coordinates.firstMatch(states.last);
+        if (coordinates != null) states[states.length - 1] = states.last.substring(0, coordinates.start);
+        if (states.any((state) => state.isEmpty)) return null;
+      } else if (tail.isNotEmpty) {
+        final coordinates = _coordinates.firstMatch(tail);
+        if (coordinates == null || coordinates.start != 0) return null;
+      }
+      if (role == '输入框' && value == null && states.contains('空')) value = '';
+      return PhoneOperatorElement(id, role, label, value, role == '输入框' && states.contains('已聚焦'), risky);
+    } on FormatException {
+      return null;
+    }
+  }
+}

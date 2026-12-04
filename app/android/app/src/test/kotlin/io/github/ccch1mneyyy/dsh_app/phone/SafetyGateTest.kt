@@ -7,6 +7,27 @@ class SafetyGateTest {
     private fun target(label: String = "打开", password: Boolean = false, secret: Boolean = false) =
         TargetInfo("s1", 1, "按钮", label, "example.app", "Example", password, secret, password || secret)
 
+    @Test fun anUnverifiedSensitiveWriteNeedsNewConsentForTheSameOperationAndApp() {
+        val policy = PhonePolicies(confirmMode = ConfirmMode.ALWAYS)
+        val tasks = PhoneTasks().apply { begin() }
+        val gate = SafetyGate({ policy }, tasks, { null })
+        val pkg = "example.app"
+        for ((first, retry) in listOf("发送" to "Send", "付款" to "支付", "删除" to "Delete")) {
+            val attempted = OperatorWriteRetry(emptySet())
+            assertSame(SafetyGate.Verdict.Allow, gate.checkWrite(WriteKind.TAP, target(first), pkg, null,
+                retryConsent = attempted::needsConfirmation))
+            val recovery = OperatorWriteRetry(setOf(checkNotNull(attempted.target)))
+            val verdict = gate.checkWrite(WriteKind.TAP, target(retry), pkg, null,
+                retryConsent = recovery::needsConfirmation) as SafetyGate.Verdict.Confirm
+            assertTrue(verdict.onlyOnce)
+            assertFalse(verdict.request.allowRound)
+            assertSame(SafetyGate.Verdict.Allow, gate.checkWrite(WriteKind.TAP, target("打开"), pkg, null,
+                retryConsent = recovery::needsConfirmation))
+            assertSame(SafetyGate.Verdict.Allow, gate.checkWrite(WriteKind.TAP, target(first), "different.app", null,
+                retryConsent = recovery::needsConfirmation))
+        }
+    }
+
     @Test fun hardRulesRefuseWhileLockedEvenWhenConfirmationsAreWaived() {
         for (mode in listOf(ConfirmMode.ASK, ConfirmMode.ALWAYS)) {
             val gate = SafetyGate({ PhonePolicies(confirmMode = mode) }, PhoneTasks(), { null })

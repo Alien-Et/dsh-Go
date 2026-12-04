@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'phone_operator_context.dart';
+import 'phone_operator_element.dart';
 import 'phone_operator_loop.dart';
 import 'phone_operator_plan.dart';
 
@@ -21,6 +22,7 @@ class PhoneOperatorToolOutput {
     this.postScreenConfirmed = false,
     this.readRestricted = false,
     this.sensitiveWriteAcknowledged = false,
+    this.writeNotDispatched = false,
     this.screenBodyOffset,
     this.targetSensitive,
     this.expectMetAtDispatch,
@@ -31,7 +33,7 @@ class PhoneOperatorToolOutput {
   final String? imageMime, openedPackage;
   final Map<Object?, Object?>? planResult;
   final bool userInterjected, postScreenConfirmed, readRestricted;
-  final bool sensitiveWriteAcknowledged;
+  final bool sensitiveWriteAcknowledged, writeNotDispatched;
   final bool? targetSensitive, expectMetAtDispatch;
   final List<String> userInterjections;
   String get directNotice => userInterjections.map((text) => '用户插话：「$text」').join('\n\n'); // l10n:keep native receipt
@@ -308,7 +310,7 @@ class PhoneOperatorLegacy {
     final limit = json['timeout_ms'] as int? ?? (wait ? 3000 : 0);
     final timeout = Duration(milliseconds: limit);
     var started = _now();
-    _Element? target;
+    PhoneOperatorElement? target;
     var screen = current;
     var detail = '';
     String? data;

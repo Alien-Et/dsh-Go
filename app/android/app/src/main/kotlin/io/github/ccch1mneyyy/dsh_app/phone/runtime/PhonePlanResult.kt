@@ -69,6 +69,8 @@ data class PlanStepResult(
     internal val inputLabelSources: List<io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources.Fact> = emptyList(),
     /** Only a selector replaced from a dispatch capture; null keeps the original request binding. */
     internal val resolvedReadPackages: Set<String>? = null,
+    /** Resolution finished without entering the action's native dispatch. Timing is not a dispatch witness. */
+    internal val stoppedBeforeDispatch: Boolean = false,
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "step" to step, "do" to action, "resolved" to resolved?.toJson(),

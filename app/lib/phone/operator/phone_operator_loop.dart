@@ -65,6 +65,7 @@ class PhoneOperatorStepResult {
     this.sourceReadDenied = false,
     this.actionConfirmed = false,
     this.effectUnverified = false,
+    this.verifyBeforeWrite = false,
     this.warnings = const [],
   });
 
@@ -94,6 +95,9 @@ class PhoneOperatorStepResult {
 
   /// A stopped task kept this execution without verifying the risky action's effect.
   final bool effectUnverified;
+
+  /// A possibly dispatched write returned a fresh public screen for passive verification.
+  final bool verifyBeforeWrite;
 
   /// Stable resolved identity if the executor knows the actual target and expectation.
   final String? expectationKey;
@@ -176,6 +180,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
     return repeatedScreens >= 3;
   }
 
+  var verificationPending = false;
   String? previousFailure;
   var consecutiveFailures = 0;
   String? openStopNotice;
@@ -257,6 +262,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
           if (interrupted() case final reason?) return handoff(reason);
           switch (commands.current) {
             case PhoneOperatorFinish(:final evidence, :final ignoreRowNumber):
+              if (verificationPending) return handoff(phoneOperatorUnverifiedWrite); // l10n:keep
               final verified = ignoreRowNumber
                   ? context.current.verifyEvidenceRows(evidence)
                   : context.current.verifyEvidence(evidence);
@@ -268,6 +274,9 @@ Future<PhoneOperatorResult> runPhoneOperator({
               // The launch guard forwards only the first command's matching OPEN.
               if (launch != null && step.action == 'open') {
                 continue;
+              }
+              if (verificationPending && step.action != 'read' && step.action != 'wait') {
+                return handoff(phoneOperatorUnverifiedWrite);
               }
               if (context.steps.length >= maxSteps) {
                 return handoff('步数预算已用完'); // l10n:keep
@@ -301,6 +310,15 @@ Future<PhoneOperatorResult> runPhoneOperator({
                       ? '$reason\n${result.detail}'
                       : reason,
                 );
+              }
+              if (result.verifyBeforeWrite) {
+                verificationPending = true;
+                break plan;
+              }
+              if (verificationPending && result.outcome == PhoneOperatorOutcome.done) {
+                verificationPending = false;
+                // The next decision must see this observation. Discard writes buffered before it.
+                break plan;
               }
               switch (result.outcome) {
                 case PhoneOperatorOutcome.expectFailed:
@@ -369,6 +387,8 @@ Future<PhoneOperatorResult> runPhoneOperator({
     removeCancel();
   }
 }
+
+const phoneOperatorUnverifiedWrite = '上一步可能已执行，结果未核实。请先读屏或等待，核实后再决定是否继续。'; // l10n:keep
 
 // Only selector/operation metadata belongs in history. Text typed into an app stays out.
 String _summary(PhoneOperatorStep step, PhoneOperatorStepResult result, {bool receiptOnly = false}) {
