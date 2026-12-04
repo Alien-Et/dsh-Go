@@ -588,8 +588,9 @@ class PhoneRuntimeCoreTest {
                 assertEquals(message, !revoke, message.contains(receipt))
                 if (revoke) assertTrue(message, message.contains("本步动作已获系统确认"))
                 assertTrue(message, message.contains("尚不能确认计划完成"))
+                val body = if (collect) checkNotNull(result.steps[1].output) + "\n\n" else ""
                 assertFalse(message, message.contains("row one"))
-                assertEquals(message, (Json.parseStrict(mcpText(output)) as Map<*, *>)["message"])
+                assertEquals(body + message, (Json.parseStrict(mcpText(output)) as Map<*, *>)["message"])
                 assertEquals(1, f.actions.size)
                 assertEquals(if (collect) 1 else 0, driver.collectRequests.size)
                 assertEquals(if (collect) 3 else 2, driver.observeCalls)
