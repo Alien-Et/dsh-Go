@@ -157,6 +157,7 @@ internal class PhoneSkillStore(
         val draft = pending.firstOrNull { it.id == id }
         if (draft == null) {
             val accepted = list().skills.firstOrNull { it.status.lastAccepted == id } ?: changedSkill()
+            // The receipt survives edits and restores; this reply describes the current saved sections.
             if (editedSections != null &&
                 checked(accepted.document.copy(sections = editedSections)).sections != accepted.document.sections) changedSkill()
             return accepted

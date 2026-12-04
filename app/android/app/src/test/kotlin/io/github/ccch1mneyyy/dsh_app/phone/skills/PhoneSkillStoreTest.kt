@@ -125,6 +125,17 @@ class PhoneSkillStoreTest {
         assertEquals(accepted, restarted.accept(draft.id, accepted.document.sections))
         error("changed") { restarted.accept(draft.id, document.sections) }
         assertEquals(accepted, restarted.get(document.name))
+
+        val later = restarted.save(document.name, sections = document.sections)
+        error("changed") { restarted.accept(draft.id, edited) }
+        assertEquals(later, restarted.accept(draft.id, document.sections))
+        assertEquals(later, restarted.accept(draft.id))
+
+        val restored = restarted.restore(document.name)
+        assertEquals(accepted.document.sections, restored.document.sections)
+        error("changed") { restarted.accept(draft.id, document.sections) }
+        assertEquals(restored, restarted.accept(draft.id, edited))
+        assertEquals(restored, restarted.get(document.name))
     }
 
     @Test fun archiveIsBoundedAndDeletedSkillCanRestoreWithoutAdoptingGuestArchives() {
