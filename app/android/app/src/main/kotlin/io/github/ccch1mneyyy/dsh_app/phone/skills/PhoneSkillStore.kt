@@ -155,7 +155,12 @@ internal class PhoneSkillStore(
     fun accept(id: String, editedSections: Map<String, String>? = null): PhoneSkillSaved {
         val pending = drafts()
         val draft = pending.firstOrNull { it.id == id }
-            ?: return list().skills.firstOrNull { it.status.lastAccepted == id } ?: changedSkill()
+        if (draft == null) {
+            val accepted = list().skills.firstOrNull { it.status.lastAccepted == id } ?: changedSkill()
+            if (editedSections != null &&
+                checked(accepted.document.copy(sections = editedSections)).sections != accepted.document.sections) changedSkill()
+            return accepted
+        }
         val document = checked(if (editedSections == null) draft.document else draft.document.copy(sections = editedSections))
         val old = load(document.name)
         val original = old?.body
