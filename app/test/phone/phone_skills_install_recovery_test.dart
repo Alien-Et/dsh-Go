@@ -161,9 +161,14 @@ Future<_Harness> _pump(
   required _Native native,
   _Runtime? runtime,
   bool showBanner = true,
+  bool phonePlugin = true,
 }) async {
   SharedPreferences.setMockInitialValues({ActiveHostController.prefsKey: _remoteHost.encode()});
-  native.install();
+  if (phonePlugin) {
+    native.install();
+  } else {
+    removePhoneNative();
+  }
   final bridge = runtime ?? _Runtime();
   final visible = ValueNotifier(false);
   // Keep the real runtime, host/session and skills controllers. The surrounding
@@ -175,6 +180,7 @@ Future<_Harness> _pump(
       prefs: const OnboardingPrefs(loaded: true, welcomeSeen: true, localDeclined: true),
       overrides: [
         operatingSystemProvider.overrideWithValue('android'),
+        if (phonePlugin) phoneChannelProvider.overrideWithValue(PhoneChannel(events: phoneEvents)),
         runtimeBridgeProvider.overrideWithValue(bridge),
       ],
       home: ValueListenableBuilder<bool>(
@@ -194,6 +200,26 @@ Future<_Harness> _pump(
 }
 
 void main() {
+  testWidgets('an Android UI without the phone plugin leaves the native event channel inactive', (tester) async {
+    final control = MethodChannel(phoneEvents.name, phoneEvents.codec);
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final handshakes = <String>[];
+    messenger.setMockMethodCallHandler(control, (call) async {
+      handshakes.add(call.method);
+      throw MissingPluginException(call.method);
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(control, null));
+    final h = await _pump(tester, native: _Native(), phonePlugin: false);
+    try {
+      await tester.pump(const Duration(milliseconds: 200));
+      await _flush(tester);
+      expect(handshakes, isEmpty);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await h.close(tester);
+    }
+  });
+
   testWidgets('installation restores an exhausted initial read, retries and the local chat banner', (tester) async {
     final native = _Native()..listing = _io;
     final h = await _pump(tester, native: native);

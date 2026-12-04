@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../runtime/runtime_state.dart';
-import 'android_features.dart';
 import 'phone_state.dart';
 
 /// 手机技能 (docs/design/phone-skills.md §6): the learned skills, the drafts
@@ -36,10 +35,8 @@ class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
       return sub;
     }
 
-    // Android registers PhonePlugin before the Dart entrypoint. Observe changes
-    // before taking the listing snapshot. Other hosts first establish that the
-    // native channel exists.
-    final early = owner.read(operatingSystemProvider) == 'android' ? listen() : null;
+    // A registered event source can start before the snapshot. Other hosts first establish that the native channel exists.
+    final early = channel.canListenBeforeSkillListing ? listen() : null;
     late final PhoneSkillListing listing;
     try {
       listing = await channel.listSkills();
