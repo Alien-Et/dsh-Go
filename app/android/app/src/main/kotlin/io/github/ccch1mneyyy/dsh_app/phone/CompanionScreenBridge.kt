@@ -377,13 +377,23 @@ private class ScreenSettings(private val app: Context) {
         if (changed) signal()
     }
 
+    private fun recentSerious(now: Long): MutableList<Long> {
+        if (serious.any { it > now }) {
+            // The clock moved back. Keep each existing charge for at most one
+            // corrected hour, including after the next process restart.
+            serious.replaceAll { it.coerceAtMost(now) }
+            prefs.edit().putString("serious", serious.joinToString(",")).commit()
+        }
+        return serious.filter { it > now - 3600000 }.toMutableList()
+    }
+
     /** Glances are never limited. A line ("serious") takes a persisted slot only
      * under an hourly limit the person chose. */
     fun reserve(tier: String): Boolean {
         val allowed = synchronized(lock) {
             if (tier == "cheap" || seriousPerHour == 0) return@synchronized true
             val now = System.currentTimeMillis()
-            val entries = serious.filter { it > now - 3600000 }.toMutableList()
+            val entries = recentSerious(now)
             if (entries.size >= seriousPerHour) {
                 lastSilentReason = "quota"
                 return@synchronized false
