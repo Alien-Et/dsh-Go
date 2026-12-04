@@ -707,7 +707,7 @@ class _AmbientUi extends _RoomUi implements CompanionAgentAmbientUi {
 class _ScreenSamplePort {
   _ScreenSamplePort({
     this.frequency = 'live', this.seriousPerHour = 0, this.seriousUsed = 0,
-    this.text = '正在看第八集。', this.elementTexts, this.appLabel, this.windowTitle, this.observedAt,
+    this.userBusy = false, this.text = '正在看第八集。', this.elementTexts, this.appLabel, this.windowTitle, this.observedAt,
   });
 
   static const phone = MethodChannel('dsh/phone');
@@ -728,6 +728,15 @@ class _ScreenSamplePort {
   String? silentReason;
   int seriousUsed;
   int seriousPermitCalls = 0;
+  int finishCalls = 0;
+  bool acceptFinish = true;
+  bool? userBusy;
+  String packageName = 'test.video';
+  int probes = 0;
+  String? latest;
+  final sampledPackages = <String>[];
+  final finished = <Map<String, Object?>>[];
+  final committed = <String>{};
   bool valid = true;
   bool resident = false;
   int samples = 0;
@@ -770,28 +779,49 @@ class _ScreenSamplePort {
         if (args?['op'] == 'permit' && args?['tier'] == 'serious') {
           seriousPermitCalls++;
           final allowed = seriousPerHour == 0 || seriousUsed < seriousPerHour;
-          if (allowed && seriousPerHour != 0) seriousUsed++;
           if (!allowed) silentReason = 'quota';
           return {...state, 'allowed': allowed};
+        }
+        if (args?['op'] == 'finish') {
+          finishCalls++;
+          final id = args?['sample_id'];
+          final outcome = args?['outcome'];
+          if (!acceptFinish || id != latest || id is! String || !const {'shown', 'skipped'}.contains(outcome) || !committed.add(id)) {
+            return {...state, 'finished': false};
+          }
+          finished.add({'sample_id': id, 'outcome': outcome});
+          if (outcome == 'shown') {
+            silentReason = null;
+            if (seriousPerHour != 0) seriousUsed++;
+          }
+          return {...state, 'finished': true};
         }
         return {...state, if (args?['op'] == 'permit') 'allowed': true};
       }
       if (call.method == 'companionScreenSample') {
-        if (args?['validate'] != null) return {'status': valid ? 'valid' : 'stale'};
+        if (args?['probe'] == true) {
+          probes++;
+          return {'status': 'active', 'package_name': packageName};
+        }
+        if (args?['validate'] != null) {
+          return {'status': valid && (args?['require_idle'] != true || userBusy == false) ? 'valid' : 'stale'};
+        }
         samples++;
         if (sampleStatus != 'observed') return {'status': sampleStatus};
+        latest = 'screen-sample-$samples';
         lastObservedAt = observedAt ?? DateTime.now().millisecondsSinceEpoch;
+        sampledPackages.add(packageName);
         return {
           'status': 'observed',
-          'sample_id': 'screen-sample-$samples',
+          'sample_id': latest,
           'text': text,
           'element_texts': ?elementTexts,
-          'package_name': 'test.video',
+          'package_name': packageName,
           'app_label': appLabel,
           'window_title': windowTitle,
           'observed_at_ms': lastObservedAt,
           'capture_method': 'tree',
-          'busy': false,
+          'busy': userBusy,
         };
       }
       return null;
@@ -2926,6 +2956,8 @@ void main() {
           observer.start();
           await native.noted.future.timeout(const Duration(seconds: 5));
           expect(visit.requests, hasLength(1));
+          final input = jsonDecode(((visit.requests.single['messages']! as List).single as Map)['content']! as String) as Map;
+          expect((input['screen_observation'] as Map)['frequency'], frequency);
           expect(native.seriousPermitCalls, 0);
           native.releaseNote.complete();
           // Both versions reach this boundary: a wrong second request is held
@@ -3088,7 +3120,7 @@ void main() {
         expect(ambient.presented.single.id, startsWith('screen-quip:'));
         expect(savedLines(), [first], reason: 'the real Observer must seed its local quip history');
 
-        elapsed += 20000;
+        elapsed += companionScreenTempos['normal']!.aside;
         await _until(() => settled(3) && savedLines().length == 2);
         await pumpEventQueue();
         expect(native.samples, 2);
@@ -3100,7 +3132,7 @@ void main() {
           reason: 'the persisted latest similar line includes the actual aside');
         expect(visit.agent.screenLineRepeats(aside), isTrue);
 
-        elapsed += 20000;
+        elapsed += companionScreenTempos['normal']!.aside;
         // Both implementations finish the same third classification. Waiting
         // for a third visible line would turn the target failure into a timeout.
         await _until(() => native.notes == 3 && settled(4));
@@ -3170,7 +3202,7 @@ void main() {
           reason: 'an old role acknowledgement cannot save as the replacement role');
         expect(visit.agent.screenLineRepeats(line), isFalse);
 
-        elapsed += 20000;
+        elapsed += companionScreenTempos['normal']!.aside;
         await _until(() => native.notes == 2 && settled(3));
         await pumpEventQueue(times: 100);
         expect(native.samples, 2);
@@ -3240,7 +3272,7 @@ void main() {
         ambient
           ..entered = Completer<void>()
           ..acknowledgement = acknowledged;
-        elapsed += 20000;
+        elapsed += companionScreenTempos['normal']!.aside;
         await ambient.entered!.future.timeout(const Duration(seconds: 5));
         expect(ambient.presented.last.id, startsWith('screen-quip:'));
         expect(visit.requests, hasLength(2));
@@ -3283,7 +3315,7 @@ void main() {
         expect(visit.agent.screenLineRepeats(first), isTrue);
         expect(visit.agent.screenLineRepeats(unsaved), isFalse);
 
-        elapsed += 20000;
+        elapsed += companionScreenTempos['normal']!.aside;
         final requestCount = asAside ? 4 : 3;
         await _until(() => native.notes == 3 && settled(requestCount));
         await pumpEventQueue(times: 100);
@@ -3388,6 +3420,267 @@ void main() {
       }
     });
   }
+
+  for (final sample in [
+    (frequency: 'quiet', salience: .79, busy: false, nativeBusy: false, shown: false),
+    (frequency: 'normal', salience: .69, busy: false, nativeBusy: false, shown: false),
+    (frequency: 'quiet', salience: .8, busy: false, nativeBusy: false, shown: true),
+    (frequency: 'normal', salience: .7, busy: false, nativeBusy: false, shown: true),
+    (frequency: 'normal', salience: .84, busy: true, nativeBusy: false, shown: false),
+    (frequency: 'quiet', salience: .84, busy: false, nativeBusy: true, shown: false),
+    (frequency: 'normal', salience: .84, busy: false, nativeBusy: null, shown: false),
+    (frequency: 'normal', salience: .85, busy: true, nativeBusy: true, shown: true),
+    (frequency: 'chatty', salience: .4, busy: true, nativeBusy: true, shown: true),
+    (frequency: 'live', salience: .4, busy: true, nativeBusy: true, shown: true),
+  ]) {
+    test('screen quip respects salience and captured typing: $sample', () async {
+      const quip = '这一幕的新转折挺有意思。';
+      final native = _ScreenSamplePort(frequency: sample.frequency, userBusy: sample.nativeBusy);
+      final visit = await _Visit.open([_message(words: jsonEncode({
+        'scene': 'video', 'mood': 'calm', 'salience': sample.salience,
+        'busy': sample.busy, 'quip': quip, 'emotion': 'neutral',
+      }))]);
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      native.install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      try {
+        observer.start();
+        await native.noted.future.timeout(const Duration(seconds: 5));
+        native.releaseNote.complete();
+        // Old code presents; fixed policy either presents or explicitly skips.
+        await _until(() => ambient.presented.isNotEmpty || native.finished.isNotEmpty);
+        await pumpEventQueue();
+        expect(ambient.presented.map((line) => line.text), sample.shown ? [quip] : isEmpty);
+        expect(visit.requests, hasLength(1), reason: 'a quip does not request an aside to evade the policy');
+        expect(native.finished, [
+          {'sample_id': 'screen-sample-1', 'outcome': sample.shown ? 'shown' : 'skipped'},
+        ]);
+        expect(visit.memory.store.messages().where((row) => (row['id']! as String).startsWith('screen:'))
+            .map((row) => row['text']), sample.shown ? [quip] : isEmpty);
+      } finally {
+        if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
+    });
+  }
+
+  for (final acknowledged in [false, true]) {
+    test('screen hourly use follows the actual presentation acknowledgement: $acknowledged', () async {
+      const quip = '这一幕的新转折挺有意思。';
+      final native = _ScreenSamplePort(seriousPerHour: 10, seriousUsed: 9)..silentReason = 'request_failed';
+      final visit = await _Visit.open([_message(words: jsonEncode({
+        'scene': 'video', 'mood': 'calm', 'salience': .9,
+        'busy': false, 'quip': quip, 'emotion': 'neutral',
+      }))]);
+      final ambient = _AmbientUi()
+        ..entered = Completer<void>()
+        ..acknowledgement = Completer<bool>();
+      final resident = _screenStoryResident(visit, ambient);
+      native.install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      try {
+        observer.start();
+        await native.noted.future.timeout(const Duration(seconds: 5));
+        native.releaseNote.complete();
+        await ambient.entered!.future.timeout(const Duration(seconds: 5));
+        expect(native.seriousUsed, 9);
+        expect(native.silentReason, 'request_failed');
+        expect(native.finished, isEmpty, reason: 'permission and an unresolved display are not spoken words');
+        ambient.acknowledgement!.complete(acknowledged);
+        await pumpEventQueue();
+        expect(native.seriousUsed, acknowledged ? 10 : 9);
+        expect(native.silentReason, acknowledged ? isNull : 'request_failed');
+        expect(native.finished, acknowledged
+            ? [{'sample_id': 'screen-sample-1', 'outcome': 'shown'}] : isEmpty);
+        expect(visit.memory.store.messages().where((row) => (row['id']! as String).startsWith('screen:')),
+            hasLength(acknowledged ? 1 : 0));
+      } finally {
+        if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+        if (!ambient.acknowledgement!.isCompleted) ambient.acknowledgement!.complete(false);
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
+    });
+  }
+
+  for (final aside in [false, true]) {
+    test('a shown screen ${aside ? 'aside' : 'quip'} is counted when saving its line fails', () async {
+      const line = '雨里重逢的这一幕终于等到了。';
+      final native = _ScreenSamplePort(frequency: 'normal', seriousPerHour: 10, seriousUsed: 9);
+      final visit = await _Visit.open([
+        _message(words: jsonEncode({
+          'scene': 'video', 'mood': 'calm', 'salience': .9,
+          'busy': false, 'quip': aside ? '' : line, 'emotion': 'neutral',
+        })),
+        if (aside) _message(words: line),
+      ]);
+      final ambient = _AmbientUi()
+        ..entered = Completer<void>()
+        ..acknowledgement = Completer<bool>();
+      final resident = _screenStoryResident(visit, ambient);
+      final logs = <String>[];
+      final previousPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) { if (message != null) logs.add(message); };
+      addTearDown(() => debugPrint = previousPrint);
+      native.install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      try {
+        observer.start();
+        await native.noted.future.timeout(const Duration(seconds: 5));
+        native.releaseNote.complete();
+        await ambient.entered!.future.timeout(const Duration(seconds: 5));
+        expect(native.finished, isEmpty);
+        expect(native.seriousUsed, 9);
+        // Reject only the spoken-line INSERT, after the model's actual receipt
+        // is established. The UI acknowledgement still reports a real display.
+        visit.database.execute(
+          "CREATE TRIGGER reject_screen_line BEFORE INSERT ON memory_messages "
+          "WHEN NEW.id LIKE 'screen:%' BEGIN SELECT RAISE(ABORT,'fixture screen save'); END",
+        );
+        ambient.acknowledgement!.complete(true);
+        await pumpEventQueue();
+        expect(ambient.presented.map((entry) => entry.text), [line]);
+        expect(native.finished, [{'sample_id': 'screen-sample-1', 'outcome': 'shown'}]);
+        expect(native.finishCalls, 1);
+        expect(native.seriousUsed, 10);
+        expect(visit.requests, hasLength(aside ? 2 : 1));
+        expect(visit.memory.store.messages().where((row) => (row['id']! as String).startsWith('screen:')), isEmpty);
+        final diagnostics = logs.join('\n');
+        expect(diagnostics, contains('could not finish saving its shown line'),
+          reason: 'the visible line is counted without reporting the failed save as successful');
+        expect(diagnostics, isNot(contains(line)));
+        expect(diagnostics, isNot(contains('INSERT INTO memory_messages')));
+        expect(diagnostics, isNot(contains('parameters:')));
+        await Future<void>.delayed(const Duration(seconds: 3));
+        expect(native.samples, 1, reason: 'a shown line starts its glance interval even when SQLite rejects the save');
+        expect(native.finishCalls, 1);
+        expect(native.seriousUsed, 10);
+      } finally {
+        if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+        if (!ambient.acknowledgement!.isCompleted) ambient.acknowledgement!.complete(false);
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        visit.database.execute('DROP TRIGGER IF EXISTS reject_screen_line');
+        await visit.close();
+      }
+    });
+  }
+
+  test('a repeated screen aside finishes the glance without spending a line', () async {
+    const words = '刚才那场重逢，镜头给得很慢。';
+    final native = _ScreenSamplePort(frequency: 'normal', seriousPerHour: 10, seriousUsed: 3);
+    final visit = await _Visit.open([
+      _message(words: jsonEncode({'scene': 'video', 'salience': .9, 'busy': false, 'quip': ''})),
+      _message(words: words),
+    ], screenElapsedMilliseconds: () => 100000);
+    final ambient = _AmbientUi();
+    final resident = _screenStoryResident(visit, ambient);
+    await resident.openMemory();
+    visit.memory.store.submitMessage(
+      id: 'screen::11111111-1111-4111-8111-111111111111', role: 'assistant',
+      sessionId: visit.memory.store.lightSessionId, characterId: visit.attachment.characterId,
+      text: words, saidAtUtc: _now, offsetMinutes: 0,
+    );
+    expect(visit.agent.screenLineRepeats(words), isTrue);
+    native.install();
+    final observer = CompanionScreenObserver(agent: visit.agent);
+    try {
+      observer.start();
+      await native.noted.future.timeout(const Duration(seconds: 5));
+      native.releaseNote.complete();
+      await _until(() => native.finished.isNotEmpty || native.samples > 1);
+      expect(native.finished, [{'sample_id': 'screen-sample-1', 'outcome': 'skipped'}]);
+      final probes = native.probes;
+      await _until(() => native.probes > probes || native.samples > 1);
+      expect(native.samples, 1);
+      expect(visit.requests, hasLength(2));
+      expect(ambient.presented, isEmpty);
+      expect(native.seriousUsed, 3);
+    } finally {
+      if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+      observer.dispose();
+      await pumpEventQueue();
+      native.close();
+      resident.close();
+      await visit.close();
+    }
+  });
+
+  test('a refused skipped reading leaves the same app eligible', () async {
+    final native = _ScreenSamplePort(frequency: 'quiet')..acceptFinish = false;
+    final visit = await _Visit.open([
+      for (var i = 0; i < 2; i++) _message(words: jsonEncode({'scene': 'video', 'salience': .4})),
+    ]);
+    final resident = _screenStoryResident(visit, _AmbientUi());
+    native.install();
+    final observer = CompanionScreenObserver(agent: visit.agent);
+    try {
+      observer.start();
+      await native.noted.future.timeout(const Duration(seconds: 5));
+      native.releaseNote.complete();
+      await _until(() => native.finishCalls == 1);
+      native.acceptFinish = true;
+      await native.secondNoted.future.timeout(const Duration(seconds: 5));
+      await _until(() => native.finishCalls == 2);
+      expect(native.sampledPackages, ['test.video', 'test.video']);
+      expect(native.finished, [{'sample_id': 'screen-sample-2', 'outcome': 'skipped'}]);
+    } finally {
+      if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+      observer.dispose();
+      await pumpEventQueue();
+      native.close();
+      resident.close();
+      await visit.close();
+    }
+  });
+
+  test('an explicit skip keeps its same-app cadence while a different app gets a fresh look', () async {
+    final native = _ScreenSamplePort(frequency: 'quiet');
+    final visit = await _Visit.open([
+      for (var i = 0; i < 2; i++) _message(words: jsonEncode({
+        'scene': 'video', 'mood': 'calm', 'salience': .4,
+        'busy': false, 'quip': '', 'emotion': 'neutral',
+      })),
+    ]);
+    final ambient = _AmbientUi();
+    final resident = _screenStoryResident(visit, ambient);
+    native.install();
+    final observer = CompanionScreenObserver(agent: visit.agent);
+    try {
+      observer.start();
+      await native.noted.future.timeout(const Duration(seconds: 5));
+      native.releaseNote.complete();
+      await pumpEventQueue();
+      expect(native.finished, [{'sample_id': 'screen-sample-1', 'outcome': 'skipped'}]);
+      await Future<void>.delayed(const Duration(seconds: 3));
+      expect(native.samples, 1, reason: 'the completed skip still consumes the quiet glance interval');
+      expect(native.probes, greaterThan(0));
+      native.packageName = 'test.reader';
+      await Future<void>.delayed(const Duration(seconds: 3));
+      expect(native.sampledPackages, ['test.video', 'test.reader']);
+      expect(visit.requests, hasLength(2));
+      expect(native.finished.map((entry) => entry['outcome']), ['skipped', 'skipped']);
+      expect(ambient.presented, isEmpty);
+      expect(native.seriousPermitCalls, 0);
+    } finally {
+      if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+      observer.dispose();
+      await pumpEventQueue();
+      native.close();
+      resident.close();
+      await visit.close();
+    }
+  });
 
   test('screen observer passes an empty quip and the seen detail to an eligible aside', () async {
     const saw = '第八集雨中重逢';

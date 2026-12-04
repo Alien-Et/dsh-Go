@@ -144,6 +144,8 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
         '只输出一行JSON，字段为scene、mood、salience(0到1)、busy(bool)、quip(最多45字)、saw(最多20字)、emotion。'
         'scene只取gaming/coding/video/reading/chatting/idle/other。'
         'emotion只取happy/shy/sad/angry/surprised/confused/smug/sleepy/worried/calm。'
+        'screen_observation.frequency是对方选的搭话档位：quiet安静、normal正常、chatty话多、live实时；'
+        '安静和正常时只在值得说、对方不忙时搭话，频率高也不用硬找话说。'
         '屏幕上有意思的事，比如游戏、视频、聊天里的梗、代码报错、购物、深夜还在刷，就在quip里主动说一句，salience给高些；'
         '像在旁边一起看的朋友，用你自己的口吻，可以吐槽、调侃、关心。实在没什么可说时quip为空。'
         '说具体的，点名屏幕上的一个细节，别只说“在看视频呀”。saw写这句针对的人名、标题、台词、数字或画面，不猜看不到的内容。'

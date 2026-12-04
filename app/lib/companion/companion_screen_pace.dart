@@ -19,7 +19,7 @@ const companionScreenRepeatWindow = 30 * 60 * 1000;
 
 /// Local timing policy for optional screen companionship. It never sends a
 /// request, displays a line, or writes a memory. The person's hourly limit,
-/// if they set one, is reserved by the native observer before each line.
+/// if they set one, is counted by the native observer after an actual line.
 class CompanionScreenPace {
   String frequency = 'normal';
   int? _cheapAt;
@@ -53,25 +53,27 @@ class CompanionScreenPace {
   bool cheapDue(int now) =>
       _cheapAt == null || now >= _cheapAt! && now - _cheapAt! >= (_tempo.glance * _factor(now)).ceil();
 
+  /// A displayed or deliberately skipped reading starts the next glance wait.
   void cheapStarted(int now) {
     _cheapAt = now;
   }
 
-  bool seriousDue(int now, CompanionScreenReading reading, {required bool userBusy}) {
-    if (frequency == 'chatty' || frequency == 'live') return false;
-    if (!_repliedRecently(now) && (reading.quip.isNotEmpty || reading.salience < busySalience)) return false;
+  bool quipDue(int now, CompanionScreenReading reading, {required bool userBusy}) {
+    if (frequency == 'chatty' || frequency == 'live') return true;
     if (reading.salience < _tempo.salience) return false;
     if (_userAt != null && (now < _userAt! || now - _userAt! < 3000)) return false;
     if (waitsForIdle(reading) && (userBusy || reading.busy)) return false;
     return _seriousAt == null || now >= _seriousAt! && now - _seriousAt! >= (_tempo.aside * _factor(now)).ceil();
   }
 
-  /// Whether the aside must find the person idle: only where busy matters.
-  bool waitsForIdle(CompanionScreenReading reading) => _tempo.mindsBusy && reading.salience < busySalience;
-
-  void seriousStarted(int now) {
-    _seriousAt = now;
+  bool seriousDue(int now, CompanionScreenReading reading, {required bool userBusy}) {
+    if (frequency == 'chatty' || frequency == 'live') return false;
+    if (!_repliedRecently(now) && (reading.quip.isNotEmpty || reading.salience < busySalience)) return false;
+    return quipDue(now, reading, userBusy: userBusy);
   }
+
+  /// Whether her line must find the person idle: only where busy matters.
+  bool waitsForIdle(CompanionScreenReading reading) => _tempo.mindsBusy && reading.salience < busySalience;
 
   bool quipIsNew(String text, {int? now, bool Function()? earlierRepeats}) {
     if (now != null) _recentQuips.removeWhere((line) => now - line.at > companionScreenRepeatWindow);
@@ -84,6 +86,7 @@ class CompanionScreenPace {
 
   /// Only an actual visible presentation creates an unanswered opportunity.
   void shown(int now, CompanionScreenReading reading, {required bool quip, String? text}) {
+    _seriousAt = now;
     _unanswered++;
     _recentQuips.removeWhere((line) => now - line.at > companionScreenRepeatWindow);
     final words = text ?? (quip ? reading.quip : null);
