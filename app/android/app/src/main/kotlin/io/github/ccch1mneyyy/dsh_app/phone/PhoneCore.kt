@@ -1279,7 +1279,13 @@ class PhoneCore(
                     // A refreshed recognized target must not turn this input into a coordinate tap.
                     if (initial.isEditable || initial.coordinate != null) return send(args)
                     inputTargetRecordable = false
-                    if (!completeInputFrame(original) || published.dispatchIdentityCount != 1) {
+                    // RUN binds numbered selectors before the first fresh read. Keep the named frame's evidence.
+                    val step = plan.steps[checkNotNull(latestProgress).currentStep - 1].action as PlanAction.Type
+                    val numbered = step.on as? PlanSelector.Id
+                    val uniqueWhenNamed = legacy || numbered == null || references[numbered.screen]?.let { named ->
+                        completeInputFrame(named) && named.formatted.element(numbered.id)?.dispatchIdentityCount == 1
+                    } == true
+                    if (!uniqueWhenNamed || !completeInputFrame(original) || published.dispatchIdentityCount != 1) {
                         val refusal = ActionResult(false, "原屏上的输入目标不唯一或页面不完整，未点击，未输入。", // l10n:keep
                             screen = original.snapshot, targetMatchRefused = true, targetMatchAmbiguous = true)
                         return send(args, refusal = refusal to original.snapshot.readPackages)

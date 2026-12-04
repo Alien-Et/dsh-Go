@@ -2876,6 +2876,29 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun numberedInputUsesTheFrameThatOriginallyNamedItsPreparationTarget() {
+        for (screen in PhoneScreen.entries) for (original in listOf("unique", "duplicate", "partial", "partial-window"))
+            for (editable in listOf(false, true)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                fun field(index: Int) = if (editable) input(hint = "Search", offset = index) else button("Search", index * 60)
+                driver.nodes = if (original == "duplicate") listOf(field(0), field(1)) else listOf(field(0))
+                driver.completeRead = original != "partial"
+                driver.targetCompleteRead = original != "partial-window"
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false, "background" to (screen == PhoneScreen.BACKGROUND)))
+                val on = mapOf("screen" to checkNotNull(driver.latest).snapshot.id, "id" to 1)
+                driver.completeRead = true
+                driver.targetCompleteRead = true
+                driver.nodes = listOf(field(0))
+                f.afterAction = { if (it is PhoneAction.Tap) driver.nodes = listOf(input(hint = "Query")) }
+                f.runOn(screen, mapOf("do" to "type", "on" to on, "text" to "replacement"))
+                val out = checkNotNull(f.lastOutput)
+                val prepares = !editable && original == "unique"
+                assertEquals("$screen $original $editable: ${out.text}", !editable && !prepares, out.isError)
+                assertEquals(if (prepares) 1 else 0, f.actions.count { it is PhoneAction.Tap })
+                assertEquals(if (editable || prepares) 1 else 0, f.actions.count { it is PhoneAction.Type })
+            }
+    }
+
     @Test fun inputPreparationRequiresCompleteTargetWindowCoverage() {
         for (legacy in listOf(false, true)) for (phase in listOf("original", "dispatch", "after", "recovers"))
             Fixture().use { f ->
