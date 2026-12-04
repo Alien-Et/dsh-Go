@@ -323,53 +323,6 @@ class RuntimeWaiterTest {
         assertEquals(2, clock.reads)
     }
 
-    @Test fun aMatchingReadSupersededByAnEventDoesNotSatisfyTheCondition() {
-        val clock = Clock(listOf(Event(20, "loading")), "done")
-        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 300, quietMs = 100, timeoutMs = 100,
-            cancelled = { false }, read = {
-                clock.read().also { if (clock.reads == 1) clock.awaitChange(0, 20) { false } }
-            }, ready = { true }, same = { a, b -> a == b }, changed = { true }, expect = { it == "done" })
-        assertEquals(WaitedFor.TIMEOUT, result.waitedFor)
-        assertEquals("loading", result.value)
-        assertEquals(3, clock.reads)
-    }
-
-    @Test fun anEventDuringTheConfirmingReadRequiresAStableCurrentSample() {
-        val clock = Clock(listOf(Event(101, "second")), "first")
-        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 300, quietMs = 100, timeoutMs = 500,
-            cancelled = { false }, read = {
-                clock.read().also { if (clock.reads == 2) clock.awaitChange(0, 101) { false } }
-            }, ready = { true }, same = { a, b -> a == b }, changed = { true })
-        assertEquals(WaitedFor.STABLE, result.waitedFor)
-        assertEquals("second", result.value)
-        assertEquals(201L, result.waitMs)
-        assertEquals(4, clock.reads)
-    }
-
-    @Test fun anEventWhileCheckingTheConfirmingTreeSupersedesItsRows() {
-        val clock = Clock(listOf(Event(101, "second")), "first")
-        var secondReadChecks = 0
-        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 300, quietMs = 100, timeoutMs = 500,
-            cancelled = { false }, read = clock::read, ready = {
-                if (clock.reads == 2 && ++secondReadChecks == 2) clock.awaitChange(0, 101) { false }
-                true
-            }, same = { a, b -> a == b }, changed = { true })
-        assertEquals("second", result.value)
-        assertEquals(WaitedFor.STABLE, result.waitedFor)
-    }
-
-    @Test fun aLocalCandidateReplacedDuringTheReadIsNotYielded() {
-        val clock = Clock(listOf(Event(20, "document")), "dismiss")
-        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 300, quietMs = 100, timeoutMs = 100,
-            cancelled = { false }, read = {
-                clock.read().also { if (clock.reads == 1) clock.awaitChange(0, 20) { false } }
-            }, ready = { true }, same = { a, b -> a == b }, changed = { false },
-            expect = { false }, yieldForLocalAction = { it == "dismiss" })
-        assertFalse(result.yieldedForLocalAction)
-        assertEquals("document", result.value)
-        assertEquals(WaitedFor.TIMEOUT, result.waitedFor)
-    }
-
     @Test fun aMatchingConditionMustFinishWithinTheWaitAndRespectCancellation() {
         val clock = Clock(emptyList(), "done")
         fun checkAt(end: Long, cancel: Boolean): RuntimeWaitResult<String> {
@@ -387,6 +340,33 @@ class RuntimeWaiterTest {
         } catch (_: InterruptedException) {
             assertEquals(3, clock.reads)
         }
+    }
+
+    @Test fun cancellationWhileCheckingAStableTreeStopsTheWait() {
+        val clock = Clock(emptyList(), "ready")
+        var cancelled = false
+        var secondReadChecks = 0
+        try {
+            RuntimeWaiter(clock).await(since = 0, firstMs = 300, quietMs = 100, timeoutMs = 500,
+                cancelled = { cancelled }, read = clock::read, ready = {
+                    if (clock.reads == 2 && ++secondReadChecks == 2) cancelled = true
+                    true
+                }, same = { a, b -> a == b }, changed = { true })
+            throw AssertionError("expected cancellation")
+        } catch (_: InterruptedException) {
+            assertEquals(2, clock.reads)
+        }
+    }
+
+    @Test fun repeatedEventsDuringMatchingReadsDoNotExtendTheConditionWait() {
+        val clock = Clock((1..40).map { Event(it * 5L, "ready") }, "ready")
+        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 60, quietMs = 30, timeoutMs = 200,
+            cancelled = { false }, read = {
+                clock.read().also { clock.awaitChange(clock.stamp().count, clock.now + 5) { false } }
+            }, ready = { true }, same = { a, b -> a == b }, changed = { true }, expect = { it == "ready" })
+        assertEquals(WaitedFor.EXPECT, result.waitedFor)
+        assertEquals(1, clock.reads)
+        assertEquals(5L, result.waitMs)
     }
 
     @Test fun cancellationStopsBeforeAnotherRead() {
