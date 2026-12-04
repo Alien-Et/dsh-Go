@@ -130,11 +130,13 @@ class PartialGoneConditionsTest {
     }
 
     @Test fun unknownOriginWindowOrDuplicateContainerCannotEstablishAbsence() {
-        val before = frame(region(item()), unreadTail())
-        assertEquals(ConditionCheck.Pending, gone(before, frame(region(), unreadTail(), window = 8)))
-        assertEquals(ConditionCheck.Pending, gone(before, frame(region(), region(), unreadTail())))
-        assertEquals(ConditionCheck.Pending, RuntimeConditions.check(PlanCondition.Gone(loading),
-            frame(region(), unreadTail()), null))
+        val before = frame(region(item(), scrollable = true), unreadTail())
+        assertEquals(ConditionCheck.Pending, gone(before,
+            frame(region(item("Ready"), scrollable = true), unreadTail(), window = 8), scopedLoading))
+        assertTrue(gone(before, frame(region(item("Ready"), scrollable = true),
+            region(item("Ready"), scrollable = true), unreadTail()), scopedLoading) is ConditionCheck.Ambiguous)
+        assertEquals(ConditionCheck.Pending, RuntimeConditions.check(PlanCondition.Gone(scopedLoading),
+            frame(region(item("Ready"), scrollable = true), unreadTail()), null))
     }
 
     @Test fun aCompletelyReadScopeCannotResolveAnOrdinalOnAPartialFrame() {
