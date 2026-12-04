@@ -16,6 +16,7 @@
 library;
 
 import 'carrier.dart';
+import 'companion_signals.dart' show companionScalarText;
 import 'connection.dart';
 import 'dsh_go_api.dart';
 import 'errors.dart';
@@ -565,7 +566,8 @@ extension CompanionApi on DshClient {
   }
 
   /// Keep an already spoken screen line in its bound conversation, without
-  /// another model request. Missing/dropped receipts are reported; this never retries.
+  /// another model request. Only a pre-admission schema refusal permits sending
+  /// the original five fields to an older bridge.
   Future<void> appendCompanionScreenLine({
     required String sessionId,
     required String id,
@@ -574,7 +576,9 @@ extension CompanionApi on DshClient {
     required ModelSelection source,
     String? saw,
   }) async {
-    if (saw != null && saw.runes.length > 20) throw ArgumentError.value(saw, 'saw');
+    if (saw != null && (saw.runes.length > 20 || saw.contains('\u0000') || !companionScalarText(saw, controls: true))) {
+      throw ArgumentError.value(saw, 'saw');
+    }
     final line = <String, Object?>{
       'sessionId': sessionId,
       'id': id,
@@ -592,7 +596,13 @@ extension CompanionApi on DshClient {
       return;
     }
     const path = '$dshGoCompanionPath/screen-lines';
-    final response = await _bridge.postJson(path, line, timeout: const Duration(seconds: 8));
+    var response = await _bridge.postJson(path, line, timeout: const Duration(seconds: 8));
+    if (line.containsKey('saw') && response.statusCode == 400 && response.contentType == 'application/json' &&
+        _codeOf(response) == 'companion/invalid-request') {
+      // The old bridge rejects unknown fields before it resolves the Agent or admits the line.
+      line.remove('saw');
+      response = await _bridge.postJson(path, line, timeout: const Duration(seconds: 8));
+    }
     if (response.statusCode != 200 && response.statusCode != 202) throw companionHttpError(path, response);
     if (asMap(tryDecodeJson(response.text))?['status'] == 'dropped') {
       throw const DshRemoteException('companion/screen-line-dropped', 'Companion screen line was dropped');

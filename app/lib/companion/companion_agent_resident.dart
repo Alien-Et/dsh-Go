@@ -336,7 +336,8 @@ extension CompanionAgentAmbient on CompanionAgent {
           place: place,
           source: ModelSelection(provider: route.provider, model: route.model),
           app: context['app_label'] as String?,
-          saw: companionScreenSaw(context['saw']),
+          // The classifier's detail describes its quip; she can change the subject in an aside.
+          saw: said == companionScreenLineWords(quip) ? companionScreenSaw(context['saw']) : null,
           scene: context['scene'] as String?,
         );
       }
