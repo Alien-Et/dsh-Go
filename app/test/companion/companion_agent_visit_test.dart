@@ -1285,6 +1285,36 @@ void main() {
     () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
   );
 
+  for (final route in ['quip', 'aside']) {
+    test('screen $route preserves the shown words when model text contains a broken surrogate', () async {
+      const modelWords = '船长\uD800看见鲸🐋\uDC00了。';
+      const visibleWords = '船长�看见鲸🐋�了。';
+      final visit = await _Visit.open([if (route == 'aside') _message(words: modelWords)]);
+      final ambient = _AmbientUi();
+      await _screenStoryResident(visit, ambient).openMemory();
+      final shown = <String>[];
+
+      final displayed = route == 'quip'
+          ? await visit.agent.presentScreenQuip(
+              text: CompanionScreenReading.parse({'quip': modelWords})!.quip,
+              emotion: 'calm',
+              observedAtMs: _now,
+              source: const ModelSelection(provider: 'deepseek', model: 'deepseek-chat'),
+              onShown: shown.add,
+            )
+          : await visit.agent.observeScreen(
+              context: {'type': 'screen_observation', 'observed_at_ms': _now,
+                'package_name': 'test.reader', 'capture_method': 'tree', 'text': '船长准备出航。'},
+              isCurrentObservation: () async => true,
+              onShown: shown.add,
+            );
+      expect(displayed, isTrue);
+      expect(ambient.presented.single.text, visibleWords);
+      expect(shown, [visibleWords]);
+      expect(visit.memory.store.messages().single['text'], visibleWords);
+    });
+  }
+
   for (final scenario in [
     (custom: false, thought: '这个结尾又开始吊胃口了。'),
     (custom: true, thought: '这个结尾又开始吊胃口了。'),
