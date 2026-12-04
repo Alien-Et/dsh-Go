@@ -1295,6 +1295,34 @@ void main() {
     });
   }
 
+  test('an aside checks the full recent window while its model sees eight screen lines', () async {
+    const repeated = '紫藤绕过石桥了。';
+    final visit = await _Visit.open([_message(words: repeated)]);
+    final ambient = _AmbientUi();
+    final resident = _screenStoryResident(visit, ambient);
+    await resident.openMemory();
+    final store = visit.memory.store;
+    final words = [repeated, for (var i = 0; i < 8; i++) '画面中第$i处新变化。'];
+    for (var i = 0; i < words.length; i++) {
+      store.submitMessage(id: 'screen::aside-window-$i', sessionId: store.lightSessionId,
+        characterId: resident.characterId, role: 'assistant', text: words[i],
+        saidAtUtc: _now - 60000 + i, offsetMinutes: 480);
+    }
+    final before = store.messages();
+    expect(await visit.agent.observeScreen(context: {
+      'type': 'screen_observation', 'observed_at_ms': _now,
+      'package_name': 'test.reader', 'capture_method': 'tree', 'text': '石桥边的这一页。',
+    }, isCurrentObservation: () async => true), isFalse);
+    expect(visit.requests, hasLength(1));
+    final system = visit.requests.single['system']! as String;
+    expect(system, isNot(contains(repeated)), reason: 'the model prompt remains bounded to eight lines');
+    for (final text in words.skip(1)) {
+      expect(system, contains(text));
+    }
+    expect(ambient.presented, isEmpty, reason: 'the ninth recent line is still a duplicate at presentation');
+    expect(store.messages(), before, reason: 'a suppressed duplicate creates no new saved speech');
+  });
+
   test('screen repeat checks use thirty minutes of saved speech before any count or scope cut', () async {
     var at = _now;
     final visit = await _Visit.open([], clock: () =>
