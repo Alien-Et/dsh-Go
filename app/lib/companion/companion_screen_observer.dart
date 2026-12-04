@@ -300,7 +300,7 @@ class CompanionScreenObserver {
 
   void _userSaid(String words) {
     _cancel();
-    _pace.userSpoke(agent.lastUserInteractionElapsedMs);
+    _pace.userSpoke(agent.lastUserReplyElapsedMs);
     final command = words.trim().replaceAll(RegExp(r'[。！!？?]+$'), '');
     final op = command == '别看了'
         ? 'pause'
@@ -373,7 +373,7 @@ class CompanionScreenObserver {
   }
 
   Future<void> _tick() async {
-    _pace.userSpoke(agent.lastUserInteractionElapsedMs);
+    _pace.userSpoke(agent.lastUserReplyElapsedMs);
     if (!_enabled) return;
     if (_sampling) {
       await _checkInFlight();
