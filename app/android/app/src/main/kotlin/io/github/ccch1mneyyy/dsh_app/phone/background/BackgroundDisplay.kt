@@ -1295,13 +1295,20 @@ class BackgroundDisplay internal constructor(
         }
         val count = response.getInt(Proto.COUNT, 0)
         val overflow = (response.get(Proto.ELEMENT_OVERFLOW) as? Int)?.takeIf { it >= 0 }
+        val nativeComplete = !response.containsKey(Proto.ELEMENT_MATCH_VERSION) ||
+            BackgroundTargetMatch.native(count, response::get) != null
         val complete = overflow != null && response.get(Proto.TREE_COMPLETE) == true && response.get(Proto.FRAME_NOT_READY) != true &&
+            nativeComplete &&
             elements.size == count && elements.all { it.bounds != null } && response.getStringArray(Proto.A_ROLE)?.size == count &&
             response.getStringArray(Proto.A_LABEL)?.size == count && flags?.size == count &&
             response.getIntArray(Proto.A_INDENT)?.size == count && response.getIntArray(Proto.A_BOUNDS)?.size == count * 4
         return BackgroundRuntime.frame(snapshot, facts, complete, overflow ?: 0,
             response.get(Proto.PORTRAIT) as? Boolean, response.get(Proto.KEYBOARD_UP) as? Boolean,
-            singleWindow = response.get(Proto.COORDINATE_SCOPE_KNOWN) == true)
+            singleWindow = response.get(Proto.COORDINATE_SCOPE_KNOWN) == true,
+            nativeRead = if (elements.size == count && flags?.size == count &&
+                response.getStringArray(Proto.A_ROLE)?.size == count && response.getStringArray(Proto.A_LABEL)?.size == count &&
+                response.getStringArray(Proto.A_STATES)?.size == count && response.get(Proto.FRAME_NOT_READY) != true)
+                BackgroundReadObservation.decode(response.get(Proto.NATIVE_READ), count) else null)
     }
 
     private fun buildElements(response: Bundle, markNew: Boolean): List<Element> {
@@ -1316,6 +1323,8 @@ class BackgroundDisplay internal constructor(
         val indent = response.getIntArray(Proto.A_INDENT) ?: IntArray(n)
         val bounds = response.getIntArray(Proto.A_BOUNDS)?.takeIf { it.size == n * 4 }
         val native = BackgroundTargetMatch.native(n, response::get)
+        // Declared native metadata cannot silently fall back to the older three-field protocol.
+        if (response.containsKey(Proto.ELEMENT_MATCH_VERSION) && native == null) return emptyList()
         val out = ArrayList<Element>(n)
         for (i in 0 until n) {
             val lbl = label[i].orEmpty()
@@ -1343,6 +1352,7 @@ class BackgroundDisplay internal constructor(
                     nativeChecked = native?.get(i)?.checked,
                     nativeLabelHash = native?.get(i)?.labelHash,
                     nativeIdentityCount = native?.get(i)?.identityCount,
+                    nativeClassName = native?.get(i)?.className,
                     nativeCaptureComplete = native?.get(i)?.complete == true,
                 ),
             )
