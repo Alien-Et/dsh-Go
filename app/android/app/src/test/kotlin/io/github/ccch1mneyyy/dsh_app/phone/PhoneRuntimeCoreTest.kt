@@ -40,9 +40,9 @@ class PhoneRuntimeCoreTest {
         editable = true, focused = focused, password = secret, viewId = viewId,
         bounds = Box(0, 100 + offset * 100, 300, 140 + offset * 100))
 
-    private inner class Fixture : AutoCloseable {
+    private inner class Fixture(managedTasks: PhoneTasks? = null) : AutoCloseable {
         val time = AtomicLong(1000)
-        val tasks = PhoneTasks(clock = time::get)
+        val tasks = managedTasks ?: PhoneTasks(clock = time::get)
         val worker = SerialWorker("runtime-core-test", time::get) { false }
         val ledger = PhoneTaskObservations(tasks)
         val actions = mutableListOf<PhoneAction>()
@@ -457,6 +457,184 @@ class PhoneRuntimeCoreTest {
 
     private fun tap(text: String, vararg extra: Pair<String, Any?>) = mapOf("do" to "tap", "on" to mapOf("text" to text)) + extra
     private fun steps(result: Map<*, *>) = (result["steps"] as List<*>).map { it as Map<*, *> }
+
+    @Test fun refusedOrClosedProbeDoesNotReserveAnUnusedRunSlot() {
+        for (stage in listOf("reserved", "beforeAdmission", "afterAdmission")) Fixture().use { legacy ->
+            val registryTasks = mutableListOf<Fixture>()
+            val sessions = PhoneTaskSessions(legacy.time::get, legacy.time::incrementAndGet,
+                { tasks, _ -> Fixture(tasks).also { registryTasks += it }.core }, legacy.tasks, legacy.core, maxRuns = 1)
+            val lock = Any()
+            val entered = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val server = McpServer(emptyList(), { _, _, _ -> error("managed call expected") })
+            val probe = PhoneProbeRun(sessions, server, lock, { true }, { work, deliver ->
+                if (stage == "afterAdmission") {
+                    entered.countDown()
+                    check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                }
+                checkNotNull(work.run()).let(deliver)
+            }, sessions::settleEnd)
+            val screen = PhoneProbeCommand.from("screen", { null }, { null }, { false })
+            val result = java.util.concurrent.atomic.AtomicReference<Result<PhoneProbeReply>?>()
+            val thread = Thread { result.set(runCatching { probe.call(screen) }) }
+            try {
+                when (stage) {
+                    "reserved" -> {
+                        val lease = checkNotNull(sessions.tryReserveSelfCheck())
+                        try {
+                            assertTrue(probe.call(screen).error)
+                            assertTrue(probe.close())
+                        } finally { sessions.releaseSelfCheck(lease) }
+                    }
+                    "beforeAdmission" -> {
+                        synchronized(lock) {
+                            thread.start()
+                            val limit = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+                            while (thread.state != Thread.State.BLOCKED && System.nanoTime() < limit) Thread.yield()
+                            assertEquals(Thread.State.BLOCKED, thread.state)
+                            assertTrue(probe.close())
+                        }
+                        thread.join(5_000)
+                        assertTrue(checkNotNull(result.get()).isFailure)
+                    }
+                    "afterAdmission" -> {
+                        thread.start()
+                        assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        assertTrue(probe.close())
+                        release.countDown()
+                        thread.join(5_000)
+                        assertTrue(checkNotNull(result.get()).getOrThrow().error)
+                    }
+                }
+                assertEquals(stage, 0, registryTasks.sumOf { it.main.observeCalls })
+                assertEquals(stage, 0, registryTasks.sumOf { it.actions.size })
+                val other = sessions.admit(PhoneCaller("other", "normal", "call", 1))
+                val normal = sessions.run(other, PhoneToolCatalog.SCREEN, mapOf("image" to false))
+                assertEquals(stage, stage == "afterAdmission", normal.isError)
+                assertEquals(stage, if (stage == "afterAdmission") 0 else 1, registryTasks.sumOf { it.main.observeCalls })
+            } finally {
+                release.countDown()
+                thread.join(5_000)
+                probe.close()
+                registryTasks.forEach { it.close() }
+            }
+        }
+    }
+
+    @Test fun managedProbeUsesNormalOwnershipSourceChecksAndConfirmation() {
+        Fixture().use { legacy ->
+            lateinit var f: Fixture
+            val sessions = PhoneTaskSessions(legacy.time::get, legacy.time::incrementAndGet,
+                { tasks, _ -> Fixture(tasks).also { f = it; it.main.keepRecentRuntime = true }.core }, legacy.tasks, legacy.core)
+            val server = McpServer(emptyList(), { _, _, _ -> error("use managed admission") })
+            fun command(name: String, vararg values: Pair<String, Any>) = values.toMap().let { fields ->
+                PhoneProbeCommand.from(name, { fields[it] as? String }, { fields[it] as? Int }, { fields[it] == true })
+            }
+            fun binding() = PhoneProbeRun(sessions, server, Any(), { true },
+                { work, deliver -> checkNotNull(work.run()).let(deliver) }, sessions::settleEnd)
+            val first = binding()
+            try {
+                val screen = first.call(command("screen"))
+                val sid = checkNotNull(screen.facts).id
+                assertTrue(screen.body("screen").startsWith("id=$sid pkg=sample.app "))
+                val initialReads = f.main.observeCalls
+                assertTrue(first.target(sid, 1)?.contains("继续") == true)
+                assertNull(first.target(sid, 999))
+                assertEquals(initialReads, f.main.observeCalls)
+                val denied = command("tap", "sid" to sid, "id" to 1)
+                f.answer = { Decision.DENY }
+                assertTrue(first.call(denied).error)
+                assertTrue(f.prompts.isNotEmpty())
+                assertTrue(f.actions.isEmpty())
+                val newScreen = first.call(command("screen"))
+                val fresh = checkNotNull(newScreen.facts).id
+                f.answer = { Decision.ALLOW_ONCE }
+                assertFalse(first.call(command("tap", "sid" to fresh, "id" to 1)).error)
+                assertEquals(1, f.actions.filterIsInstance<PhoneAction.Tap>().size)
+                val previous = checkNotNull(first.call(command("screen")).facts).id
+                val visible = checkNotNull(first.call(command("screen")).facts).id
+                assertTrue(first.target(previous, 1)?.contains("继续") == true)
+                assertNull(first.target(fresh, 1))
+                f.policies = f.policies.copy(denyPackages = listOf(f.main.packageName))
+                assertNull(first.target(visible, 1))
+                val refusal = first.call(command("screen"))
+                assertTrue(refusal.error)
+                assertNull(refusal.facts)
+                assertNull(refusal.image)
+                f.policies = PhonePolicies()
+                val current = checkNotNull(first.call(command("screen")).facts).id
+                f.tasks.stop("stopped")
+                assertNull(first.target(current, 1))
+                assertTrue(first.call(command("tap", "sid" to current, "id" to 1)).error)
+                assertEquals(1, f.actions.filterIsInstance<PhoneAction.Tap>().size)
+                assertTrue(first.close())
+                val next = binding()
+                assertNull(next.target(current, 1))
+                assertFalse(next.close())
+            } finally {
+                first.close()
+                f.close()
+            }
+        }
+    }
+
+    @Test fun ordinaryMcpAndProbeDeliverTheSameSelectedTextAcrossRevocationAndStop() {
+        for (route in listOf("mcp", "probe")) for (change in listOf("source", "stop"))
+            for (stage in listOf("beforeRead", "encoded", "selected")) Fixture().use { base ->
+                lateinit var f: Fixture
+                fun alter() {
+                    if (change == "source") f.policies = f.policies.copy(denyPackages = listOf(f.main.packageName))
+                    else f.tasks.stop("stopped")
+                }
+                val sessions = PhoneTaskSessions(base.time::get, base.time::incrementAndGet, { tasks, _ ->
+                    Fixture(tasks).also {
+                        f = it
+                        it.main.keepRecentRuntime = true
+                        it.main.nodes = listOf(button("ProbeFixtureValue"))
+                        if (stage == "beforeRead") it.beforeObserve = ::alter
+                    }.core
+                }, base.tasks, base.core)
+                val caller = PhoneCaller("fixture-session", "fixture-run", "call", 1)
+                val server = McpServer(emptyList(), { _, _, _ -> error("use fixture admission") })
+                val call = McpServer.Dispatch.Call(1, "screen", mapOf("image" to false), caller, server)
+                val dir = java.nio.file.Files.createTempDirectory("probe-selection").toFile()
+                val case = "$route/$change/$stage"
+                try {
+                    val work = if (route == "probe") sessions.nativeToolWork(call) { _, _ -> if (stage == "encoded") alter() }
+                    else {
+                        // The bridge's original prepared call, with an observer immediately after MCP encoding.
+                        val a = sessions.admit(caller)
+                        val ticket = PhoneReplyCommit()
+                        PhoneCallWork({ call.runWithCommit(ticket) { n, args, _ -> sessions.run(a, n, args) }.also {
+                            if (stage == "encoded") alter()
+                        } }, { sessions.remainingMs(a) }, { call.run { _, _, _ -> sessions.expire(a) } }, ticket)
+                    }
+                    val selected = checkNotNull(work.run())
+                    if (stage == "selected") alter()
+                    val text = if (route == "probe") {
+                        io.github.ccch1mneyyy.dsh_app.phone.a11y.ProbeReplyFiles(dir).publish(1, "screen", { 2 }, { error("unavailable") }) {
+                            val reply = PhoneProbeReply.from(selected)
+                            reply.body("screen") to reply.image
+                        }
+                        java.io.File(dir, "last.txt").readText()
+                    } else {
+                        val wire = java.io.ByteArrayOutputStream()
+                        wire.write((selected + "\n").toByteArray(Charsets.UTF_8))
+                        wire.flush()
+                        PhoneProbeReply.from(wire.toString("UTF-8").trimEnd()).text
+                    }
+                    assertEquals(case, stage != "beforeRead", text.contains("ProbeFixtureValue"))
+                    assertEquals(case, 0, f.actions.size)
+                    assertEquals(case, 1, f.main.observeCalls)
+                    println("PROBE_SELECTED $case body=" + text.contains("ProbeFixtureValue") +
+                        " reads=" + f.main.observeCalls + " actions=" + f.actions.size)
+                } finally {
+                    sessions.admitEnd(caller.sessionId, caller.runId)?.let(sessions::settleEnd)
+                    dir.deleteRecursively()
+                    f.close()
+                }
+            }
+    }
 
     @Test fun aSearchSelectedAtDispatchStillChecksItsLiveSubmitFact() {
         Fixture().use { f ->

@@ -269,16 +269,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     private val bridge = PhoneBridge(server, { line -> logger(line) }, { call ->
         if (call.name == DiagnosticsTool.NAME) PhoneCallWork({ call.run() })
         else if (call.name == PhoneToolCatalog.TASK) operatorBridge.admit(call, sessions)
-        else if (call.name == PhoneCore.REPLAY) replayWork(call) else {
-        val admission = sessions.admit(call.caller)
-        val nativeReplyCommit = PhoneReplyCommit()
-        PhoneCallWork(
-            invoke = { call.runWithCommit(nativeReplyCommit) { name, args, _ -> sessions.run(admission, name, args) } },
-            remainingMs = { sessions.remainingMs(admission) },
-            expiredReply = { call.run { _, _, _ -> sessions.expire(admission) } },
-            nativeReplyCommit = nativeReplyCommit,
-        )
-        }
+        else if (call.name == PhoneCore.REPLAY) replayWork(call) else sessions.nativeToolWork(call)
     }, { end ->
         try {
             operatorBridge.endRun(end.sessionId, end.runId)
@@ -290,6 +281,17 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             PhoneBridge.EndWork(McpServer.error(end.id, -32000, PhoneTaskSessions.CAPACITY_MESSAGE)) {}
         }
     }, ::prepareSkillRpc)
+
+    /** Independent of companion admission: the normal master switch, owner and user gate apply. */
+    internal fun newDebugProbeRun(): PhoneProbeRun {
+        val epoch = companionPhoneEpoch()
+        return PhoneProbeRun(sessions, server, companionRunLock, { epoch == companionPhoneEpoch() }, bridge::executeTool) { task ->
+            cleanupIo.execute {
+                background.sealTask(task.tasks.snapshot().id)
+                sessions.settleEnd(task)
+            }
+        }
+    }
 
     private fun unavailableTool(name: String): ToolOutput? {
         if (name != PhoneToolCatalog.TASK) return null

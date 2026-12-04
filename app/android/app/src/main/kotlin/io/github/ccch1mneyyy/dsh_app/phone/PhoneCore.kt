@@ -75,6 +75,9 @@ class PhoneCore(
         { update -> tasks.runIfCurrent(owner, update) }
     },
 ) {
+    /** Enabled only on a private, receiver-owned Core, never on a transport-shared legacy task. */
+    @Volatile internal var debugProbeDiagnostics = false
+
     private val ui: PhoneUiText get() = env.uiText()
     val safety = SafetyGate(env::policies, tasks, env::gate, uiText = env.uiText())
 
@@ -139,6 +142,7 @@ class PhoneCore(
         val candidates: List<PlanCandidate> = emptyList(),
         /** RUN serializes screen text through planResult; retain typed delivery metadata separately. */
         val returnedObservation: ScreenSnapshot? = null,
+        val probeCollection: PhoneProbeCollection? = null,
     )
 
     /** One invocation's plan; MAIN system launches are refreshed after resource admission. */
@@ -553,6 +557,10 @@ class PhoneCore(
         }
         val image = visible.screen?.image
         return ToolOutput(text, visible.error, image, if (image != null) visible.screen.imageMime else null).also {
+            if (debugProbeDiagnostics && !visible.error && owner != null && ownerCurrent) visible.screen?.takeUnless { shown -> shown.hidden }?.let { shown ->
+                if (safety.checkReadSources(env.policies(), shown.readPackages + listOfNotNull(shown.packageName)) == null)
+                    it.probeFacts = PhoneProbeFacts(shown.id, shown.packageName, shown.secure, shown.poorTree, shown.text, shown.ocrPublication != null, visible.probeCollection)
+            }
             it.nativePlanResult = visible.planResult
             it.sensitiveWriteAcknowledged = owner != null && ownerCurrent && visible.sensitiveWriteAcknowledged
             it.nativeInterjections = interjections
@@ -2224,6 +2232,31 @@ class PhoneCore(
             observationKeys = frame.observationKeys.filterNot { it in visualObservations })
     }
 
+    /** Read a displayed MAIN row while its original owner, source and observation context still hold. Never acquire an observation. */
+    internal fun debugTargetRow(facts: PhoneProbeFacts, id: Int): String? {
+        val sid = facts.id
+        if (!debugProbeDiagnostics) return null
+        val owner = tasks.activeOwner() ?: return null
+        if (!current(owner) || tasks.isPaused || env.isLocked() || !env.enabled()) return null
+        val seen = synchronized(runtimeFrames) { publishedFrames[PhoneScreen.MAIN] } ?: return null
+        if (!seen.belongsTo(owner) || !seen.contains(sid) || seen.context == null ||
+            seen.driver.returnedObservationContext(sid) !== seen.context) return null
+        val frame = seen.frames().singleOrNull { it.snapshot.id == sid } ?: return null
+        if (id > frame.lastReturnedElementId) return null
+        val element = frame.formatted.element(id) ?: return null
+        val policy = env.policies()
+        val snapshot = frame.snapshot
+        if (snapshot.hidden || safety.checkReadSources(policy, snapshot.readPackages + listOfNotNull(snapshot.packageName, element.packageName)) != null) return null
+        val shown = safety.filterScreen(snapshot, policy)
+        if (shown !== snapshot && (element.coordinate != null || element.ocrText != null)) return null
+        // Historical frames retain native evidence only; the old filtered receipt is the source of its displayed row.
+        val old = sid != seen.id
+        if (old && (facts.hadOcr || element.coordinate != null || element.ocrText != null)) return null
+        val row = ProbeDisplayedRow.find(facts.screenText, id) ?: return null
+        if (!old && ProbeDisplayedRow.find(shown.text, id) != row) return null
+        return row.takeIf { current(owner) && synchronized(runtimeFrames) { publishedFrames[PhoneScreen.MAIN] === seen } }
+    }
+
     /** Only the exact final visible capture can advance the caller's two-screen native window. */
     private fun registerReturnedObservation(out: ToolOutput, owner: PhoneTasks.Owner, snapshot: ScreenSnapshot) {
         if (snapshot.hidden) return
@@ -2389,6 +2422,7 @@ class PhoneCore(
         }.trimEnd()
         return Out(text, error = timedOut, screen = finalScreen, app = finalScreen?.appLabel ?: pkg, summary = summary,
             decision = if (timedOut) "timeout" else "ok",
+            probeCollection = if (debugProbeDiagnostics) PhoneProbeCollection(r.pages, stopReason, r.items.size) else null,
             readSources = sources.filterNotNull().toSet(), readPolicy = readPolicy)
     }
 
