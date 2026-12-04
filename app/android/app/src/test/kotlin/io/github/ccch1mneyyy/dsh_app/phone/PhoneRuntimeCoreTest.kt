@@ -30,9 +30,10 @@ class PhoneRuntimeCoreTest {
     private fun button(text: String, y: Int = 10, viewId: String? = null) = UiNode(ref = y, className = "android.widget.Button",
         text = text, clickable = true, viewId = viewId, bounds = Box(0, y, 300, y + 40))
     private fun input(text: String = "old", secret: Boolean = false, focused: Boolean = true,
-        hint: String = if (secret) "密码" else "搜索", desc: String? = null, offset: Int = 0) = UiNode(
+        hint: String = if (secret) "密码" else "搜索", desc: String? = null, offset: Int = 0,
+        viewId: String? = "sample.app:id/query") = UiNode(
         ref = 90 + offset, className = "android.widget.EditText", text = text, hint = hint, desc = desc,
-        editable = true, focused = focused, password = secret, viewId = "sample.app:id/query",
+        editable = true, focused = focused, password = secret, viewId = viewId,
         bounds = Box(0, 100 + offset * 100, 300, 140 + offset * 100))
 
     private inner class Fixture : AutoCloseable {
@@ -2572,6 +2573,66 @@ class PhoneRuntimeCoreTest {
             f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
             assertTrue(f.lastOutput!!.isError)
             assertTrue(f.actions.single() is PhoneAction.Tap)
+        }
+    }
+
+    @Test fun aRenamedAndMovedIdlessEditorCannotBeTreatedAsNewFocus() {
+        val ids = listOf(null to null, null to "sample.app:id/loaded", "sample.app:id/query" to null,
+            "" to "sample.app:id/loaded", "sample.app:id/query" to "  ")
+        for (screen in PhoneScreen.entries) for (onlyInOriginal in listOf(false, true)) for ((beforeId, afterId) in ids) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            val button = button("搜索")
+            val old = input(hint = "备注", viewId = beforeId)
+            val after = input(hint = "备注（已自动保存）", offset = 1, viewId = afterId)
+            driver.nodes = if (onlyInOriginal) listOf(button, old) else listOf(button)
+            driver.beforeAction = { action, _ -> if (action is PhoneAction.Tap)
+                driver.nodes = if (onlyInOriginal) listOf(button) else listOf(button, old) }
+            driver.dispatchCapture = { driver.runtimeBaseline() }
+            f.afterAction = { action -> if (action is PhoneAction.Tap) driver.nodes = listOf(button, after) }
+            f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"),
+                "text" to "replacement", "submit" to true))
+            val out = f.lastOutput!!
+            assertTrue(out.text, out.isError)
+            assertTrue(out.text, out.text.contains("Tap done"))
+            assertEquals(driver.latest!!.snapshot.text, out.nativePlanResult!!.screen)
+            assertTrue(f.actions.single() is PhoneAction.Tap)
+        }
+    }
+
+    @Test fun aDuplicateMovingToTheOldEditorsPositionCannotProveItWasReplaced() {
+        for (screen in PhoneScreen.entries) for (duplicateBefore in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            val button = button("搜索")
+            val old = input(hint = "备注", viewId = null)
+            val other = input(hint = "备注", offset = 1, focused = false, viewId = null)
+            driver.nodes = if (duplicateBefore) listOf(button, old, other) else listOf(button, old)
+            f.afterAction = { action -> if (action is PhoneAction.Tap) {
+                val stillFocused = input(hint = "备注（已自动保存）", offset = 2, viewId = null)
+                val atOldPosition = input(hint = "备注", focused = false, viewId = null)
+                driver.nodes = if (duplicateBefore) listOf(button, atOldPosition, stillFocused) else
+                    listOf(button, atOldPosition, other, stillFocused)
+            } }
+            f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"),
+                "text" to "replacement", "submit" to true))
+            val out = f.lastOutput!!
+            assertTrue(out.text, out.isError)
+            assertTrue(out.text, out.text.contains("Tap done"))
+            assertTrue(f.actions.single() is PhoneAction.Tap)
+        }
+    }
+
+    @Test fun aSeparatelyLocatedIdlessEditorDoesNotBlockTheNewFocus() {
+        for (screen in PhoneScreen.entries) for (absent in listOf(null, "", "  ")) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            val button = button("搜索")
+            val old = input(hint = "备注", viewId = absent)
+            val fresh = input(hint = "搜索关键词", offset = 1, viewId = absent)
+            driver.nodes = listOf(button, old)
+            f.afterAction = { action -> if (action is PhoneAction.Tap)
+                driver.nodes = listOf(button, input(hint = "备注", focused = false, viewId = absent), fresh) }
+            val result = f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "key"))
+            assertEquals(result.toString(), "done", result["outcome"])
+            assertEquals(listOf("Tap", "Type"), f.actions.map { it.javaClass.simpleName })
         }
     }
 
