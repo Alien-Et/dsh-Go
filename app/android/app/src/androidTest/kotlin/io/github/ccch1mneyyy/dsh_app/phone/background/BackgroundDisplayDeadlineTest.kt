@@ -239,11 +239,45 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
         } finally { Thread.interrupted(); f.close() }
     }
 
+    fun testCollectionBaselineChecksItsDeadlineAtTheChannelSend() {
+        for (expireBeforeSend in listOf(false, true)) {
+            var now = 98L
+            val f = Fixture(clock = { now })
+            try {
+                val id = f.openList()
+                var baselines = 0
+                f.beforeSend = { if (expireBeforeSend) now = 100L }
+                val observed = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 100L - now },
+                    deadlineElapsedMs = 100L, onBeforeDispatch = { baselines++ })) {
+                    f.display.collect(id, 1, 1, null)
+                }
+                assertFalse(Thread.currentThread().isInterrupted)
+                assertNull(observed.value.rejection)
+                if (expireBeforeSend) {
+                    assertEquals(PlanOutcome.TIMEOUT, observed.stop?.outcome)
+                    assertTrue(observed.value.deadlineReached)
+                    assertEquals(0, baselines)
+                    assertEquals(0, observed.value.pages)
+                    assertNull(observed.value.screen)
+                    assertTrue(f.operations().isEmpty())
+                    assertNotNull(f.display.nativeReference(id) { true })
+                } else {
+                    assertNull(observed.stop)
+                    assertFalse(observed.value.deadlineReached)
+                    assertEquals(1, baselines)
+                    assertEquals(1, observed.value.pages)
+                    assertEquals(listOf(Proto.OP_OBSERVE), f.operations())
+                    assertEquals(1, f.requests.single().get(Proto.OBSERVE_TARGET_VERSION))
+                }
+            } finally { Thread.interrupted(); f.close() }
+        }
+    }
+
     fun testAnExpiredCollectionBaselineIsNotReportedAsReadPermissionRefusal() {
         var now = 98L
         val f = Fixture(clock = { now })
         try {
-            f.ready()
+            val id = f.openList()
             f.respond = { request -> f.ack(request).apply {
                 if (request.getString(Proto.OP) == Proto.OP_OBSERVE) {
                     f.frameReply(this)
@@ -252,7 +286,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             } }
             val observed = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 100L - now },
                 deadlineElapsedMs = 100L, onBeforeDispatch = {})) {
-                f.display.collect("b7", 1, 2, null)
+                f.display.collect(id, 1, 2, null)
             }
             assertEquals(PlanOutcome.TIMEOUT, observed.stop?.outcome)
             assertTrue(observed.value.deadlineReached)
@@ -413,10 +447,12 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
     private class Fixture(clock: () -> Long = SystemClock::elapsedRealtime, canUse: () -> Boolean = { true }) {
         val target = PhoneAppIdentity("example.app", 10123)
         val requests = mutableListOf<Bundle>()
+        var beforeSend: () -> Unit = {}
         var respond: (Bundle) -> Bundle = ::ack
         private val peer = object : PrivilegedChannel {
             override val backgroundLimit = 1
             override fun execute(request: Bundle, beforeSend: () -> Unit): Bundle {
+                this@Fixture.beforeSend()
                 beforeSend()
                 requests += Bundle(request)
                 return respond(request)
@@ -443,6 +479,37 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             set("lastElements", listOf(Element(1, "输入框", "field", Region.MIDDLE,
                 isEditable = true, isScrollable = true)))
             requests.clear()
+        }
+
+        fun openList(): String {
+            assertTrue(display.open(target).ok)
+            respond = { request -> ack(request).apply {
+                putInt(Proto.COUNT, 1)
+                putStringArray(Proto.A_ROLE, arrayOf("列表"))
+                putStringArray(Proto.A_LABEL, arrayOf("rows"))
+                putIntArray(Proto.A_FLAGS, intArrayOf(Proto.FLAG_SCROLLABLE))
+                putIntArray(Proto.A_INDENT, intArrayOf(0))
+                val bounds = intArrayOf(0, 0, 100, 100)
+                putIntArray(Proto.A_BOUNDS, bounds)
+                putInt(Proto.ELEMENT_OVERFLOW, 0)
+                putBoolean(Proto.TREE_COMPLETE, true)
+                putInt(Proto.ELEMENT_MATCH_VERSION, BackgroundTargetMatch.VERSION)
+                putIntArray(Proto.A_WINDOW_ID, intArrayOf(1))
+                putIntArray(Proto.A_NATIVE_BOUNDS, bounds)
+                putIntArray(Proto.A_CHECKED, intArrayOf(-1))
+                putStringArray(Proto.A_LABEL_HASH, arrayOf("rows"))
+                putIntArray(Proto.A_MATCH_COUNT, intArrayOf(1))
+                putStringArray(Proto.A_CLASS_NAME, arrayOf("android.widget.ListView"))
+                if (request.containsKey(Proto.OBSERVE_TARGET_VERSION)) {
+                    putInt(Proto.OBSERVE_TARGET_VERSION, 1)
+                    putString(Proto.OBSERVE_TARGET_RESULT, "found")
+                    putInt(Proto.OBSERVE_TARGET_INDEX, 1)
+                }
+            } }
+            val id = display.observe(detail = true, image = false).id
+            assertTrue(display.commitReturnedObservation(id))
+            requests.clear()
+            return id
         }
 
         fun coordinates() {
