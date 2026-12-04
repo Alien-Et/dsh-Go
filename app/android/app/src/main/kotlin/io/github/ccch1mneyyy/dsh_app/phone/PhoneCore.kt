@@ -89,7 +89,7 @@ class PhoneCore(
 
     /** The screen of the last screen-based call, for `handoff`. */
     @Volatile private var lastScreen: PhoneScreen = PhoneScreen.MAIN
-    private class SeenFrame(val owner: PhoneTasks.Owner, val driver: PhoneDriver, val id: String,
+    private data class SeenFrame(val owner: PhoneTasks.Owner, val driver: PhoneDriver, val id: String,
                             val frame: RuntimeFrame?, val previous: RuntimeFrame? = null, val context: Any? = null) {
         fun belongsTo(value: PhoneTasks.Owner) = owner.taskId == value.taskId && owner.lifecycle == value.lifecycle
         fun frames() = listOfNotNull(frame, previous)
@@ -914,6 +914,20 @@ class PhoneCore(
         fun finalFrame(snapshot: ScreenSnapshot?, policy: PhonePolicies): RuntimeFrame? {
             val source = snapshot ?: latestShown ?: return null
             val shown = safety.filterScreen(source, policy)
+            if (shown !== source) {
+                val affected = synchronized(runtimeFrames) {
+                    listOf(runtimeFrames, publishedFrames).mapNotNull { cache ->
+                        cache[plan.screen]?.takeIf { it.belongsTo(owner) && it.id == source.id }?.let { cache to it }
+                    }
+                }
+                // Revoke through the original owner-bound driver outside the cache lock.
+                affected.map { it.second.driver }.distinct().forEach { it.rejectVisualObservation(source.id) }
+                synchronized(runtimeFrames) {
+                    for ((cache, entry) in affected) if (cache[plan.screen] === entry) {
+                        cache[plan.screen] = entry.copy(frame = entry.frame?.withoutOcrTargets(shown))
+                    }
+                }
+            }
             latestShown = shown
             if (source.hidden || safety.checkReadSources(policy, source.readPackages + listOfNotNull(source.packageName)) != null) {
                 forgetFrames(owner, plan.screen, source.id)
@@ -1997,6 +2011,7 @@ class PhoneCore(
         val shown = safety.filterScreen(snapshot, policy)
         if (!current(owner)) throw InterruptedException()
         if (shown === snapshot) driver.acceptVisualObservation(shown.id)
+        else driver.rejectVisualObservation(snapshot.id)
         val readable = !snapshot.hidden && safety.checkReadSources(policy,
             snapshot.readPackages + listOfNotNull(snapshot.packageName)) == null
         if (!readable) {
@@ -2011,7 +2026,8 @@ class PhoneCore(
             val sameContext = previousId != null && published?.context != null &&
                 driver.returnedObservationContext(previousId) === published.context
             val previous = previousId?.takeIf { sameContext }?.let { id ->
-                driver.runtimeFrame(id) ?: published?.frames()?.firstOrNull { it.snapshot.id == id }?.let(::nativeReferenceFrame)
+                driver.runtimeFrame(id)?.let { nativeReferenceFrame(it, keepNativeRead = true) }
+                    ?: published?.frames()?.firstOrNull { it.snapshot.id == id }?.let { nativeReferenceFrame(it) }
             }
             val previousReadable = previous == null || !previous.snapshot.hidden && safety.checkReadSources(policy,
                 previous.snapshot.readPackages + listOfNotNull(previous.snapshot.packageName)) == null
@@ -2021,8 +2037,8 @@ class PhoneCore(
                     synchronized(runtimeFrames) {
                         // The old source was revoked, but this already captured readable screen still awaits delivery.
                         if (!previousReadable) publishedFrames.remove(driver.screen)
-                        runtimeFrames[driver.screen] = SeenFrame(owner, driver, snapshot.id, frame?.copy(snapshot = shown),
-                            retainedPrevious?.copy(snapshot = retainedPrevious.snapshot.copy(image = null, imageMime = null, focus = null)))
+                        val currentFrame = if (shown === snapshot) frame?.copy(snapshot = shown) else frame?.withoutOcrTargets(shown)
+                        runtimeFrames[driver.screen] = SeenFrame(owner, driver, snapshot.id, currentFrame, retainedPrevious)
                     }
                 }) throw InterruptedException()
             } else forgetFrames(owner, driver.screen, driver = driver)
@@ -2031,16 +2047,17 @@ class PhoneCore(
     }
 
     /** Metadata fallback for a delivered native id: no OCR, image, coordinate or focus capability. */
-    private fun nativeReferenceFrame(frame: RuntimeFrame): RuntimeFrame {
+    private fun nativeReferenceFrame(frame: RuntimeFrame, keepNativeRead: Boolean = false): RuntimeFrame {
         val visual = frame.formatted.elements.filter { it.coordinate != null || it.ocrText != null }
         val native = frame.formatted.elements - visual.toSet()
         val visualKeys = visual.map { it.key }.toSet()
         val visualObservations = visual.map { it.observationKey }.toSet()
         return frame.copy(snapshot = frame.snapshot.copy(text = "", image = null, imageMime = null,
-            focus = null, imageReadPackages = emptySet()),
+            focus = null, imageReadPackages = emptySet(), ocrPublication = null),
+            unpublishedOcrTexts = emptySet(),
             formatted = io.github.ccch1mneyyy.dsh_app.phone.a11y.FormattedScreen("", native,
                 frame.formatted.textNodes, frame.formatted.poorTree, frame.formatted.keys - visualKeys,
-                frame.formatted.hidden),
+                frame.formatted.hidden, nativeRead = frame.formatted.nativeRead.takeIf { keepNativeRead }),
             observationKeys = frame.observationKeys.filterNot { it in visualObservations })
     }
 

@@ -349,7 +349,8 @@ class BackgroundDisplay internal constructor(
         if (!epochCurrent && local != null) local = LocalOcrVisual.Output(
             LocalOcrBoundary.message(LocalOcrResult.Unavailable(
                 if (localOcr?.enabled == false) LocalOcrResult.Reason.DISABLED else LocalOcrResult.Reason.CANCELLED)),
-            local.sensitiveText, false, redactedBounds = local.redactedBounds, secretBounds = local.secretBounds)
+            local.sensitiveText, false, redactedBounds = local.redactedBounds, secretBounds = local.secretBounds,
+            redactedImage = local.redactedImage)
         // Public images retain their original eligibility. The OCR-only token is committed
         // together with its exact observation, never after the resource publication gate.
         val onlyOcr = ocrEpoch.takeIf { !image && epochCurrent && local?.hasPoints == true }
@@ -396,10 +397,13 @@ class BackgroundDisplay internal constructor(
         // fact even if OFF/deadline now suppresses its text and points; no further SDK work.
         val output = LocalOcrVisual.format(read.text, receipt.width, receipt.height,
             VisualBounds(0, 0, receipt.width, receipt.height), ImageGeometry(0, 0, 1f, 1f, receipt.width, receipt.height))
+            .copy(redactedImage = read.jpeg?.takeIf { it.isNotEmpty() && read.text is LocalOcrResult.Recognized })
         if (cancelled()) return diagnostic(if (!host.enabled) LocalOcrResult.Reason.DISABLED else LocalOcrResult.Reason.CANCELLED)
-            .copy(sensitiveText = output.sensitiveText, redactedBounds = output.redactedBounds, secretBounds = output.secretBounds)
+            .copy(sensitiveText = output.sensitiveText, redactedBounds = output.redactedBounds, secretBounds = output.secretBounds,
+                redactedImage = output.redactedImage)
         if (SystemClock.uptimeMillis() >= deadline) return diagnostic(LocalOcrResult.Reason.DEADLINE)
-            .copy(sensitiveText = output.sensitiveText, redactedBounds = output.redactedBounds, secretBounds = output.secretBounds)
+            .copy(sensitiveText = output.sensitiveText, redactedBounds = output.redactedBounds, secretBounds = output.secretBounds,
+                redactedImage = output.redactedImage)
         return output
     }
 
@@ -413,6 +417,7 @@ class BackgroundDisplay internal constructor(
     override fun acceptVisualObservation(screenId: String) {
         if (coordinateEpochCurrent()) coordinateImage.accept(screenId)
     }
+    override fun rejectVisualObservation(screenId: String) { coordinateImage.reject(screenId) }
     override fun visualScope(screenId: String): VisualScope? = coordinateImage.scope(screenId)
     override fun coordinateTarget(action: PhoneAction.TapXY): VisualTarget? {
         if (!coordinateEpochCurrent()) return null
@@ -536,7 +541,7 @@ class BackgroundDisplay internal constructor(
     override fun target(screenId: String, elementId: Int): TargetInfo? {
         if (screenId == lastScreenId && runtimeWaits.current()?.request?.nativeReference == null)
             runtimeFrame(screenId)?.formatted?.element(elementId)?.takeIf { it.coordinate != null }?.let { region ->
-            if (!coordinateEpochCurrent()) return null
+            if (!coordinateEpochCurrent() || !coordinateImage.isAccepted(screenId)) return null
             return TargetInfo(screenId, region.id, region.role, region.ocrText ?: region.label,
                 region.packageName, lastRuntime?.snapshot?.appLabel, false, false, false,
                 coordinate = region.coordinate)
@@ -1224,6 +1229,7 @@ class BackgroundDisplay internal constructor(
             // l10n:keep agent screen protocol
             text += "\n提示：本次未取得可用截图，只有文字；不能使用 tap_xy 或 OCR。"
         }
+        val nativeText = text
         previousLabels = elements.map { it.label }.filter { it.isNotEmpty() }.toSet()
         val image = if (response.getBoolean(Proto.IMAGE_OMITTED)) null else response.getByteArray("imageBytes")
         val coordinate = if (coordinatesAllowed && image != null && coordinateSupported) BackgroundCoordinateImage.Receipt.parse(
@@ -1252,8 +1258,8 @@ class BackgroundDisplay internal constructor(
             LocalOcrVisual.NativeTarget(0, pkg, element.label, element.label,
                 io.github.ccch1mneyyy.dsh_app.phone.a11y.Box(bounds.left, bounds.top, bounds.right, bounds.bottom))
         } else emptyList()
-        val shownLocal = if (coordinate != null) localText?.numbered(elements.size + 1, 0, pkg, nativeOcrTargets) else localText
-        val nativeText = text
+        val shownLocal = if (coordinate != null) localText?.numbered(elements.size + 1, 0, pkg, nativeOcrTargets)
+            else localText?.readOnly()
         if (shownLocal != null) text += "\n" + shownLocal.text
         val shownImage = image.takeIf { publishImage }
         val targetReadSources = if (response.get(Proto.ACTION_ATTEMPTED) == false &&
@@ -1261,7 +1267,8 @@ class BackgroundDisplay internal constructor(
             BackgroundDispatchObservation.readPackages(pkg, response.get(Proto.DISPATCH_READ_PACKAGES)) else null
         return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = false, poorTree = poor,
             image = shownImage, imageMime = if (shownImage == null) null else response.getString("imageMime"),
-            readPackages = targetReadSources ?: setOf(pkg)).also { rememberRuntime(it, response, elements, target, shownLocal, nativeText) }
+            readPackages = targetReadSources ?: setOf(pkg)).let { shownLocal?.publish(it, nativeText) ?: it }
+            .also { rememberRuntime(it, response, elements, target, shownLocal, nativeText) }
     }
 
     private fun runtimeCondition() = collecting.get() != true && runtimeWaits.current()?.request?.condition != null
@@ -1399,7 +1406,8 @@ class BackgroundDisplay internal constructor(
 
     private fun rememberRuntime(snapshot: ScreenSnapshot, response: Bundle, elements: List<Element>, target: PhoneAppIdentity?,
                                 ocr: LocalOcrVisual.Output? = null, nativeText: String = snapshot.text) {
-        val native = runtimeMetadata(snapshot.copy(text = nativeText, image = null, imageMime = null, focus = null),
+        val native = runtimeMetadata(snapshot.copy(text = nativeText, image = null, imageMime = null, focus = null,
+            imageReadPackages = emptySet(), ocrPublication = null),
             response, elements)
         if (snapshot.hidden || target == null || response.get(Proto.FRAME_NOT_READY) == true) clearNativeScreens()
         else {
