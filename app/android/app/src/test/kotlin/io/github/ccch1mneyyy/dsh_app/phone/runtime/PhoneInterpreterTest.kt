@@ -998,15 +998,14 @@ class PhoneInterpreterTest {
             bounds = Box(0, 0, 400, 160), subtreeReadComplete = closed,
             children = listOf(UiNode(text = label, bounds = Box(20, 20, 380, 70), subtreeReadComplete = true)))
         val before = frame(nodes = listOf(region("Loading", true), button("Refresh", 200)))
-        for (closed in listOf(false, true)) {
-            val after = frame("s2", complete = false, nodes = listOf(region("Ready", closed)))
+        for (closed in listOf(false, true)) for (windows in listOf(false, true)) {
+            val after = frame("s2", complete = false, nodes = listOf(region("Ready", closed))).copy(targetComplete = windows)
             assertEquals(closed, RuntimeConditions.check(PlanCondition.Gone(child), after, before) == ConditionCheck.Met)
             val back = PlanAction.Key(PhoneAction.GlobalKey.BACK)
             val host = Host(before).apply { nextFrames.add(after); nextFrames.add(frame("s3")) }
-            val result = execute(host, PlanStep(PlanAction.Read, PlanCondition.Exists(child)), tap("Refresh"),
-                PlanStep(PlanAction.Tap(child), optional = true), PlanStep(back))
+            val result = execute(host, tap("Refresh"), PlanStep(PlanAction.Tap(child), optional = true), PlanStep(back))
             assertEquals(if (closed) PlanOutcome.DONE else PlanOutcome.AMBIGUOUS, result.outcome)
-            assertEquals(closed, result.steps[2].skipped)
+            assertEquals(closed, result.steps[1].skipped)
             assertEquals(if (closed) 1 else 0, host.actions.count { it == back })
         }
     }

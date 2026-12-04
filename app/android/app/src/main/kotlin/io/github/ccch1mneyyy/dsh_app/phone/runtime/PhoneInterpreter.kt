@@ -50,14 +50,25 @@ internal class PhoneInterpreter(
                 is Bound.Failed -> emptyList()
             }
         }.distinct()
+        val optionalScopes = prepared.mapNotNull { item ->
+            val step = (item.bound as? Bound.Value<PlanStep>)?.value ?: return@mapNotNull null
+            (selector(step.action) as? PlanSelector.Literal)?.takeIf { step.optional && it.within != null }
+        }.distinct()
+        val optionalEvidence = NativeGoneConditions.Evidence()
+        for (scope in optionalScopes) nativeEvidence.origins[scope]?.let { optionalEvidence.origins[scope] = it }
         nativeEvidence.origins.keys.retainAll(observedSelectors.toSet())
-        // Remember only selectors this invocation may test, not old screens or action targets.
+        // Keep origin facts only for this invocation's conditions and declared optional scopes.
         // Native-only samples cannot prove absence after an earlier OCR observation.
         val knownOcrSelectors = mutableSetOf<PlanSelector>()
         fun rememberConditions(current: RuntimeFrame?) {
-            if (current != null) for (selector in observedSelectors) {
+            if (current == null) return
+            for (selector in observedSelectors) {
                 if (selector !in knownOcrSelectors && RuntimeConditions.usesOcr(selector, current)) knownOcrSelectors += selector
                 nativeEvidence.remember(selector, current)
+            }
+            for (scope in optionalScopes) {
+                if (scope !in knownOcrSelectors && RuntimeConditions.usesOcr(scope, current)) knownOcrSelectors += scope
+                optionalEvidence.remember(scope, current, replaceComplete = current.targetComplete)
             }
         }
         for ((index, item) in prepared.withIndex()) {
@@ -148,7 +159,7 @@ internal class PhoneInterpreter(
                         val scopedGone = selector is PlanSelector.Literal && selector.within != null && targetFrame != null &&
                             RuntimeConditions.check(PlanCondition.Gone(selector),
                                 if (targetFrame.targetComplete) targetFrame else targetFrame.copy(complete = false), previousFrame,
-                                knownOcrSelectors = knownOcrSelectors, nativeOrigins = nativeEvidence.origins) == ConditionCheck.Met
+                                knownOcrSelectors = knownOcrSelectors, nativeOrigins = optionalEvidence.origins) == ConditionCheck.Met
                         if (!scopedGone) {
                             record(item.bindMs + host.nowMs() - started)
                             return finish(PlanOutcome.AMBIGUOUS, number,
