@@ -147,7 +147,8 @@ void main() {
           return Stream.value('${jsonEncode(command)}\n{"done":true,"evidence_rows":["[1] 文本 Completed"]}\n');
         },
       );
-      final confirmed = const {'verified', 'missing-expect', 'already-met'}.contains(mode);
+      // An expectation that already held before the tap cannot show the send happened.
+      final confirmed = const {'verified', 'missing-expect'}.contains(mode);
       expect(result.completed, confirmed, reason: mode);
       expect(nativeCalls, 1);
       expect(requests, 1);
