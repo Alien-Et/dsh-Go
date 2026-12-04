@@ -140,7 +140,13 @@ class CompanionScreenObserver {
   Future<void> refresh() async {
     if (_disposed) return;
     try {
-      _acceptState(await _channel.invokeMethod<Object?>('companionScreenState'));
+      final enabledAtRead = _enabledCommand;
+      final muteAtRead = _muteCommand;
+      final raw = await _channel.invokeMethod<Object?>('companionScreenState');
+      // This read may predate a local quiet command even if its native generation is newer.
+      _acceptState(raw,
+          enabledCommand: enabledAtRead != _enabledCommand ? enabledAtRead : null,
+          muteCommand: muteAtRead != _muteCommand ? muteAtRead : null);
       await _refreshVision();
     } on Object {
       if (!_disposed) _cancel();
