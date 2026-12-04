@@ -2,7 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.NativeReadObservation
 
-/** Local absence uses the real selector and its original regions, not an invented object id. */
+/** Absence covers the selector's whole search scope, not only its targets' former locations. */
 internal object NativeGoneConditions {
     data class Origin(val selector: PlanSelector.Literal, val targets: NativeReadObservation.Targets,
                       val scope: Origin?)
@@ -27,7 +27,6 @@ internal object NativeGoneConditions {
         val native = current.formatted.nativeRead ?: return false
         if (PhoneSelector.resolve(origin.selector, current.formatted,
                 complete = current.complete && current.targetComplete && current.formatted.hidden == 0) != SelectorResolution.NotFound) return false
-        val effective = origin.selector.bound ?: origin.selector
         val scope = origin.scope
         if (scope != null) {
             when (val found = PhoneSelector.resolve(scope.selector, current.formatted,
@@ -35,13 +34,14 @@ internal object NativeGoneConditions {
                 SelectorResolution.NotFound -> return gone(scope, current)
                 is SelectorResolution.Ambiguous -> return false
                 is SelectorResolution.Found -> {
-                    if (!native.sameRegion(found.element.id, scope.targets)) return false
-                    // An ordinal depends on every match inside its scope, not on a shifted prefix.
-                    if (effective.index != null && !native.closed(found.element.id)) return false
+                    // A matching row may move into an unread or omitted part of this container.
+                    // Reading its old cell proves nothing about the rest of the match set.
+                    return native.sameRegion(found.element.id, scope.targets) && native.closed(found.element.id)
                 }
             }
-        } else if (effective.index != null) return false // No complete coverage of other possible windows.
-        return native.covers(origin.targets)
+        }
+        // Without an explicit scope, every formatted region remains a possible match location.
+        return current.complete && current.formatted.hidden == 0
     }
 
     /** Invocation-local region facts only. A partial prefix cannot erase another known region. */
