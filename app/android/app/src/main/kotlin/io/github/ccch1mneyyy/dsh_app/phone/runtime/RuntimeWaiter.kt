@@ -52,12 +52,16 @@ internal class RuntimeWaiter(private val clock: RuntimeWaitClock) {
         while (true) {
             if (cancelled()) throw InterruptedException()
             val now = clock.nowMs()
-            if (expect != null && now <= deadline && expect(value)) return result(WaitedFor.EXPECT)
+            if (expect != null && now <= deadline && expect(value)) {
+                if (cancelled()) throw InterruptedException()
+                if (clock.nowMs() > deadline) return result(WaitedFor.TIMEOUT)
+                if (clock.stamp().count == cursor) return result(WaitedFor.EXPECT)
+            }
             if (cancelled()) throw InterruptedException()
             if (clock.nowMs() < deadline && yieldForLocalAction?.invoke(value) == true) {
                 if (cancelled()) throw InterruptedException()
                 if (clock.nowMs() >= deadline) return result(WaitedFor.TIMEOUT)
-                return result(WaitedFor.NONE, yielded = true)
+                if (clock.stamp().count == cursor) return result(WaitedFor.NONE, yielded = true)
             }
             val stamp = clock.stamp()
             val legacyAt = minOf(settleDeadline,
@@ -71,7 +75,9 @@ internal class RuntimeWaiter(private val clock: RuntimeWaitClock) {
                 deadline = now + unfinishedMs
             }
             if (clock.nowMs() >= deadline) return timedOut()
-            if (expect == null && usable) {
+            // An event received inside read() is newer than this sample. awaitChange will
+            // return immediately for that event, even if the confirmation time has passed.
+            if (expect == null && usable && stamp.count == cursor) {
                 if (confirmed && changed(value) && now >= stableAt) return result(WaitedFor.STABLE)
                 // A click event alone does not prove a response. Keep the old wait in this case.
                 if (!changed(value) && now >= legacyAt) return result(WaitedFor.STABLE)

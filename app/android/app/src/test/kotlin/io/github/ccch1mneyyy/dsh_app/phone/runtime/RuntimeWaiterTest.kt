@@ -346,6 +346,18 @@ class RuntimeWaiterTest {
         assertEquals(4, clock.reads)
     }
 
+    @Test fun aLocalCandidateReplacedDuringTheReadIsNotYielded() {
+        val clock = Clock(listOf(Event(20, "document")), "dismiss")
+        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 300, quietMs = 100, timeoutMs = 100,
+            cancelled = { false }, read = {
+                clock.read().also { if (clock.reads == 1) clock.awaitChange(0, 20) { false } }
+            }, ready = { true }, same = { a, b -> a == b }, changed = { false },
+            expect = { false }, yieldForLocalAction = { it == "dismiss" })
+        assertFalse(result.yieldedForLocalAction)
+        assertEquals("document", result.value)
+        assertEquals(WaitedFor.TIMEOUT, result.waitedFor)
+    }
+
     @Test fun aMatchingConditionMustFinishWithinTheWaitAndRespectCancellation() {
         val clock = Clock(emptyList(), "done")
         fun checkAt(end: Long, cancel: Boolean): RuntimeWaitResult<String> {
