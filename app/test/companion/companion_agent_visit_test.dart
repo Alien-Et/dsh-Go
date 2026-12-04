@@ -620,6 +620,7 @@ class _RoomUi implements CompanionAgentRoomUi, CompanionInitiativeRoom, Companio
   );
   @override
   bool get hasInvitation => false;
+  @override
   String? lastShownFollowupId;
   @override
   CompanionAgentTaskUi tasks({required bool Function() isCurrent}) => _TaskUi(isCurrent, acceptedTasks);
