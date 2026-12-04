@@ -1700,14 +1700,13 @@ class CompanionMemoryStore {
     if (_anchorWord(original) &&
         _containsAnchor(normalizeMemoryText(text), original, terminalPunctuation: true)) return true;
     final clause = normalizeMemoryText(original.replaceFirst(RegExp(r'[。.!！?？]+$'), ''));
+    if (clause == original || clause.isEmpty) return false;
+    bool matches(RegExp boundary) =>
+        text.split(boundary).any((part) => normalizeMemoryText(part) == clause);
     // Pending text can end with a question or exclamation. These new boundaries
     // do not expand card dependencies or permission to delete another original.
-    final boundary = RegExp(pendingPunctuation
-        ? r'(?:[，,。;；!！?？\r\n]|\.(?!\d))+'
-        : r'(?:[，,。;；\r\n]|\.(?!\d))+');
-    return clause != original &&
-        clause.isNotEmpty &&
-        text.split(boundary).any((part) => normalizeMemoryText(part) == clause);
+    return matches(RegExp(r'(?:[，,。;；\r\n]|\.(?!\d))+')) ||
+        (pendingPunctuation && matches(RegExp(r'(?:[，,。;；!！?？\r\n]|\.(?!\d))+')));
   }
 
   Set<String> _removeFactRelations(
