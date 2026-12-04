@@ -353,8 +353,12 @@ Future<PhoneOperatorResult> runPhoneOperator({
                 if (result.verifiedObservation && pendingCondition != null && pendingApp != null &&
                     _appOf(result.screen) == pendingApp) {
                   final conditions = [step.json['until'], step.json['expect']];
-                  verificationPending = !conditions.any((condition) =>
-                      condition != null && jsonEncode(_ordered(condition, exactScreen: true)) == pendingCondition);
+                  if (conditions.any((condition) =>
+                      condition != null && jsonEncode(_ordered(condition, exactScreen: true)) == pendingCondition)) {
+                    verificationPending = false;
+                    previousFailure = null;
+                    consecutiveFailures = 0;
+                  }
                 }
                 // The next decision must see this observation. Discard writes buffered before it.
                 break plan;
