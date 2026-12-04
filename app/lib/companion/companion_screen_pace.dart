@@ -96,9 +96,9 @@ class CompanionScreenPace {
   }
 
   static String _normalize(String text) =>
-      text.toLowerCase().replaceAll(RegExp(r'[\s，。！？、；：,.!?;:“”「」『』（）()【】\[\]—…]+'), '');
+      text.toLowerCase().replaceAll(RegExp(r'[\s，。！？、；：,.．!?;:“”「」『』（）()【】\[\]—…]+'), '');
 
-  static final _number = RegExp(r'[-−]?[0-9]+(?:[.,:][0-9]+)*');
+  static final _number = RegExp(r'[-−]?(?:[0-9]+(?:[.,:][0-9]+)*|(?<![.．])\.[0-9]+)');
   // Colon numbers need a time-of-day cue; generic prefixes alone can also
   // introduce scores, but may lead into one (已经凌晨1:10).
   // Point-form hours keep their existing bounded wording and sentence ending.
@@ -109,13 +109,22 @@ class CompanionScreenPace {
     r'(?:[01]?[0-9]|2[0-3]|[零〇一二两三四五六七八九]|十[一二三四五六七八九]?|二十[一二三]?)点'
     r'(?:[0-5]?[0-9]分|[0-5][0-9]|(?:[零〇]|[零〇]?[一二两三四五六七八九]|十[一二三四五六七八九]?'
     r'|[二三四五]十[一二三四五六七八九]?)分|钟|半|一刻|三刻)?'
-    r'|(\s*(?:(?:现在|已经|都|到了)\s*)*(?:凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜|时间(?:已经|是)|时钟显示)\s*)'
+    r'|(\s*(?:(?:现在|已经|都|到了)\s*)*(?:时间(?:已经|是)|(?:凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜|时钟显示)\s*[:：]?)\s*)'
     r'(?:[01]?[0-9]|2[0-3])[:：][0-5][0-9](?:[:：][0-5][0-9])?)'
     r'(?=\s*(?:$|[，。！？；!?;”」』）)\]]|[.,](?![0-9])|了|还|该|就|才|也|呢))',
   );
 
-  static String _withoutClockTimes(String text) =>
-      text.replaceAllMapped(_clockTime, (match) => '${match[1]}${match[2] ?? match[3]}时刻');
+  // Fold fullwidth digits and their numeric separators only for comparison.
+  // A Chinese comma still separates observations, including adjacent counts.
+  static final _fullwidthNumberChar = RegExp(r'[０-９]|[＋－](?=[.．]?[0-9０-９])|[．：](?=[0-9０-９])');
+
+  static String _withoutClockTimes(String text) {
+    final narrow = text.replaceAllMapped(
+      _fullwidthNumberChar,
+      (match) => String.fromCharCode(match[0]!.codeUnitAt(0) - 0xfee0),
+    );
+    return narrow.replaceAllMapped(_clockTime, (match) => '${match[1]}${match[2] ?? match[3]}时刻');
+  }
 
   /// The words of [text] with every number as one mark, so 18 and 1.8 read alike here.
   static String _words(String text) => _normalize(_withoutClockTimes(text).replaceAll(_number, '#'));
