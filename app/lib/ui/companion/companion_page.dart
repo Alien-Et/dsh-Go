@@ -722,7 +722,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _attachment.text,
       running: _attachment.running,
       attention: _attachment.waitingForOwner,
-      error: _attachment.error == null ? null : _failureText(_attachment.error!),
+      // A recovered interruption has a separate status. Keep any committed words in her bubble.
+      error: switch (_attachment.error) {
+        null || CompanionHostError(hostFailure: CompanionHostFailure.interrupted) => null,
+        final error => _failureText(error),
+      },
     );
     _queueObserve();
   }
@@ -756,6 +760,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _call?.done();
     _submitFailures++;
     if (!mounted || !_attachment.isAttached) return;
+    if (error is CompanionHostError && error.hostFailure == CompanionHostFailure.interrupted) {
+      _notice(context.l10n.activityTraceEngineRestarted);
+      return;
+    }
     if (retry != null && _input.text.isEmpty) _input.text = retry;
     _stage.command('emotion', {'name': 'worried', 'hold': 3000});
     // The line did not become her conversation: it must not stay above her.
