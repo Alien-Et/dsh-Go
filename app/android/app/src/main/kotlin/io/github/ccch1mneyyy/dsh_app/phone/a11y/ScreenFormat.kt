@@ -141,6 +141,7 @@ class IndexedElement(
 
 object ScreenFormat {
     const val LABEL_CAP = 60
+    const val COMPANION_LABEL_CAP = 200
     const val FULL_CAP = 300
     const val POOR_TREE = 5
     private const val ROW_CAP = 64
@@ -160,7 +161,7 @@ object ScreenFormat {
     fun format(input: ScreenInput): FormattedScreen = format(input, LABEL_CAP, toolHints = true)
 
     /** Read-only companion sampling keeps longer utterances without phone-tool advice. */
-    fun formatCompanion(input: ScreenInput): FormattedScreen = format(input, 200, toolHints = false)
+    fun formatCompanion(input: ScreenInput): FormattedScreen = format(input, COMPANION_LABEL_CAP, toolHints = false)
 
     private fun format(input: ScreenInput, labelCap: Int, toolHints: Boolean): FormattedScreen {
         val nativeRead = NativeReadObservation.Builder()
@@ -378,7 +379,8 @@ object ScreenFormat {
             return clip(parts.distinct().joinToString(" · "), FULL_CAP)
         }
 
-        fun dispatchIdentity() = DispatchTargetMatch.Identity(window.id, kind, role, node.viewId, label, checkedState)
+        fun dispatchIdentity() = DispatchTargetMatch.Identity(window.id, kind, role, node.viewId, label, checkedState,
+            listClassName = node.className.takeIf { kind == ElementKind.LIST })
 
         fun toElement(id: Int, listId: Int?, parentId: Int?, key: String, identityCount: Int = 0,
                       captureComplete: Boolean = false, labelCap: Int = LABEL_CAP): ScreenElement {
