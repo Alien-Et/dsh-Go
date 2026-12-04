@@ -368,6 +368,12 @@ internal class PhoneInterpreter(
                 val skipped = item.native != null && step.optional && nativeTargetMissing &&
                     dispatch.outcome == PlanOutcome.NOT_FOUND
                 if (!skipped) message = dispatch.message
+                if (!dispatch.targetRecordable) {
+                    resolved = null
+                    targetRecordable = false
+                    projectionConflicts = emptyList()
+                    clippedSources = emptyList()
+                }
                 record(resolveMs, dispatch, host.nowMs() - dispatchedAt, skipped = skipped)
                 if (!skipped && dispatch.outcome != PlanOutcome.DONE) return finish(dispatch.outcome, number, dispatch.candidates)
                 check()?.let { return finish(it.outcome, number, reason = it.message) }
@@ -401,7 +407,7 @@ internal class PhoneInterpreter(
                     resolved != null && target != null) PhoneSkillClippedSources.observeInputLabel(resolved!!, target!!,
                         inputLabelFrame, dispatch.inputLabel) else emptyList()
                 val afterFrame = frame.takeIf { frameCurrent }
-                val postconditions = if (legacy) emptyList() else PhoneSkillPostconditions.observe(action, resolved,
+                val postconditions = if (legacy || !targetRecordable) emptyList() else PhoneSkillPostconditions.observe(action, resolved,
                     (prepared.getOrNull(index + 1)?.bound as? Bound.Value<PlanStep>)?.value?.action?.let(::selector),
                     observedBefore, afterFrame)
                 results[results.lastIndex] = results.last().copy(

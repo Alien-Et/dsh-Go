@@ -132,6 +132,8 @@ sealed interface PhoneAction {
         val submit: Boolean = false,
         /** This call's live consent check; native drivers supply the current search fact. */
         internal val requiresSearchSubmit: (() -> Boolean)? = null,
+        /** Prepared input retains this snapshot's G1 target and may not restore a lost focus. */
+        internal val requiresPreparedFocus: Boolean = false,
     ) : PhoneAction
 
     data class Scroll(override val screenId: String, val elementId: Int?, val direction: Direction) : PhoneAction

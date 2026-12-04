@@ -35,6 +35,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.SkillReplayPlan
 import io.github.ccch1mneyyy.dsh_app.phone.SkillReplayPost
 import io.github.ccch1mneyyy.dsh_app.phone.FocusInput
 import io.github.ccch1mneyyy.dsh_app.phone.FocusObservation
+import io.github.ccch1mneyyy.dsh_app.phone.PreparedInputFocus
 import io.github.ccch1mneyyy.dsh_app.phone.Availability
 import io.github.ccch1mneyyy.dsh_app.phone.CollectRejection
 import io.github.ccch1mneyyy.dsh_app.phone.CollectResult
@@ -1316,13 +1317,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val r = res as? Resolved ?: return res as ActionResult
         try {
             refuseWrite(r, nativeSecret = r.node.isPassword || r.node.isEditable && isSecretField(r.node))?.let { return it }
-            if (r.el.kind == ElementKind.LIST) {
+            if (r.el.kind == ElementKind.LIST && !(if (a.long) r.node.isLongClickable else r.node.isClickable)) {
                 // l10n:keep agent screen result
                 return ActionResult(false, "[${a.elementId}] 是列表本身，不能点。看更多用 scroll，整理全部条目用 collect。")
-            }
-            if (!r.node.isEnabled) {
-                // l10n:keep agent screen result
-                return ActionResult(false, "目标 [${a.elementId}] 当前不可用，没有发起点击；请重新查看屏幕。")
             }
             val sources = r.cap.windows.mapNotNull { it.packageName }.toSet()
             refuseHalted { allowed() && actionSourcesAllowed(sources) }?.let { return it }
@@ -1331,6 +1328,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = true)
             var admittedTap: ScreenObservation? = null
             val before = clock.count
+            var refusalScreen: ScreenSnapshot? = null
             val admission = MainTapAdmission(
                 localDismiss = runtimeWaits.current()?.request?.localDismissAction == true,
                 target = r.el, nativeTarget = r.node, originalSources = sources,
@@ -1341,7 +1339,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         val frame = runtimeCapture(fresh, current)
                         val target = LocalDismissCandidates.find(frame)
                         val permitted = accept(frame, target?.let { fresh.native(it.ref) })
-                        if (permitted) admittedTap = current
+                        if (permitted) admittedTap = current else refusalScreen = toSnapshot(publish(fresh, false))
                         permitted
                     } finally { fresh.recycle() }
                 },
@@ -1353,6 +1351,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 if (!typedCurrent(r.cap)) navigation = null
                 admitted
             }
+            if (!out.accepted && !out.attempted && !deadline.blocked)
+                return undispatchedMainTap(a.long, refusalScreen)
             val what = short(r.el.label.ifEmpty { r.el.role })
             // l10n:keep agent screen result
             if (!out.accepted) return after(before, r.snap, gen,
@@ -1476,6 +1476,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         if (r.node.isPassword && !lifted.secretFields) return ActionResult(false, "这是密码框，DSH 不代填。请用 handoff 让用户自己输入。")
         // l10n:keep agent screen result
         if (a.text.length > 2_000) return ActionResult(false, "一次最多输入 2000 字。")
+        val preparedFocus = PreparedInputFocus(a.requiresPreparedFocus)
+        fun focusCurrent() = preparedFocus.permits { r.node.refresh() && r.node.isFocused }
+        fun focusChanged() = ActionResult(false,
+            (if (inputApplied) "文字已输入，" else "") + "焦点已变，没有继续输入或提交；请核对新屏幕。") // l10n:keep
+        if (!focusCurrent()) return focusChanged()
         if (a.submit && a.requiresSearchSubmit?.invoke() == true && !isSearchInput(r.node, r.el.packageName))
             return pendingSearchSubmit(a, r, gen, deadline, allowed, inputApplied = false)
         refuseHalted(allowed)?.let { return it }
@@ -1488,16 +1493,18 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 readBackMatch(readBackText(r.node), a.text, ignoreSpaces = false) == ReadBackMatch.DIFFERENT)
                 return ActionResult(false, SUBMIT_CHANGED)
             if (!submitFocusMatches(r)) {
+                if (a.requiresPreparedFocus) return focusChanged()
                 if (cancelled(gen) || !allowed() || !deadline.permits() ||
                     !r.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS))
                     return ActionResult(false, SUBMIT_CHANGED)
             }
-        } else if (!actuator.setText(r.node, a.text, deadline) { !cancelled(gen) && allowed() }) {
+        } else if (!actuator.setText(r.node, a.text, deadline) { !cancelled(gen) && allowed() && focusCurrent() }) {
+            if (preparedFocus.changed) return focusChanged()
             // l10n:keep agent screen result
             return after(before, r.snap, gen,
                 "输入未获系统确认，输入、焦点或点击可能已产生部分效果；请先核对新屏幕，不要重复输入。", ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
         }
-        // Text that will be submitted must keep its spacing; display formatting is still fine.
+        // Preserve word and line boundaries when submitting, while tolerating display spacing.
         val got = readBack(r.node, a.text, gen, ignoreSpaces = !a.submit)
         val name = short(r.el.label.ifEmpty { "输入框" }) // l10n:keep agent screen result
         val match = readBackMatch(got, a.text, ignoreSpaces = !a.submit)
@@ -2413,8 +2420,8 @@ internal enum class ReadBackMatch { SAME, FORMATTED, EMPTY, DIFFERENT, UNKNOWN }
 
 /**
  * How a `type` read-back compares with the requested text; null means the node could not be
- * refreshed. [ignoreSpaces] only when nothing will be submitted: an app that dropped or added
- * spaces changed what a search or message would send.
+ * refreshed. Submitted text keeps word and line boundaries, but padding and repeated spaces
+ * do not make an otherwise matching read-back fail.
  */
 internal fun readBackMatch(got: String?, expected: String, ignoreSpaces: Boolean = true): ReadBackMatch = when {
     got == null -> ReadBackMatch.UNKNOWN
@@ -2429,10 +2436,13 @@ private fun typedForm(s: String, ignoreSpaces: Boolean): String = buildString {
     for ((i, c) in s.withIndex()) {
         // Invisible marks such as U+200E; the joiners U+200C/U+200D change what is shown, so they count.
         if (Character.getType(c) == Character.FORMAT.toInt() && c != '‌' && c != '‍') continue
+        if (!ignoreSpaces && c in "\n\r\u000B\u000C\u0085\u2028\u2029") {
+            // A CRLF is one line break; every other vertical separator stands on its own.
+            if (c != '\r' || s.getOrNull(i + 1) != '\n') append('\n')
+            continue
+        }
         if (c.isWhitespace()) {
-            if (ignoreSpaces || (c == '\r' && s.getOrNull(i + 1) == '\n')) continue
-            // Before a submit a line break turned into a space is a different message.
-            append(if (c == '\n' || c == '\r' || c == ' ' || c == ' ') '\n' else ' ')
+            if (!ignoreSpaces && isNotEmpty() && last() != ' ') append(' ')
             continue
         }
         append(when (c) {
@@ -2443,7 +2453,7 @@ private fun typedForm(s: String, ignoreSpaces: Boolean): String = buildString {
             else -> c
         })
     }
-}
+}.trim(' ')
 
 /** What `type` says before any submit, for a read-back that did not contradict the text. */
 internal fun typedNote(name: String, match: ReadBackMatch): String = when (match) {

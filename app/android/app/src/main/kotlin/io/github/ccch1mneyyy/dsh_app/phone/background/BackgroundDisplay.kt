@@ -742,6 +742,7 @@ class BackgroundDisplay internal constructor(
                 fingerprint(action.elementId, request, checkNotNull(original))
                 request.putString(Proto.TEXT, action.text)
                 request.putBoolean(Proto.SUBMIT, action.submit)
+                if (action.requiresPreparedFocus) request.putBoolean(Proto.REQUIRE_PREPARED_FOCUS, true)
                 // 解除限制 › 密码和验证码: the privileged side refuses such inputs unless told so.
                 request.putBoolean(Proto.ALLOW_SECRET, PhoneRegistry.unlocks().secretFields)
             }
@@ -1221,7 +1222,10 @@ class BackgroundDisplay internal constructor(
         val overflow = (response.get(Proto.ELEMENT_OVERFLOW) as? Int)?.takeIf {
             it >= 0 && response.get(Proto.COUNT) == decoded.size
         }
-        lastElements = elements
+        // Preparation matches native bounds, but only for rows present in this public result.
+        val targetElements = if (compactRuntime && runtimeWaits.current()?.request?.preparingInput == true)
+            decoded.take(elements.size) else elements
+        lastElements = targetElements
         lastScreenId = id
         val poor = response.getBoolean(Proto.POOR)
         val portrait = response.getBoolean(Proto.PORTRAIT, true)
@@ -1278,7 +1282,7 @@ class BackgroundDisplay internal constructor(
         return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = false, poorTree = poor,
             image = shownImage, imageMime = if (shownImage == null) null else response.getString("imageMime"),
             readPackages = targetReadSources ?: setOf(pkg)).let { shownLocal?.publish(it, nativeText) ?: it }
-            .also { rememberRuntime(it, response, elements, target, shownLocal, nativeText) }
+            .also { rememberRuntime(it, response, targetElements, target, shownLocal, nativeText) }
     }
 
     private fun runtimeCondition() = collecting.get() != true && runtimeWaits.current()?.request?.condition != null
