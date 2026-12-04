@@ -112,7 +112,7 @@ class NotificationGate(
         val id = ids.incrementAndGet()
         runCatching {
             nm.notify(TAG, id, builder(CHANNEL_CONFIRM).setSmallIcon(R.drawable.ic_stat_dsh)
-                .setContentTitle(AppStrings.APP_NAME)
+                .setContentTitle(PhoneNotificationMarker.label(AppStrings.APP_NAME))
                 .setContentText(PhonePromptUi.title(app, p.ticket.content))
                 .setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setOngoing(true).setTimeoutAfter(p.ticket.remainingMs).build())
@@ -155,17 +155,17 @@ class NotificationGate(
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT).also { pendingIntents += it }
             val content = p.ticket.content
             val b = builder(CHANNEL_CONFIRM).setSmallIcon(R.drawable.ic_stat_dsh)
-                .setContentTitle(PhonePromptUi.title(app, content)).setContentText(content.text)
+                .setContentTitle(PhoneNotificationMarker.label(PhonePromptUi.title(app, content))).setContentText(content.text)
                 .setStyle(Notification.BigTextStyle().bigText(content.text))
                 .setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(builder(CHANNEL_CONFIRM).setSmallIcon(R.drawable.ic_stat_dsh)
-                    .setContentTitle(PhonePromptUi.title(app, content.kind)).build())
+                    .setContentTitle(PhoneNotificationMarker.label(PhonePromptUi.title(app, content.kind))).build())
                 .setContentIntent(open).setDeleteIntent(broadcast("dismiss", 7)).setAutoCancel(false)
             if (Build.VERSION.SDK_INT >= 26) b.setTimeoutAfter(p.ticket.remainingMs)
             val choices = content.notificationChoices
             choices.forEachIndexed { index, choice ->
                 val pi = if (choice == PromptChoice.OPEN) open else broadcast(choice.name, index)
-                b.addAction(Notification.Action.Builder(null, PhonePromptUi.label(app, choice), pi).build())
+                b.addAction(Notification.Action.Builder(null, PhoneNotificationMarker.label(PhonePromptUi.label(app, choice)), pi).build())
             }
             if (!p.live) { close(); return null }
             nm.notify(TAG, id, b.build())
@@ -192,8 +192,8 @@ class NotificationGate(
         val pi = PendingIntent.getActivity(app, RESULT_ID, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         nm.notify(key, RESULT_ID, builder(channel).setSmallIcon(R.drawable.ic_stat_dsh)
-            .setContentTitle(if (display == null) AppStrings.get(app, R.string.phone_prompt_result_title)
-                else AppStrings.get(app, R.string.phone_skill_draft_title, display))
+            .setContentTitle(PhoneNotificationMarker.label(if (display == null) AppStrings.get(app, R.string.phone_prompt_result_title)
+                else AppStrings.get(app, R.string.phone_skill_draft_title, display)))
             .setContentText(AppStrings.get(app, if (display == null) R.string.phone_prompt_result_text else R.string.phone_skill_draft_open))
             .setContentIntent(pi).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).build())
         true
@@ -243,7 +243,7 @@ class NotificationGate(
                 @Suppress("DEPRECATION") Notification.Builder(app).setPriority(Notification.PRIORITY_HIGH)
             }
             b.setSmallIcon(R.drawable.ic_stat_dsh)
-                .setContentTitle(title)
+                .setContentTitle(PhoneNotificationMarker.label(title))
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setCategory(Notification.CATEGORY_REMINDER)
@@ -253,13 +253,13 @@ class NotificationGate(
                 .setPublicVersion(
                     (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(app, channel) else @Suppress("DEPRECATION") Notification.Builder(app))
                         .setSmallIcon(R.drawable.ic_stat_dsh)
-                        .setContentTitle(AppStrings.get(app, R.string.overlay_public_approval))
+                        .setContentTitle(PhoneNotificationMarker.label(AppStrings.get(app, R.string.overlay_public_approval)))
                         .build(),
                 )
                 .setDeleteIntent(pending("dismiss", 7))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) b.setTimeoutAfter(timeoutMs)
             buttons.forEachIndexed { i, (label, choice) ->
-                b.addAction(Notification.Action.Builder(null, label, pending(choice, i)).build())
+                b.addAction(Notification.Action.Builder(null, PhoneNotificationMarker.label(label), pending(choice, i)).build())
             }
             nm.notify(TAG, id, b.build())
             latch.await(timeoutMs, TimeUnit.MILLISECONDS) // InterruptedException = stop: propagate
