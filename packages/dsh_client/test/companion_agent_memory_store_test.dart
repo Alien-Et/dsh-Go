@@ -6467,6 +6467,69 @@ void main() {
     );
   });
 
+  for (final correction in ['years', 'minutes', 'forward', 'unsent']) {
+    test('daily organization keeps its receipts across a clock correction: $correction', () {
+      const day = 86400000;
+      final recorded = DateTime.utc(2030, 4, 1, 12).millisecondsSinceEpoch;
+      final corrected = switch (correction) {
+        'minutes' => recorded - 30 * 60000,
+        'forward' => recorded + 2 * day,
+        _ => DateTime.utc(2026, 12, 4, 12).millisecondsSinceEpoch,
+      };
+      MemoryRow? claim() => store.nextAgentMaintenance(
+        kind: 'organize', offsetMinutes: 0, estimateTokens: (text) => text.length,
+      );
+      String? reserve(String turn) => store.reserveAgentMaintenanceRequest(
+        turnId: turn, provider: 'deepseek', model: 'deepseek-flash', inputTokens: 100, outputTokens: 20,
+      );
+      now = recorded - day;
+      say('old-organize-source', '昨天一起读了散文。');
+      now = recorded;
+      final first = claim()!;
+      final oldTurn = store.beginAgentMaintenance(kind: 'organize', claimId: first['id']! as String)['id']! as String;
+      if (correction != 'unsent') observed(reserve(oldTurn)!);
+      store.finishAgentMaintenance(turnId: oldTurn, complete: correction != 'unsent');
+      final receipts = store.requests();
+      final original = database.select(
+        'SELECT created_at_ms,local_day,state FROM memory_agent_maintenance_claims WHERE id=?', [first['id']],
+      ).single;
+      now = corrected - day;
+      say('corrected-yesterday', '昨天一起练了吉他。');
+      now = corrected;
+      reopen();
+      if (correction == 'years' || correction == 'minutes') {
+        expect(claim(), isNull, reason: 'a backward jump does not create an immediate extra opportunity');
+        // Queue tomorrow's eligible source while this opportunity is cooling down.
+        say('corrected-today', '今天一起观察了月亮。');
+        now = corrected + day - 1;
+        reopen();
+        expect(claim(), isNull);
+        now = correction == 'minutes' ? recorded + day : corrected + day;
+        reopen();
+      }
+      final next = claim();
+      expect(next, isNotNull, reason: 'a charged future day cannot suppress every corrected calendar day');
+      final turn = store.beginAgentMaintenance(kind: 'organize', claimId: next!['id']! as String)['id']! as String;
+      final physical = reserve(turn);
+      expect(physical, isNotNull, reason: 'the logical daily opportunity can reserve its first physical request');
+      observed(physical!);
+      store.finishAgentMaintenance(turnId: turn, complete: true);
+      expect(claim(), isNull, reason: 'a completed day receives one opportunity');
+      if (correction != 'unsent') {
+        final oldReceipt = store.requests().singleWhere((row) => row['id'] == receipts.single['id']);
+        expect(oldReceipt, receipts.single);
+      }
+      expect(database.select(
+        'SELECT created_at_ms,local_day,state FROM memory_agent_maintenance_claims WHERE id=?', [first['id']],
+      ).single, original);
+      if (correction == 'years') {
+        now = recorded;
+        reopen();
+        expect(claim(), isNull, reason: 'returning to the originally charged calendar day cannot buy it again');
+      }
+    });
+  }
+
   test('a genuinely unsent maintenance claim closes without consuming a daily permit or reopening its turn', () {
     now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
     say('unsent-day-source', '今天读完了一章书。');
