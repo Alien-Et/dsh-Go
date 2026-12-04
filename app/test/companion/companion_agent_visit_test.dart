@@ -6183,7 +6183,7 @@ void main() {
           final textCountBeforePartial = visit.requests.length;
           final partialImage = await readImage();
           expect(partialImage?.reading, {'scene': 'reading'});
-          expect(partialImage?.source, selection);
+          expect(partialImage?.source.toJson(), selection.toJson());
           final partialReading = CompanionScreenReading.parse(partialImage?.reading);
           expect(partialReading, isNotNull);
           expect((partialReading!.scene, partialReading.salience, partialReading.quip, partialReading.emotion),
