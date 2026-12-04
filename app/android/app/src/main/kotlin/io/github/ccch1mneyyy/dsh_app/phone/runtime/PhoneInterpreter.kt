@@ -173,13 +173,14 @@ internal class PhoneInterpreter(
                 if (!legacy && action is PlanAction.Type && selector == null) {
                     val current = frame!!
                     val focused = current.formatted.elements.filter { it.kind == ElementKind.INPUT && it.focused }
-                    when (focused.size) {
-                        0 -> {
+                    val focusComplete = current.complete && current.targetComplete && current.formatted.hidden == 0
+                    when {
+                        focused.isEmpty() -> {
                             record(item.bindMs + host.nowMs() - started, skipped = step.optional)
                             if (step.optional) continue
                             return finish(PlanOutcome.NOT_FOUND, number)
                         }
-                        1 -> {
+                        focused.size == 1 && focusComplete -> {
                             val focus = focused.single()
                             val found = PhoneSelector.resolve(PlanSelector.Id(current.snapshot.id, focus.id),
                                 current.formatted, current.snapshot.id) as SelectorResolution.Found
@@ -191,7 +192,8 @@ internal class PhoneInterpreter(
                         else -> {
                             record(item.bindMs + host.nowMs() - started)
                             return finish(PlanOutcome.AMBIGUOUS, number,
-                                focused.map { PlanCandidate(it.id, it.label, "input", "window=w${it.windowId}") })
+                                focused.map { PlanCandidate(it.id, it.label, "input", "window=w${it.windowId}") },
+                                if (focused.size == 1) "页面观测不完整，无法确定唯一的焦点输入框；没有输入。" else null) // l10n:keep
                         }
                     }
                 }
