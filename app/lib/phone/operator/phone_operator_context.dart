@@ -74,11 +74,22 @@ class PhoneOperatorScreen {
     final fields = PhoneOperatorElement.visibleFields(row, background: text.startsWith('屏幕 b'), quoted: _quoted);
     if (fields == null) return false;
     final source = row.trim();
+    final region = PhoneOperatorElement.ocrRow.firstMatch(source);
+    final ocr = region ?? PhoneOperatorElement.visualLine.firstMatch(source);
     // OCR annotations describe the capture. Only the quoted app text carries a status.
-    final ocr = PhoneOperatorElement.ocrRow.hasMatch(source) || PhoneOperatorElement.visualLine.hasMatch(source);
-    return (ocr || !_hasNegative(row)) &&
-        !fields.any(_hasNegative) &&
-        fields.any((field) => field.isNotEmpty && (quote == null || field.contains(quote)));
+    if ((ocr == null && _hasNegative(row)) || fields.any(_hasNegative)) return false;
+    if (fields.any((field) => field.isNotEmpty && (quote == null || field.contains(quote)))) return true;
+    if (ocr == null || quote == null || !quote.contains('\\')) return false;
+    final token = ocr[region == null ? 1 : 2]!;
+    if (!token.substring(1, token.length - 1).contains(quote)) return false;
+    // The model can copy the escaped spelling from the displayed JSON string.
+    // It must also decode to actual text in that field.
+    try {
+      final decoded = jsonDecode('"$quote"') as String;
+      return decoded.isNotEmpty && fields.single.contains(decoded);
+    } on FormatException {
+      return false;
+    }
   }
 
   /// Return the source rows, retaining their actual indentation.
