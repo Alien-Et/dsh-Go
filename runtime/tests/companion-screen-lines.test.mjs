@@ -416,8 +416,8 @@ test('screen line is ordinary durable assistant history without a new model call
 });
 
 test('a repeated screen line reaches storage after its first checkpoint fails', options, async t => {
-  const f = await fixture(t), item = line(f.agent.id);
-  assert.equal(await f.ctx.sessions.flush(f.agent.session), true);
+  const f = await fixture(t), saved = line(f.agent.id, '已经存好的那句。'), item = line(f.agent.id);
+  assert.equal((await f.screen.append(saved)).status, 'appended');
   const root = join(f.home, 'sessions');
   const logs = (await readdir(root, { recursive: true })).filter(name => name.endsWith('.jsonl'));
   assert.equal(logs.length, 1);
@@ -427,7 +427,8 @@ test('a repeated screen line reaches storage after its first checkpoint fails', 
     // Only the temporary session log is unwritable. Keep its real owner and admission state live.
     await mkdir(log);
     assert.equal((await f.screen.append(item)).status, 'dropped');
-    assert.equal(screenEvents(f.agent.session).length, 1);
+    assert.equal(screenEvents(f.agent.session).length, 2);
+    assert.equal((await f.screen.append(saved)).status, 'duplicate', 'the earlier line is already durable');
   } finally {
     await rmdir(log);
     await rename(held, log);
@@ -440,10 +441,10 @@ test('a repeated screen line reaches storage after its first checkpoint fails', 
         .map(event => event.data.message.id);
     } finally { await reader.close(); }
   }
-  assert.deepEqual(await diskIds(), []);
+  assert.deepEqual(await diskIds(), [saved.id]);
   assert.equal((await f.screen.append(item)).status, 'duplicate');
-  assert.deepEqual(await diskIds(), [item.id], 'retrying the same ID must checkpoint the existing line');
-  assert.equal(screenEvents(f.agent.session).length, 1);
+  assert.deepEqual(await diskIds(), [saved.id, item.id], 'retrying the same ID must checkpoint the existing line');
+  assert.equal(screenEvents(f.agent.session).length, 2);
   assert.equal(f.requests.length, 0);
 });
 
