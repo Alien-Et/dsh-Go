@@ -118,6 +118,7 @@ class PhoneRuntimeCoreTest {
             var settleDurationMs: Long? = null
             var dispatchCapture: (() -> RuntimeFrame?)? = null
             var beforeAction: ((PhoneAction, RuntimeWait?) -> Unit)? = null
+            var beforeInputRefusal: ActionResult? = null
             var afterNativeMissing: () -> Unit = {}
             var reportDispatchObservation = true
             var afterAcknowledgement: ((RuntimeWait?) -> Unit)? = null
@@ -273,6 +274,7 @@ class PhoneRuntimeCoreTest {
             }
             override fun perform(action: PhoneAction): ActionResult {
                 beforeAction?.invoke(action, waiting.current()?.request)
+                beforeInputRefusal?.let { return it }
                 val previous = latest
                 val request = waiting.current()?.request
                 val reference = request?.nativeReference as? NativeFixture
@@ -2649,6 +2651,22 @@ class PhoneRuntimeCoreTest {
             assertEquals(2, (result["candidates"] as List<*>).size)
             assertTrue(f.actions.isEmpty())
             assertTrue(f.prompts.isEmpty())
+        }
+    }
+
+    @Test fun aLateLiteralMismatchKeepsItsOriginalFailureAndStopsBeforeTheNextStep() {
+        for (optional in listOf(false, true)) Fixture().use { f ->
+            f.tasks.begin()
+            f.tasks.approve("sample.app")
+            f.main.nodes = listOf(button("Target"))
+            f.main.beforeAction = { _, wait ->
+                assertNull(wait?.nativeReference)
+                f.main.beforeInputRefusal = ActionResult(false, "target changed", targetMatchRefused = true)
+            }
+            val result = f.run(tap("Target", "optional" to optional), mapOf("do" to "key", "key" to "back"))
+            assertEquals("stopped", result["outcome"])
+            assertFalse(checkNotNull(f.lastOutput!!.nativePlanResult).steps.single().skipped)
+            assertTrue(f.actions.isEmpty())
         }
     }
 

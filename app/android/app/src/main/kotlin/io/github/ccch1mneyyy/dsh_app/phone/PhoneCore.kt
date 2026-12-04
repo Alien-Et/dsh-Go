@@ -1253,6 +1253,10 @@ class PhoneCore(
                     val sid = frame?.snapshot?.id ?: "${plan.screen.prefix}0"
                     val args = mutableMapOf<String, Any?>("screen" to sid)
                     target?.let { args["id"] = it.id }
+                    fun actOnTarget(tool: String) = act(tool, Args(args), scope, owner, deadline = deadline,
+                        selectedDriver = { driver }, nativeReference = request.nativeReference,
+                        dispatchTargetAdmission = { targetAdmission = it }, dispatchTargetAuthorization = { targetAuthorization = it },
+                        dispatchTargetObserved = { targetObserved = it })
                     return when (action) {
                         is PlanAction.Open -> {
                             val original = checkNotNull(call.runtimeOpens[action])
@@ -1294,9 +1298,9 @@ class PhoneCore(
                             }
                             out
                         }
-                        is PlanAction.Tap -> { args["long"] = action.long; act(PhoneToolCatalog.TAP, Args(args), scope, owner, deadline = deadline, selectedDriver = { driver }, dispatchTargetAdmission = { targetAdmission = it }, dispatchTargetAuthorization = { targetAuthorization = it }, dispatchTargetObserved = { targetObserved = it }) }
-                        is PlanAction.Type -> { args["text"] = action.text; args["submit"] = action.submit; act(PhoneToolCatalog.TYPE, Args(args), scope, owner, deadline = deadline, selectedDriver = { driver }, dispatchTargetAdmission = { targetAdmission = it }, dispatchTargetAuthorization = { targetAuthorization = it }, dispatchTargetObserved = { targetObserved = it }) }
-                        is PlanAction.Scroll -> { args["direction"] = action.direction.name.lowercase(); act(PhoneToolCatalog.SCROLL, Args(args), scope, owner, deadline = deadline, selectedDriver = { driver }, dispatchTargetAdmission = { targetAdmission = it }, dispatchTargetAuthorization = { targetAuthorization = it }, dispatchTargetObserved = { targetObserved = it }) }
+                        is PlanAction.Tap -> { args["long"] = action.long; actOnTarget(PhoneToolCatalog.TAP) }
+                        is PlanAction.Type -> { args["text"] = action.text; args["submit"] = action.submit; actOnTarget(PhoneToolCatalog.TYPE) }
+                        is PlanAction.Scroll -> { args["direction"] = action.direction.name.lowercase(); actOnTarget(PhoneToolCatalog.SCROLL) }
                         is PlanAction.Key -> { args["key"] = action.key.name.lowercase(); key(Args(args), owner, deadline = deadline, selectedDriver = { driver }) }
                         is PlanAction.Collect -> {
                             args["list"] = checkNotNull(target).id
@@ -2285,7 +2289,8 @@ class PhoneCore(
                     deadline: DispatchDeadline? = null, selectedDriver: (() -> PhoneDriver?)? = null,
                     dispatchTargetAdmission: (((TargetInfo) -> DispatchTargetAdmission) -> Unit)? = null,
                     dispatchTargetAuthorization: ((() -> DispatchTargetAuthorization?) -> Unit)? = null,
-                    dispatchTargetObserved: (((TargetInfo) -> Unit) -> Unit)? = null): Out {
+                    dispatchTargetObserved: (((TargetInfo) -> Unit) -> Unit)? = null,
+                    nativeReference: NativeReference? = null): Out {
         if (!current(owner)) return stoppedOut(name)
         if (localDismiss && !env.policies().autoDismissEnabled)
             return Out("本机自动关闭已停用，没有继续点击。", error = true, decision = "refused:auto-dismiss-disabled") // l10n:keep
@@ -2600,7 +2605,7 @@ class PhoneCore(
             summary = summary,
             decision = if (res.ok) decision else submitDecision ?: policyFailure.get()?.decision ?:
                 if (deadline?.wasCancelled() == true) "stopped" else if (res.deadlineReached) "timeout"
-                else matchingFailure?.decision ?: "failed",
+                else matchingFailure?.decision?.takeIf { nativeReference != null || it == "ambiguous" } ?: "failed",
             targetSensitive = target?.takeIf { res.ok }?.let {
                 SafetyRules.isSecretTarget(it) || SafetyRules.sensitiveWord(it.label, it.viewId) != null
             },
