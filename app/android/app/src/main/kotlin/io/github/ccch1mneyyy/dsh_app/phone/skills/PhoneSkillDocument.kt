@@ -141,7 +141,7 @@ internal data class PhoneSkillDocument(
 }
 
 internal fun skillFingerprint(markdown: String): String = MessageDigest.getInstance("SHA-256")
-    .digest(markdown.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    .digest(markdown.toByteArray(Charsets.UTF_8)).toHexString()
 
 /** Exact original bytes for compare-and-set; only sanitized versions are ever used for a diff. */
 internal data class PhoneSkillBase(val name: String, val body: String, val fingerprint: String, val draftId: String? = null)

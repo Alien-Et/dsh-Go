@@ -557,7 +557,7 @@ internal class PhoneSkillStore(
                 digest.update(buffer, 0, n)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().toHexString()
     }
 
     private fun children(path: Path): List<Path> = Files.newDirectoryStream(path).use { it.toList() }
