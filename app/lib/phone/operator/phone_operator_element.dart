@@ -58,7 +58,18 @@ class PhoneOperatorElement {
   // label boundaries the old producer can print, including its optional states.
   static final _legacyActionState = RegExp(r'^(?:已勾选 · )?(?:已选 · )?.{1,10}(?: · 不可用)?$');
 
-  static String? _legacyInputEvidence(String raw, int prefix, String body, int end, String? fragment) {
+  static String? _legacyActionLabel(String raw) {
+    // Longer suffixes cannot be the formatter's optional checked/selected,
+    // stateDesc and disabled fields. Never scan arbitrary app text as a state.
+    final maxTail = 10 + '已勾选 · 已选 ·  · 不可用'.length;
+    for (var i = 0; i <= nativeLabelCap && i < raw.length; i++) {
+      if (raw.length - i - 3 > maxTail || !raw.startsWith(' · ', i)) continue;
+      if (_legacyActionState.hasMatch(raw.substring(i + 3))) return raw.substring(0, i);
+    }
+    return null;
+  }
+
+  static String? _legacyInputEvidence(String body, int end, String? fragment, String? actionLabel) {
     final readings = <(String, String)>[];
     for (var opening = 0; opening < end && opening <= nativeLabelCap + 1; opening++) {
       if (body[opening] != '"' || opening > 0 && body[opening - 1] != ' ') continue;
@@ -74,11 +85,7 @@ class PhoneOperatorElement {
     if (readings.isEmpty && body.length <= nativeLabelCap) readings.add((body, ''));
     // A child can also supply a role-looking label to an action with no role.
     // Every later feasible separator only makes that same label longer.
-    for (var i = prefix - 1; i <= nativeLabelCap && i < raw.length; i++) {
-      if (!raw.startsWith(' · ', i) || !_legacyActionState.hasMatch(raw.substring(i + 3))) continue;
-      readings.add((raw.substring(0, i), ''));
-      break;
-    }
+    if (actionLabel != null) readings.add((actionLabel, ''));
     if (readings.isEmpty) return null;
     bool common(String part) => readings.every((pair) => pair.$1.contains(part) || pair.$2.contains(part));
     if (fragment != null) return common(fragment) ? fragment : '';
@@ -135,15 +142,23 @@ class PhoneOperatorElement {
         // The clipped label may precede a short, app-provided state description.
         final rawLabel = row.firstMatch(content)?[5] ?? '';
         if (_clippedLegacyLabel(label) || _clippedLegacyLabel(rawLabel)) return null;
-        if (element.role == '输入框' && rawLabel.contains('"')) {
-          final prefix = _input.firstMatch(rawLabel);
-          if (prefix == null) return null;
+        // Only a bare input role can have a value. All real parenthesized
+        // input roles carry the protected-field marker in the physical row.
+        if (element.role == '输入框' && rawLabel.startsWith('输入框(')) {
+          if (rawLabel.contains('，不可代填)')) return null;
+          final actionLabel = _legacyActionLabel(rawLabel);
+          if (actionLabel == null && rawLabel.length > nativeLabelCap) return null;
+          fields.add(actionLabel ?? rawLabel);
+          continue;
+        }
+        const inputPrefix = '输入框 ';
+        if (element.role == '输入框' && rawLabel.startsWith(inputPrefix) && rawLabel.contains('"')) {
           final maxLength = nativeLabelCap * 2 + ' "" 已聚焦 · 不可用'.length;
-          if (rawLabel.length - prefix.end > maxLength) return null;
-          final body = rawLabel.substring(prefix.end);
+          if (rawLabel.length - inputPrefix.length > maxLength) return null;
+          final body = rawLabel.substring(inputPrefix.length);
           final end = _legacyInputEnd.firstMatch(body);
           if (end != null) {
-            final confirmed = _legacyInputEvidence(rawLabel, prefix.end, body, end.start, fragment);
+            final confirmed = _legacyInputEvidence(body, end.start, fragment, _legacyActionLabel(rawLabel));
             if (confirmed == null) return null;
             if (confirmed.isNotEmpty) fields.add(confirmed);
             continue;
