@@ -163,8 +163,7 @@ class PhoneOperatorLegacy {
               !output.readRestricted &&
               output.openedPackage == package &&
               !_protectedScreen(body) &&
-              sameRoute &&
-              (frame.elements.isEmpty || !frame.partial),
+              sameRoute,
         );
       }
       // A completed native OPEN may reach Dart after cancellation. Record its own attested
@@ -178,7 +177,8 @@ class PhoneOperatorLegacy {
           if (frame.elements.isEmpty) {
             return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame, replanAfterOpen: true);
           }
-          if (!frame.partial) return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame);
+          // Native OPEN attests the package; partial public rows remain usable for planning.
+          return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame);
         }
       }
       final result = await _observe(output, task, before, fromRead: true, background: background, legacyNotice: false);
@@ -187,7 +187,7 @@ class PhoneOperatorLegacy {
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.unknown,
         frame is _Frame && frame.id.startsWith('b') != background ? before : frame,
-        detail: '原生未确认目标应用和完整后屏，勿重试打开',
+        detail: '原生未确认目标应用和同路线后屏，勿重试打开',
       );
     } catch (_) {
       return PhoneOperatorStepResult(PhoneOperatorOutcome.unknown, before, detail: '未收到打开结果，勿重试');

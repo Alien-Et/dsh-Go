@@ -147,9 +147,10 @@ class PhoneOperatorPrelaunch {
         final command = commands.current;
         if (command is PhoneOperatorStep) {
           final json = command.json;
-          if (_numbered(json)) return; // Replan from the observed post-open screen.
           if (command.action == 'open') {
             if (!first || json['app'] != app.package && json['app'] != app.label) return;
+          } else if (_numbered(json)) {
+            return; // Replan genuine numbered steps from the observed post-open screen.
           }
         }
         yield command;

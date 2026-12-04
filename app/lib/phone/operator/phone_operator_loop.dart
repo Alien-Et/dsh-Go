@@ -257,7 +257,6 @@ Future<PhoneOperatorResult> runPhoneOperator({
             case PhoneOperatorStep step:
               // The launch guard forwards only the first command's matching OPEN.
               if (launch != null && step.action == 'open') {
-                if (step.json.length != 2) return handoff('目标应用已打开，请核对所附后屏及本步预期'); // l10n:keep
                 continue;
               }
               if (context.steps.length >= maxSteps) {
