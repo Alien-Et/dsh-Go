@@ -37,7 +37,7 @@ class PhoneCallWork(
         fun finish(normal: String?) {
             try {
                 if (normal != null && normal === encoded) encodedRegistration?.invoke()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 // A local lookup failure cannot replace the reply that already won.
             } finally {
                 output = null
@@ -48,7 +48,8 @@ class PhoneCallWork(
                     finished = true
                     release.also { release = null }
                 }
-                drained?.invoke()
+                // Resource cleanup has its own bookkeeping. It cannot discard an already chosen transport reply.
+                runCatching { drained?.invoke() }
             }
         }
     }

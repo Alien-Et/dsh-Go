@@ -65,6 +65,30 @@ class PhoneCallWorkTest {
         }
     }
 
+    @Test fun throwingDeferredCleanupCannotDropEitherReplyWinner() {
+        for (normal in listOf(false, true)) {
+            val ticket = PhoneReplyCommit()
+            var published = 0
+            var releases = 0
+            val server = McpServer(emptyList(), { _, _, _ ->
+                val out = ToolOutput("readable screen")
+                PhoneCallWork.registerReturned(out) { published++ }
+                PhoneCallWork.holdUntilReply {
+                    releases++
+                    throw IllegalStateException("observer failed during drain")
+                }.invoke()
+                out
+            })
+            val work = PhoneCallWork({ server.runCall(1, "screen", emptyMap(), null, nativeReplyCommit = ticket) },
+                { if (normal) 1L else 0L }, { "timeout" }, ticket)
+            val reply = checkNotNull(work.run())
+            if (normal) assertTrue(reply.contains("readable screen")) else assertEquals("timeout", reply)
+            assertEquals(if (normal) 1 else 0, published)
+            assertEquals(1, releases)
+            assertNull(work.expire())
+        }
+    }
+
     @Test fun successfulReplyRemovesItsPendingTimerWithoutWaitingForTheDeadline() {
         val executor = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
         val work = PhoneCallWork({ "success" }, { PhoneCore.MAX_TOTAL_MS }, { "timeout" })
