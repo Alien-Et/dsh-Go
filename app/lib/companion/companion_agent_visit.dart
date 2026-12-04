@@ -625,6 +625,7 @@ class _CompanionAgentVisit {
     // later tool or maintenance commit. This projection does not notify.
     owner.pendingRawErase(this, characterId: characterId);
     if (revision != controlRevision) {
+      ref.read(companionSessionsProvider.notifier).screenOrigins.prune(owner.store);
       agent.cancelScreenObservation();
       final maintenance = owner.acceptsMaintenanceControl(this, revision);
       final own = maintenance || (identical(run, agent._run) && agent.acceptsControl(owner, revision));
@@ -1194,6 +1195,12 @@ class _CompanionAgentVisit {
       );
       final client = boundClient;
       final hostSession = place.host;
+      if (!light && hostSession != null) {
+        ref.read(companionSessionsProvider.notifier).screenOrigins.record(
+          archive: owner.store.archive['id'] as String, role: characterId, session: hostSession,
+          host: companionHostKey(boundHost), source: id,
+        );
+      }
       if (!light && client != null && hostSession != null) {
         final host = boundHost;
         final current = captureCurrent();

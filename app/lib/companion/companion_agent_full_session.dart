@@ -30,6 +30,9 @@ extension on _CompanionAgentVisit {
     }
     await bindings.ready;
     if (!current()) return;
+    // The user turn and the live Host transcript can continue when local
+    // routing preferences are unavailable. Only proven bound rows may replay.
+    unawaited(bindings.screenOrigins.ready);
     final firstScreenLines = retry == null && bindings.ofCharacter(host, role) == null
         ? _unboundScreenLinesBefore(run)
         : const <MemoryRow>[];
@@ -444,9 +447,16 @@ class _CompanionFullSession {
           final snapshot = controller.followSnapshot;
           if (snapshot == null) return false;
           bool historyCurrent() => current() && identical(snapshot, controller.followSnapshot);
+          final bindings = visit.ref.read(companionSessionsProvider.notifier);
+          final archive = run.memory.store.archive['id'] as String;
+          bindings.screenOrigins.prune(run.memory.store);
+          final allowed = bindings.screenSourcesForRoom(
+            host: visit.boundHost, sourceKey: visit.characterSourceKey, archive: archive,
+            role: run.source['character_id'] as String?, session: id, rows: lines,
+          );
           await visit._appendScreenLines(
-            lines, client, visit.boundHost, id, historyCurrent,
-            () => _receivedScreenLines(controller, lines, historyCurrent),
+            allowed, client, visit.boundHost, id, historyCurrent,
+            () => _receivedScreenLines(controller, allowed, historyCurrent),
           );
           if (!current()) return false;
           devices = await CompanionSessionTools.open(

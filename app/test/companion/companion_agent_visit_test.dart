@@ -14,6 +14,7 @@ import 'package:dsh_app/companion/companion_local.dart';
 import 'package:dsh_app/companion/companion_light.dart';
 import 'package:dsh_app/companion/companion_maps.dart';
 import 'package:dsh_app/companion/companion_memory.dart';
+import 'package:dsh_app/companion/companion_screen_origins.dart';
 import 'package:dsh_app/companion/companion_memory_embeddings.dart';
 import 'package:dsh_app/companion/companion_memory_worker.dart';
 import 'package:dsh_app/companion/companion_moves.dart';
@@ -284,14 +285,15 @@ class _RestartScreenBinding extends CompanionSessions {
 // Binding creation/deletion and Host turns are controlled ports. The public
 // Agent, ChatController, source SQLite queries and screen-line HTTP are real.
 class _FirstScreenBinding extends CompanionSessions {
+  bool loadSavedBindings = false;
   CompanionBinding? binding;
   String? replacement;
   Future<void> Function()? beforeEnsure;
   int ensures = 0;
   @override
-  Map<String, CompanionBinding> build() => const {};
+  Map<String, CompanionBinding> build() => loadSavedBindings ? super.build() : const {};
   @override
-  CompanionBinding? ofCharacter(HostRef host, String? sourceKey) => binding;
+  CompanionBinding? ofCharacter(HostRef host, String? sourceKey) => loadSavedBindings ? super.ofCharacter(host, sourceKey) : binding;
   @override
   Future<CompanionBinding> ensureForCharacter(String? sourceKey, {
     String? memoryArchiveId, int? memoryControlRevision, int? memoryHistoryAfterSeq, String? replaceSessionId, String? requireSessionId,
@@ -301,6 +303,26 @@ class _FirstScreenBinding extends CompanionSessions {
     return binding = CompanionBinding(replacement ??
         (replaceSessionId == null ? binding?.sessionId ?? 'first-screen-session' : 'replacement-screen-session'));
   }
+}
+
+class _RestoredTestHost extends ActiveHostController {
+  @override
+  HostRef build() => const HostRef.ssh('restored-fixture');
+}
+
+class _HeldOrigins extends CompanionScreenOrigins {
+  final entered = Completer<void>();
+  final release = Completer<void>();
+  @override
+  Future<void> get ready {
+    if (!entered.isCompleted) entered.complete();
+    return release.future;
+  }
+}
+
+class _HeldScreenRoutes extends _FirstScreenBinding {
+  @override
+  final screenOrigins = _HeldOrigins();
 }
 
 class _FirstScreenVisit {
@@ -317,6 +339,7 @@ class _FirstScreenVisit {
     Future<int> Function()? receipt,
     Future<int> Function()? prepareReceipt,
     bool contextSupported = true,
+    bool loadSavedBindings = false,
     bool commitScreenLines = false,
     String? Function()? screenStatus,
     int? snapshotLimit,
@@ -415,7 +438,7 @@ class _FirstScreenVisit {
     });
     peer = CompanionSessionPeer(DshConnection(Uri.parse('http://127.0.0.1:${server.port}')), snapshotLimit: snapshotLimit);
     addTearDown(peer.closeAll);
-    final bindings = _FirstScreenBinding();
+    final bindings = _FirstScreenBinding()..loadSavedBindings = loadSavedBindings;
     final visit = await _Visit.open([], connection: HostConnection(client: peer, isLocal: true), sessions: bindings);
     visit.attachment.updateCharacter(
       const CompanionCharacter(name: '伙伴'),
@@ -6894,6 +6917,83 @@ void main() {
       expect(store.messages().single['text'], source['text']);
       expect(visit.attachment.preparing, isFalse);
     });
+  }
+
+  test('a delayed Host routing read does not postpone saving a light-mode input', () async {
+    final bindings = _HeldScreenRoutes();
+    final opening = _Visit.open([_message(words: '好。')], sessions: bindings);
+    try {
+      final first = await Future.any([
+        opening.then((_) => 'opened'),
+        bindings.screenOrigins.entered.future.then((_) => 'route'),
+      ]);
+      expect(first, 'opened');
+      final visit = await opening;
+      await visit.attachment.submit('暂停看屏');
+      expect(visit.memory.store.messages().where((row) => row['role'] == 'user').single['text'], '暂停看屏');
+    } finally {
+      if (!bindings.screenOrigins.release.isCompleted) bindings.screenOrigins.release.complete();
+      await opening;
+    }
+  });
+
+  test('retiring one saved Host preserves the surviving room ambiguity on cold reopen',
+      () => HttpOverrides.runWithHttpOverrides(() async {
+    const room = 'first-screen-session';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('companion_sessions', jsonEncode({
+      'local:local': const CompanionBinding(room).toJson(),
+      'ssh:restored-fixture': const CompanionBinding(room).toJson(),
+    }));
+    // The original source is durable; the previous process left no per-source
+    // preference. Only the two saved bindings can still witness the overlap.
+    final setup = await _FirstScreenVisit.open(loadSavedBindings: true);
+    final earlier = setup.screen(1, _now - 1000, host: room);
+    final removing = ProviderContainer(overrides: [
+      activeHostProvider.overrideWith(_RestoredTestHost.new),
+      activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null)),
+    ]);
+    try {
+      final bindings = removing.read(companionSessionsProvider.notifier);
+      await bindings.ready;
+      await bindings.forgetCharacter(companionBundledCharacterKey);
+    } finally {
+      removing.dispose();
+    }
+    final saved = jsonDecode(prefs.getString('companion_sessions')!) as Map;
+    expect(saved.keys, ['local:local']);
+    // Reopen the persisted bindings while keeping the original phone archive,
+    // role and source row. No replacement message or archive is constructed.
+    setup.visit.container.invalidate(companionSessionsProvider);
+    final cold = setup.visit.container.read(companionSessionsProvider.notifier);
+    await cold.ready;
+    expect(setup.visit.memory.store.messages().single['id'], earlier['id']);
+    await setup.visit.attachment.submit('继续。');
+    expect(setup.peer.prompts.single.session, room);
+    expect(setup.writes, isEmpty);
+  }, _Loopback()));
+
+  for (final sharedRoom in [false, true]) {
+    test('saved host bindings select legacy screen speech on a real input (shared: $sharedRoom)',
+        () => HttpOverrides.runWithHttpOverrides(() async {
+      const room = 'first-screen-session';
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString('companion_sessions', jsonEncode({
+        'local:local': const CompanionBinding(room).toJson(),
+        'ssh:restored-fixture': CompanionBinding(sharedRoom ? room : 'another-room').toJson(),
+      }));
+      final fixture = await _FirstScreenVisit.open(loadSavedBindings: true);
+      await fixture.bindings.ready;
+      expect(fixture.bindings.ofCharacter(HostRef.local, companionBundledCharacterKey)?.sessionId, room);
+      expect(fixture.bindings.ofCharacter(const HostRef.ssh('restored-fixture'), companionBundledCharacterKey)?.sessionId,
+          sharedRoom ? room : 'another-room');
+      final earlier = fixture.screen(1, _now - 1000, host: room);
+      expect(fixture.writes, isEmpty);
+      await fixture.visit.attachment.submit('接着聊。');
+      expect(fixture.peer.prompts.single.session, room);
+      expect(fixture.writes.map((row) => row['id']), sharedRoom ? isEmpty : [earlier['id']]);
+      expect(fixture.visit.memory.store.messages().any((row) => row['id'] == earlier['id']), isTrue);
+    }, _Loopback()));
   }
 
   test(

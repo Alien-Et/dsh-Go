@@ -982,7 +982,7 @@ class CompanionMemoryStore {
       SELECT m.first_seq FROM memory_messages m JOIN memory_events e ON e.seq=m.event_seq
       WHERE m.session_id=? AND m.character_id=? AND m.scope='real'
         AND m.first_seq>? AND m.first_seq<?
-        AND (m.role!='assistant' OR substr(m.id,1,8)!='screen::')
+        AND (m.role!='assistant' OR substr(m.id,1,8)!='screen::' OR length(m.id)<=8 OR instr(substr(m.id,9),':')!=0)
       ORDER BY m.first_seq DESC LIMIT 1
     ''',
       [sessionId, characterId, cutoff, beforeSeq],
@@ -994,12 +994,32 @@ class CompanionMemoryStore {
       FROM memory_messages m JOIN memory_events e ON e.seq=m.event_seq
       WHERE m.session_id=? AND m.character_id=? AND m.scope='real'
         AND m.first_seq>? AND m.first_seq<?
-        AND m.role='assistant' AND substr(m.id,1,8)='screen::'
+        AND m.role='assistant' AND substr(m.id,1,8)='screen::' AND length(m.id)>8 AND instr(substr(m.id,9),':')=0
       ORDER BY m.first_seq DESC LIMIT 8
     ''',
       [sessionId, characterId, after, beforeSeq],
     );
     return [for (final row in rows.reversed) Map<String, Object?>.from(row)];
+  }
+
+  /// A cheap change token for physical erasure during this open connection.
+  /// Deleting an older source still appends a tombstone with a fresh rowid.
+  int get latestMessageDeletion =>
+      _db.select('SELECT COALESCE(MAX(rowid),0) AS last FROM memory_deleted_messages').single['last'] as int;
+
+  /// Physical bound source IDs for pruning phone-side routing evidence. This
+  /// read does not expose spoken content or change the model-history cutoff.
+  Set<String> boundScreenSourceIds({required String sessionId, required String? characterId}) {
+    final prefix = 'screen:$sessionId:';
+    // ':' and ';' are adjacent, so SQLite can seek the exact literal prefix,
+    // including sessions with wildcard, non-BMP or colon characters.
+    return {
+      for (final row in _db.select('''
+        SELECT id FROM memory_messages WHERE id>=? AND id<? AND character_id IS ? AND role='assistant'
+          AND length(id)>? AND instr(substr(id,?),':')=0
+      ''', [prefix, 'screen:$sessionId;', characterId, prefix.runes.length, prefix.runes.length + 1]))
+        row['id'] as String,
+    };
   }
 
   /// Saved screen speech for the room log, including old phone conversations
