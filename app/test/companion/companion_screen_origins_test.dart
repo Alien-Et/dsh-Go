@@ -26,6 +26,29 @@ void main() {
   const legacy = 'screen:$session:00000000-0000-8000-8000-000000000003';
   const unbound = 'screen::00000000-0000-4000-8000-000000000004';
 
+  test('a bound session starting with a colon still ends the genuinely unbound segment', () async {
+    SharedPreferences.setMockInitialValues({});
+    final origins = CompanionScreenOrigins();
+    await origins.ready;
+    final store = CompanionMemoryStore(sqlite3.openInMemory(), nowMilliseconds: () => 1000);
+    addTearDown(store.close);
+    final role = store.ensureCompanionCharacter(sourceKey: 'local:fixture')['id'] as String;
+    final archive = store.archive['id'] as String;
+    MemoryRow put(String id) => store.submitMessage(id: id, sessionId: store.lightSessionId,
+        role: 'assistant', text: '一条测试台词。', saidAtUtc: 1000, offsetMinutes: 0, characterId: role);
+    put(unbound);
+    const bound = 'screen::restored:00000000-0000-4000-8000-000000000005';
+    put(bound);
+    const later = 'screen::00000000-0000-4000-8000-000000000006';
+    put(later);
+    expect(store.unboundScreenMessagesBefore(sessionId: store.lightSessionId, characterId: role,
+        beforeSeq: store.archive['next_seq'] as int, saidAtUtc: 1000).map((row) => row['id']), [later]);
+    final chosen = origins.select(archive: archive, role: role, session: ':restored', host: b,
+        possibleHosts: {a, b}, rows: store.messages());
+    expect(chosen.map((row) => row['id']), [unbound, later]);
+    await origins.settled;
+  });
+
   for (final scenario in [(refuse: false, shared: true), (refuse: true, shared: true), (refuse: true, shared: false)]) {
     final (:refuse, :shared) = scenario;
     test('cold source routing after a preference write (refused: $refuse, shared: $shared)', () async {
