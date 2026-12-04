@@ -344,9 +344,10 @@ internal class PhoneSkillStore(
     }
 
     private fun unpack(body: String): Triple<PhoneSkillDocument, String, PhoneSkillOrigin?> {
-        val metadata = PhoneSkillDocument.metadata(body)
+        val input = PhoneSkillDocument.Markdown(body)
+        val metadata = input.metadata
         val source = metadata["source"]?.takeIf { it == "learned" || it == "written" } ?: invalidSkill("Invalid source.")
-        return Triple(PhoneSkillDocument.parseMarkdown(body), source, metadata["learned-from"]?.let(PhoneSkillOrigin::parse))
+        return Triple(input.document(), source, metadata["learned-from"]?.let(PhoneSkillOrigin::parse))
     }
 
     private fun saved(record: Record): PhoneSkillSaved {
