@@ -1071,11 +1071,14 @@ class PhoneOperatorBridgeTest {
 
     @Test fun onlyTheCheckedNativeObservationPublishesItsPackageToThePrivateBridge() {
         for (action in listOf("read", "wait")) {
-            val row = PlanStepResult(1, action, packageAfter = "checked.app")
+            val row = PlanStepResult(1, action, packageAfter = "checked.app", verifiedRecoveryRows = true)
             val plan = PhonePlanResult(PlanOutcome.DONE, screen = "屏幕 s2 · Shop", steps = listOf(row))
             fun wire(receipt: PhonePlanResult, tool: String = "observeForVerification") =
                 PhoneOperatorBridge.output(ToolOutput("opaque").also { it.nativePlanResult = receipt }, tool)
             assertEquals("checked.app", wire(plan)["verificationPackage"])
+            val foreign = wire(plan.copy(steps = listOf(row.copy(verifiedRecoveryRows = false))))
+            assertEquals(true, foreign["postScreenConfirmed"])
+            assertFalse(foreign.containsKey("verificationPackage"))
             assertFalse(Json.write(plan.toJson()).contains("checked.app"))
             assertFalse(wire(plan, "run").containsKey("verificationPackage"))
             for (unproven in listOf(plan.copy(sourceReadDenied = true), plan.copy(screen = null),

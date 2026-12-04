@@ -68,6 +68,8 @@ class PhoneRuntimeCoreTest {
         val background = Driver(PhoneScreen.BACKGROUND)
         inner class Driver(override val screen: PhoneScreen) : PhoneDriver {
             var nodes = listOf(button("继续"))
+            var otherWindow: UiWindow? = null
+            var onlyOtherWindow = false
             var packageName = "sample.app"
             var available = true
             var reads = 0
@@ -127,12 +129,12 @@ class PhoneRuntimeCoreTest {
                 val count = visits(root)
                 if (reportReadCounters) waiting.current()?.recordNodes(count)
                 val native = ScreenFormat.format(ScreenInput(id, "Sample", packageName, 400, 800, false,
-                    listOf(UiWindow(1, WindowKind.APP, packageName, null, bounds, root)),
+                    listOfNotNull(UiWindow(1, WindowKind.APP, packageName, null, bounds, root).takeUnless { onlyOtherWindow }, otherWindow),
                     captureComplete = completeRead && targetCompleteRead))
                 val ocr = localOcr?.numbered((native.elements.maxOfOrNull { it.id } ?: 0) + 1, 1, packageName)
                 val formatted = ocr?.appendTo(native) ?: native
                 val snapshot = ScreenSnapshot(id, formatted.text, "Sample", packageName,
-                    secure = secureRead, hidden = hiddenRead, readPackages = setOf(packageName) + additionalReadPackages)
+                    secure = secureRead, hidden = hiddenRead, readPackages = setOfNotNull(packageName, otherWindow?.packageName) + additionalReadPackages)
                 return RuntimeFrame(snapshot, formatted, formatted.elements.map { it.observationKey }, completeRead,
                     hasSecretFields = formatted.elements.any { it.password || it.secret }, treeNodeVisits = count,
                     targetComplete = completeRead && targetCompleteRead)
@@ -828,14 +830,77 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun recoveryPresenceUsesTheNativeWindowOfTheMatchedRow() {
+        for (screen in PhoneScreen.entries) for (kind in listOf("same", "foreign", "unknown", "ocr", "also-owned"))
+            for (gone in listOf(false, true)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                val windowBounds = Box(0, 400, 400, 800)
+                fun showMarker() {
+                    if (kind == "ocr") {
+                        driver.localOcr = LocalOcrVisual.Output("", false, true, regions =
+                            listOf(LocalOcrVisual.Region("Sent", false, "", 100 to 460, Box(5, 440, 180, 490))))
+                    } else {
+                        val rowPackage = when (kind) { "same" -> driver.packageName; "unknown" -> null; else -> "other.app" }
+                        driver.otherWindow = UiWindow(2, WindowKind.APP, rowPackage, null, windowBounds,
+                            UiNode(bounds = windowBounds, children = listOf(button("Sent", 460))))
+                        if (kind == "also-owned") driver.nodes = driver.nodes + button("Sent", 80)
+                    }
+                }
+                val condition = mapOf((if (gone) "gone" else "exists") to mapOf("text" to "Sent"))
+                if (gone) showMarker()
+                driver.dispatchCapture = { driver.latest }
+                f.runOn(screen, tap("继续", "expect" to condition))
+                val write = PhoneOperatorBridge.output(checkNotNull(f.lastOutput), "run")
+                val case = "$screen/$kind/gone=$gone"
+                assertEquals(case, false, write["expectMetAtDispatch"])
+                val native = kind == "same" || kind == "also-owned"
+                assertEquals(case, driver.packageName.takeIf { !gone || native }, write["verificationPackage"])
+
+                if (gone) {
+                    driver.nodes = listOf(button("继续"))
+                    driver.otherWindow = null
+                    driver.localOcr = null
+                } else showMarker()
+                val sessions = PhoneTaskSessions(f.time::get, f.time::incrementAndGet, { _, _ -> error("legacy") }, f.tasks, f.core)
+                val admission = sessions.admit(null).apply { operatorObservationOnly = true }
+                val result = sessions.run(admission, PhoneToolCatalog.RUN, mapOf(
+                    "screen" to screen.name.lowercase(), "steps" to listOf(mapOf("do" to "read", "expect" to condition))))
+                val read = PhoneOperatorBridge.output(result, "observeForVerification")
+                assertFalse(case, result.isError)
+                assertEquals(case, true, read["postScreenConfirmed"])
+                assertEquals(case, driver.packageName.takeIf { gone || native }, read["verificationPackage"])
+                assertEquals(case, 1, f.actions.size)
+            }
+    }
+
+    @Test fun absenceRequiresTheAppToHaveAVisibleNativeWindow() {
+        for (windowPackage in listOf("sample.app", "other.app", null)) Fixture().use { f ->
+            val driver = f.main
+            driver.onlyOtherWindow = true
+            driver.otherWindow = UiWindow(2, WindowKind.APP, windowPackage, null, bounds, UiNode(bounds = bounds))
+            val sessions = PhoneTaskSessions(f.time::get, f.time::incrementAndGet, { _, _ -> error("legacy") }, f.tasks, f.core)
+            val admission = sessions.admit(null).apply { operatorObservationOnly = true }
+            val output = sessions.run(admission, PhoneToolCatalog.RUN, mapOf("steps" to listOf(
+                mapOf("do" to "read", "expect" to mapOf("gone" to mapOf("text" to "Sent"))))))
+            val read = PhoneOperatorBridge.output(output, "observeForVerification")
+            assertFalse(output.isError)
+            assertEquals(true, read["postScreenConfirmed"])
+            assertEquals(windowPackage?.takeIf { it == driver.packageName }, read["verificationPackage"])
+        }
+    }
+
     @Test fun recoveryPackageComesFromTheSameAllowedDispatchCaptureAsTheMissingExpectation() {
         for (screen in PhoneScreen.entries) for (state in listOf("allowed", "missing", "revoked", "owner")) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             driver.dispatchCapture = {
-                driver.latest?.let { fresh ->
-                    fresh.copy(snapshot = fresh.snapshot.copy(packageName = "dispatch.app".takeUnless { state == "missing" },
-                        readPackages = setOf("dispatch.source")))
-                }
+                val old = driver.packageName
+                try {
+                    driver.packageName = "dispatch.app"
+                    driver.runtimeBaseline()?.let { fresh ->
+                        fresh.copy(snapshot = fresh.snapshot.copy(packageName = driver.packageName.takeUnless { state == "missing" },
+                            readPackages = setOf("dispatch.source")))
+                    }
+                } finally { driver.packageName = old }
             }
             f.afterAction = {
                 if (state == "revoked") f.policies = f.policies.copy(denyPackages = listOf("dispatch.source"))
