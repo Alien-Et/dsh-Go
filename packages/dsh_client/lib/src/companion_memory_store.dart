@@ -914,6 +914,10 @@ class CompanionMemoryStore {
         at,
         id,
       ]);
+      final excluded = [
+        for (final fact in (jsonDecode(rows.single['excluded_facts'] as String) as List).cast<MemoryRow>())
+          if (_excludedFactSpans(text, fact['text'] as String).isNotEmpty) fact,
+      ];
       _queueMessage(
         id,
         sequence,
@@ -922,11 +926,9 @@ class CompanionMemoryStore {
         scope: previous['scope'] as String,
         firstSeq: previous['first_seq'] as int,
         pendingRevision: pendingRevision,
-        retiredRevision: retiredRevision,
-        excludedFacts: jsonEncode([
-          for (final fact in (jsonDecode(rows.single['excluded_facts'] as String) as List).cast<MemoryRow>())
-            if (_containsCardText(text, fact)) fact,
-        ]),
+        retiredRevision: retiredRevision ||
+            (excluded.isNotEmpty && _remainingSourceQuotes(text, excluded.map((fact) => fact['text'] as String)).isEmpty),
+        excludedFacts: jsonEncode(excluded),
         at: at,
       );
       if (previous['scope'] == 'real') _bumpControl();
@@ -1668,7 +1670,7 @@ class CompanionMemoryStore {
         if (rootCards.any((card) =>
             card['collection'] != 'recent' &&
             _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?) &&
-            _containsCardText(source['text'] as String, card))) {
+            _excludedFactSpans(source['text'] as String, card['text'] as String).isNotEmpty)) {
           sources.add(source['id'] as String);
         }
       }
@@ -1708,7 +1710,7 @@ class CompanionMemoryStore {
       ''', [jsonEncode(sources.toList())])) {
         final matched = rootCards.where((card) =>
             _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?) &&
-            _containsCardText(source['text'] as String, card)).toList();
+            _excludedFactSpans(source['text'] as String, card['text'] as String).isNotEmpty).toList();
         if (matched.isEmpty) continue;
         final excluded = {
           for (final fact in (jsonDecode(source['excluded_facts'] as String) as List).cast<MemoryRow>())
@@ -1766,40 +1768,39 @@ class CompanionMemoryStore {
         as String,
   ) as List).cast<MemoryRow>();
 
-  // Remove only actual literal spans. The retained pieces are contiguous
-  // original quotes; their display join is not itself proof.
-  List<String> _remainingSourceQuotes(String text, Iterable<String> excluded) {
-    final facts = excluded.toList();
-    if (facts.isEmpty) return [text];
+  // Exclusions need original offsets, including overlapping literals. Raw chat
+  // deletion and card dependencies keep their narrower _containsCardText rule.
+  Iterable<({int start, int end})> _excludedFactSpans(String text, String fact) sync* {
+    final word = normalizeMemoryText(fact);
     final folded = text.replaceAllMapped(RegExp(r'[A-Z]'), (match) => match.group(0)!.toLowerCase());
-    final spans = <({int start, int end})>[];
-    void locate(String word, int start, int end) {
+    if (_anchorWord(word)) {
       final literal = word.split(' ').map(RegExp.escape).join(r'\s+');
-      // Lookahead also visits overlaps after an earlier word boundary failed.
-      for (final match in RegExp('(?=($literal))').allMatches(folded.substring(start, end))) {
-        final from = start + match.start, to = from + match.group(1)!.length;
-        final decimal = (word.endsWith('.') && to < folded.length && RegExp(r'\d').hasMatch(folded[to])) ||
-            _continuesNumber(word, folded, to);
-        if (!decimal &&
-            (!_asciiWord.hasMatch(word[0]) || from == 0 || !_asciiWord.hasMatch(folded[from - 1])) &&
-            (!_asciiWord.hasMatch(word[word.length - 1]) || to == folded.length ||
-                !_asciiWord.hasMatch(folded[to]))) {
-          spans.add((start: from, end: to));
+      for (final match in RegExp('(?=($literal))').allMatches(folded)) {
+        final start = match.start, end = start + match.group(1)!.length;
+        if (_atAnchorBoundary(folded, word, start, end, terminalPunctuation: true)) {
+          yield (start: start, end: end);
         }
       }
     }
-    for (final fact in facts) {
-      final word = normalizeMemoryText(fact);
-      locate(word, 0, text.length);
-      // The shared matcher owns punctuation equivalence. Locate its admitted
-      // clause body without widening the deletion to neighboring words.
-      final body = normalizeMemoryText(word.replaceFirst(RegExp(r'[。.!！?？]+$'), ''));
-      if (body == word || body.isEmpty) continue;
-      for (final clause in RegExp(r'(?:[^，,。.;；\r\n]|\.(?=\d))+').allMatches(text)) {
-        if (_containsCardText(clause.group(0)!, {'text': fact})) locate(body, clause.start, clause.end);
-      }
+
+    final body = normalizeMemoryText(word.replaceFirst(RegExp(r'[。.!！?？]+$'), ''));
+    if (body == word || body.isEmpty || RegExp(r'[，,。;；]|\.(?!\d)').hasMatch(body)) return;
+    // Match both *outside* edges of each candidate. An internal ! in a title
+    // belongs to the literal. Newlines delimit clauses even beside whitespace.
+    const boundary = r'(?:[，,。;；!！?？\r\n]|\.(?!\d))';
+    const space = r'[^\S\r\n]';
+    final literal = body.split(' ').map(RegExp.escape).join('$space+');
+    final clause = RegExp('(?:^|$boundary)$space*(?=($literal)$space*(?:$boundary|\$))');
+    for (final match in clause.allMatches(folded)) {
+      yield (start: match.end, end: match.end + match.group(1)!.length);
     }
-    spans.sort((a, b) => a.start.compareTo(b.start));
+  }
+
+  // The retained pieces are contiguous original quotes; their display join is not itself proof.
+  List<String> _remainingSourceQuotes(String text, Iterable<String> excluded) {
+    if (excluded.isEmpty) return [text];
+    final spans = [for (final fact in excluded) ..._excludedFactSpans(text, fact)]
+      ..sort((a, b) => a.start.compareTo(b.start));
     final quotes = <String>[];
     void keep(int start, int end) {
       final quote = text.substring(start, end).trim();
@@ -1828,13 +1829,13 @@ class CompanionMemoryStore {
     final current = sources.toList();
     final excluded = [for (final source in current) ..._sourceExcludedFacts(source)];
     for (final fact in excluded) {
-      if (!_containsCardText(text, fact)) continue;
+      if (_excludedFactSpans(text, fact['text'] as String).isEmpty) continue;
       // A later independent original may explicitly supply the fact again.
       final restated = current.any((source) {
         if ((source['event_seq'] as int) <= (fact['after_seq'] as int)) return false;
         final view = _memorySourceView(source);
         final quotes = view['quote_parts'] as List<String>? ?? [view['text'] as String];
-        return quotes.any((quote) => _containsCardText(quote, fact));
+        return quotes.any((quote) => _excludedFactSpans(quote, fact['text'] as String).isNotEmpty);
       });
       if (!restated) return true;
     }
@@ -4130,20 +4131,21 @@ bool _continuesNumber(String word, String text, int end) =>
     text[end] == '.' &&
     RegExp(r'\d').hasMatch(text[end + 1]);
 
+bool _atAnchorBoundary(String text, String word, int start, int end, {required bool terminalPunctuation}) {
+  final decimal = (terminalPunctuation && word.endsWith('.') && end < text.length && RegExp(r'\d').hasMatch(text[end])) ||
+      _continuesNumber(word, text, end);
+  return !decimal &&
+      (!_asciiWord.hasMatch(word[0]) || start == 0 || !_asciiWord.hasMatch(text[start - 1])) &&
+      (!_asciiWord.hasMatch(word[word.length - 1]) || end == text.length || !_asciiWord.hasMatch(text[end]));
+}
+
 bool _containsAnchor(String text, String word, {bool terminalPunctuation = false}) {
   var start = 0;
   while (start <= text.length - word.length) {
     final at = text.indexOf(word, start);
     if (at < 0) return false;
     final end = at + word.length;
-    final decimal = (terminalPunctuation && word.endsWith('.') &&
-            end < text.length && RegExp(r'\d').hasMatch(text[end])) ||
-        _continuesNumber(word, text, end);
-    if (!decimal &&
-        (!_asciiWord.hasMatch(word[0]) || at == 0 || !_asciiWord.hasMatch(text[at - 1])) &&
-        (!_asciiWord.hasMatch(word[word.length - 1]) || end == text.length || !_asciiWord.hasMatch(text[end]))) {
-      return true;
-    }
+    if (_atAnchorBoundary(text, word, at, end, terminalPunctuation: terminalPunctuation)) return true;
     start = at + 1;
   }
   return false;
