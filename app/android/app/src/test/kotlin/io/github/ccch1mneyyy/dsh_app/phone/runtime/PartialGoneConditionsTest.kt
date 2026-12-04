@@ -135,6 +135,22 @@ class PartialGoneConditionsTest {
             loading.copy(index = 1, within = PlanSelector.Literal(viewId = "status"))) is ConditionCheck.Ambiguous)
     }
 
+    @Test fun completeLocalRegionsDoNotReplaceOrdinalTargetCoverage() {
+        val before = frame(region(item(), item(bounds = Box(20, 80, 380, 130)), scrollable = true), complete = true)
+        val current = frame(region(item(), scrollable = true), complete = true)
+        val selector = loading.copy(index = 1, within = PlanSelector.Literal(viewId = "status"))
+        val origin = checkNotNull(NativeGoneConditions.capture(selector, before))
+        assertNull(NativeGoneConditions.capture(selector, before.copy(targetComplete = false)))
+        assertTrue(NativeGoneConditions.gone(origin, current))
+        assertFalse(NativeGoneConditions.gone(origin, current.copy(targetComplete = false)))
+        assertTrue(gone(before, current.copy(targetComplete = false), selector) is ConditionCheck.Ambiguous)
+
+        val scoped = loading.copy(within = PlanSelector.Literal(viewId = "status", index = 0))
+        assertNotNull(NativeGoneConditions.capture(scoped, before))
+        assertNull(NativeGoneConditions.capture(scoped, before.copy(targetComplete = false)))
+        assertNotNull(NativeGoneConditions.capture(loading, before.copy(targetComplete = false)))
+    }
+
     @Test fun aGoneScopeNeedsItsOwnReadRegionInsteadOfOnlyATargetRectangle() {
         val before = frame(region(item(), scrollable = true), unreadTail())
         val selector = loading.copy(within = PlanSelector.Literal(viewId = "status", role = "list"))

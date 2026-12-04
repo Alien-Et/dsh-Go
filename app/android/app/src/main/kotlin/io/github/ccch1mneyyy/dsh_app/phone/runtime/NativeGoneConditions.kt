@@ -13,7 +13,7 @@ internal object NativeGoneConditions {
         val literal = selector as? PlanSelector.Literal ?: return null
         val effective = literal.bound ?: literal
         val ids = when (val found = PhoneSelector.resolve(literal, frame.formatted,
-                complete = frame.complete && frame.formatted.hidden == 0)) {
+                complete = frame.complete && frame.targetComplete && frame.formatted.hidden == 0)) {
             is SelectorResolution.Found -> listOf(found.element.id)
             is SelectorResolution.Ambiguous -> if (found.scope) return null else found.candidates.map { it.id }
             SelectorResolution.NotFound -> return null
@@ -26,12 +26,12 @@ internal object NativeGoneConditions {
     fun gone(origin: Origin, current: RuntimeFrame): Boolean {
         val native = current.formatted.nativeRead ?: return false
         if (PhoneSelector.resolve(origin.selector, current.formatted,
-                complete = current.complete && current.formatted.hidden == 0) != SelectorResolution.NotFound) return false
+                complete = current.complete && current.targetComplete && current.formatted.hidden == 0) != SelectorResolution.NotFound) return false
         val effective = origin.selector.bound ?: origin.selector
         val scope = origin.scope
         if (scope != null) {
             when (val found = PhoneSelector.resolve(scope.selector, current.formatted,
-                complete = current.complete && current.formatted.hidden == 0)) {
+                complete = current.complete && current.targetComplete && current.formatted.hidden == 0)) {
                 SelectorResolution.NotFound -> return gone(scope, current)
                 is SelectorResolution.Ambiguous -> return false
                 is SelectorResolution.Found -> {
@@ -54,7 +54,7 @@ internal object NativeGoneConditions {
             if (origin != null) {
                 origins[selector] = if (complete) listOf(origin) else (origins[selector].orEmpty() + origin).distinct()
             } else if (complete && PhoneSelector.resolve(selector, frame.formatted,
-                complete = frame.complete && frame.formatted.hidden == 0) == SelectorResolution.NotFound) {
+                complete = frame.complete && frame.targetComplete && frame.formatted.hidden == 0) == SelectorResolution.NotFound) {
                 origins[selector] = emptyList()
             }
         }
