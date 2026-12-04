@@ -83,8 +83,22 @@ class CompanionScreenBridge(context: Context, private val control: PhoneControl,
                 val lease = latest
                 val tier = args?.get("tier") as? String
                 val allowed = lease != null && args?.get("sample_id") == lease.id && current(lease) &&
-                    (tier == "cheap" || tier == "serious") && shared.reserve(tier!!)
+                    (tier == "cheap" || tier == "serious") && shared.permit(tier!!)
                 return snapshot() + mapOf("allowed" to allowed)
+            }
+            "finish" -> {
+                val lease = latest
+                val outcome = args?.get("outcome")
+                if (lease == null || args?.get("sample_id") != lease.id || outcome !in setOf("shown", "skipped"))
+                    return snapshot() + mapOf("finished" to false)
+                // The line already reached her window. A later pause/lock/TTL must not erase it.
+                // This entry and sample run on the same plugin worker; consume the ID once.
+                latest = null
+                if (lease.accessibility != null) lease.accessibility.companionScreenFinish(lease.id)
+                else CompanionScreenProjectionService.finish(app, lease.id)
+                val saved = outcome != "shown" || shared.shown()
+                return snapshot() + mapOf("finished" to true) +
+                    if (saved) emptyMap() else mapOf("error" to "usage_not_saved")
             }
             "note" -> (args?.get("scene") as? String)?.let(shared::note)
             "cost" -> {
@@ -113,24 +127,38 @@ class CompanionScreenBridge(context: Context, private val control: PhoneControl,
             } else !requireIdle && CompanionScreenProjectionService.permitsCurrent(app, control, shared.excluded, lease.packageName)
             return status(if (valid && current(lease)) "valid" else "stale")
         }
+        val generation = shared.generation
+        fun live() = !closed && shared.active(owner, generation) && !control.isLocked()
+        if (args?.get("probe") == true) {
+            if (args.keys != setOf("probe")) return status("invalid_arguments")
+            if (!live()) return status("inactive")
+            if (control.shownControls() != null) return status("phone_busy")
+            val service = PhoneA11yService.instance
+            if (service == null && !CompanionScreenProjectionService.running) return status("projection_required")
+            val pkg = if (service != null) service.companionForegroundPackage()
+                else CompanionScreenProjectionService.foregroundPackage(app)
+            if (!live()) return status("inactive")
+            return if (pkg == null) status("unknown_application")
+                else status("active") + mapOf("package_name" to pkg)
+        }
         if (args != null && args.isNotEmpty() && (args.keys.any { it !in setOf("image", "generation") } ||
             args["image"] !is Boolean)) return status("invalid_arguments")
-        val generation = shared.generation
         val image = args?.get("image") == true
         val requestedGeneration = args?.get("generation")
         if (image && ((requestedGeneration as? Number)?.toLong() != generation ||
             requestedGeneration !is Int && requestedGeneration !is Long)) return status("stale")
         if (image && (!shared.visionEnabled || shared.visionSelection == null || shared.visionHost == null))
             return status("image_not_enabled")
-        fun live() = !closed && shared.active(owner, generation) && !control.isLocked()
         if (!live()) return status("inactive")
+        val sampleId = UUID.randomUUID().toString()
+        latest = null
         val service = PhoneA11yService.instance
-        val result = if (service != null) service.companionScreenSample(control, shared.excluded, ::live, image)
-            else CompanionScreenProjectionService.sample(app, control, shared.excluded, ::live)
+        val result = if (service != null) service.companionScreenSample(control, shared.excluded, ::live, sampleId, image)
+            else CompanionScreenProjectionService.sample(app, control, shared.excluded, ::live, sampleId)
         if (!live()) return status("inactive")
         if (result["status"] != "observed") return result
         val pkg = result["package_name"] as? String ?: return status("unknown_application")
-        val lease = Lease(UUID.randomUUID().toString(), generation, System.currentTimeMillis(), pkg, service)
+        val lease = Lease(sampleId, generation, System.currentTimeMillis(), pkg, service)
         latest = lease
         // UsageEvents/OCR do not establish all pixel sources without a11y.
         // Projection keeps its original text-only capability after opt-in.
@@ -358,17 +386,22 @@ private class ScreenSettings(private val app: Context) {
         if (changed) signal()
     }
 
-    /** Glances are never limited. A line ("serious") takes a persisted slot only
-     * under an hourly limit the person chose. */
-    fun reserve(tier: String): Boolean = synchronized(lock) {
+    /** Permission is only a check: a cancelled or unseen line consumes no slot. */
+    fun permit(tier: String): Boolean = synchronized(lock) {
         if (tier == "cheap" || seriousPerHour == 0) return true
         val now = System.currentTimeMillis()
+        serious.count { it > now - 3600000 } < seriousPerHour
+    }
+
+    /** Record the line that was actually shown, even if settings changed during its acknowledgement. */
+    fun shown(): Boolean = synchronized(lock) {
+        if (seriousPerHour == 0) return true
+        val now = System.currentTimeMillis()
         val entries = serious.filter { it > now - 3600000 }.toMutableList()
-        if (entries.size >= seriousPerHour) return false
         entries.add(now)
-        if (!prefs.edit().putString("serious", entries.joinToString(",")).commit()) return false
+        // The observed line still counts in this process if saving preferences fails.
         serious = entries
-        true
+        prefs.edit().putString("serious", entries.joinToString(",")).commit()
     }
 
     fun note(scene: String) {

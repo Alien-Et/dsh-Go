@@ -18,12 +18,15 @@ internal class CompanionScreenSampler(private val service: PhoneA11yService, ove
     private val changes = CompanionScreenChange()
     private var previousText: String? = null
     private var previousPackage: String? = null
+    private data class Pending(val id: String, val packageName: String, val text: String, val grid: ByteArray)
+    @Volatile private var pending: Pending? = null
     @Volatile private var closed = false
 
-    fun close() { closed = true; shooter.close() }
+    fun close() { closed = true; pending = null; shooter.close() }
 
     fun sample(control: PhoneControl, excluded: Set<String>, current: () -> Boolean,
-               image: Boolean = false): Map<String, Any?> {
+               sampleId: String, image: Boolean = false): Map<String, Any?> {
+        pending = null
         fun live() = !closed && current() && PhoneA11yService.instance === service && !control.isLocked()
         if (!live()) return skipped("inactive")
         if (control.shownControls() != null) return skipped("phone_busy")
@@ -51,12 +54,10 @@ internal class CompanionScreenSampler(private val service: PhoneA11yService, ove
                 localTextPrivacyAllowed = readLocal || imageQualified,
                 localTextCancelled = { !live() || ocr.enabledEpoch() != epoch },
                 frameWanted = { grid ->
-                    due = changes.changed(grid, SystemClock.uptimeMillis(), textChanged)
+                    due = changes.changed(grid, SystemClock.uptimeMillis(), textChanged, read = false)
                     due && (readLocal || imageQualified)
                 })
             if (!live() || shot.secure || shot.error != null || shot.luminanceGrid == null) return skipped("capture_unavailable")
-            previousPackage = pkg
-            previousText = formatted.text
             if (!due) return skipped("unchanged")
             // A second tree read prevents an already-observed app/page transition
             // during asynchronous screenshot/OCR from being returned as current.
@@ -97,6 +98,7 @@ internal class CompanionScreenSampler(private val service: PhoneA11yService, ove
                 ocr.enabledEpoch() == epoch)
                 mapOf("mime_type" to "image/jpeg", "width" to geometry.width, "height" to geometry.height,
                     "bytes" to imageBytes) else null
+            pending = Pending(sampleId, pkg, formatted.text, shot.luminanceGrid)
             return mapOf("status" to "observed", "observed_at_ms" to System.currentTimeMillis(),
                 "package_name" to pkg, "window_title" to ScreenMask.mask(title),
                 "capture_method" to method, "text" to text,
@@ -105,6 +107,17 @@ internal class CompanionScreenSampler(private val service: PhoneA11yService, ove
                         "source_metadata_unavailable" else "capture_unavailable") else emptyMap()
         } finally { cap.recycle() }
     }
+
+    fun finish(sampleId: String) {
+        val read = pending?.takeIf { it.id == sampleId } ?: return
+        pending = null
+        previousPackage = read.packageName
+        previousText = read.text
+        changes.read(read.grid, SystemClock.uptimeMillis())
+    }
+
+    fun foregroundPackage(): String? = if (closed || PhoneA11yService.instance !== service) null
+        else TreeCapture.foregroundPackage(service, screenBox())
 
     fun permitsCurrent(control: PhoneControl, excluded: Set<String>, packageName: String, requireIdle: Boolean): Boolean {
         if (closed || PhoneA11yService.instance !== service || control.isLocked() || control.shownControls() != null) return false

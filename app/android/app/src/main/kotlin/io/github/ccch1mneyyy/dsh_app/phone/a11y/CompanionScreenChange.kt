@@ -9,18 +9,22 @@ internal class CompanionScreenChange {
     private var previous: ByteArray? = null
     private var readAt = Long.MIN_VALUE
 
-    fun changed(grid: ByteArray, now: Long, textChanged: Boolean): Boolean {
+    fun changed(grid: ByteArray, now: Long, textChanged: Boolean, read: Boolean = true): Boolean {
         require(grid.size == WIDTH * HEIGHT)
         val old = previous
-        previous = grid.copyOf()
         val difference = if (old == null) Int.MAX_VALUE else grid.indices.sumOf {
             abs((grid[it].toInt() and 255) - (old[it].toInt() and 255))
         }
         val due = old == null || textChanged || difference >= grid.size * 12 ||
             readAt == Long.MIN_VALUE || now < readAt || now - readAt >= 60000
-        if (due) readAt = now
+        if (read) {
+            previous = grid.copyOf()
+            if (due) readAt = now
+        }
         return due
     }
+
+    fun read(grid: ByteArray, now: Long) { previous = grid.copyOf(); readAt = now }
 
     fun clear() { previous = null; readAt = Long.MIN_VALUE }
 

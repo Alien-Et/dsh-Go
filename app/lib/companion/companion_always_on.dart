@@ -62,7 +62,14 @@ class CompanionAlwaysOnOwner {
     overlay.setCompanionActionHandler(_overlayAction);
     _speaker = ref.read(companionSpeakerProvider);
     _voiceEvents = _speaker.events.listen(_voiceEvent);
-    _screen = CompanionScreenObserver(agent: agent);
+    _screen = CompanionScreenObserver(
+      agent: agent,
+      isPresenting: () async {
+        if (_voices.isNotEmpty || _voicePreparations.isNotEmpty) return true;
+        final status = await overlay.status();
+        return status.companionLineVisible || _voices.isNotEmpty || _voicePreparations.isNotEmpty;
+      },
+    );
   }
   final Ref ref;
   final CompanionAgent agent;
@@ -99,6 +106,8 @@ class CompanionAlwaysOnOwner {
   bool _fromFloat = false;
   final _spokenReplies = <String>{};
   final _voices = <String, ({String bubble, int chars, int utterance, bool ambient})>{};
+  // Readiness waits are retired by hush; an old completion removes only itself.
+  final _voicePreparations = <Object>{};
   int _voiceGeneration = 0;
   int _voiceSerial = 0;
   String? _latestAmbientBubble;
@@ -488,7 +497,14 @@ class CompanionAlwaysOnOwner {
     final settings = ref.read(companionEffectiveVoiceProvider);
     if (settings?.on != true || _screenInactive) return;
     if (ambient && generation == _voiceGeneration) _latestAmbientBubble = bubble;
-    final ready = await _speaker.ready(settings!);
+    final preparation = Object();
+    _voicePreparations.add(preparation);
+    final bool ready;
+    try {
+      ready = await _speaker.ready(settings!);
+    } finally {
+      _voicePreparations.remove(preparation);
+    }
     if (!ready ||
         !active ||
         generation != _voiceGeneration ||
@@ -532,6 +548,7 @@ class CompanionAlwaysOnOwner {
 
   void _hush() {
     ++_voiceGeneration;
+    _voicePreparations.clear();
     if (_voices.isEmpty) return;
     final old = _voices.values.toList();
     _voices.clear();
