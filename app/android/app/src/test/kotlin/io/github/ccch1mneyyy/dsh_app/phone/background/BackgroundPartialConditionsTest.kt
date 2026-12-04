@@ -16,22 +16,30 @@ class BackgroundPartialConditionsTest {
 
     /** Already-copied child-slot outcomes, fed through the same tracker/codec/runtime adapter. */
     private fun sample(text: String?, regionRead: Boolean = true, count: Int? = null,
-                       window: Int = 27, metadata: Boolean = true): Sample {
+                       window: Int = 27, metadata: Boolean = true, scoped: Boolean = false,
+                       moved: Boolean = false): Sample {
         fun closed(vararg children: Boolean) = SubtreeRead(children.size).apply { children.forEach(::child) }.complete
         val builder = NativeReadObservation.Builder()
         fun key(bounds: Box, type: String, id: String? = null) = NativeReadObservation.Key(window,
             "example.app", bounds, type, id)
         val root = builder.add(key(screen, "Layout", "root"), -1, closed(regionRead, false))
-        val region = builder.add(key(area, "Layout", "status"), root,
-            if (regionRead) closed(*if (text == null) booleanArrayOf() else booleanArrayOf(true)) else SubtreeRead(1).complete)
+        val children = (if (text == null) 0 else 1) + (if (moved) 1 else 0)
+        val regionSlots = SubtreeRead(children + if (regionRead) 0 else 1).apply { repeat(children) { child(true) } }
+        val region = builder.add(key(area, "Layout", "status"), root, regionSlots.complete)
         val elementNodes = mutableListOf<Int>()
         val elements = mutableListOf<Element>()
+        if (scoped) {
+            elementNodes += region
+            elements += Element(1, "列表", "Status", Region.TOP, packageName = "example.app",
+                viewId = "status", isScrollable = true)
+        }
         fun element(raw: String, bounds: Box, parent: Int) {
             elementNodes += builder.add(key(bounds, "Text"), parent, closed())
             elements += Element(elements.size + 1, "文本", BackgroundTree.label(raw, "", false, false, false),
-                Region.TOP, packageName = "example.app")
+                Region.TOP, indent = if (scoped && parent == region) 1 else 0, packageName = "example.app")
         }
         if (text != null) element(text, target, region)
+        if (moved) element("Loading", Box(20, 80, 380, 130), region)
         val tail = builder.add(key(Box(0, 160, 400, 800), "Layout", "tail"), root, SubtreeRead(2).apply { child(true) }.complete)
         element("prefix", Box(20, 200, 380, 250), tail)
         val emitted = count ?: elements.size
@@ -58,22 +66,48 @@ class BackgroundPartialConditionsTest {
         assertTrue(after.frame.formatted.nativeRead!!.nodes.mapNotNull { it.value }.all { it.own.length == 64 })
     }
 
-    @Test fun aClosedRegionCanProveGoneOnAPartialBackgroundFrame() {
+    @Test fun aClosedOriginalRegionCannotProveUnscopedGoneOnAPartialBackgroundFrame() {
         val before = sample("Loading").frame
         val after = sample(null).frame
         assertFalse(after.complete)
-        assertEquals(ConditionCheck.Met, RuntimeConditions.check(PlanCondition.Gone(selector), after, before))
+        assertEquals(ConditionCheck.Pending, RuntimeConditions.check(PlanCondition.Gone(selector), after, before))
         assertEquals(ConditionCheck.Pending, RuntimeConditions.check(PlanCondition.Gone(selector),
             sample(null, regionRead = false).frame, before))
     }
 
-    @Test fun compactOmissionIsLocalAndCannotHideAPresentTarget() {
+    @Test fun compactOmissionCannotProveUnscopedAbsence() {
         val before = sample("Loading").frame
         val omittedTarget = sample("Loading", count = 0).frame
         assertTrue(omittedTarget.formatted.elements.isEmpty())
         assertEquals(ConditionCheck.Pending, RuntimeConditions.check(PlanCondition.Gone(selector), omittedTarget, before))
         val unrelatedOmission = sample(null, count = 0).frame
-        assertEquals(ConditionCheck.Met, RuntimeConditions.check(PlanCondition.Gone(selector), unrelatedOmission, before))
+        assertEquals(ConditionCheck.Pending, RuntimeConditions.check(PlanCondition.Gone(selector), unrelatedOmission, before))
+    }
+
+    @Test fun aCompleteExplicitScopeCanProveGoneDespiteAnUnreadOrOmittedSibling() {
+        val before = sample("Loading", scoped = true).frame
+        val scopedSelector = selector.copy(within = PlanSelector.Literal(viewId = "status", role = "list"))
+        for (count in listOf(null, 1)) {
+            val after = sample(null, count = count, scoped = true).frame
+            assertFalse(after.complete)
+            assertTrue(PhoneSelector.resolve(scopedSelector.within!!, after.formatted) is SelectorResolution.Found)
+            assertEquals(ConditionCheck.Met, RuntimeConditions.check(PlanCondition.Gone(scopedSelector), after, before))
+            assertEquals(ConditionCheck.Pending, RuntimeConditions.check(PlanCondition.Gone(scopedSelector),
+                sample(null, regionRead = false, count = count, scoped = true).frame, before))
+        }
+    }
+
+    @Test fun aMatchingRowMovedBeyondTheWirePrefixIsNotGoneFromItsList() {
+        val before = sample("Loading", scoped = true).frame
+        val scopedSelector = selector.copy(within = PlanSelector.Literal(viewId = "status", role = "list"))
+        val after = sample("Ready", count = 2, scoped = true, moved = true).frame
+        assertTrue(after.formatted.hidden > 0)
+        assertTrue(PhoneSelector.resolve(scopedSelector.within!!, after.formatted) is SelectorResolution.Found)
+        assertTrue(PhoneSelector.resolve(PlanSelector.Literal(text = "Ready"), after.formatted) is SelectorResolution.Found)
+        assertEquals(SelectorResolution.NotFound, PhoneSelector.resolve(scopedSelector, after.formatted))
+        assertTrue(PhoneSelector.resolve(scopedSelector,
+            sample("Ready", scoped = true, moved = true).frame.formatted) is SelectorResolution.Found)
+        assertEquals(ConditionCheck.Pending, RuntimeConditions.check(PlanCondition.Gone(scopedSelector), after, before))
     }
 
     @Test fun oldOrMalformedMetadataLeavesExistingVisibleFactsUsable() {
