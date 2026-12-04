@@ -318,13 +318,21 @@ for (const source of ['tool', 'slash']) {
     assert.deepEqual(visible(await nextTurn()), original);
     assert.deepEqual(f.actions, [1, 2, 2, 3]);
 
-    // A replacement that removes the instruction/result identity cannot justify a later action.
+    // Remove the paired skill call as well as its result so the remaining tool history is valid.
+    const start = source === 'tool' ? f.events.find(event => event.type === 'assistant/message' &&
+      event.data.message.content.some(block => block.type === 'tool-call' && block.id === call.id)) : current;
+    assert(start);
+    const nodes = f.agent.session.surface.nodes;
+    const shadowed = nodes.slice(nodes.indexOf(start.seq), nodes.indexOf(current.seq) + 1);
     f.agent.session.append('user/message', createUserMessage({ source: { kind: 'user' },
       content: [{ type: 'text', text: 'The prior procedure context has been removed.' }] }), {
-      surfaceOp: { op: 'replace', startSeq: current.seq, endSeq: current.seq },
-      sourceEventSeqs: [current.seq],
+      surfaceOp: { op: 'replace', startSeq: start.seq, endSeq: current.seq },
+      sourceEventSeqs: shadowed,
     });
-    assert.equal(visible(await nextTurn()), undefined);
+    const removed = await nextTurn();
+    assert.equal(visible(removed), undefined);
+    assert(!removed.messages.some(message => message.content.some(block =>
+      block.type === 'tool-call' && block.id === call.id)));
     assert.deepEqual(f.actions, [1, 2, 2, 3, 3]);
     assert.equal(f.calls.filter(call => call.op === 'get').length, 1);
     const reads = f.calls.filter(call => call.op === 'read');
