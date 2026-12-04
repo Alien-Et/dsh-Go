@@ -57,9 +57,16 @@ class PhoneOperatorScreen {
   // l10n:keep native completion evidence
   // "No." in a numbered order reference is an abbreviation. A separate "no"
   // elsewhere in the same status must still invalidate the row.
+  // Only a complete count, delimited as its own field, is neutral. Plain spaces
+  // can introduce a comparison ("more than 0 failures") and do not delimit it.
   static final _statusWords = RegExp(
-    r'\border\s+no\.(?=\s*[0-9])|(未|没|否|不|失败|取消|错误|拒|驳回|无效|过期|'
-    r'\b(?:failed|not|no|error|unsent|unpaid|unsuccessful(?:ly)?|declined|rejected|denied|invalid|expired)\b)',
+    r'\border\s+no\.(?=\s*[0-9])|'
+    r'(?:^|["(:·,;|（：，；]|^\s*(?:列表 |\+\s*)?(?:⚠\s*)?\[\d+\] '
+    '(?:(?:${PhoneOperatorElement.roles.values.join('|')}) )?)'
+    r'[ \t]*0[ \t]+failures?(?=[ \t]*(?:$|["),.;:·|），。；：（]|@-?\d+,|\[\d+\]))|'
+    r'(未|没|否|不|失败|取消|错误|拒|驳回|无效|过期|\b(?:'
+    r'declined|rejected|denied|invalid|expired|failed|failures?|cannot|not|no|error|unsent|unsaved|unpaid|unsuccessful(?:ly)?|'
+    r"(?:is|are|was|were|has|have|had|do|does|did|ca|could|wo|would|should|must)n['’]t)\b)",
     caseSensitive: false,
   );
 
