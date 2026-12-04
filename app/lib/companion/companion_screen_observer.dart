@@ -447,7 +447,8 @@ class CompanionScreenObserver {
           emotion: reading.emotion,
           observedAtMs: sample['observed_at_ms']! as int,
           source: classification.source,
-          app: sample['package_name']! as String,
+          app: context['app_label'] as String?,
+          saw: reading.saw,
           scene: reading.scene,
         );
         if (shown) {

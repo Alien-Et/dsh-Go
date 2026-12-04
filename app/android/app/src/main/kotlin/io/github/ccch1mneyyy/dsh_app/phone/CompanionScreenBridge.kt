@@ -130,15 +130,11 @@ class CompanionScreenBridge(context: Context, private val control: PhoneControl,
         if (!live()) return status("inactive")
         if (result["status"] != "observed") return result
         val pkg = result["package_name"] as? String ?: return status("unknown_application")
-        val appLabel = try {
-            app.packageManager.getApplicationLabel(app.packageManager.getApplicationInfo(pkg, 0)).toString()
-        } catch (_: Exception) { null }
-        if (!live()) return status("inactive")
         val lease = Lease(UUID.randomUUID().toString(), generation, System.currentTimeMillis(), pkg, service)
         latest = lease
         // UsageEvents/OCR do not establish all pixel sources without a11y.
         // Projection keeps its original text-only capability after opt-in.
-        return result + mapOf("sample_id" to lease.id, "app_label" to appLabel) + if (image && service == null)
+        return result + mapOf("sample_id" to lease.id) + if (image && service == null)
             mapOf("image" to null, "image_status" to "source_metadata_unavailable") else emptyMap()
     }
 

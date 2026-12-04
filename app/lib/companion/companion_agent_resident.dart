@@ -46,21 +46,6 @@ List<Map<String, Object?>> _recentScreenInput(CompanionMemoryOwner owner, String
     },
 ];
 
-/// The scene uses ordinary cards in the existing relevance order. Fixed
-/// impression/diary layers must not spend this small three-card allowance.
-Future<MemorySelection> _selectScreenMemory(CompanionMemoryOwner owner, Map<String, Object?> context, {
-  required String? role, required int offsetMinutes, required bool Function() isCurrent,
-}) async {
-  final selected = await owner.selectForAgent(
-    [if (context['app_label'] case final String label) label, if (context['text'] case final String text) text].join('\n'),
-    characterId: role, offsetMinutes: offsetMinutes, isCurrent: isCurrent,
-  );
-  final block = Map<String, Object?>.from(jsonDecode(selected.block) as Map);
-  final cards = (block['items']! as List).cast<Map>().where((row) => row['layer'] == 'card').take(3).toList();
-  return MemorySelection(block: jsonEncode({...block, 'items': cards}),
-      ids: [for (final card in cards) card['id']! as String], controlRevision: selected.controlRevision);
-}
-
 /// Told to her with what she said lately, in both of her screen requests.
 const companionScreenRepeatRule = '同一件事说过就别再提，除非屏幕上有了新进展。';
 
@@ -159,11 +144,16 @@ extension CompanionAgentAmbient on CompanionAgent {
         owner.store.archive['control_revision'] == revision &&
         _run?.running != true;
     if (!baseCurrent()) return false;
-    final selected = await _selectScreenMemory(
-      owner, context,
-      role: role,
+    final selected = await owner.selectForAgent(
+      [
+        if (context['app_label'] case final String app) app,
+        if (context['window_title'] case final String title) title,
+        if (context['text'] case final String text) text,
+      ].join('\n'),
+      characterId: role,
       offsetMinutes: visit.clock().offsetMinutes,
       isCurrent: baseCurrent,
+      screenObservation: true,
     );
     if (!baseCurrent()) return false;
     await visit.ref.read(companionPersonaProvider.notifier).ready;
