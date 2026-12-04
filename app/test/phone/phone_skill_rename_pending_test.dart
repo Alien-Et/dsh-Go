@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dsh_app/state/phone_skills_state.dart';
 import 'package:dsh_app/ui/phone/phone_skill_script_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -156,6 +157,39 @@ void main() {
     }
   });
 
+  testWidgets('a detail reply cannot make an old row editable before the next frame', (tester) async {
+    final native = _RenameNative();
+    await pumpPhone(tester, const PhoneSkillScriptPage(name: _name), native: native);
+    final detail = Completer<Map<String, Object?>>();
+    native.current = _skill('tmp');
+    native.renameReply = Future.value(native.current);
+    native.detailReply = detail.future;
+    try {
+      expect(await _tryRename(tester, 'query', 'tmp'), isTrue);
+      final gets = native.callsOf('skills.get').length;
+      detail.complete(native.current);
+      await tester.idle(); // Finish the reply and continuations without building a new frame.
+      final current = containerOf(tester).read(phoneSkillDetailProvider(_name));
+      expect(current.value!.script!.parameters.first.name, 'tmp');
+      expect(find.text('〔query〕'), findsOneWidget);
+      native.renameReply = Future.value(_unavailable);
+      expect(await _tryRename(tester, 'query', 'desired'), isFalse);
+      expect(native.renames, hasLength(1));
+      expect(native.callsOf('skills.get'), hasLength(gets));
+
+      expect(find.text('〔tmp〕'), findsOneWidget);
+      expect(await _tryRename(tester, 'tmp', 'desired'), isTrue);
+      expect(native.renames, [
+        {'name': _name, 'parameter': 'query', 'newName': 'tmp'},
+        {'name': _name, 'parameter': 'tmp', 'newName': 'desired'},
+      ]);
+      expect(tester.takeException(), isNull);
+    } finally {
+      _release(detail);
+      await settlePhone(tester);
+    }
+  });
+
   testWidgets('cancelling the sheet and a refused rename both allow another edit', (tester) async {
     final native = _RenameNative();
     await pumpPhone(tester, const PhoneSkillScriptPage(name: _name), native: native);
@@ -198,7 +232,10 @@ void main() {
       expect(native.callsOf('skills.get'), hasLength(gets + 1));
       expect(await _tryRename(tester, 'scope', 'query'), isFalse);
       detail.complete(_unavailable);
-      await settlePhone(tester);
+      await tester.idle();
+      expect(containerOf(tester).read(phoneSkillDetailProvider(_name)).hasError, isTrue);
+      expect(find.text('〔query〕'), findsOneWidget);
+      expect(await _tryRename(tester, 'query', 'desired'), isFalse);
       expect(find.text('〔query〕'), findsNothing);
       expect(find.text('〔scope〕'), findsNothing);
       expect(find.text('重试'), findsOneWidget);
