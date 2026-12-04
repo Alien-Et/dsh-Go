@@ -705,7 +705,7 @@ class _AmbientUi extends _RoomUi implements CompanionAgentAmbientUi {
 // A decoded screen reading waits on an actual MethodChannel future. The
 // Agent/Observer/SQLite path is real; pixels, native leases and UI are ports.
 class _ScreenSamplePort {
-  _ScreenSamplePort({this.frequency = 'live', this.seriousPerHour = 0, this.seriousUsed = 0});
+  _ScreenSamplePort({this.frequency = 'live', this.seriousPerHour = 0, this.seriousUsed = 0, this.observedAt});
 
   static const phone = MethodChannel('dsh/phone');
   static const states = MethodChannel('dsh/companion_screen/state');
@@ -713,6 +713,11 @@ class _ScreenSamplePort {
   final releaseNote = Completer<void>();
   final String frequency;
   final int seriousPerHour;
+  final int? observedAt;
+  final reportedReasons = <String?>[];
+  String sampleStatus = 'observed';
+  int? lastObservedAt;
+  String? silentReason;
   int seriousUsed;
   int seriousPermitCalls = 0;
   bool valid = true;
@@ -726,6 +731,8 @@ class _ScreenSamplePort {
     'frequency': frequency,
     'serious_per_hour': seriousPerHour,
     'vision_enabled': false,
+    'last_observed_at_ms': lastObservedAt,
+    'last_silent_reason': silentReason,
   };
 
   void install() {
@@ -735,26 +742,37 @@ class _ScreenSamplePort {
       final args = call.arguments as Map?;
       if (call.method == 'companionScreenState') {
         if (args?['op'] == 'resident') resident = args?['active'] == true;
-        if (args?['op'] == 'note' && !noted.isCompleted) {
-          noted.complete();
-          await releaseNote.future;
+        if (args?['op'] == 'note') {
+          final note = args!;
+          if (note.containsKey('reason')) {
+            silentReason = note['reason'] as String?;
+            reportedReasons.add(silentReason);
+          }
+          if (note['scene'] is String && !noted.isCompleted) {
+            noted.complete();
+            await releaseNote.future;
+          }
         }
         if (args?['op'] == 'permit' && args?['tier'] == 'serious') {
           seriousPermitCalls++;
           final allowed = seriousPerHour == 0 || seriousUsed < seriousPerHour;
           if (allowed && seriousPerHour != 0) seriousUsed++;
+          if (!allowed) silentReason = 'quota';
           return {...state, 'allowed': allowed};
         }
         return {...state, if (args?['op'] == 'permit') 'allowed': true};
       }
       if (call.method == 'companionScreenSample') {
         if (args?['validate'] != null) return {'status': valid ? 'valid' : 'stale'};
+        samples++;
+        if (sampleStatus != 'observed') return {'status': sampleStatus};
+        lastObservedAt = observedAt ?? DateTime.now().millisecondsSinceEpoch;
         return {
           'status': 'observed',
-          'sample_id': 'screen-sample-${++samples}',
+          'sample_id': 'screen-sample-$samples',
           'text': '正在看第八集。',
           'package_name': 'test.video',
-          'observed_at_ms': DateTime.now().millisecondsSinceEpoch,
+          'observed_at_ms': lastObservedAt,
           'capture_method': 'tree',
           'busy': false,
         };
@@ -1935,6 +1953,144 @@ void main() {
       expect(visit.agent.onScreenCancelled, isNull);
     });
   }
+
+  for (final failure in ['no model', 'hourly quota', 'model error', 'invalid reply', 'aside error']) {
+    test('screen snapshot explains $failure after the actual observation', () async {
+      final reading = jsonEncode({
+        'scene': 'video', 'mood': 'calm', 'salience': 0.9,
+        'busy': false, 'quip': failure == 'aside error' ? '' : '这一幕接上前面的伏笔了。',
+        'emotion': 'neutral',
+      });
+      final visit = await _Visit.open([
+        if (failure == 'model error')
+          http.Response('Service unavailable', 503)
+        else
+          _message(words: failure == 'invalid reply' ? 'This is not a classification.' : reading),
+        if (failure == 'aside error') http.Response('Service unavailable', 503),
+      ], apiKey: failure == 'no model' ? '' : 'controlled-test-key');
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      final native = _ScreenSamplePort(
+        frequency: failure == 'aside error' ? 'normal' : 'live',
+        seriousPerHour: failure == 'hourly quota' ? 1 : 0,
+        seriousUsed: failure == 'hourly quota' ? 1 : 0,
+        observedAt: _now,
+      );
+      native.releaseNote.complete();
+      native.install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      try {
+        await resident.openMemory();
+        await visit.container.read(companionPersonaProvider.notifier).ready;
+        observer.start();
+        await _until(() => native.samples == 1);
+        if (failure == 'hourly quota') {
+          await _until(() => native.seriousPermitCalls == 1);
+        } else if (failure != 'no model') {
+          final count = failure == 'aside error' ? 2 : 1;
+          await _until(() => visit.memory.store.requests().length == count &&
+              visit.memory.store.requests().every((row) => row['terminal'] != null));
+        }
+        // Memory/persona were opened before the real timer fired. Drain the
+        // completed local callbacks, never wait for the new diagnostic itself.
+        await pumpEventQueue(times: 100);
+        final reason = switch (failure) {
+          'no model' => 'no_model',
+          'hourly quota' => 'quota',
+          _ => 'request_failed',
+        };
+        expect({
+          'lastObservedAt': observer.state.value['last_observed_at_ms'],
+          'silentReason': observer.state.value['last_silent_reason'],
+          'lines': ambient.presented.map((line) => line.text).toList(),
+          'modelRequests': visit.requests.length,
+        }, {
+          'lastObservedAt': _now,
+          'silentReason': reason,
+          'lines': <String>[],
+          'modelRequests': failure == 'no model' ? 0 : failure == 'aside error' ? 2 : 1,
+        });
+        if (failure != 'hourly quota') {
+          expect(native.reportedReasons, contains(reason), reason: 'the real Observer must publish the failure');
+        }
+      } finally {
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
+    });
+  }
+
+  test('screen snapshot reports missing permission and clears it after a successful glance', () async {
+    const quip = '这一幕的新转折挺有意思。';
+    final visit = await _Visit.open([_message(words: jsonEncode({
+      'scene': 'video', 'mood': 'calm', 'salience': 0.9,
+      'busy': false, 'quip': quip, 'emotion': 'neutral',
+    }))]);
+    final ambient = _AmbientUi()..entered = Completer<void>();
+    final resident = _screenStoryResident(visit, ambient);
+    final native = _ScreenSamplePort(observedAt: _now)..sampleStatus = 'projection_required';
+    native.releaseNote.complete();
+    native.install();
+    final observer = CompanionScreenObserver(agent: visit.agent);
+    try {
+      observer.start();
+      await _until(() => native.samples == 1);
+      await pumpEventQueue();
+      expect(observer.state.value['last_silent_reason'], 'permission_required');
+      expect(observer.state.value['last_observed_at_ms'], isNull);
+      expect(visit.requests, isEmpty);
+      native.sampleStatus = 'observed';
+      await ambient.entered!.future.timeout(const Duration(seconds: 5));
+      await pumpEventQueue();
+      expect(observer.state.value['last_observed_at_ms'], _now);
+      expect(observer.state.value['last_silent_reason'], isNull);
+      expect(ambient.presented.single.text, quip);
+      expect(visit.requests, hasLength(1));
+    } finally {
+      observer.dispose();
+      await pumpEventQueue();
+      native.close();
+      resident.close();
+      await visit.close();
+    }
+  });
+
+  test('cancelled screen request cannot publish a late model error', () async {
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final visit = await _Visit.open([http.Response('Service unavailable', 503)], beforeReply: (_) async {
+      entered.complete();
+      await release.future;
+    });
+    final ambient = _AmbientUi();
+    final resident = _screenStoryResident(visit, ambient);
+    final native = _ScreenSamplePort(observedAt: _now);
+    native.releaseNote.complete();
+    native.install();
+    final observer = CompanionScreenObserver(agent: visit.agent);
+    try {
+      observer.start();
+      await entered.future.timeout(const Duration(seconds: 5));
+      visit.agent.cancelScreenObservation();
+      release.complete();
+      await _until(() => visit.memory.store.requests().single['terminal'] != null);
+      await pumpEventQueue();
+      expect(native.reportedReasons, isNot(contains('request_failed')));
+      expect(observer.state.value['last_silent_reason'], isNull);
+      expect(ambient.presented, isEmpty);
+      expect(visit.requests, hasLength(1));
+    } finally {
+      if (!release.isCompleted) release.complete();
+      observer.dispose();
+      await pumpEventQueue();
+      native.close();
+      resident.close();
+      await visit.close();
+    }
+  });
 
   for (final frequency in ['quiet', 'normal', 'chatty', 'live']) {
     test(
