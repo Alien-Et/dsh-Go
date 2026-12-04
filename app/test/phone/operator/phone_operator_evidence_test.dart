@@ -52,6 +52,25 @@ void main() {
     expect(PhoneOperatorScreen('屏幕 b1 · 后台屏 · App\n$intact').verifyEvidence(['Saved']), [intact]);
   });
 
+  test('legacy unquoted controls separate evidence from an arbitrary state description', () {
+    const ordinary = '[1] 按钮 Order saved · Ready';
+    final normal = PhoneOperatorScreen('屏幕 s1 · App\n$ordinary');
+    expect(normal.verifyEvidence(['saved']), [ordinary]);
+    expect(normal.verifyEvidence(['Ready']), isNull);
+    const empty = '[1] 按钮 · Ready';
+    expect(PhoneOperatorScreen('屏幕 s1 · App\n$empty').verifyEvidence([empty]), isNull);
+    final clipped = '[1] 按钮 Saved${'x' * 54}… · Ready';
+    final ambiguous = '[1] 按钮 Saved · ${'x' * 51}… · Ready';
+    for (final row in [clipped, ambiguous]) {
+      final screen = PhoneOperatorScreen('屏幕 s1 · App\n$row');
+      expect(screen.verifyEvidence(['Saved']), isNull);
+      expect(screen.verifyEvidence([row]), isNull);
+      expect(screen.verifyEvidenceRows([row]), isNull);
+    }
+    const input = '[1] 输入框 Name "Saved · Trip" 已聚焦';
+    expect(PhoneOperatorScreen('屏幕 s1 · App\n$input').verifyEvidence(['Saved · Trip']), [input]);
+  });
+
   test('background state words cannot supply a completion quote', () {
     const row = '[1] 列表 Orders（已选，可滚动） @[12,34,56,78]';
     final screen = PhoneOperatorScreen('屏幕 b1 · 后台屏 · App\n$row');
