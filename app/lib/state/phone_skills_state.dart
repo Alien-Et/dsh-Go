@@ -90,8 +90,16 @@ class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
   Future<void> delete(String name) => _then(_channel.deleteSkill(name));
 
   Future<T> _then<T>(Future<T> action) async {
-    final result = await action;
-    await reload();
+    final owner = ref;
+    final T result;
+    try {
+      result = await action;
+    } on PhoneSkillException catch (e) {
+      // A guest state mirror can report IO after the authoritative record is committed.
+      if (e.code == 'io' && owner.mounted) await reload();
+      rethrow;
+    }
+    if (owner.mounted) await reload();
     return result;
   }
 }

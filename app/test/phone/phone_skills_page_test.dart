@@ -1,8 +1,13 @@
 // 手机技能 (docs/design/phone-skills.md §6): the skills page, a draft's
 // 收下 / 不要, and the draft card in the chat the task ran in.
+import 'dart:async';
+
+import 'package:dsh_app/state/phone_skills_state.dart';
 import 'package:dsh_app/ui/chat/widgets/phone_skill_banner.dart';
 import 'package:dsh_app/ui/phone/phone_skills_page.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'harness.dart';
@@ -56,6 +61,26 @@ void main() {
     await settlePhone(tester);
     expect(native.learn, isFalse);
     expect(find.text('关着时不再起草新技能，已收下的照常用'), findsOneWidget);
+  });
+
+  testWidgets('a switch rereads the saved state when writing its native mirror reports IO', (tester) async {
+    const name = 'phone-wechat-voice';
+    final native = FakePhoneNative()..skills[name] = _skill();
+    await pumpPhone(tester, const PhoneSkillsPage(), native: native);
+    final toggle = find.descendant(of: find.byKey(const ValueKey('phone-skill-$name')), matching: find.byType(Switch));
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    final reads = native.callsOf('skills.list').length;
+
+    // The store already committed the suspension. Only a subsequent list exposes it to the page.
+    native.skills[name] = _skill(state: 'suspended');
+    native.results['skills.setEnabled'] = {'error': 'io', 'detail': 'Phone skill storage is unavailable.'};
+    await tester.tap(toggle);
+    await settlePhone(tester);
+
+    expect(native.callsOf('skills.setEnabled').single.arguments, {'name': name, 'on': false});
+    expect(native.callsOf('skills.list').length, reads + 1);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    expect(find.text('手机技能暂时用不了，稍后再试。'), findsOneWidget);
   });
 
   testWidgets('待确认: 收下 accepts the draft natively', (tester) async {
@@ -178,5 +203,77 @@ void main() {
     expect(native.callsOf('skills.list').length, reads + 1);
     expect(find.text('待确认 1'), findsOneWidget);
     expect(find.byType(PhoneSkillDraftCard), findsOneWidget);
+  });
+
+  for (final outcome in ['restores the skill', 'shows the native error', 'outlives its scope']) {
+    final refused = outcome == 'shows the native error';
+    final disposeScope = outcome == 'outlives its scope';
+    testWidgets('the suspension action $outcome after leaving the chat', (tester) async {
+      final native = FakePhoneNative()
+        ..skills['phone-wechat-voice'] = _skill(state: 'suspended')
+        ..results['skills.setEnabled'] = refused ? {'error': 'changed', 'detail': 'changed'} : _skill(state: 'active');
+      final inChat = ValueNotifier(true);
+      addTearDown(inChat.dispose);
+      await pumpPhone(
+        tester,
+        Scaffold(
+          body: ValueListenableBuilder<bool>(
+            valueListenable: inChat,
+            builder: (_, visible, _) {
+              if (!visible) return const SizedBox();
+              const banner = PhoneSkillBanner(sessionId: 'session-A');
+              return disposeScope ? const ProviderScope(child: banner) : banner;
+            },
+          ),
+        ),
+        native: native,
+      );
+      final banner = tester.state(find.byType(PhoneSkillBanner));
+      native.pushSkill({
+        'type': 'skillOutcome',
+        'name': 'phone-wechat-voice',
+        'display': '微信发语音',
+        'state': 'suspended',
+        'change': 'suspended',
+        'from': {'sessionId': 'session-A', 'taskId': 7},
+      });
+      await settlePhone(tester);
+      inChat.value = false;
+      await tester.pumpAndSettle();
+      expect(banner.mounted, isFalse);
+      await tester.tap(find.text('恢复'));
+      await settlePhone(tester);
+      if (disposeScope) {
+        expect(native.callsOf('skills.setEnabled'), isEmpty);
+        expect(tester.takeException(), isNull);
+        return;
+      }
+      expect(native.callsOf('skills.setEnabled').single.arguments, {'name': 'phone-wechat-voice', 'on': true});
+      expect(native.skills['phone-wechat-voice']!['state'], refused ? 'suspended' : 'active');
+      expect(find.text('这项技能在你改的时候变了，这次修改没有覆盖它。回去重新看看。'), refused ? findsOneWidget : findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a successful native restore still returns after the skills scope is disposed', (tester) async {
+    await pumpPhone(tester, const PhoneSkillsPage());
+    final container = containerOf(tester);
+    final pending = Completer<Map<String, Object?>>();
+    final methods = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(phoneMethods, (
+      call,
+    ) async {
+      methods.add(call.method);
+      if (call.method == 'skills.setEnabled') return pending.future;
+      throw MissingPluginException(call.method);
+    });
+    final restore = container.read(phoneSkillsProvider.notifier).setEnabled('phone-wechat-voice', true);
+    await tester.pump();
+    expect(methods, ['skills.setEnabled']);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(find.byType(ProviderScope), findsNothing);
+    pending.complete(_skill(state: 'active'));
+    expect((await restore).name, 'phone-wechat-voice');
+    expect(methods, ['skills.setEnabled']);
   });
 }
