@@ -346,6 +346,18 @@ class RuntimeWaiterTest {
         assertEquals(4, clock.reads)
     }
 
+    @Test fun anEventWhileCheckingTheConfirmingTreeSupersedesItsRows() {
+        val clock = Clock(listOf(Event(101, "second")), "first")
+        var secondReadChecks = 0
+        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 300, quietMs = 100, timeoutMs = 500,
+            cancelled = { false }, read = clock::read, ready = {
+                if (clock.reads == 2 && ++secondReadChecks == 2) clock.awaitChange(0, 101) { false }
+                true
+            }, same = { a, b -> a == b }, changed = { true })
+        assertEquals("second", result.value)
+        assertEquals(WaitedFor.STABLE, result.waitedFor)
+    }
+
     @Test fun aLocalCandidateReplacedDuringTheReadIsNotYielded() {
         val clock = Clock(listOf(Event(20, "document")), "dismiss")
         val result = RuntimeWaiter(clock).await(since = 0, firstMs = 300, quietMs = 100, timeoutMs = 100,
