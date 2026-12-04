@@ -821,10 +821,10 @@ class _ScreenClockAgent extends CompanionAgent {
     required Ref ref,
     required CompanionMemoryTransport Function() memoryTransport,
     required ({HostRef host, DshClient? client})? Function() host,
-    required String Function() apiKey,
-    required http.Client Function() client,
+    required super.apiKey,
+    required super.client,
     this.elapsedMilliseconds,
-  }) : super(ref: ref, memoryTransport: memoryTransport, host: host, apiKey: apiKey, client: client);
+  }) : super(ref: ref, memoryTransport: memoryTransport, host: host);
 
   final int Function()? elapsedMilliseconds;
 
