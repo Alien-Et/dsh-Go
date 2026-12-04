@@ -992,27 +992,26 @@ class BackgroundDisplay internal constructor(
 
     private fun toResult(response: Bundle, target: PhoneAppIdentity, okMessage: String, textAction: Boolean = false, after: AfterRead? = null): ActionResult {
         val ok = response.getBoolean(Proto.OK)
+        val code = response.getString(Proto.ERROR)
+        val attempted = response.get(Proto.ACTION_ATTEMPTED)
+        val accepted = response.get(Proto.ACCEPTED)
+        val undispatched = !ok && BackgroundRuntime.stoppedBeforeWrite(code, attempted, accepted)
+        val matchRefused = undispatched && code == "targetMatchRefused"
         val message = if (ok) okMessage + actionVisualNote(response.get(Proto.VISUAL_CHANGE)) else Reasons.of(
-            response.getString(Proto.ERROR), response.getString(Proto.ERROR_DETAIL),
-            // ACTION_SET_TEXT may have returned true before a later refresh/submit failed.
-            // This acknowledgement is not text readback or business-success evidence.
-            textAccepted = textAction && response.get(Proto.ACCEPTED) == true,
-            actionAttempted = response.get(Proto.ACTION_ATTEMPTED) as? Boolean,
+            code, response.getString(Proto.ERROR_DETAIL),
+            textAccepted = textAction && accepted == true,
+            actionAttempted = if (accepted == true) true else attempted as? Boolean,
         )
-        if (!ok && response.getString(Proto.ERROR) == "staleSnapshot") {
-            // Invalidate before any optional snapshot decoding or subsequent refresh can fail.
+        if (!ok && code == "staleSnapshot") {
             clearSnapshot()
-            return ActionResult(false, message, staleSnapshot = true)
+            return ActionResult(false, message, staleSnapshot = undispatched)
         }
-        if (!ok && response.getString(Proto.ERROR) == "foregroundChanged") {
-            // Another app is on top and the model has not seen it: nothing was sent. The caller
-            // re-reads the screen (as for a stale snapshot) and the next action goes to what it shows.
+        if (!ok && code == "foregroundChanged") {
             clearSnapshot()
             val now = response.getString(Proto.FG_PKG)
             // l10n:keep agent target identity
             val detail = if (now == null) "后台屏上现在没有应用界面" else "后台屏上现在是 $now"
-            return ActionResult(false, Reasons.withDetail(message, detail),
-                staleSnapshot = !(textAction && response.get(Proto.ACCEPTED) == true))
+            return ActionResult(false, Reasons.withDetail(message, detail), staleSnapshot = undispatched)
         }
         if (!ok) clearSnapshot()
         // The original request's ACK is independent of whether its postread may still publish.
@@ -1032,16 +1031,12 @@ class BackgroundDisplay internal constructor(
         } finally { if (prior == null) collecting.remove() else collecting.set(prior) }
         if (snap == null) coordinateImage.invalidateScope()
         return ActionResult(ok, message, snap,
-            deadlineReached = !ok && response.get(Proto.ACTION_ATTEMPTED) is Boolean &&
-                response.getString(Proto.ERROR) == "deadlineReached",
-            targetMatchRefused = !ok && response.get(Proto.ACTION_ATTEMPTED) == false &&
-                response.getString(Proto.ERROR) == "targetMatchRefused",
-            targetMatchAmbiguous = !ok && response.get(Proto.ACTION_ATTEMPTED) == false &&
-                response.getString(Proto.ERROR) == "targetMatchRefused" && response.get(Proto.DISPATCH_TARGET_AMBIGUOUS) == true,
-            targetMatchCandidates = if (!ok && snap != null && response.get(Proto.ACTION_ATTEMPTED) == false &&
-                response.getString(Proto.ERROR) == "targetMatchRefused")
+            deadlineReached = !ok && attempted is Boolean && code == "deadlineReached",
+            targetMatchRefused = matchRefused,
+            targetMatchAmbiguous = matchRefused && response.get(Proto.DISPATCH_TARGET_AMBIGUOUS) == true,
+            targetMatchCandidates = if (matchRefused && snap != null)
                 BackgroundDispatchTarget.candidates(response.getString(Proto.DISPATCH_TARGET_CANDIDATES)) else emptyList()).apply {
-                if (!ok && response.get(Proto.ACTION_ATTEMPTED) == false) beforeWrite()
+                if (undispatched) beforeWrite()
             }
     }
 
