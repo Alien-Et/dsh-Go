@@ -76,7 +76,7 @@ void main() {
     expect(pace.seriousDue(103000, reading(salience: .84), userBusy: true), isFalse);
     expect(pace.seriousDue(103000, reading(salience: .85), userBusy: true), isTrue);
     expect(pace.seriousDue(103000, reading(salience: .8, busy: true), userBusy: false), isFalse);
-    pace.seriousStarted(103000);
+    pace.shown(103000, reading(quip: ''), quip: false);
     expect(pace.seriousDue(150999, reading(), userBusy: false), isFalse);
     expect(pace.seriousDue(151000, reading(), userBusy: false), isTrue, reason: 'a recent reply applies 0.8');
     expect(pace.seriousDue(220000, reading(), userBusy: false), isTrue);
@@ -89,9 +89,20 @@ void main() {
       expect(spaced.seriousDue(0, reading(salience: 1), userBusy: false), isFalse, reason: frequency);
       expect(spaced.seriousDue(0, reading(quip: '', salience: .84), userBusy: false), isFalse, reason: frequency);
       expect(spaced.seriousDue(0, reading(quip: '', salience: .85), userBusy: false), isTrue, reason: frequency);
-      spaced.seriousStarted(0);
+      spaced.shown(0, reading(quip: ''), quip: false);
       expect(spaced.seriousDue(gap - 1, reading(quip: ''), userBusy: false), isFalse, reason: frequency);
       expect(spaced.seriousDue(gap, reading(quip: ''), userBusy: false), isTrue, reason: frequency);
+    }
+  });
+
+  test('a shown quip uses the quiet or normal line interval before a later aside', () {
+    for (final (frequency, gap) in [('normal', 60000), ('quiet', 180000)]) {
+      final pace = CompanionScreenPace()..frequency = frequency;
+      pace.shown(1000, reading(), quip: true);
+      expect(pace.seriousDue(1000 + gap - 1, reading(quip: ''), userBusy: false), isFalse,
+        reason: frequency);
+      expect(pace.seriousDue(1000 + gap, reading(quip: ''), userBusy: false), isTrue,
+        reason: frequency);
     }
   });
 
@@ -310,95 +321,60 @@ void main() {
     }
   });
 
-  test('observer leaves a changed native sample until the next glance', () async {
-    TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('a missing reading leaves a same-app change eligible on the next tick', (tester) async {
     const phone = MethodChannel('dsh/phone');
     const states = MethodChannel('dsh/companion_screen/state');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final elapsed = Stopwatch()..start();
-    final firstValidated = Completer<void>();
     var resident = false;
     var page = 'A';
-    String? consumed;
-    int? aSampleAt;
-    var aPermitted = false;
-    int? bFirstAt;
+    final sampled = <String>[];
+    final finished = <Map>[];
     messenger.setMockMethodCallHandler(states, (_) async => null);
     messenger.setMockMethodCallHandler(phone, (call) async {
       final args = call.arguments as Map?;
       if (call.method == 'companionScreenState') {
         if (args?['op'] == 'resident') resident = args?['active'] == true;
-        if (args?['op'] == 'permit' && args?['tier'] == 'cheap' && args?['sample_id'] == 'sample-A') {
-          aPermitted = true;
-        }
+        if (args?['op'] == 'finish') finished.add(Map.of(args!));
         return {
-          'enabled': true,
-          'resident_active': resident,
-          'generation': 1,
-          'frequency': 'live',
-          'vision_enabled': false,
+          'enabled': true, 'resident_active': resident, 'generation': 1,
+          'frequency': 'live', 'vision_enabled': false,
           if (args?['op'] == 'permit') 'allowed': true,
         };
       }
       if (call.method == 'companionScreenSample') {
-        if (args?['validate'] != null) {
-          if (args?['validate'] == 'sample-A' && aPermitted && !firstValidated.isCompleted) {
-            firstValidated.complete();
-          }
-          return {'status': 'valid'};
-        }
-        // The native sampler consumes a change on capture, before Dart decides
-        // whether to classify it. A stable page stays unchanged for 60 seconds.
-        final at = elapsed.elapsedMilliseconds;
-        if (page == consumed) return {'status': 'unchanged'};
-        consumed = page;
-        if (page == 'A') aSampleAt ??= at;
-        if (page == 'B') bFirstAt ??= at;
+        if (args?['probe'] == true) return {'status': 'active', 'package_name': 'test.reader'};
+        if (args?['validate'] != null) return {'status': 'valid'};
+        sampled.add(page);
         return {
-          'status': 'observed',
-          'sample_id': 'sample-$page',
-          'text': 'Page $page',
-          'package_name': 'test.reader',
+          'status': 'observed', 'sample_id': 'sample-${sampled.length}',
+          'text': 'Page $page', 'package_name': 'test.reader',
           'observed_at_ms': DateTime.now().millisecondsSinceEpoch,
-          'capture_method': 'tree',
-          'busy': false,
+          'capture_method': 'tree', 'busy': false,
         };
       }
       return null;
     });
-    // No room is attached: the real classifier returns null. Only Observer's
-    // native sampling admission is under test; no model or database is opened.
+    // No room is attached, so the real classifier returns null. Timer time is
+    // controlled, while the Agent still owns its real elapsed clock.
     final agent = CompanionAgent(client: http.Client.new, apiKey: () => '');
     final observer = CompanionScreenObserver(agent: agent);
     try {
       observer.start();
-      await firstValidated.future.timeout(const Duration(seconds: 5));
-      // The immediate validation/classifier continuations finish this cycle
-      // before B replaces A. This is a plain test, with actual elapsed time.
-      await Future<void>.delayed(Duration.zero);
-      expect(aSampleAt, isNotNull);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(sampled, ['A']);
+      expect(finished, isEmpty);
       page = 'B';
-      await Future<void>.delayed(const Duration(seconds: 3));
-      expect(
-        elapsed.elapsedMilliseconds - aSampleAt!,
-        lessThan(5000),
-        reason: 'a long process pause must not skip the cooldown being tested',
-      );
-      // Both versions reach this endpoint; do not wait for a fixed-only event.
-      // Eight seconds leaves a full 2-second tick beyond the 5-second cadence.
-      await Future<void>.delayed(const Duration(seconds: 5));
-      expect(elapsed.elapsedMilliseconds - aSampleAt!, lessThan(60000));
-      expect(bFirstAt, isNotNull);
-      // A's sample precedes the product's cheap timestamp. Independent whole-
-      // millisecond clock reads allow only this 1 ms of truncation at the edge.
-      expect(bFirstAt! - aSampleAt!, greaterThanOrEqualTo(4999));
+      expect(agent.screenElapsedMs, lessThan(5000), reason: 'the old live interval must still be pending');
+      await tester.pump(const Duration(seconds: 2));
+      expect(sampled, ['A', 'B'], reason: 'no valid reading or presentation consumed the first glance');
+      expect(finished, isEmpty, reason: 'a missing classifier result is not an explicit skip');
     } finally {
       observer.dispose();
-      await Future<void>.delayed(Duration.zero);
+      await tester.pump();
       agent.dispose();
       messenger.setMockMethodCallHandler(phone, null);
       messenger.setMockMethodCallHandler(states, null);
-      elapsed.stop();
     }
   });
 }
