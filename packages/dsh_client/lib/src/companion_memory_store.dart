@@ -1803,18 +1803,22 @@ class CompanionMemoryStore {
       [source['screen_saw'], source['screen_app_label']].whereType<String>().any((detail) => _screenDetailHas(detail, fact));
 
   static final _quotedScreenSentence = RegExp(
-    r'“[^“”\r\n]*[。.!！?？]”|「[^「」\r\n]*[。.!！?？]」|"[^"\r\n]*[。.!！?？]"',
+    r'(?=(“[^“”\r\n]*[。.!！?？]”|「[^「」\r\n]*[。.!！?？]」|"[^"\r\n]*[。.!！?？]"))',
   );
 
   bool _screenDetailHas(String detail, MemoryRow fact) {
     final text = fact['text'] as String;
     if (_excludedFactSpans(detail, text).isNotEmpty) return true;
-    // Give a complete quoted sentence its own clause boundaries, keeping titles and decimals intact.
-    final clauses = detail.replaceAllMapped(_quotedScreenSentence, (match) {
-      final quote = match[0]!;
-      return '，${quote.substring(1, quote.length - 1)}，';
-    });
-    return clauses != detail && _excludedFactSpans(clauses, text).isNotEmpty;
+    for (final match in _quotedScreenSentence.allMatches(detail)) {
+      final quote = match[1]!;
+      if (quote.startsWith('"') && '"'.allMatches(detail.substring(0, match.start)).length.isOdd) continue;
+      final start = match.start + 1, end = match.start + quote.length - 1;
+      // Keep the surrounding book-title brackets for the existing matcher.
+      // Only the words inside this quote gain a sentence boundary.
+      final opened = detail.replaceRange(match.start, start, '，');
+      if (_excludedFactSpans(opened, text).any((span) => span.start >= start && span.end <= end)) return true;
+    }
+    return false;
   }
 
   bool _containsCardText(String text, MemoryRow card) {
