@@ -851,7 +851,7 @@ void main() {
       const channel = MethodChannel('dsh/phone');
       const events = MethodChannel('dsh/companion_screen/state');
       final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      final finishFirst = Completer<void>(), finishMonitor = Completer<void>(), finishNext = Completer<void>();
+      final finishFirst = Completer<void>(), releasePhoneIo = Completer<void>(), finishNext = Completer<void>();
       var io = Future<void>.value();
       var requested = 0, checked = 0;
       var resident = false;
@@ -870,15 +870,12 @@ void main() {
         final validate = args?['validate'];
         final id = validate == null ? 'sample-${++requested}' : validate as String;
         // Android runs validate and capture on the same serial phone executor.
+        final firstCheck = validate != null && id == 'sample-1' && ++checked == 1;
         final reply = io.then((_) async {
           if (validate != null) {
             if (id == 'sample-1') {
-              if (++checked == 1) {
-                await finishFirst.future;
-              } else {
-                await finishMonitor.future;
-                if (throws) throw PlatformException(code: 'phone_failed');
-              }
+              if (firstCheck) await finishFirst.future;
+              if (!firstCheck && throws) throw PlatformException(code: 'phone_failed');
               return {'status': 'stale'};
             }
             return {'status': 'valid'};
@@ -888,6 +885,8 @@ void main() {
             'observed_at_ms': 1, 'capture_method': 'tree', 'busy': false};
         });
         io = reply.then<void>((_) {}, onError: (Object _) {});
+        // A phone self-check may occupy this same lane between the two validations.
+        if (firstCheck) io = io.then((_) => releasePhoneIo.future);
         return reply.whenComplete(() => replied.add(validate == null ? 'read $id' : 'check $id'));
       });
       final agent = _StillClockAgent();
@@ -902,7 +901,7 @@ void main() {
         await tester.pump(const Duration(seconds: 2)); // B queues behind the old check.
         expect(requested, 2);
         expect(checked, 2);
-        finishMonitor.complete();
+        releasePhoneIo.complete();
         await tester.pump();
         finishNext.complete();
         await tester.pump();
@@ -910,7 +909,7 @@ void main() {
         expect(permits, ['sample-1', 'sample-2']);
       } finally {
         if (!finishFirst.isCompleted) finishFirst.complete();
-        if (!finishMonitor.isCompleted) finishMonitor.complete();
+        if (!releasePhoneIo.isCompleted) releasePhoneIo.complete();
         if (!finishNext.isCompleted) finishNext.complete();
         observer.dispose();
         await tester.pump();
