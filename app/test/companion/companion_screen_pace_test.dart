@@ -16,6 +16,13 @@ CompanionScreenReading reading({
     CompanionScreenReading(scene: scene, mood: 'calm', salience: salience, busy: busy, quip: quip, emotion: 'neutral');
 
 void main() {
+  test('screen speech repairs isolated surrogates and preserves complete characters', () {
+    const input = '鲸🐋\uD800[表情:开心]出航\uDC00了。';
+    const spoken = '鲸🐋�出航�了。';
+    expect(companionScreenLineWords(input), spoken);
+    expect(companionScreenLineWords(spoken), spoken);
+  });
+
   test('glances follow the chosen frequency; only quiet backs off, and a newer user reply resets it', () {
     final beforeAnyScreenLine = CompanionScreenPace()
       ..cheapStarted(0)
