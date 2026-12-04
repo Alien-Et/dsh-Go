@@ -3,6 +3,7 @@ import 'dart:collection';
 
 import 'package:dsh_app/runtime/runtime_bridge.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/onboarding_state.dart';
 import 'package:dsh_app/state/phone_skills_state.dart';
@@ -172,7 +173,10 @@ Future<_Harness> _pump(
     goldenApp(
       brightness: Brightness.light,
       prefs: const OnboardingPrefs(loaded: true, welcomeSeen: true, localDeclined: true),
-      overrides: [runtimeBridgeProvider.overrideWithValue(bridge)],
+      overrides: [
+        operatingSystemProvider.overrideWithValue('android'),
+        runtimeBridgeProvider.overrideWithValue(bridge),
+      ],
       home: ValueListenableBuilder<bool>(
         valueListenable: visible,
         builder: (_, show, _) => Scaffold(body: show ? const _ChatBanner() : const SizedBox.shrink()),
@@ -263,6 +267,29 @@ void main() {
         await _flush(tester);
         expect(native.reads, 14);
       }
+      expect(tester.takeException(), isNull);
+    } finally {
+      await h.close(tester);
+    }
+  });
+
+  testWidgets('drafts saved during the initial list request refresh the chat banner once', (tester) async {
+    final native = _Native();
+    final snapshot = native.holdRead();
+    final h = await _pump(tester, native: native);
+    try {
+      final other = _draft('other', '其他会话的草稿');
+      final draft = _draft('new', '刚生成的草稿', session: _remoteSession);
+      native.listing = _listing([other, draft]);
+      native.pushSkill({'type': 'skillDraft', 'draft': other});
+      native.pushSkill({'type': 'skillDraft', 'draft': draft});
+      await _flush(tester);
+      expect(native.reads, 1);
+      snapshot.complete(_listing());
+      await _flush(tester);
+      expect(native.reads, 2);
+      expect(find.text('刚生成的草稿'), findsOneWidget);
+      expect(find.text('其他会话的草稿'), findsNothing);
       expect(tester.takeException(), isNull);
     } finally {
       await h.close(tester);

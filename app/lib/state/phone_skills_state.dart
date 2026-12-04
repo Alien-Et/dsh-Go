@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../runtime/runtime_state.dart';
+import 'android_features.dart';
 import 'phone_state.dart';
 
 /// 手机技能 (docs/design/phone-skills.md §6): the learned skills, the drafts
@@ -19,16 +20,37 @@ class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
     // the initial retries are exhausted. Ordinary engine starts do not reread it.
     owner.watch(localRuntimeProvider.select((s) => s.status.installedVersion));
     final channel = owner.read(phoneChannelProvider);
-    // Without the native side (other platforms, widget tests) the listing fails here and
-    // nothing subscribes to the event channel, which has no handler there either.
-    final listing = await channel.listSkills();
+    var initialRead = true;
+    var changed = false;
+    void refresh() {
+      if (initialRead) {
+        changed = true;
+      } else {
+        unawaited(reload());
+      }
+    }
+
+    StreamSubscription<PhoneSkillEvent> listen() {
+      final sub = channel.skillEvents.listen((_) => refresh(), onError: (_) => refresh());
+      owner.onDispose(sub.cancel);
+      return sub;
+    }
+
+    // Android registers PhonePlugin before the Dart entrypoint. Observe changes
+    // before taking the listing snapshot. Other hosts first establish that the
+    // native channel exists.
+    final early = owner.read(operatingSystemProvider) == 'android' ? listen() : null;
+    late final PhoneSkillListing listing;
+    try {
+      listing = await channel.listSkills();
+    } catch (_) {
+      await early?.cancel();
+      rethrow;
+    }
     if (!owner.mounted) return listing;
-    final sub = channel.skillEvents.listen(
-      (_) => unawaited(reload()),
-      onError: (_) => unawaited(reload()),
-    );
-    owner.onDispose(sub.cancel);
-    return listing;
+    initialRead = false;
+    if (early == null) listen();
+    return changed ? channel.listSkills() : listing;
   }
 
   Future<void> reload() async {
