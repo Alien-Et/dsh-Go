@@ -1112,6 +1112,32 @@ class PhoneInterpreterTest {
         }
     }
 
+    @Test fun onlyACompleteLiveSourceCanSkipAMissingNumberedTarget() {
+        for (sourceKind in listOf("expired", "partial", "target_partial", "hidden", "complete"))
+            for (scoped in listOf(false, true)) {
+                val source = frame("s1", complete = sourceKind != "partial").let { f ->
+                    when (sourceKind) {
+                        "target_partial" -> f.copy(targetComplete = false)
+                        "hidden" -> f.copy(formatted = f.formatted.let {
+                            FormattedScreen(it.text, it.elements, it.textNodes, it.poorTree, it.keys, hidden = 1)
+                        })
+                        else -> f
+                    }
+                }
+                val host = Host(if (sourceKind == "expired") frame("s2") else source)
+                val id = PlanSelector.Id("s1", 99)
+                val selector = if (scoped) PlanSelector.Literal(text = "next", within = id) else id
+                val result = execute(host, PlanStep(PlanAction.Tap(selector), optional = true),
+                    PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK)))
+                val skip = sourceKind == "complete"
+                val case = "$sourceKind/scoped=$scoped"
+                assertEquals(case, if (skip) PlanOutcome.DONE else PlanOutcome.NOT_FOUND, result.outcome)
+                assertEquals(case, skip, result.steps.first().skipped)
+                assertEquals(case, if (skip) 2 else 1, result.steps.size)
+                assertEquals(case, if (skip) listOf(PlanAction.Key(PhoneAction.GlobalKey.BACK)) else emptyList(), host.actions)
+            }
+    }
+
     @Test fun aPresentNativeTargetWithoutItsGrantCannotBeSkipped() {
         for (optional in listOf(false, true)) {
             val host = Host(frame()).apply { nativeReferenceAvailable = false }

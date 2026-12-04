@@ -118,6 +118,7 @@ class PhoneRuntimeCoreTest {
             var settleDurationMs: Long? = null
             var dispatchCapture: (() -> RuntimeFrame?)? = null
             var beforeAction: ((PhoneAction, RuntimeWait?) -> Unit)? = null
+            var beforeInputRefusal: ActionResult? = null
             var afterNativeMissing: () -> Unit = {}
             var reportDispatchObservation = true
             var afterAcknowledgement: ((RuntimeWait?) -> Unit)? = null
@@ -273,6 +274,7 @@ class PhoneRuntimeCoreTest {
             }
             override fun perform(action: PhoneAction): ActionResult {
                 beforeAction?.invoke(action, waiting.current()?.request)
+                beforeInputRefusal?.let { return it }
                 val previous = latest
                 val request = waiting.current()?.request
                 val reference = request?.nativeReference as? NativeFixture
@@ -2650,6 +2652,70 @@ class PhoneRuntimeCoreTest {
             assertTrue(f.actions.isEmpty())
             assertTrue(f.prompts.isEmpty())
         }
+    }
+
+    @Test fun aLateLiteralMismatchKeepsItsOriginalFailureAndStopsBeforeTheNextStep() {
+        for (optional in listOf(false, true)) Fixture().use { f ->
+            f.tasks.begin()
+            f.tasks.approve("sample.app")
+            f.main.nodes = listOf(button("Target"))
+            f.main.beforeAction = { _, wait ->
+                assertNull(wait?.nativeReference)
+                f.main.beforeInputRefusal = ActionResult(false, "target changed", targetMatchRefused = true)
+            }
+            val result = f.run(tap("Target", "optional" to optional), mapOf("do" to "key", "key" to "back"))
+            assertEquals("stopped", result["outcome"])
+            assertFalse(checkNotNull(f.lastOutput!!.nativePlanResult).steps.single().skipped)
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
+    @Test fun aNativeTargetLostDuringPerformOnlySkipsAProvenOptionalMiss() {
+        for (screen in PhoneScreen.entries)
+            for (kind in listOf("missing", "required", "replaced", "ambiguous", "read_denied", "stopped", "sensitive")) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                f.tasks.begin()
+                f.tasks.approve("sample.app")
+                driver.nodes = listOf(button("Target"))
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false))
+                val source = checkNotNull(driver.latest).snapshot.id
+                var performCalls = 0
+                driver.beforeAction = { _, _ ->
+                    performCalls++
+                    driver.nodes = when (kind) {
+                        "replaced" -> listOf(button("Other"))
+                        "ambiguous" -> listOf(button("Target", 200), button("Target", 300))
+                        else -> listOf(button("Other", 200))
+                    }
+                }
+                var missingFacts = 0
+                driver.afterNativeMissing = {
+                    missingFacts++
+                    when (kind) {
+                        "read_denied" -> f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+                        "stopped" -> driver.waiting.current()?.recordStop(RuntimeStop(PlanOutcome.STOPPED, "paused"))
+                        "sensitive" -> driver.waiting.current()?.recordStop(RuntimeStop(PlanOutcome.SENSITIVE, "hidden content"))
+                    }
+                }
+                val result = f.runOn(screen,
+                    mapOf("do" to "tap", "on" to mapOf("screen" to source, "id" to 1), "optional" to (kind != "required")),
+                    mapOf("do" to "read"))
+                val expected = when (kind) {
+                    "missing" -> "done"
+                    "required", "replaced" -> "not_found"
+                    "read_denied" -> "denied"
+                    else -> kind
+                }
+                val case = "$screen/$kind"
+                assertEquals(case, expected, result["outcome"])
+                val receipt = checkNotNull(f.lastOutput!!.nativePlanResult)
+                assertEquals(case, 1, performCalls)
+                assertEquals(case, if (kind in listOf("replaced", "ambiguous")) 0 else 1, missingFacts)
+                assertEquals(case, kind == "missing", receipt.steps.first().skipped)
+                assertEquals(case, if (kind == "missing") 2 else 1, receipt.steps.size)
+                assertTrue(case, f.actions.isEmpty())
+                assertTrue(case, f.prompts.isEmpty())
+            }
     }
 
     @Test fun optionalNativeMissingKeepsCoreReadAndStopPriorityForBothScreens() {

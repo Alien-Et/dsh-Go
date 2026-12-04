@@ -38,7 +38,9 @@ internal class PhoneInterpreter(
                 val bound = if (legacy) Bound.Value(step) else if (requested != null) {
                     val reference = host.reference(requested.screen)
                     val target = reference?.formatted?.element(requested.id)
-                    if (reference == null || target == null) Bound.Failed(PlanOutcome.NOT_FOUND, target = true)
+                    if (reference == null) Bound.Failed(PlanOutcome.NOT_FOUND)
+                    else if (target == null) Bound.Failed(PlanOutcome.NOT_FOUND,
+                        target = reference.complete && reference.targetComplete && reference.formatted.hidden == 0)
                     else if (target.coordinate != null) bindStep(step, ::rememberReference) // Existing latest OCR path; no retained native grant.
                     else {
                         val issued = host.nativeReference(requested.screen)
@@ -441,10 +443,10 @@ internal class PhoneInterpreter(
     }
 
     private fun bindAction(action: PlanAction, onReference: (PlanSelector.Literal, RuntimeFrame) -> Unit): Bound<PlanAction> = when (action) {
-        is PlanAction.Tap -> bindSelector(action.on, onReference, actionScope = true).target().map { action.copy(on = it) }
-        is PlanAction.Type -> if (action.on == null) Bound.Value(action) else bindSelector(action.on, onReference, actionScope = true).target().map { action.copy(on = it) }
-        is PlanAction.Scroll -> if (action.on == null) Bound.Value(action) else bindSelector(action.on, onReference, actionScope = true).target().map { action.copy(on = it) }
-        is PlanAction.Collect -> bindSelector(action.on, onReference, actionScope = true).target().map { action.copy(on = it) }
+        is PlanAction.Tap -> bindSelector(action.on, onReference, actionScope = true).map { action.copy(on = it) }
+        is PlanAction.Type -> if (action.on == null) Bound.Value(action) else bindSelector(action.on, onReference, actionScope = true).map { action.copy(on = it) }
+        is PlanAction.Scroll -> if (action.on == null) Bound.Value(action) else bindSelector(action.on, onReference, actionScope = true).map { action.copy(on = it) }
+        is PlanAction.Collect -> bindSelector(action.on, onReference, actionScope = true).map { action.copy(on = it) }
         is PlanAction.Wait -> bindCondition(action.until, onReference).map { action.copy(until = it) }
         else -> Bound.Value(action)
     }
@@ -458,14 +460,15 @@ internal class PhoneInterpreter(
         val id = referenceId(selector) ?: return Bound.Value(selector as PlanSelector.Literal)
         val reference = (if (actionScope && selector is PlanSelector.Literal) host.latestReference(id.screen)
             else host.reference(id.screen)) ?: return Bound.Failed(PlanOutcome.NOT_FOUND)
-        if (!reference.complete || !reference.targetComplete || reference.formatted.hidden != 0) {
+        val complete = reference.complete && reference.targetComplete && reference.formatted.hidden == 0
+        if (!complete) {
             // Only the source id must be eligible; an outer literal may appear in a later frame.
             if (PhoneSelector.resolve(id, reference.formatted, reference.snapshot.id,
                     complete = false) is SelectorResolution.Ambiguous)
                 return Bound.Failed(PlanOutcome.AMBIGUOUS)
         }
         val literal = PhoneSelector.bind(selector, reference.snapshot.id, reference.formatted)
-            ?: return Bound.Failed(PlanOutcome.NOT_FOUND)
+            ?: return Bound.Failed(PlanOutcome.NOT_FOUND, target = actionScope && complete && reference.formatted.element(id.id) == null)
         onReference(literal, reference)
         return Bound.Value(literal)
     }
@@ -525,9 +528,5 @@ internal class PhoneInterpreter(
     private inline fun <T, R> Bound<T>.flatMap(transform: (T) -> Bound<R>): Bound<R> = when (this) {
         is Bound.Value -> transform(value)
         is Bound.Failed -> this
-    }
-    private fun <T> Bound<T>.target(): Bound<T> = when (this) {
-        is Bound.Value -> this
-        is Bound.Failed -> copy(target = true)
     }
 }
