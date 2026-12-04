@@ -1210,23 +1210,32 @@ class PhoneCore(
                     else guarded(detected, refused, candidateSources, inputLabelSource = action is PlanAction.Type)
                 // Preserve the existing recovery lookup, then use that exact driver for the whole dispatch.
                 val driver = env.driver(plan.screen, owner) ?: env.driver(plan.screen, owner)
-                var preparedInput = false
+                var inputTargetRecordable = true
                 var completionWait = request
                 fun type(args: Args): Out {
-                    fun send(args: Args, requiresPreparedFocus: Boolean = false) = act(PhoneToolCatalog.TYPE, args, scope, owner,
-                        deadline = deadline, selectedDriver = { driver }, requiresPreparedFocus = requiresPreparedFocus,
-                        dispatchTargetAdmission = { targetAdmission = it }, dispatchTargetAuthorization = { targetAuthorization = it },
-                        dispatchTargetObserved = { targetObserved = it })
+                    fun send(args: Args, requiresPreparedFocus: Boolean = false, refusal: Pair<ActionResult, Set<String>>? = null) =
+                        act(PhoneToolCatalog.TYPE, args, scope, owner, initialTargetRefusal = refusal,
+                            deadline = deadline, selectedDriver = { driver }, requiresPreparedFocus = requiresPreparedFocus,
+                            dispatchTargetAdmission = { targetAdmission = it }, dispatchTargetAuthorization = { targetAuthorization = it },
+                            dispatchTargetObserved = { targetObserved = it })
                     val sid = args.str("screen") ?: return send(args)
                     val id = args.int("id") ?: return send(args)
                     // Published input fields need no preparation; act still revalidates before the effect.
                     val original = driver?.runtimeFrame(sid) ?: return send(args)
                     val published = original.formatted.element(id) ?: return send(args)
                     if (published.editable || published.coordinate != null) return send(args)
-                    val initial = driver.target(sid, id) ?: return send(args)
+                    val initial = when (val resolved = driver.resolveTarget(sid, id)) {
+                        is Either.Left -> {
+                            inputTargetRecordable = false
+                            // Missing and ambiguous diagnostics may quote a label from the original frame.
+                            val sources = original.snapshot.readPackages + listOfNotNull(original.snapshot.packageName)
+                            return send(args, refusal = resolved.value to sources)
+                        }
+                        is Either.Right -> resolved.value
+                    }
                     // A refreshed recognized target must not turn this input into a coordinate tap.
                     if (initial.isEditable || initial.coordinate != null) return send(args)
-                    preparedInput = true
+                    inputTargetRecordable = false
                     val waitBudget = request.timeoutMs ?: if (request.condition != null) RuntimeDriverWait.DEFAULT_CONDITION_MS else null
                     completionWait = request.copy(timeoutMs = waitBudget)
                     var beforeTap: RuntimeFrame? = null
@@ -1370,7 +1379,7 @@ class PhoneCore(
                         output = out.text.takeIf { action is PlanAction.Collect && !out.error && readRefused == null },
                         waitEventCount = observed.waitEventCount, treeNodeVisits = observed.treeNodeVisits,
                         targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && inputReadable },
-                        yieldedForLocalAction = observed.yieldedForLocalAction, targetRecordable = !preparedInput)
+                        yieldedForLocalAction = observed.yieldedForLocalAction, targetRecordable = inputTargetRecordable)
                     val completed = preserveReceipt(out, initial, completeLocalWait(driver, initial, completionWait, attempted, refused,
                         acknowledgedAction = true), input = action is PlanAction.Type, mainOpenReceipt = mainOpenReceipt)
                     candidateReadSources = candidateSources.get().takeIf { completed.candidates.isNotEmpty() }
@@ -1404,7 +1413,7 @@ class PhoneCore(
                     candidates,
                     observed.waitEventCount, observed.treeNodeVisits,
                     targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && inputReadable && !sensitiveResult },
-                    yieldedForLocalAction = observed.yieldedForLocalAction, targetRecordable = !preparedInput)
+                    yieldedForLocalAction = observed.yieldedForLocalAction, targetRecordable = inputTargetRecordable)
                 val completed = preserveReceipt(out, initial, completeLocalWait(driver, initial, completionWait, attempted, refused,
                     acknowledgedAction = true), input = action is PlanAction.Type, mainOpenReceipt = mainOpenReceipt)
                 // Auxiliary waits can produce candidates after the parent action returned.
@@ -2259,7 +2268,7 @@ class PhoneCore(
                     dispatchTargetAdmission: (((TargetInfo) -> DispatchTargetAdmission) -> Unit)? = null,
                     dispatchTargetAuthorization: ((() -> DispatchTargetAuthorization?) -> Unit)? = null,
                     dispatchTargetObserved: (((TargetInfo) -> Unit) -> Unit)? = null,
-                    requiresPreparedFocus: Boolean = false): Out {
+                    requiresPreparedFocus: Boolean = false, initialTargetRefusal: Pair<ActionResult, Set<String>>? = null): Out {
         if (!current(owner)) return stoppedOut(name)
         if (localDismiss && !env.policies().autoDismissEnabled)
             return Out("本机自动关闭已停用，没有继续点击。", error = true, decision = "refused:auto-dismiss-disabled") // l10n:keep
@@ -2341,12 +2350,13 @@ class PhoneCore(
         if (env.isLocked()) return locked(summary)
         lastScreen = which
         val elementTarget = if (id != null && requestedKind != WriteKind.TAP_XY) {
-            when (val resolved = driver.resolveTarget(sid, id)) {
+            when (val resolved = initialTargetRefusal?.let { Either.Left(it.first) } ?: driver.resolveTarget(sid, id)) {
                 is Either.Right -> resolved.value
                 is Either.Left -> {
                     val refusal = resolved.value
-                    if (refusal.staleSnapshot) return stale(driver, sid, summary, owner, refusal.message.takeIf { it.isNotBlank() })
-                    return targetMatchRefusal(driver, refusal, summary, owner)
+                    val sources = initialTargetRefusal?.second.orEmpty()
+                    if (refusal.staleSnapshot) return stale(driver, sid, summary, owner, refusal.message.takeIf { it.isNotBlank() }, sources)
+                    return targetMatchRefusal(driver, refusal, summary, owner, sources)
                 }
             }
         } else null
@@ -2605,10 +2615,11 @@ class PhoneCore(
         }
     }
 
-    /** The fresh label in a target diagnostic has the same read sources as its attached screen. */
-    private fun targetMatchRefusal(driver: PhoneDriver, result: ActionResult, summary: String, owner: PhoneTasks.Owner): Out {
+    /** A target diagnostic can contain both a previous label and fresh candidates. */
+    private fun targetMatchRefusal(driver: PhoneDriver, result: ActionResult, summary: String, owner: PhoneTasks.Owner,
+                                  priorSources: Set<String> = emptySet()): Out {
         val snapshot = result.screen
-        val sources = snapshot?.let { it.readPackages + listOfNotNull(it.packageName) }.orEmpty().toSet()
+        val sources = priorSources + snapshot?.let { it.readPackages + listOfNotNull(it.packageName) }.orEmpty()
         val policy = env.policies()
         val refusal = safety.checkReadSources(policy, sources)
         val message = refusal?.message ?: if (snapshot?.hidden == true)
@@ -2622,7 +2633,8 @@ class PhoneCore(
     }
 
     /** The element no longer matches its snapshot: refuse and show the screen as it is now. */
-    private fun stale(driver: PhoneDriver, sid: String, summary: String, owner: PhoneTasks.Owner, refusal: String? = null): Out {
+    private fun stale(driver: PhoneDriver, sid: String, summary: String, owner: PhoneTasks.Owner, refusal: String? = null,
+                      priorSources: Set<String> = emptySet()): Out {
         val now = try {
             if (!tasks.isCurrent(owner) || Thread.currentThread().isInterrupted || env.isLocked()) null
             else {
@@ -2640,15 +2652,17 @@ class PhoneCore(
         } catch (_: Exception) {
             null
         }
+        val blocked = if (refusal != null && priorSources.isNotEmpty()) safety.checkReadSources(env.policies(), priorSources) else null
         return Out(
             // l10n:keep agent tool result
-            refusal ?: if (now != null) "屏幕 $sid 已经过期，或者这个元素变了，没有执行。按下面的新屏幕重新选。"
+            blocked?.message ?: refusal ?: if (now != null) "屏幕 $sid 已经过期，或者这个元素变了，没有执行。按下面的新屏幕重新选。"
             // l10n:keep agent tool result
             else "屏幕 $sid 已经过期，或者这个元素变了，没有执行。请重新观察后再操作。",
             error = true,
             screen = now,
             summary = summary,
-            decision = "stale",
+            decision = blocked?.let { "refused:${it.rule}" } ?: "stale",
+            readSources = if (refusal != null) priorSources else emptySet(),
         )
     }
 
