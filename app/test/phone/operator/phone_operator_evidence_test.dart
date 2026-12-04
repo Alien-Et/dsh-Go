@@ -69,7 +69,7 @@ void main() {
       expect(screen.verifyEvidence([row]), isNull);
       expect(screen.verifyEvidenceRows([row]), isNull);
     }
-    const input = '[1] 输入框 Name "Saved · Trip" 已聚焦';
+    final input = '[1] 输入框 ${'F' * 60} "Saved · Trip" 已聚焦';
     expect(PhoneOperatorScreen('屏幕 s1 · App\n$input').verifyEvidence(['Saved · Trip']), [input]);
   });
 
@@ -91,6 +91,40 @@ void main() {
     for (final (value, quote) in [('said "yes"', 'yes'), ('Saved "x…', 'x…'), ('Saved "${'x' * 52}!', 'Saved')]) {
       final row = '[1] 输入框 Field "$value" 已聚焦';
       expect(PhoneOperatorScreen('$header\n$row').verifyEvidence([quote]), [row]);
+    }
+  });
+
+  test('old input and roleless state must agree about the visible quote', () {
+    const header = '屏幕 s1 · App';
+    const input = '[1] 输入框 Field · "Saved"';
+    const wrapperLabel = '输入框 Field';
+    const wrapperState = '"Saved"';
+    expect('[1] $wrapperLabel · $wrapperState', input);
+    final screen = PhoneOperatorScreen('$header\n$input');
+    expect(screen.verifyEvidence(['Field']), [input]);
+    expect(screen.verifyEvidence([input]), [input]);
+    expect(screen.verifyEvidenceRows([input]), [input]);
+    for (final quote in ['Saved', '输入框', 'Field ·']) {
+      expect(screen.verifyEvidence([quote]), isNull);
+    }
+
+    const sameBytes = '[1] 输入框 Name "Saved · Trip" 已聚焦';
+    final ambiguous = PhoneOperatorScreen('$header\n$sameBytes');
+    expect(ambiguous.verifyEvidence(['Saved']), [sameBytes]);
+    expect(ambiguous.verifyEvidence(['Trip']), isNull);
+    expect(ambiguous.verifyEvidence(['Saved · Trip']), isNull);
+
+    const ordinary = '[1] 输入框 Field "Saved" 已聚焦';
+    expect(PhoneOperatorScreen('$header\n$ordinary').verifyEvidence(['Saved']), [ordinary]);
+
+    final longName = 'F' * 60;
+    final unique = '[1] 输入框 $longName "A · Z "yes"" 已聚焦 @10,20';
+    final bounded = PhoneOperatorScreen('$header\n$unique');
+    for (final quote in ['A · Z "yes"', 'yes', longName]) {
+      expect(bounded.verifyEvidence([quote]), [unique]);
+    }
+    for (final quote in ['已聚焦', '10,20']) {
+      expect(bounded.verifyEvidence([quote]), isNull);
     }
   });
 
