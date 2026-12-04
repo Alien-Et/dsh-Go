@@ -4,9 +4,13 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundCoordinateImage
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.ConditionCheck
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanCondition
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanSelector
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeConditions
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeDispatch
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeFrame
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWait
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.WaitedFor
 import java.time.ZoneId
 import org.junit.Assert.*
 import org.junit.Test
@@ -15,8 +19,10 @@ import org.junit.Test
 class PhoneOcrPublicationTest {
     private class Fixture(val which: PhoneScreen, value: String = CARD,
                           val publicImage: Boolean = true, nativeValue: String = "Native",
-                          redactionSucceeded: Boolean = true, val candidate: Boolean = true) : AutoCloseable {
-        val id = "${which.prefix}1"
+                          redactionSucceeded: Boolean = true, val candidate: Boolean = true,
+                          val nativeComplete: Boolean = false, val freshReadIds: Boolean = false) : AutoCloseable {
+        var id = "${which.prefix}1"
+            private set
         val tasks = PhoneTasks()
         val ledger = PhoneTaskObservations(tasks)
         val main = MainVisualState(Any())
@@ -44,10 +50,16 @@ class PhoneOcrPublicationTest {
         var accepts = 0
         var rejects = 0
         var acquisitions = 0
+        var waits = 0
         val physical = object : PhoneDriver {
             override val screen = which
             override fun availability() = Availability(true)
             override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
+                if (freshReadIds && reads > 0) {
+                    id = "${which.prefix}${reads + 1}"
+                    val nativeText = native.text.replaceFirst("屏幕 ${which.prefix}1", "屏幕 $id")
+                    next = ocr.publish(next.copy(id = id, text = nativeText + "\n" + ocr.text), nativeText)
+                }
                 reads++
                 if (which == PhoneScreen.MAIN) {
                     main.observed(1, PKG); main.publish(id)
@@ -62,7 +74,13 @@ class PhoneOcrPublicationTest {
             override fun runtimeFrame(screenId: String): RuntimeFrame? {
                 if (screenId != id) return null
                 onFrame()
-                return RuntimeFrame(next, ocr.appendTo(native, next.text), emptyList(), false)
+                return RuntimeFrame(next, ocr.appendTo(native, next.text), emptyList(), nativeComplete)
+            }
+            override fun awaitRuntime(wait: RuntimeWait): RuntimeDispatch {
+                waits++
+                // Return the driver's raw observation. Core must filter it again before the
+                // real interpreter verifies the condition and decides whether to continue.
+                return RuntimeDispatch(frame = runtimeFrame(id), waitedFor = WaitedFor.EXPECT)
             }
             override fun acceptVisualObservation(screenId: String) {
                 accepts++
@@ -116,6 +134,10 @@ class PhoneOcrPublicationTest {
         fun tapOcr() = core.call(PhoneToolCatalog.TAP, mapOf("screen" to id, "id" to 2))
         fun runRead() = core.call(PhoneToolCatalog.RUN, mapOf("screen" to which.name.lowercase(),
             "steps" to listOf(mapOf("do" to "read"))))
+        fun runCondition(condition: Map<String, Any>) = core.call(PhoneToolCatalog.RUN,
+            mapOf("screen" to which.name.lowercase(), "steps" to listOf(
+                mapOf("do" to "read", "expect" to condition, "timeout_ms" to 1),
+                mapOf("do" to "read"))))
         override fun close() { core.worker.shutdown() }
     }
 
@@ -298,6 +320,127 @@ class PhoneOcrPublicationTest {
                 PlanCondition.TextEquals(selector, "Continue"), PlanCondition.Gone(selector))) {
                 assertEquals(ConditionCheck.Pending, RuntimeConditions.check(condition, withdrawn, null))
             }
+        }
+    }
+
+    private fun textConditions(): List<Map<String, Any>> = listOf(
+        mapOf("exists" to mapOf("text" to "Continue")),
+        mapOf("text_equals" to mapOf("on" to mapOf("text" to "Continue"), "text" to "Continue")))
+
+    @Test fun withheldOcrTextStopsTextAndExistsPlans() {
+        for (which in PhoneScreen.entries) for (candidate in listOf(false, true))
+            for (condition in textConditions()) Fixture(which, candidate = candidate,
+                nativeComplete = true, freshReadIds = true).use { f ->
+                f.next = f.next.copy(text = f.next.text + "\nchanged native content")
+                val output = f.runCondition(condition)
+                val result = checkNotNull(output.nativePlanResult)
+                println("withheld $which candidate=$candidate ${condition.keys.single()}: " +
+                    "${result.outcome} steps=${result.steps.size} reads=${f.reads} waits=${f.waits}")
+                assertTrue(output.isError)
+                assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+                assertEquals(1, result.stoppedAt)
+                assertEquals(1, result.steps.size)
+                assertNull(result.steps.single().satisfiedExpect)
+                assertFalse(result.screen.orEmpty().contains("Continue"))
+                assertEquals(1, f.reads)
+                assertEquals(1, f.waits)
+                assertEquals(0, f.sends)
+                assertFalse(f.candidateAccepted())
+            }
+    }
+
+    @Test fun visibleOcrTargetsCanSatisfyTextAndExistsPlans() {
+        for (which in PhoneScreen.entries) for (image in listOf(false, true))
+            for (condition in textConditions()) Fixture(which, publicImage = image,
+                nativeComplete = true, freshReadIds = true).use { f ->
+                val output = f.runCondition(condition)
+                val result = checkNotNull(output.nativePlanResult)
+                println("visible $which image=$image ${condition.keys.single()}: " +
+                    "${result.outcome} steps=${result.steps.size} reads=${f.reads} waits=${f.waits}")
+                assertFalse(result.message, output.isError)
+                assertEquals(PlanOutcome.DONE, result.outcome)
+                assertEquals(2, result.steps.size)
+                assertNotNull(result.steps.first().satisfiedExpect)
+                assertTrue(result.screen.orEmpty().contains("Continue"))
+                assertEquals(2, f.reads)
+                assertEquals(0, f.waits)
+                assertEquals("${which.prefix}2", f.id)
+                assertTrue(result.screen.orEmpty().contains("屏幕 ${f.id}"))
+                assertTrue(f.candidateAccepted())
+            }
+    }
+
+    @Test fun publishedReadOnlyOcrKeepsGonePendingInAPlan() {
+        for (which in PhoneScreen.entries) for (candidate in listOf(false, true))
+            Fixture(which, nativeValue = CARD, candidate = candidate, nativeComplete = true).use { f ->
+                val output = f.runCondition(mapOf("gone" to mapOf("text" to "Continue")))
+                val result = checkNotNull(output.nativePlanResult)
+                println("read-only $which candidate=$candidate gone: ${result.outcome} " +
+                    "steps=${result.steps.size} reads=${f.reads} waits=${f.waits}")
+                assertTrue(output.isError)
+                assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+                assertEquals(1, result.steps.size)
+                assertNull(result.steps.single().satisfiedExpect)
+                assertTrue(result.screen.orEmpty().contains("Continue"))
+                assertReadOnly(result.screen.orEmpty())
+                assertEquals(1, f.reads)
+                assertEquals(1, f.waits)
+                assertFalse(f.candidateAccepted())
+            }
+    }
+
+    @Test fun withdrawalDropsOcrTextMissingFromReturnedScreen() {
+        for (candidate in listOf(false, true)) for (changed in listOf("text", "screen"))
+            Fixture(PhoneScreen.MAIN, candidate = candidate, nativeComplete = true).use { f ->
+                val original = checkNotNull(f.physical.runtimeFrame(f.id))
+                val changedSnapshot = if (changed == "text") original.snapshot.copy(text = "replacement")
+                    else original.snapshot.copy(id = "s2")
+                val shown = SafetyGate({ f.policy }, f.tasks, { null }).filterScreen(changedSnapshot)
+                val withdrawn = original.copy(snapshot = changedSnapshot).withoutOcrTargets(shown)
+                assertFalse(shown.text.contains("Continue"))
+                assertTrue(withdrawn.formatted.elements.none { it.coordinate != null })
+                assertEquals(ConditionCheck.Pending, RuntimeConditions.check(
+                    PlanCondition.Gone(PlanSelector.Literal(text = "Continue")), withdrawn, null))
+                assertTrue("$candidate/$changed: ${withdrawn.formatted.readOnlyOcrTexts}",
+                    withdrawn.formatted.readOnlyOcrTexts.isEmpty())
+            }
+    }
+
+    @Test fun withdrawnOcrStillCannotProveGoneInAPlanWithACompleteNativeTree() {
+        for (which in PhoneScreen.entries) for (candidate in listOf(false, true))
+            Fixture(which, candidate = candidate, nativeComplete = true).use { f ->
+                f.next = f.next.copy(text = f.next.text + "\nchanged native content")
+                val output = f.runCondition(mapOf("gone" to mapOf("text" to "Continue")))
+                val result = checkNotNull(output.nativePlanResult)
+                println("withheld $which candidate=$candidate gone complete: ${result.outcome} " +
+                    "steps=${result.steps.size} reads=${f.reads} waits=${f.waits}")
+                assertTrue(output.isError)
+                assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+                assertEquals(1, result.steps.size)
+                assertNull(result.steps.single().satisfiedExpect)
+                assertFalse(result.screen.orEmpty().contains("Continue"))
+                assertEquals(1, f.reads)
+                assertEquals(1, f.waits)
+            }
+    }
+
+    @Test fun finalReadDenialStopsTextAndExistsPlans() {
+        for (which in PhoneScreen.entries) for (condition in textConditions()) Fixture(which).use { f ->
+            f.onFrame = { f.policy = f.policy.copy(denyPackages = listOf(PKG)) }
+            val output = f.runCondition(condition)
+            val result = checkNotNull(output.nativePlanResult)
+            println("final-denial $which ${condition.keys.single()}: ${result.outcome} " +
+                "steps=${result.steps.size} reads=${f.reads} waits=${f.waits}")
+            assertTrue(output.isError)
+            assertEquals(PlanOutcome.DENIED, result.outcome)
+            assertEquals(1, result.stoppedAt)
+            assertEquals(1, result.steps.size)
+            assertNull(result.steps.single().satisfiedExpect)
+            assertFalse(result.screen.orEmpty().contains("Continue"))
+            assertEquals(1, f.reads)
+            assertEquals(0, f.waits)
+            assertEquals(0, f.sends)
+            assertFalse(f.candidateAccepted())
         }
     }
 
