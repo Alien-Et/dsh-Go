@@ -1350,12 +1350,16 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         } finally { if (!kept) cap.recycle() }
     }
 
+    private fun clearScrollWindowCache(): Boolean =
+        Build.VERSION.SDK_INT in 34..37 && runCatching { service.clearCache() }.getOrDefault(false)
+
     private fun nativeNotificationListAllowsScroll(cap: Capture, native: AccessibilityNodeInfo?, area: Box): Boolean {
         if (native == null || cap.partial || cap.truncated) return false
         val ref = cap.natives.indexOf(native)
         if (ref < 0 || cap.natives.lastIndexOf(native) != ref) return false
         if (!ProtectedPages.nativeNotificationListAllowsScroll(cap.windows, ownPackage, ref, area)) return false
         // A small heads-up can be absent from the content tree. Only a window in front of this list can cover it.
+        if (!clearScrollWindowCache()) return false
         return try {
             val windows = service.windows
             val receiver = windows.singleOrNull { it.id == native.windowId && it.type == AccessibilityWindowInfo.TYPE_SYSTEM }
@@ -1376,10 +1380,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     private fun notificationScrollAllowed(area: Box, native: AccessibilityNodeInfo? = null,
                                           verifyList: Boolean = false): Boolean {
-        // A shade or heads-up can appear after the capture. Check the live windows (cheap) and
-        // read the tree only when a system window covers the scroll area.
+        // A shade or heads-up can appear after the capture. Where the window cache can be cleared,
+        // check the fresh window list (cheap) and read the tree only when a system window covers
+        // the scroll area; elsewhere the cached list may be stale, so always read the tree.
         val target = Rect(area.left, area.top, area.right, area.bottom)
-        val covered = try {
+        val liveWindows = clearScrollWindowCache()
+        val covered = !liveWindows || try {
             val bounds = Rect()
             service.windows.any { window ->
                 window.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
@@ -1387,10 +1393,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             }
         } catch (_: Throwable) { true }
         if (!covered) return !verifyList
-        val fresh = capture()
+        var treeCacheCleared = false
+        val fresh = capture(onCacheStatus = { treeCacheCleared = it })
         try {
             if (!verifyList && !ProtectedPages.ownNotificationIn(fresh.windows, ownPackage, area)) return true
-            return nativeNotificationListAllowsScroll(fresh, native, area)
+            return liveWindows && treeCacheCleared && nativeNotificationListAllowsScroll(fresh, native, area)
         } finally { fresh.recycle() }
     }
 
@@ -2185,12 +2192,13 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         published() && it == visual.transitions() && cap.typedEvents == clock.count
     } == true
 
-    private fun capture(timeoutMs: Long = CAPTURE_MS, typed: Boolean = false): Capture {
+    private fun capture(timeoutMs: Long = CAPTURE_MS, typed: Boolean = false, onCacheStatus: ((Boolean) -> Unit)? = null): Capture {
         val imageTransitions = visual.transitions()
         val transitions = imageTransitions.takeIf { typed }
         val events = if (typed) clock.count else null
         // Cache invalidation is a qualification input, not an assertion of an atomic WMS snapshot.
         val fresh = Build.VERSION.SDK_INT in 34..37 && runCatching { service.clearCache() }.getOrDefault(false)
+        onCacheStatus?.invoke(fresh)
         try {
             return TreeCapture.capture(service, screenBox(), ownPackage, timeoutMs, transitions.takeIf { fresh }, events.takeIf { fresh }, imageTransitions).also { cap ->
                 runtimeWaits.current()?.recordNodes(cap.visitedNodes.toLong())
