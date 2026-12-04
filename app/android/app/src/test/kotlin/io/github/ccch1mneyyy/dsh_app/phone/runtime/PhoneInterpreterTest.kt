@@ -763,6 +763,20 @@ class PhoneInterpreterTest {
         assertNull(result.steps.single().satisfiedExpect)
     }
 
+    @Test fun ambiguousReceiptsDistinguishFailuresBeforeAndAfterDispatch() {
+        val duplicate = frame("s2", nodes = listOf(button("next"), button("next", 100)))
+        val before = Host(duplicate)
+        val after = Host(frame()).apply { nextFrames += duplicate }
+        val condition = PlanCondition.TextEquals(PlanSelector.Literal(text = "next"), "next")
+        for ((host, preDispatch) in listOf(before to true, after to false)) {
+            val receipt = execute(host, tap(expect = condition))
+            assertEquals(PlanOutcome.AMBIGUOUS, receipt.outcome)
+            assertEquals(preDispatch, receipt.steps.single().stoppedBeforeDispatch)
+            assertEquals(if (preDispatch) 0 else 1, host.actions.size)
+            assertFalse(receipt.toJson().toString().contains("writeNotDispatched"))
+        }
+    }
+
     @Test fun ambiguousOrMissingReturnedFramesKeepPostconditionsUnknown() {
         val ambiguous = Host(frame()).apply {
             nextFrames += frame("s2", nodes = listOf(button("next"), button("next", 100)))

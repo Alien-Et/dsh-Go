@@ -86,7 +86,7 @@ internal class PhoneInterpreter(
                         treeNodeVisits = if (dispatch == null) resolveNodes else addCounts(resolveNodes, dispatch.treeNodeVisits),
                         targetSensitive = dispatch?.targetSensitive, inputLabel = dispatch?.inputLabel,
                         localActions = dispatch?.localActions.orEmpty(), targetRecordable = targetRecordable,
-                        resolvedReadPackages = resolvedReadPackages)
+                        resolvedReadPackages = resolvedReadPackages, stoppedBeforeDispatch = dispatch == null)
                     checkpoint()
                 }
                 val step = when (val bound = item.bound) {

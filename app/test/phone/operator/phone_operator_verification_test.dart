@@ -158,28 +158,36 @@ void main() {
     }
   });
 
-  test('a full frame cannot supply a missing or failed native acknowledgement', () async {
-    for (final output in [
-      receipt(frame(false, 2, '  [1] 文本 Saved'), completed: false),
-      receipt(frame(false, 2, '  [1] 文本 Saved'), action: 'key'),
-      receipt(frame(false, 2, '  [1] 文本 Saved'), outcome: 'expect_failed'),
-      receipt(frame(true, 2, '  [1] 文本 Saved')),
+  test('only an uncertain write reads the same route, without confirming or repeating the tap', () async {
+    final initial = PhoneOperatorScreen(frame(false, 1, '  ⚠[1] 按钮 Send'));
+    final saved = frame(false, 2, '  [1] 文本 Saved');
+    final fresh = frame(false, 3, '  [1] 文本 Rechecked');
+    for (final (output, expected, needsRead, acknowledged) in [
+      (receipt(saved, completed: false), PhoneOperatorOutcome.unknown, true, false),
+      (receipt(saved, action: 'key'), PhoneOperatorOutcome.unknown, false, false),
+      (receipt(saved, outcome: 'expect_failed'), PhoneOperatorOutcome.expectFailed, true, false),
+      (receipt(frame(true, 2, '  [1] 文本 Saved')), PhoneOperatorOutcome.unknown, false, true),
     ]) {
-      var calls = 0;
-      final native = PhoneOperatorLegacy(
-        supportsRun: true,
-        call: (_, _) async {
-          calls++;
-          return output;
-        },
-      );
-      final result = await native.execute(
-        tap({'changed': true}),
-        PhoneOperatorScreen(frame(false, 1, '  ⚠[1] 按钮 Send')),
-        PhoneOperatorCancellation(),
-      );
-      expect(result.outcome, isNot(PhoneOperatorOutcome.done));
-      expect(calls, 1);
+      for (final readSucceeds in needsRead ? [true, false] : [false]) {
+        final calls = <String>[];
+        final native = PhoneOperatorLegacy(
+          supportsRun: true,
+          call: (name, args) async {
+            calls.add(name);
+            if (name == 'run') return output;
+            expect(name, 'screen');
+            expect(args['background'], isNull);
+            return readSucceeds ? PhoneOperatorToolOutput(fresh) : PhoneOperatorToolOutput('unreadable', isError: true);
+          },
+        );
+        final result = await native.execute(tap({'changed': true}), initial, PhoneOperatorCancellation());
+        expect(calls, needsRead ? ['run', 'screen'] : ['run']);
+        expect(result.outcome, needsRead && !readSucceeds ? PhoneOperatorOutcome.unknown : expected);
+        expect(result.actionConfirmed, acknowledged);
+        expect(result.verifyBeforeWrite, needsRead && readSucceeds);
+        if (readSucceeds) expect(result.screen.text, fresh);
+        if (acknowledged) expect(result.screen.text, isEmpty);
+      }
     }
   });
 
