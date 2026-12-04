@@ -2801,6 +2801,32 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun undispatchedMainTapCannotGiveTheResolutionScreenANewNumber() {
+        for (legacy in listOf(false, true)) for (fresh in listOf(false, true)) Fixture().use { f ->
+            f.main.nodes = listOf(button("Before"))
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+            val before = checkNotNull(f.main.latest).snapshot
+            var expected = before
+            f.afterAction = {
+                expected = checkNotNull(f.main.latest).snapshot
+                f.main.nodes = listOf(button("Current"))
+                val observed = if (fresh) f.main.observe(detail = false, image = false) else null
+                if (observed != null) expected = observed
+                f.main.actionReceipt = undispatchedMainTap(false, observed)
+            }
+            val out = if (legacy) f.core.call(PhoneToolCatalog.TAP, mapOf("screen" to before.id, "id" to 1)) else {
+                f.run(tap("Before"))
+                f.lastOutput!!
+            }
+            assertTrue(out.text, out.isError)
+            val visible = checkNotNull(out.nativePlanResult).screen
+            assertEquals(expected.text, visible)
+            assertEquals(expected.id, checkNotNull(f.main.latest).snapshot.id)
+            assertTrue(checkNotNull(visible).contains(if (fresh) "Current" else "Before"))
+            assertEquals(!fresh, out.text.contains("先用 screen"))
+        }
+    }
+
     @Test fun preparationDoesNotSupplyTheChangedBaselineForTyping() {
         for (changes in listOf(false, true)) Fixture().use { f ->
             f.main.nodes = listOf(button("搜索"))
