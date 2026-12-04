@@ -363,7 +363,8 @@ internal object PetOverlay {
         // Words arriving while her last line fades out keep it up.
         if (companionFading) bubbleView?.let { it.animate().cancel(); it.alpha = 1f }
         val readMs = companionReadMs(words, screen = id?.startsWith("screen:") == true)
-        companionBubble = PetBubble(key, "companion", words, companionName, null, null, now() + readMs)
+        // The read and fade callbacks own this local line, including while the wall clock changes.
+        companionBubble = PetBubble(key, "companion", words, companionName, null, null, untilMs = Long.MAX_VALUE)
         evaluate()
         // A new bubble's window is added now but attached only on the next frame: the window
         // owner's live ticket is the acknowledgement, as for a reply's later words.
@@ -397,8 +398,6 @@ internal object PetOverlay {
         val bubble = companionBubble
         if (view != null && bubble != null && bubbleId == bubble.id && animationsOn()) {
             companionFading = true
-            // Still hers while it fades: an evaluation meanwhile neither drops nor dims it.
-            companionBubble = bubble.copy(untilMs = now() + BUBBLE_FADE_MS + 1_000L)
             view.animate().cancel()
             view.animate().alpha(0f).setDuration(BUBBLE_FADE_MS).setInterpolator(easing).start()
             main.postDelayed(companionGone, BUBBLE_FADE_MS)
@@ -554,7 +553,7 @@ internal object PetOverlay {
         machine.dshService = DshService.isRunning
         machine.interactive = interactive()
         machine.holding = askView != null || menuView != null || answerState.bubbleId != null || returnAsk ||
-            (companionBubble?.untilMs ?: 0) > now()
+            companionBubble != null
         val t = now()
         val d = machine.decide(t)
         if (d.visibility != lastVisibility || d.why != lastWhy) {
@@ -590,7 +589,7 @@ internal object PetOverlay {
                     companionView?.freeze(dimmed)
                     if (dimmed || !systemShown || companionView != null) stopLoop() else startLoop()
                     val bubble = if (d.bubble?.ask != null || answerState.bubbleId != null) d.bubble else
-                        companionBubble?.takeIf { it.untilMs > t } ?: companionWords(d.bubble)
+                        companionBubble ?: companionWords(d.bubble)
                     tuck(bubble, t)
                     showBubble(bubble)
                     if (returnAsk) {
