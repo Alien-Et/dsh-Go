@@ -126,14 +126,24 @@ String companionContextSystem({
 /// A light-mode snapshot can be retried unchanged. Consume only these ids after
 /// the light request succeeds; a full-mode inbox ACK is not a human commit.
 class CompanionTurnContext {
-  const CompanionTurnContext(this.data, this.eventIds, {required this.sampledAt, required this.hasClock});
+  const CompanionTurnContext(this.data, this.eventIds, {
+    required this.sampledAt,
+    required this.hasClock,
+    this.visibleMemoryFollowup,
+  });
 
   final Map<String, Object?> data;
   final List<String> eventIds;
   final DateTime sampledAt;
   final bool hasClock;
-  bool get isEmpty => data.isEmpty;
-  String get text => isEmpty ? '' : '<companion_context>${companionContextJson(data)}</companion_context>';
+  // Resolve against the live card on each phone request, including tool rounds.
+  final String? Function()? visibleMemoryFollowup;
+  bool get isEmpty => data.isEmpty && visibleMemoryFollowup?.call() == null;
+  String get text {
+    final shown = visibleMemoryFollowup?.call();
+    final fields = shown == null ? data : {...data, 'visibleMemoryFollowup': {'role': 'assistant', 'text': shown}};
+    return fields.isEmpty ? '' : '<companion_context>${companionContextJson(fields)}</companion_context>';
+  }
 }
 
 /// Only sample a clock on arrival, a changed local date, a >=30 minute gap,
