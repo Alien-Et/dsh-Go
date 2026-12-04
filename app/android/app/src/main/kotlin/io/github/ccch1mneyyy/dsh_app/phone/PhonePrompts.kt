@@ -221,8 +221,8 @@ class PhonePrompts(
                 else main.postDelayed(this, 100)
             }
         }
-        ticket.onFinished { main.removeCallbacks(wait) }
         main.postDelayed(wait, 100)
+        ticket.onFinished { main.removeCallbacks(wait) }
     }
 
     /** Activity PendingIntent, not a receiver/service launching an Activity on a notification tap. */
