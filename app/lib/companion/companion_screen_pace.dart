@@ -157,7 +157,7 @@ String _screenQuip(String raw) {
   final runes = words.runes.toList();
   if (runes.length <= 45) return words;
   final prefix = String.fromCharCodes(runes.take(45));
-  final endings = RegExp(r'[。！？!?]|\.(?=\s|$)').allMatches(prefix);
+  final endings = RegExp(r'[。！？!?]|\.(?=\s|$)').allMatches(words).where((match) => match.end <= prefix.length);
   return endings.isNotEmpty
       ? prefix.substring(0, endings.last.end).trimRight()
       : '${String.fromCharCodes(runes.take(44))}…';
