@@ -1036,11 +1036,14 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     // A new extraction can legitimately receive an old, already completed
     // screen line as context. Only an actual queued event still pending for
     // this role in BOTH claims proves that its unfinished work was resumed.
-    return _db.select('''
-      SELECT 1 FROM memory_agent_calls c
+    final receipts = _db.select('''
+      SELECT c.input_sha256,c.target_id FROM memory_agent_calls c
       JOIN memory_agent_turns t ON t.id=c.turn_id
       JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
-      WHERE c.tool_name='remember' AND c.state='applied' AND c.input_sha256=? AND c.changed_cards!='[]'
+      WHERE c.tool_name='remember' AND c.state='applied' AND c.changed_cards!='[]'
+        AND (c.input_sha256=? OR c.target_id IN (
+          SELECT card_id FROM memory_card_sources WHERE message_id=? AND source_rev=?
+        ))
         AND t.origin_kind='extract' AND t.closed=1 AND t.archive_id=? AND t.character_id=? AND p.id!=?
         AND NOT EXISTS (
           SELECT key,value FROM json_each(?) EXCEPT SELECT key,value FROM json_each(p.source_revisions)
@@ -1053,9 +1056,32 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
           JOIN memory_messages m ON m.id=e.message_id AND m.event_seq=e.seq
           WHERE e.state='pending' AND m.character_id=t.character_id
         )
-      LIMIT 1
-    ''', [inputDigest, turn['archive_id'], turn['character_id'], claim['id'],
-      jsonEncode(sources), claim['event_sequences']]).isNotEmpty;
+    ''', [inputDigest, sources.keys.first, sources.values.first, turn['archive_id'],
+      turn['character_id'], claim['id'], jsonEncode(sources), claim['event_sequences']]);
+    return receipts.any((receipt) => receipt['input_sha256'] == inputDigest ||
+        _sameScreenCreation(receipt['target_id'] as String, write));
+  }
+
+  // Alternate source spellings, argument defaults and evidence ordering can
+  // produce the exact same write. Check the original creation's stored effect;
+  // a later revision is no longer a historical record of what that call wrote.
+  bool _sameScreenCreation(String id, _AgentEntryWrite write) {
+    final cards = _db.select('''
+      SELECT * FROM memory_cards WHERE id=? AND row_rev=1 AND manual=0 AND status='current'
+        AND collection=? AND character_id=? AND text=? AND kind=? AND keywords=?
+        AND event_time IS ? AND current_basis_seq=? AND source_at_ms=?
+        AND NOT EXISTS (SELECT 1 FROM memory_card_references WHERE card_id=?)
+    ''', [id, write.collection, write.characterId, write.text, write.kind, jsonEncode(write.keywords),
+      write.eventTime == null ? null : jsonEncode(write.eventTime), write.basis, write.sourceAt, id]);
+    if (cards.isEmpty || (write.controlledTopic != null && write.controlledTopic != cards.single['topic_id'])) {
+      return false;
+    }
+    final stored = _db.select('SELECT support_group,message_id,source_rev,quote FROM memory_card_sources '
+        'WHERE card_id=?', [id]);
+    if (stored.map((row) => row['support_group']).toSet().length != 1) return false;
+    final expected = {for (final row in write.proofGroups.single) (row['message_id'], row['source_rev'], row['quote'])};
+    return stored.length == expected.length &&
+        stored.every((row) => expected.contains((row['message_id'], row['source_rev'], row['quote'])));
   }
 
   /// The read phase contains every refusal. No public transaction is called
