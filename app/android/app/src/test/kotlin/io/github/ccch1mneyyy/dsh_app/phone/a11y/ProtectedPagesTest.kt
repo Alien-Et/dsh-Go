@@ -159,10 +159,17 @@ class ProtectedPagesTest {
         )) {
             val root = UiNode(bounds = bounds, children = listOf(
                 UiNode(text = "应用信息", bounds = Box(0, 0, 800, 60)), entry))
-            assertFalse(ProtectedPages.isProtected("com.android.settings", ProtectedPages.titleTexts(root, 1200)))
+            assertFalse(ProtectedPages.isProtected("com.android.settings", ProtectedPages.titleTexts(root, 1200, excludeControls = true)))
         }
         val permissionTitle = UiNode(text = "权限管理", bounds = Box(0, 0, 800, 60))
-        assertTrue(ProtectedPages.isProtected("com.android.settings", ProtectedPages.titleTexts(permissionTitle, 1200)))
+        assertTrue(ProtectedPages.isProtected("com.android.settings", ProtectedPages.titleTexts(permissionTitle, 1200, excludeControls = true)))
+    }
+
+    @Test fun passiveCaptureStillRecognizesProtectedTitlesInsideControls() {
+        val heading = UiNode(text = "Security", bounds = Box(0, 20, 400, 80))
+        val toolbar = UiNode(bounds = Box(0, 0, 400, 90), clickable = true, children = listOf(heading))
+        assertTrue(ProtectedPages.isProtected("com.android.settings", ProtectedPages.titleTexts(toolbar, 1000)))
+        assertTrue(ProtectedPages.titleTexts(toolbar, 1000, excludeControls = true).isEmpty())
     }
 
     @Test fun backgroundNativeMessageUsesTheSameRecipientClassification() {

@@ -149,7 +149,7 @@ object SafetyRules {
      * Packages dedicated to installation, permissions and security. Ordinary Settings and
      * SystemUI are operable; the native driver protects sensitive Settings page titles.
      */
-    val SYSTEM_PACKAGES = setOf(
+    private val writeProtectedPackages = setOf(
         "com.android.permissioncontroller", "com.google.android.permissioncontroller",
         "com.android.packageinstaller", "com.google.android.packageinstaller", "com.miui.packageinstaller",
         "com.android.settings.intelligence",
@@ -162,7 +162,12 @@ object SafetyRules {
         "com.android.keychain", "com.android.vpndialogs", "com.android.certinstaller",
     )
 
-    fun isSystemPackage(pkg: String?): Boolean = pkg != null && pkg in SYSTEM_PACKAGES
+    // Passive screen capture still excludes Settings and SystemUI as whole packages.
+    val SYSTEM_PACKAGES = writeProtectedPackages + setOf("com.android.settings", "com.android.systemui")
+
+    fun isSystemPackage(pkg: String?): Boolean = pkg in SYSTEM_PACKAGES
+
+    internal fun isWriteProtectedPackage(pkg: String?): Boolean = pkg in writeProtectedPackages
 
     /** Banks, brokers, payment: neither read nor write by default. Wrong guesses just never match. */
     val DEFAULT_DENY = listOf(
@@ -258,7 +263,7 @@ class SafetyGate(
             !tasks.isApproved(pkg) && !roundGranted(p, pkg, "first-in-app") &&
                 pkg !in p.confirmEveryWritePackages && pkg !in p.denyPackages &&
                 (pkg != ownPackage || p.unlocks.ownApp) &&
-                (!SafetyRules.isSystemPackage(pkg) || p.unlocks.systemPages)
+                (!SafetyRules.isWriteProtectedPackage(pkg) || p.unlocks.systemPages)
         }
         if (pending.isEmpty()) return Verdict.Allow
         val shown = pending.entries.joinToString("\n") { (pkg, label) ->
@@ -301,7 +306,7 @@ class SafetyGate(
         }
         if (kind == WriteKind.SCROLL) return Verdict.Allow
         val permission = target?.runtimePermission
-        if ((SafetyRules.isSystemPackage(pkg) || protectedPage) && !lifted.systemPages && permission == null) {
+        if ((SafetyRules.isWriteProtectedPackage(pkg) || protectedPage) && !lifted.systemPages && permission == null) {
             // l10n:keep agent safety result
             return Verdict.Refuse("系统设置 / 权限 / 安装页（「$app」）只看不动。请 handoff 让用户自己完成。", "system-page")
         }

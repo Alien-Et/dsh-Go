@@ -516,7 +516,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                                sameSelection: Boolean = true): AccessibilityNodeInfo? {
         if (!focusCurrent(candidate) || !availability().ok) return null
         val titles = cap.windows.mapNotNull { it.title } +
-            ProtectedPages.titleTexts(cap.windows.firstOrNull()?.root, cap.screen.height)
+            ProtectedPages.titleTexts(cap.windows.firstOrNull()?.root, cap.screen.height, excludeControls = true)
         if ((cap.ownAppInFront || cap.packageName == ownPackage) && !lifted.ownApp ||
             isProtectedPage(service, cap.packageName, titles) && !lifted.systemPages) return null
         val matching = focusInputElement(cap.windows, candidate.element, ownPackage) ?: return null
@@ -1325,7 +1325,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 .singleOrNull { it.ref == hit.ref } ?: return null
             if (sameFingerprint && current.fingerprint != original.fingerprint) return null
             val titles = cap.windows.mapNotNull { it.title } +
-                ProtectedPages.titleTexts(cap.windows.firstOrNull()?.root, cap.screen.height)
+                ProtectedPages.titleTexts(cap.windows.firstOrNull()?.root, cap.screen.height, excludeControls = true)
             if (ProtectedPages.isProtected(cap.packageName, titles) && !lifted.systemPages) return null
             kept = true
             return Resolved(snap, current, cap, node, hit)
@@ -2080,7 +2080,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             return TreeCapture.capture(service, screenBox(), ownPackage, timeoutMs, transitions.takeIf { fresh }, events.takeIf { fresh }, imageTransitions).also { cap ->
                 runtimeWaits.current()?.recordNodes(cap.visitedNodes.toLong())
                 val window = cap.windows.singleOrNull()
-                val titles = cap.windows.mapNotNull { it.title } + ProtectedPages.titleTexts(window?.root, cap.screen.height)
+                val titles = cap.windows.mapNotNull { it.title } + ProtectedPages.titleTexts(window?.root, cap.screen.height, excludeControls = true)
                 val known = fresh && published() && cap.visualComplete && window?.kind == WindowKind.APP &&
                     !cap.ownAppInFront && !cap.systemInFront && cap.keyboardShown == false &&
                     !unavailable(cap) && secretFieldBounds(cap.windows).isEmpty() &&
@@ -2130,7 +2130,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private fun protectedPage(cap: Capture, windowId: Int? = null): Boolean {
         val window = if (windowId == null) cap.windows.firstOrNull() else cap.windows.firstOrNull { it.id == windowId }
         return isProtectedPage(service, window?.packageName ?: cap.packageName,
-            listOfNotNull(window?.title) + ProtectedPages.titleTexts(window?.root, cap.screen.height))
+            listOfNotNull(window?.title) + ProtectedPages.titleTexts(window?.root, cap.screen.height, excludeControls = true))
     }
 
     private fun runtimePermission(cap: Capture, target: IndexedElement): RuntimePermissionRequest? {

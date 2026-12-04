@@ -5,6 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SafetyGateSystemPagesTest {
+    @Test fun passiveCaptureKeepsSystemSurfacesExcluded() {
+        assertTrue(SafetyRules.isSystemPackage("com.android.systemui"))
+        assertTrue(SafetyRules.isSystemPackage("com.android.settings"))
+        assertTrue(SafetyRules.isSystemPackage("com.android.permissioncontroller"))
+        assertFalse(SafetyRules.isSystemPackage("weather.example"))
+    }
+
     @Test fun ownNotificationCannotBorrowOwnAppSystemPageOrGlobalUnlocks() {
         val pkg = "com.android.systemui"
         val tasks = PhoneTasks().apply { begin(); approve(pkg) }

@@ -150,11 +150,12 @@ object ProtectedPages {
             (heading && centerY < screenHeight * 0.3 || !inScroll && centerY < screenHeight * 0.2)
     }
 
-    fun titleTexts(root: UiNode?, screenHeight: Int, limit: Int = 8): List<String> {
+    /** Passive capture includes titles inside controls. Operators distinguish controls from page titles. */
+    fun titleTexts(root: UiNode?, screenHeight: Int, limit: Int = 8, excludeControls: Boolean = false): List<String> {
         val out = mutableListOf<String>()
         fun walk(n: UiNode, inScroll: Boolean, inControl: Boolean) {
             if (out.size >= limit) return
-            val control = inControl || n.clickable || n.longClickable || n.checkable || n.editable
+            val control = excludeControls && (inControl || n.clickable || n.longClickable || n.checkable || n.editable)
             titleText(n.text ?: n.desc, n.editable, n.heading, n.bounds.centerY, screenHeight, inScroll, control)?.let(out::add)
             n.children.forEach { walk(it, inScroll || n.scrollable, control) }
         }
