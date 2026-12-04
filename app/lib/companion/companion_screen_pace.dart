@@ -115,7 +115,10 @@ class CompanionScreenPace {
   );
 
   // A bare 时间是 after a lap or result can introduce its duration.
-  static final _durationContext = RegExp(r'(?:用时|耗时|成绩|圈速|单圈|本圈|[这那上下]一?圈|一圈)[^，。！？；,.!?;\n]*[，,]$');
+  static final _durationContext = RegExp(
+    r'(?:(?:^|[，。！？；,.!?;\n])\s*用时|(?:的|总|净|实际|累计|预计|本次|这次)用时|耗时|成绩(?!单)|'
+    r'圈速|单圈|本圈|[这那上下]一?圈|一圈)[^，。！？；,.!?;\n]*[，,]$',
+  );
 
   // Fold fullwidth digits and their numeric separators only for comparison.
   // A Chinese comma still separates observations, including adjacent counts.
