@@ -145,11 +145,15 @@ class CompanionScreenPace {
   }
 }
 
+// Unicode mode matches an isolated UTF-16 surrogate and preserves a valid pair.
+final _unpairedSurrogate = RegExp(r'[\uD800-\uDFFF]', unicode: true);
+
 // Repeat checks, presentation, storage and her history use the same screen
 // line: marks and NUL go, again until nothing changes, so a mark that only
 // forms once an inner one is gone goes too, and a second pass changes nothing.
 String companionScreenLineWords(String text) {
-  for (var words = text;;) {
+  var words = text.replaceAll(_unpairedSurrogate, '\uFFFD');
+  for (;;) {
     final next = companionWithoutMarks(words).replaceAll('\u0000', '');
     if (next == words) return next;
     words = next;
