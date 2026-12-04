@@ -37,6 +37,7 @@ abstract interface class CompanionAgentRoomUi {
   void vitalsChanged(CompanionSnapshot snapshot);
   Future<void> greet(DateTime? lastVisit, bool Function() isCurrent);
   bool presentFollowup(CompanionInitiativeDisplay display, String line);
+  String? get lastShownFollowupId;
   void hideFollowup(String ticketId);
 }
 
@@ -1604,7 +1605,8 @@ class _CompanionAgentVisit {
           final shownWindow = window;
           visibleMemoryFollowup = (replyId: null, read: () {
             final age = clock().monoMs - shownAt;
-            if (age < 0 || age > const Duration(minutes: 30).inMilliseconds || !identical(window, shownWindow)) return null;
+            if (age < 0 || age > const Duration(minutes: 30).inMilliseconds ||
+                !identical(window, shownWindow) || target.lastShownFollowupId != display.ticket.id) return null;
             try {
               return current() ? line : null;
             } on Object {

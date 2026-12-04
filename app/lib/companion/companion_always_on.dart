@@ -612,6 +612,8 @@ class _ResidentUi
   @override
   bool presentFollowup(CompanionInitiativeDisplay display, String line) => false;
   @override
+  String? get lastShownFollowupId => null;
+  @override
   void hideFollowup(String ticketId) {}
   @override
   bool canPresent(CompanionInitiativeTicket ticket) {

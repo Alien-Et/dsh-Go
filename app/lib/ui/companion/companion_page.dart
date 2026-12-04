@@ -284,7 +284,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   // What's on screen.
   final _bubbleWords = ValueNotifier<String?>(null);
   String? get _bubble => _bubbleWords.value;
-  set _bubble(String? text) => _bubbleWords.value = text;
+  set _bubble(String? text) {
+    if (text != null && text.isNotEmpty) lastShownFollowupId = null;
+    _bubbleWords.value = text;
+  }
+
+  @override
+  String? lastShownFollowupId;
   String? _bubbleReplyId;
   var _bubbleTextKey = GlobalKey();
   List<({String taskId, String placeName})> _lookupResults = const [];
@@ -802,6 +808,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     if (!mounted || !_attachment.isAttached) return false;
     _say(line, widgetLine: false);
     _memoryFollowupTicket = display.ticket.id;
+    lastShownFollowupId = display.ticket.id;
     return true;
   }
 
