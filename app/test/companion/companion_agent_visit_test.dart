@@ -435,6 +435,14 @@ class _Host extends ActiveHostController {
   HostRef build() => HostRef.local;
 }
 
+class _HeldPersona extends CompanionPersonaController {
+  _HeldPersona(this.wait);
+  final Future<void> Function() wait;
+
+  @override
+  Future<void> get ready => wait();
+}
+
 Future<void> _until(bool Function() done) async {
   for (var i = 0; i < 500 && !done(); i++) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -2977,21 +2985,84 @@ void main() {
     });
   }
 
+  for (final (words, op) in [('别看了', 'pause'), ('先别吵', 'mute')]) {
+    test('committed screen command takes effect during preparation: $op', () async {
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      Future<void> hold() {
+        entered.complete();
+        return release.future;
+      }
+      final visit = await _Visit.open([], extra: [
+        if (op == 'pause') companionPersonaProvider.overrideWith(() => _HeldPersona(hold)),
+      ]);
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final commands = <String>[];
+      messenger.setMockMethodCallHandler(_ScreenSamplePort.states, (_) async => null);
+      messenger.setMockMethodCallHandler(_ScreenSamplePort.phone, (call) async {
+        if (call.method == 'companionPhoneTools' && op == 'mute') await hold();
+        if (call.method != 'companionScreenState') return null;
+        final command = (call.arguments as Map?)?['op'];
+        if (command == 'pause' || command == 'mute') commands.add(command as String);
+        return {
+          'enabled': !commands.contains('pause'),
+          'resident_active': true,
+          if (commands.contains('mute')) 'muted_until_ms': DateTime.now().millisecondsSinceEpoch + 3600000,
+        };
+      });
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      Future<void>? submission;
+      try {
+        observer.start();
+        await _until(() => observer.state.value['resident_active'] == true);
+        expect(observer.state.value['enabled'], isTrue);
+        submission = visit.attachment.submit(words);
+        await entered.future.timeout(const Duration(seconds: 5));
+        expect(visit.userSource['text'], words);
+        expect(visit.attachment.preparing, isTrue);
+        if (op == 'pause') {
+          expect(observer.state.value['enabled'], isFalse);
+          release.completeError(StateError('persona preparation failed'));
+        } else {
+          expect(observer.state.value['muted_until_ms'], greaterThan(DateTime.now().millisecondsSinceEpoch));
+          visit.attachment.stop();
+          release.complete();
+        }
+        await submission;
+        expect(commands, [op]);
+        expect(visit.requests, isEmpty);
+        if (op == 'pause') expect(visit.ui.failures.single.retry, words);
+      } finally {
+        if (!release.isCompleted) release.complete();
+        await submission;
+        observer.dispose();
+        await pumpEventQueue();
+        messenger.setMockMethodCallHandler(_ScreenSamplePort.states, null);
+        messenger.setMockMethodCallHandler(_ScreenSamplePort.phone, null);
+        await visit.close();
+      }
+    });
+  }
+
   test('retrying a saved message keeps the time of the actual reply', () async {
+    const words = '先别吵';
     var elapsed = 100000;
     final visit = await _Visit.open([
       http.Response('Temporary model failure', 503),
       _message(words: '好，我们接着看。'),
     ], screenElapsedMilliseconds: () => elapsed);
+    final spoken = <String>[];
+    visit.agent.onScreenUserText = spoken.add;
     try {
-      await visit.attachment.submit(_raw);
+      await visit.attachment.submit(words);
       expect(visit.attachment.error, isNotNull);
       final source = visit.userSource;
       expect(visit.agent.lastUserReplyElapsedMs, 100000);
       elapsed += 120000;
-      await visit.attachment.submit(_raw);
+      await visit.attachment.submit(words);
       expect(visit.userSource, source, reason: 'the retry reuses the saved words');
       expect(visit.agent.lastUserReplyElapsedMs, 100000);
+      expect(spoken, [words], reason: 'only newly committed words reach the screen observer');
     } finally {
       await visit.close();
     }
