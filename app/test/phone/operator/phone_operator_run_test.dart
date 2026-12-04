@@ -108,6 +108,8 @@ void main() {
         ('tap', null, 'Clock', 'Clock', false, false),
         ('tap', 'Sent', null, 'Clock', false, false),
         ('tap', 'Sent', 'Clock', 'Clock', false, false),
+        ('tap', 'Sent', null, '按钮 Sent', false, false), // An old unquoted row can look like the required label.
+        ('tap', 'Sent', 'Clock', '按钮 Sent', false, false),
         ('tap', 'Sent', 'Sent', 'Sent', null, false),
         ('tap', 'Sent', 'Sent', 'Sent', true, false),
         ('tap', 'Next', 'Next', 'Next', true, false),
@@ -120,7 +122,9 @@ void main() {
         final tools = <String>[];
         String complete(String screen) => prefix == 'b' ? '$screen\n（树扫描完整；已读元素全列出）' : screen;
         final before = complete(start.replaceFirst('s1', '${prefix}1'));
-        final after = complete(page('${prefix}3', '  [1] 文本 $shown', 1));
+        final after = complete(shown == '按钮 Sent'
+            ? page('${prefix}3', '  [1] 按钮 Sent\n  [2] 文本 Clock', 2)
+            : page('${prefix}3', '  [1] 文本 $shown', 1));
         final adapter = PhoneOperatorLegacy(supportsRun: true, supportsVerificationWait: true,
           call: (name, args) async {
             tools.add(name);
@@ -156,6 +160,57 @@ void main() {
       }
     });
   }
+
+  test('gone recovery needs the original native wait condition and its complete same-route post-screen', () async {
+    final name = '${List.filled(59, '甲').join()}草稿「"待发"」';
+    final condition = {'gone': {'text': name}};
+    final clipped = '${List.filled(59, '甲').join()}…';
+    for (final background in [false, true]) {
+      final prefix = background ? 'b' : 's';
+      String screen(int id, String label) =>
+          "${page('$prefix$id', '  [1] 文本 $label', 1)}${background ? '\n（树扫描完整；已读元素全列出）' : ''}";
+      for (final state in ['verified', 'clipped', 'no-post', 'withdrawn', 'partial', 'old-bridge']) {
+        var rounds = 0;
+        var writes = 0;
+        var elapsed = Duration.zero;
+        final native = PhoneOperatorLegacy(supportsRun: true, supportsVerificationWait: state != 'old-bridge',
+          now: () => elapsed, sleep: (delay) async { elapsed += delay; },
+          call: (tool, args) async {
+            if (tool == 'screen') return PhoneOperatorToolOutput(screen(2, clipped));
+            final action = (args['steps'] as List).single['do'] as String;
+            if (action == 'tap' || action == 'key') {
+              writes++;
+              return writes == 1
+                  ? result(action, null, outcome: 'expect_failed', completed: false, expectMetAtDispatch: false)
+                  : result(action, screen(4, '已保存'));
+            }
+            expect(tool, 'observeForVerification');
+            expect(action, 'wait');
+            final after = state == 'partial'
+                ? '${screen(3, clipped)}\n提示：部分窗口或元素读不到'
+                : screen(3, clipped);
+            final output = result(action, after, outcome: state == 'clipped' ? 'expect_failed' : 'done',
+                postScreenConfirmed: state != 'no-post');
+            if (state != 'withdrawn') return output;
+            return PhoneOperatorToolOutput('', readRestricted: true, planResult: output.planResult);
+          },
+        );
+        await runPhoneOperator(goal: 'check a quoted draft', initialScreen: PhoneOperatorScreen(screen(1, name)),
+          cancellation: PhoneOperatorCancellation(), execute: native.execute, maxSteps: 5,
+          timeBudget: const Duration(seconds: 2), request: (_, _, _) {
+            rounds++;
+            final command = switch (rounds) {
+              1 => {'do': 'tap', 'on': {'text': name}, 'expect': condition},
+              2 => {'do': 'wait', 'until': condition, 'timeout_ms': 1},
+              _ => {'do': 'key', 'key': 'home'},
+            };
+            return Stream.value('${jsonEncode(command)}\n${rounds == 3 ? '{"handoff":"checked"}' : ''}\n');
+          },
+        );
+        expect(writes, state == 'verified' ? 2 : 1, reason: '$prefix / $state');
+      }
+    }
+  });
 
   test('an incomplete write row cannot authorize recovery from a native refusal', () async {
     for (final state in ['denied', 'sensitive', 'stopped']) {
