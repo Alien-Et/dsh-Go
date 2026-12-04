@@ -165,9 +165,10 @@ def validate(events, cases):
     return runs
 
 
-def read_events(path):
+def _read_history(path):
+    """Return the original JSONL bytes and the events parsed from them."""
     if not path.exists():
-        return []
+        return b"", []
     require(path.stat().st_size <= MAX_FILE, "log_too_large")
     data = path.read_bytes()
     require(not data or data.endswith(b"\n"), "incomplete_last_line")
@@ -178,6 +179,11 @@ def read_events(path):
             events.append(parse(line))
         except Invalid as error:
             raise Invalid(f"line_{number}:{error}") from None
+    return data, events
+
+
+def read_events(path):
+    _, events = _read_history(path)
     return events
 
 
@@ -194,13 +200,12 @@ def record_many(path, additions, cases):
     except FileExistsError:
         raise Invalid("writer_locked") from None
     try:
-        events = read_events(path)
+        previous, events = _read_history(path)
         validate(events + additions, cases)
         lines = [json.dumps(event, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
                  for event in additions]
         require(all(0 < len(line) <= MAX_LINE for line in lines), "invalid_line_size")
         data = b"".join(line + b"\n" for line in lines)
-        previous = path.read_bytes() if path.exists() else b""
         require(len(previous) + len(data) <= MAX_FILE, "log_too_large")
         # Keep history byte-for-byte. A short write or failed flush only damages the staging file.
         with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, prefix="." + path.name + ".",

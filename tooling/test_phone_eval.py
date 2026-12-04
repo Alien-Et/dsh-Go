@@ -273,6 +273,19 @@ class PhoneEvalTest(unittest.TestCase):
             with self.assertRaisesRegex(ev.Invalid, "writer_locked"): ev.record(path, self.start(), self.cases)
             self.assertEqual(path.read_bytes(), before)
 
+    def test_append_reads_and_preserves_the_same_history_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "runs.jsonl"
+            start = self.start(case_id="write-draft-tune")
+            previous = json.dumps(start, separators=(", ", ": ")).encode() + b"\r\n"
+            path.write_bytes(previous)
+            check = self.event(start, 1, "check", check_id="draft-saved", result="pass", evidence="simulation")
+            with mock.patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as reads:
+                ev.record(path, check, self.cases)
+            reads.assert_called_once_with(path)
+            self.assertTrue(path.read_bytes().startswith(previous))
+            self.assertEqual(ev.read_events(path), [start, check])
+
     def test_counter_batch_validates_every_event_before_appending(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "runs.jsonl"
