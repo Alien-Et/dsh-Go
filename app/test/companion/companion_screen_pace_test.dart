@@ -618,15 +618,20 @@ void main() {
     }
   }
 
-  for (final (words, op) in [('别看了', 'pause'), ('先别吵', 'mute')]) {
-    testWidgets('an earlier read cannot confirm a later $op', (tester) async {
+  for (final (words, op, earlier) in [
+    ('别看了', 'pause', 'refresh'), ('先别吵', 'mute', 'refresh'),
+    ('别看了', 'pause', 'cost'), ('先别吵', 'mute', 'cost'),
+    ('别看了', 'pause', 'unmute'), ('先别吵', 'mute', 'configure'),
+    ('别看了', 'pause', 'request_projection'), ('先别吵', 'mute', 'request_usage_access'),
+  ]) {
+    testWidgets('an earlier $earlier reply cannot confirm a later $op', (tester) async {
       const phone = MethodChannel('dsh/phone');
       const states = MethodChannel('dsh/companion_screen/state');
       final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      final get = Completer<Map<String, Object?>>();
+      final pendingState = Completer<Map<String, Object?>>();
       final command = Completer<Map<String, Object?>>();
       final deadline = DateTime.now().millisecondsSinceEpoch + 3660000;
-      var gets = 0;
+      var stateCalls = 0;
       var samples = 0;
       var probes = 0;
       Map<String, Object?> snapshot(int generation, {bool quiet = false}) => {
@@ -646,7 +651,7 @@ void main() {
         }
         if (call.method != 'companionScreenState') return null;
         final operation = (call.arguments as Map?)?['op'];
-        if (operation == null) { gets++; return get.future; }
+        if ((operation ?? 'refresh') == earlier) { stateCalls++; return pendingState.future; }
         if (operation == op) return command.future;
         return snapshot(1);
       });
@@ -661,15 +666,27 @@ void main() {
       try {
         observer.start();
         await tester.pump();
-        final refresh = observer.refresh();
+        final Future<void>? reply;
+        if (earlier == 'cost') {
+          agent.onScreenCost!('prior-screen-request', 1000, .25);
+          reply = null;
+        } else {
+          reply = switch (earlier) {
+            'unmute' => observer.unmute(),
+            'configure' => observer.configure(frequency: 'live'),
+            'request_projection' => observer.requestProjection(),
+            'request_usage_access' => observer.requestUsageAccess(),
+            _ => observer.refresh(),
+          };
+        }
         await tester.pump();
-        expect(gets, 1);
+        expect(stateCalls, 1);
         final readBeforeCommand = snapshot(2, quiet: true);
         final restoredBeforeCommand = snapshot(3);
         agent.onScreenUserText!(words);
         await tester.pump();
-        get.complete(readBeforeCommand);
-        await refresh;
+        pendingState.complete(readBeforeCommand);
+        if (reply != null) await reply;
         await tester.pump();
         await event(restoredBeforeCommand);
         await tester.pump(const Duration(seconds: 2));
@@ -683,10 +700,10 @@ void main() {
         await tester.pump(const Duration(seconds: 2));
         expect(quiet(), isFalse);
         expect(samples, 1, reason: 'native watching can resume after the current command is confirmed');
-        expect(gets, 1);
+        expect(stateCalls, 1);
       } finally {
         if (!command.isCompleted) command.complete(snapshot(4));
-        if (!get.isCompleted) get.complete(snapshot(2));
+        if (!pendingState.isCompleted) pendingState.complete(snapshot(2));
         observer.dispose();
         await tester.pump();
         agent.dispose();
