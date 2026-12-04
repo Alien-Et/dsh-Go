@@ -161,6 +161,45 @@ void main() {
     });
   }
 
+  for (final editor in ['pin', 'save']) {
+    test('an owner $editor keeps a resumed extraction from repeating the same screen fact', () {
+      final source = show('screen::pinned', character);
+      final original = remember(start(character), 'original', source, firstFact);
+      expect(original.applied, isTrue);
+      reopen();
+
+      final row = store.cards().single;
+      final id = original.targetId!;
+      final revision = row['row_rev']! as int;
+      if (editor == 'pin') {
+        store.setPinned(id: id, expectedRowRev: revision, pinned: true);
+      } else {
+        store.saveManual(
+          CompanionMemory(
+            id: id, text: firstFact, kind: 'episode', keywords: row['keywords']! as List<String>, pinned: true,
+          ),
+          expectedRowRev: revision, currentValueChange: false, realityKnown: true,
+        );
+      }
+      reopen();
+
+      final turn = start(character);
+      final replay = store.applyAgentMemoryTool(
+        turnId: turn, callId: 'retry', toolName: 'remember',
+        input: {'sources': [source], 'collection': 'our_story', 'kind': 'episode', 'text': firstFact},
+      );
+      expect(replay.applied, isTrue);
+      expect(replay.changedCardIds, isEmpty);
+      final another = remember(turn, 'other-fact', source, secondFact);
+      expect(another.changedCardIds, hasLength(1));
+      store.finishAgentMaintenance(turnId: turn, complete: true);
+      reopen();
+      expect(store.cards().map((row) => row['text']), unorderedEquals([firstFact, secondFact]));
+      expect(store.cards().singleWhere((row) => row['id'] == id)['pinned'], isTrue);
+      expect(store.messages().single['extraction_state'], 'done');
+    });
+  }
+
   for (final action in ['edit', 'delete']) {
     test('retry after an owner $action keeps their decision and accepts independent evidence', () {
       final source = show('screen::episode', character);
