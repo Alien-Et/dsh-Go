@@ -1586,7 +1586,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val beforeImage: ImageObservation
         var dispatchObservation: ScreenObservation
         var nativeSecretPath: Boolean
-        var contentRevision = clock.contentRevision
+        var coordinateRevision = clock.coordinateRevision
         var verificationShot: Shot? = null
         var renewalSources: Set<String>? = null
         var renewalEvents = clock.count
@@ -1644,7 +1644,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (abortGen != gen || !published() || !availability().ok ||
                 !image.isFresh(now) && !renewedImageCurrent(now)) false
             else {
-                val revision = clock.contentRevision
+                val revision = clock.coordinateRevision
                 var rechecked = false
                 val recheck = {
                     rechecked = true
@@ -1675,19 +1675,19 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                                 dispatchObservation = beforeRuntimeDispatch(fresh, current, observeDispatch = true,
                                     wait = waitScope?.request)
                                 sources = currentSources
-                                contentRevision = revision
-                                clock.contentRevision == revision
+                                coordinateRevision = revision
+                                clock.coordinateRevision == revision
                             }
                         } finally { fresh.recycle() }
                     }
                 }
                 val checked = visual.revalidateCoordinates(transitions, image.readableTree, recheck)
                 if (checked == null) false
-                else if (!rechecked && revision != contentRevision && !recheck()) false
+                else if (!rechecked && revision != coordinateRevision && !recheck()) false
                 else {
                     dispatchScope = visual.currentScope()
                     transitions = checked
-                    clock.contentRevision == contentRevision
+                    clock.coordinateRevision == coordinateRevision
                 }
             }
         }
@@ -1698,7 +1698,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 val originalFresh = image.isFresh(now)
                 published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
                     (originalFresh || renewedImageCurrent(now) && renewalEvents == clock.count) &&
-                    clock.contentRevision == contentRevision &&
+                    clock.coordinateRevision == coordinateRevision &&
                     (!(secretPath || nativeSecretPath) || lifted.secretFields) &&
                     visual.isCurrent(dispatchScope, transitions) &&
                     actionSourcesAllowed(if (originalFresh) sources else sources + renewalSources.orEmpty())
