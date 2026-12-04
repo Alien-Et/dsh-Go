@@ -63,7 +63,8 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
   }
 
   /// One classification attempt. Screen text/pixels are data, never a user
-  /// source or tool grant; an image failure never retries as a text request.
+  /// source or tool grant. An unusable image reply may use this observation's
+  /// text, with its own physical receipt and another live observation check.
   Future<CompanionScreenClassification?> classifyScreen({
     required Map<String, Object?> context,
     CompanionScreenVisionRoute? vision,
@@ -86,6 +87,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       return null;
     }
     final generation = ++_asideGeneration;
+    final onVisionResult = onScreenVisionResult;
     final visitCurrent = visit.captureCurrent();
     final role = visit.characterId;
     final originalUserTime = visit.lastUserInteractionAt;
@@ -128,33 +130,52 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
         '像在旁边一起看的朋友，用你自己的口吻，可以吐槽、调侃、关心。实在没什么可说时quip为空。'
         '说具体的，点名屏幕上的一个细节，别只说“在看视频呀”。saw写这句针对的人名、标题、台词、数字或画面，不猜看不到的内容。'
         'your_recent_screen_lines里的answered表示对方随后接过话；连着几句没接，就换个说法或自言自语，别一直提问。'
+        '相关的共同回忆可以接你们聊过的旧梗，合适时自然提一句，不必每次都提；不合画面就不用。'
         'your_recent_screen_lines是你最近看屏已经说过的话，minutes_ago是几分钟前：$companionScreenRepeatRule$companionScreenStaticRule'
         '不剧透。密码、验证码、银行和支付页这类敏感内容不念出来，也不写进quip或saw。'
         '${owner.relationshipContext(role)}\n${selected.block}\n'
         '${jsonEncode({'local_time': '${sampled.data['localTime']} 星期$weekday'})}';
-    // Her own screen lines go to either route; the picture route never gets
-    // the private conversation.
-    final lately = _recentScreenInput(owner, role, now: stamp.wallMs);
+    // Both routes keep ordinary conversation even after many screen lines.
+    final now = stamp.wallMs;
+    final lately = _recentScreenInput(owner, role, now: now);
+    final history = owner.store.modelMessages(
+      sessionId: owner.store.lightSessionId,
+      characterId: role,
+      limit: 8,
+      screenLimit: 1,
+    );
+    final input = jsonEncode({
+      'screen_observation': context,
+      'recent_conversation': [
+        for (final row in history)
+          {
+            'role': row['role'],
+            'text': row['text'],
+            'minutes_ago': now > (row['said_at_utc']! as int) ? (now - (row['said_at_utc']! as int)) ~/ 60000 : 0,
+          },
+      ],
+      if (lately.isNotEmpty) 'your_recent_screen_lines': lately,
+    });
     if (image != null) {
       if (vision == null || !vision.available || isCurrentObservation == null) return null;
-      return _classifyScreenImage(
+      final result = await _classifyScreenImage(
         owner: owner,
         vision: vision,
         image: image,
         system: system,
-        input: jsonEncode({'screen_observation': context, if (lately.isNotEmpty) 'your_recent_screen_lines': lately}),
+        input: input,
         current: current,
         isCurrentObservation: isCurrentObservation,
       );
+      if (!result.attempted || !current()) return null;
+      try {
+        if (!await isCurrentObservation() || !current()) return null;
+      } on Object {
+        return null;
+      }
+      onVisionResult?.call(result.classification != null);
+      if (result.classification != null) return result.classification;
     }
-    final history = owner.store.modelMessages(sessionId: owner.store.lightSessionId, characterId: role, limit: 6);
-    final input = jsonEncode({
-      'screen_observation': context,
-      'recent_conversation': [
-        for (final row in history) {'role': row['role'], 'text': row['text']},
-      ],
-      if (lately.isNotEmpty) 'your_recent_screen_lines': lately,
-    });
     // The same model route as her screen asides: the Host in Full mode, the
     // phone's model in Light. No usable route is the only reason to skip.
     final CompanionMemoryTransport? transport;
@@ -185,6 +206,9 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     final request = _asideRequest = CompanionAgentModelRequest(id);
     owner.retainReceipt(request.settled.future);
     try {
+      // The image receipt has settled before reserving this text request. A
+      // native change during route lookup must still prevent its dispatch.
+      if (image != null && (!await isCurrentObservation!() || !live())) return null;
       final message = await route.readAgent(
         request: request,
         system: system,
@@ -238,7 +262,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     }
   }
 
-  Future<CompanionScreenClassification?> _classifyScreenImage({
+  Future<({CompanionScreenClassification? classification, bool attempted})> _classifyScreenImage({
     required CompanionMemoryOwner owner,
     required CompanionScreenVisionRoute vision,
     required CompanionScreenImage image,
@@ -247,17 +271,28 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     required bool Function() current,
     required Future<bool> Function() isCurrentObservation,
   }) async {
-    final text = await _visionText(
-      owner: owner,
-      vision: vision,
-      image: image,
-      system: system,
-      input: input,
-      maxTokens: 220,
-      current: current,
-      stillShown: isCurrentObservation,
+    var attempted = false;
+    final String? text;
+    try {
+      text = await _visionText(
+        owner: owner,
+        vision: vision,
+        image: image,
+        system: system,
+        input: input,
+        maxTokens: 220,
+        current: current,
+        stillShown: isCurrentObservation,
+        onAttempt: () => attempted = true,
+      );
+    } on Object {
+      return (classification: null, attempted: attempted);
+    }
+    final decoded = text == null ? null : _screenJson(text, vision.selection);
+    return (
+      classification: decoded != null && CompanionScreenReading.parse(decoded.reading) != null ? decoded : null,
+      attempted: attempted,
     );
-    return text == null ? null : _screenJson(text, vision.selection);
   }
 
   /// The person asked her to look at one of their photos: it goes to the same
@@ -309,6 +344,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     required int maxTokens,
     required bool Function() current,
     Future<bool> Function()? stillShown,
+    void Function()? onAttempt,
     _CompanionAgentRun? turn,
   }) async {
     final aside = turn == null;
@@ -352,6 +388,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     var terminal = 'not_sent';
     try {
       if (!await live()) return null;
+      onAttempt?.call();
       final result = await vision.client.callCompanionScreen(
         capability,
         requestId: id,

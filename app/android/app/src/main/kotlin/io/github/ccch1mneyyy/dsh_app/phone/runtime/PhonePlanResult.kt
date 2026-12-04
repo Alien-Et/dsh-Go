@@ -67,6 +67,8 @@ data class PlanStepResult(
     internal val targetRecordable: Boolean = true,
     /** Dispatch facts used only for parameter labels, never action or condition literals. */
     internal val inputLabelSources: List<io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources.Fact> = emptyList(),
+    /** Only a selector replaced from a dispatch capture; null keeps the original request binding. */
+    internal val resolvedReadPackages: Set<String>? = null,
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "step" to step, "do" to action, "resolved" to resolved?.toJson(),
@@ -90,12 +92,21 @@ data class PhonePlanResult(
     val message: String? = null,
     /** Final collected-source check denied disclosure; false is not a disclosure grant. */
     internal val sourceReadDenied: Boolean = false,
+    /** Parser adjustments, separate from execution evidence and action messages. */
+    val warnings: List<String> = emptyList(),
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "outcome" to outcome.wire, "stopped_at" to stoppedAt, "candidates" to candidates.map { it.toJson() },
         "screen" to screen, "steps" to steps.map { it.toJson() },
-    ).apply { if (message != null) put("message", message) }
+    ).apply {
+        if (message != null) put("message", message)
+        if (warnings.isNotEmpty()) put("warnings", warnings)
+    }
 }
+
+// l10n:keep agent tool result
+internal fun planWarningText(warnings: List<String>): String =
+    if (warnings.isEmpty()) "" else "计划参数已调整：${warnings.joinToString("；")}"
 
 fun PlanSelector.toJson(): Map<String, Any?> = when (this) {
     is PlanSelector.Id -> linkedMapOf("screen" to screen, "id" to id)
