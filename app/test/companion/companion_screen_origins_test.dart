@@ -120,7 +120,7 @@ void main() {
       await origins.ready;
       List<String> selected(List<MemoryRow> rows) => [
         for (final row in origins.select(archive: store.archive['id'] as String, role: role, session: session,
-            host: room.host, possibleHosts: room.possible, rows: rows)) row['id'] as String,
+            host: room.host, possibleHosts: room.possible, rows: rows, store: store)) row['id'] as String,
       ];
       final expected = room.host == a ? [first] : [legacy];
       expect(selected(store.modelMessages(characterId: role, idPrefix: 'screen:$session:')), expected);
