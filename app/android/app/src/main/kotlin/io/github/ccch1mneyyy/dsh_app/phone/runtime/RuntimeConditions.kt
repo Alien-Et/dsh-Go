@@ -17,7 +17,7 @@ internal object RuntimeConditions {
         is PlanCondition.Gone -> when (val found = resolve(condition.selector, current)) {
             is SelectorResolution.Found -> ConditionCheck.Pending
             is SelectorResolution.Ambiguous -> if (found.scope) ConditionCheck.Ambiguous(found.candidates) else ConditionCheck.Pending
-            SelectorResolution.NotFound -> {
+            SelectorResolution.NotFound -> if (current.mayOmitScope(condition.selector)) ConditionCheck.Pending else {
                 val origins = nativeOrigins[condition.selector]
                     ?: selectorFrames.mapNotNull { NativeGoneConditions.capture(condition.selector, it) }
                 met(condition.selector !in knownOcrSelectors && !ocrSelector(condition.selector, selectorFrames + current) &&
