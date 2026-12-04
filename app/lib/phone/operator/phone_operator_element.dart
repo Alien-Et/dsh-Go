@@ -69,24 +69,50 @@ class PhoneOperatorElement {
     return null;
   }
 
-  static String? _legacyInputEvidence(String body, int end, String? fragment, String? actionLabel) {
+  static final _legacyInputStates = RegExp(r'(?:^· | · )(?:空(?: · 已聚焦)?(?: · 不可用)?|已聚焦(?: · 不可用)?|不可用)$');
+
+  static String? _legacyInputEvidence(String raw, String? fragment) {
+    const inputRole = '输入框';
+    const inputPrefix = '$inputRole ';
     final readings = <(String, String)>[];
-    for (var opening = 0; opening < end && opening <= nativeLabelCap + 1; opening++) {
-      if (body[opening] != '"' || opening > 0 && body[opening - 1] != ' ') continue;
-      final length = end - opening - 1;
-      if (length <= 0 || length > nativeLabelCap || body[opening + 1] == ' ' || body[end - 1] == ' ') continue;
-      final label = body.substring(0, opening == 0 ? 0 : opening - 1);
-      final value = body.substring(opening + 1, end);
-      if (mayBeClipped(label, background: false) || mayBeClipped(value, background: false)) return null;
-      readings.add((label, value));
+    if (raw == inputRole || raw.startsWith(inputPrefix)) {
+      final maxLength = nativeLabelCap * 2 + ' "" 已聚焦 · 不可用'.length;
+      if (raw.length > inputPrefix.length + maxLength) return null;
+      final body = raw == inputRole ? '' : raw.substring(inputPrefix.length);
+      // A no-value input prints its name followed by zero or more native states.
+      // The earliest feasible suffix gives the shortest possible actual name.
+      final states = _legacyInputStates.firstMatch(body);
+      final name = body.substring(0, states?.start ?? body.length);
+      if (name.length <= nativeLabelCap) readings.add((name, ''));
+
+      // Only the bare input role can carry a value. Its legacy quotes were
+      // unescaped, so every opening the native cap permits must be considered.
+      final end = _legacyInputEnd.firstMatch(body)?.start;
+      if (end != null) {
+        for (var opening = 0; opening < end && opening <= nativeLabelCap + 1; opening++) {
+          if (body[opening] != '"' || opening > 0 && body[opening - 1] != ' ' || opening == 1) continue;
+          final length = end - opening - 1;
+          if (length <= 0 || length > nativeLabelCap || body[opening + 1] == ' ' || body[end - 1] == ' ') continue;
+          final label = body.substring(0, opening == 0 ? 0 : opening - 1);
+          readings.add((label, body.substring(opening + 1, end)));
+        }
+      }
+    } else if (raw.contains('，不可代填)')) {
+      // The parenthesized native password and secret roles never expose a value.
+      return null;
     }
 
-    // An input with no content can print its entire name without quotes.
-    if (readings.isEmpty && body.length <= nativeLabelCap) readings.add((body, ''));
-    // A child can also supply a role-looking label to an action with no role.
-    // Every later feasible separator only makes that same label longer.
-    if (actionLabel != null) readings.add((actionLabel, ''));
-    if (readings.isEmpty) return null;
+    // A child can supply a role-looking label to an action with no role.
+    final actionLabel = _legacyActionLabel(raw);
+    if (actionLabel != null) {
+      readings.add((actionLabel, ''));
+    } else if (raw.length <= nativeLabelCap) {
+      readings.add((raw, ''));
+    }
+    if (readings.isEmpty ||
+        readings.any((pair) => mayBeClipped(pair.$1, background: false) || mayBeClipped(pair.$2, background: false))) {
+      return null;
+    }
     bool common(String part) => readings.every((pair) => pair.$1.contains(part) || pair.$2.contains(part));
     if (fragment != null) return common(fragment) ? fragment : '';
     // For an exact source row, one visible character in every reading suffices.
@@ -142,27 +168,11 @@ class PhoneOperatorElement {
         // The clipped label may precede a short, app-provided state description.
         final rawLabel = row.firstMatch(content)?[5] ?? '';
         if (_clippedLegacyLabel(label) || _clippedLegacyLabel(rawLabel)) return null;
-        // Only a bare input role can have a value. All real parenthesized
-        // input roles carry the protected-field marker in the physical row.
-        if (element.role == '输入框' && rawLabel.startsWith('输入框(')) {
-          if (rawLabel.contains('，不可代填)')) return null;
-          final actionLabel = _legacyActionLabel(rawLabel);
-          if (actionLabel == null && rawLabel.length > nativeLabelCap) return null;
-          fields.add(actionLabel ?? rawLabel);
+        if (element.role == '输入框') {
+          final confirmed = _legacyInputEvidence(rawLabel, fragment);
+          if (confirmed == null) return null;
+          if (confirmed.isNotEmpty) fields.add(confirmed);
           continue;
-        }
-        const inputPrefix = '输入框 ';
-        if (element.role == '输入框' && rawLabel.startsWith(inputPrefix) && rawLabel.contains('"')) {
-          final maxLength = nativeLabelCap * 2 + ' "" 已聚焦 · 不可用'.length;
-          if (rawLabel.length - inputPrefix.length > maxLength) return null;
-          final body = rawLabel.substring(inputPrefix.length);
-          final end = _legacyInputEnd.firstMatch(body);
-          if (end != null) {
-            final confirmed = _legacyInputEvidence(body, end.start, fragment, _legacyActionLabel(rawLabel));
-            if (confirmed == null) return null;
-            if (confirmed.isNotEmpty) fields.add(confirmed);
-            continue;
-          }
         }
         if (label.startsWith('· ')) label = '';
         final separator = label.indexOf(' · ');
