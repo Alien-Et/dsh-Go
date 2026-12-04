@@ -4923,7 +4923,7 @@ void main() {
         reason: 'the same stored revision is consumed, beyond the current UI opportunity as well');
   });
 
-  for (final outcome in ['shown', 'declined', 'corrected']) {
+  for (final outcome in ['shown', 'declined', 'corrected', 'forgotten', 'restarted', 'expired']) {
     test('answer to a screen story followup carries her exact displayed wording: $outcome', () async {
       SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': true});
       const wording = '刚才想到个暗号，我们把那段叫作蓝门牌邮局怎么样？';
@@ -4940,7 +4940,7 @@ void main() {
         }),
       );
       final visit = await _Visit.open(
-        [_message(words: '我们接着说。')],
+        [_message(words: '我们接着说。'), _message(words: '好呀。')],
         roomUi: room,
         clock: () => CompanionInitiativeClock(wallMs: wall, monoMs: mono),
         memoryTransport: () => transport,
@@ -4970,12 +4970,26 @@ void main() {
           text: '昨天一起看的是白帆。', kind: 'episode', keywords: const []),
           expectedRowRev: story['row_rev']! as int, currentValueChange: true, realityKnown: true);
         visit.memory.changed();
+      } else if (outcome == 'forgotten') {
+        visit.memory.store.deleteCard(id: story['id']! as String, expectedRowRev: story['row_rev']! as int);
+        visit.memory.changed();
+      } else if (outcome == 'restarted') {
+        await visit.attachment.restart();
+      } else if (outcome == 'expired') {
+        mono += const Duration(minutes: 31).inMilliseconds;
+        wall += const Duration(minutes: 31).inMilliseconds;
       }
       await visit.attachment.submit(answer);
       expect(visit.attachment.error, isNull);
       final request = jsonEncode(visit.requests.single);
       expect(request, contains(answer));
       expect(request, outcome == 'shown' ? contains(wording) : isNot(contains(wording)));
+      if (outcome == 'shown') {
+        expect(jsonEncode(_context(visit.requests.single)), contains(wording));
+        await visit.attachment.submit('换件事情说吧。');
+        expect(visit.requests, hasLength(2));
+        expect(jsonEncode(visit.requests.last), isNot(contains(wording)));
+      }
       expect(visit.memory.store.messages().where((row) => row['role'] == 'user').map((row) => row['text']),
           isNot(contains(wording)), reason: 'her own words cannot become a user source');
     });
