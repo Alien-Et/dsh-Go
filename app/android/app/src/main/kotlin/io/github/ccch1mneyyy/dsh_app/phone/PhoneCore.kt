@@ -1401,14 +1401,17 @@ class PhoneCore(
                     }
                 }
                 val observed = if (driver == null) RuntimeDriverResult(invoke()) else driver.withRuntimeWait(request, ::invoke)
+                // A trailing partial read may still need the write receipt this collection replaces.
+                if (!legacy && action is PlanAction.Collect)
+                    lastOut?.let { rememberReceipt(it, input = it.inputPackage != null) }
                 val out = observed.value.also { lastOut = it }
                 if (out.candidates.isNotEmpty()) candidateSources.set(out.readSources)
                 // MAIN open returns success only after the system has returned its launch receipt.
                 val mainOpenReceipt = action is PlanAction.Open && plan.screen == PhoneScreen.MAIN && !out.error
                 collectedSources += out.readSources
                 out.inputPackage?.let(inputSources::add)
-                // A later read may need this receipt after another dispatch replaces lastOut.
-                rememberReceipt(out, input = action is PlanAction.Type)
+                if (action is PlanAction.Type || out.decision == "timeout" || out.decision == "stopped")
+                    rememberReceipt(out, input = action is PlanAction.Type)
                 returnedCollectionPolicy = out.readPolicy.takeIf { legacy && action is PlanAction.Collect }
                 val policy = returnedCollectionPolicy ?: env.policies()
                 val actual = finalFrame(out.screen, policy)
