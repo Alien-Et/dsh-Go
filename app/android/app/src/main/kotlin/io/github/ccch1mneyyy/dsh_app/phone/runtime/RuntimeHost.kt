@@ -26,21 +26,24 @@ data class RuntimeFrame(
     internal fun withoutOcrTargets(shown: ScreenSnapshot = snapshot): RuntimeFrame {
         val removed = formatted.elements.filter { it.coordinate != null }
         val ocrTexts = formatted.readOnlyOcrTexts + removed.mapNotNull { it.ocrText }
-        val retained = snapshot.ocrPublication?.takeIf {
-            it.sameText(snapshot) && (shown.text == it.readOnlyText || shown.text.startsWith(it.readOnlyText + "\n"))
-        }
+        fun retains(block: String): Boolean = shown.id == snapshot.id && shown.text.startsWith(block) &&
+            (shown.text.length == block.length || shown.text.getOrNull(block.length) == '\n')
+        val publication = snapshot.ocrPublication?.takeIf { it.sameText(snapshot) }
         val readOnly = when {
-            retained != null -> retained.readOnlyOcrTexts
+            publication != null && retains(publication.readOnlyText) -> publication.readOnlyOcrTexts
             snapshot.ocrPublication == null && shown.id == snapshot.id && shown.text == snapshot.text ->
                 formatted.readOnlyOcrTexts
             else -> emptyList()
         }
-        if (removed.isEmpty() && readOnly == formatted.readOnlyOcrTexts) return copy(snapshot = shown)
+        val nativeBlock = if (snapshot.ocrPublication == null) snapshot.text else publication?.nativeText
+        val nativeRead = formatted.nativeRead?.takeIf { !nativeBlock.isNullOrEmpty() && retains(nativeBlock) }
+        if (removed.isEmpty() && readOnly == formatted.readOnlyOcrTexts && nativeRead === formatted.nativeRead)
+            return copy(snapshot = shown)
         return copy(snapshot = shown,
             unpublishedOcrTexts = unpublishedOcrTexts + (ocrTexts.toSet() - readOnly.toSet()),
             formatted = FormattedScreen(shown.text,
                 formatted.elements.filter { it.coordinate == null }, formatted.textNodes, formatted.poorTree,
-                formatted.keys - removed.map { it.key }.toSet(), formatted.hidden, readOnly))
+                formatted.keys - removed.map { it.key }.toSet(), formatted.hidden, readOnly, nativeRead))
     }
 }
 
