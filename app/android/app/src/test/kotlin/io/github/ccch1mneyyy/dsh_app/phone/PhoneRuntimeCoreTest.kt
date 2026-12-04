@@ -2838,6 +2838,83 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun interruptedStandaloneLiteralInputKeepsOnlyAcknowledgedActions() {
+        for (screen in PhoneScreen.entries) for (failAt in 1..2) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(button("private_search_label"))
+            f.afterAction = {
+                if (f.actions.size == failAt) {
+                    f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+                    throw InterruptedException("private exception detail")
+                }
+                driver.nodes = listOf(input(hint = "private_editor"))
+            }
+            val out = f.core.call(PhoneToolCatalog.TYPE, mapOf("background" to (screen == PhoneScreen.BACKGROUND),
+                "target_text" to "private_search_label", "text" to "private_value"))
+            assertTrue(out.text, out.isError)
+            assertEquals(failAt, f.actions.size)
+            assertEquals(out.text, failAt == 2, out.text.contains("输入前的点击已获系统确认"))
+            assertFalse(out.text, out.text.contains("输入操作已获系统确认"))
+            assertFalse(out.text, out.text.contains("private"))
+            if (failAt == 2) {
+                val plan = checkNotNull(out.nativePlanResult)
+                assertEquals(PlanOutcome.STOPPED, plan.outcome)
+                assertEquals(1, plan.stoppedAt)
+                assertFalse(plan.steps.single().completed)
+                assertNull(plan.screen)
+                assertTrue(plan.candidates.isEmpty())
+                assertFalse(plan.toJson().toString().contains("private"))
+            }
+        }
+    }
+
+    @Test fun callerInterruptionDuringInputOrDismissalPublishesOnlyTheReturnedSystemReceipts() {
+        for (screen in PhoneScreen.entries) for (stopAt in 2..3) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(button("private_search_label"))
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val caller = AtomicReference<Thread>()
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                f.afterAction = { action ->
+                    if (f.actions.size == stopAt) {
+                        entered.countDown()
+                        while (release.count != 0L) {
+                            try { release.await() } catch (_: InterruptedException) { /* Driver has not returned. */ }
+                        }
+                    } else if (action is PhoneAction.Type) {
+                        driver.nodes = listOf(input(text = "private_value"), button("Skip", 220, "sample.app:id/skip"))
+                    } else driver.nodes = listOf(input(hint = "private_editor"))
+                }
+                val future = pool.submit<ToolOutput> {
+                    caller.set(Thread.currentThread())
+                    f.core.call(PhoneToolCatalog.TYPE, mapOf("background" to (screen == PhoneScreen.BACKGROUND),
+                        "target_text" to "private_search_label", "text" to "private_value"))
+                }
+                assertTrue("Did not reach action $stopAt on $screen", entered.await(5, TimeUnit.SECONDS))
+                f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+                f.tasks.stop("user stopped")
+                checkNotNull(caller.get()).interrupt()
+                val out = future.get(5, TimeUnit.SECONDS)
+                assertTrue(out.text, out.isError)
+                assertEquals(1L, release.count)
+                assertEquals(stopAt, f.actions.size)
+                assertTrue(out.text, out.text.contains("输入前的点击已获系统确认"))
+                assertEquals(out.text, stopAt == 3, out.text.contains("输入操作已获系统确认"))
+                val plan = checkNotNull(out.nativePlanResult)
+                assertEquals(PlanOutcome.STOPPED, plan.outcome)
+                assertEquals(stopAt == 3, plan.steps.single().completed)
+                assertNull(plan.screen)
+                assertNull(plan.steps.single().resolved)
+                assertFalse(out.text + plan.toJson(), (out.text + plan.toJson()).contains("private"))
+            } finally {
+                release.countDown()
+                pool.shutdownNow()
+            }
+        }
+    }
+
     @Test fun preparationAndSubmittingInputKeepTheirSeparateExistingConfirmations() {
         for (denyInput in listOf(false, true)) Fixture().use { f ->
             f.main.nodes = listOf(button("发送"))
