@@ -19,6 +19,7 @@ internal class PhoneInterpreter(
         var currentStep = 1
         val results = mutableListOf<PlanStepResult>()
         var message: String? = null
+        var lastWriteReceipt: String? = null
         fun checkpoint() = progress(RuntimeProgress(currentStep, frame?.snapshot?.text, results.toList()))
         fun finish(outcome: PlanOutcome, at: Int?, candidates: List<PlanCandidate> = emptyList(),
                    reason: String? = message, dispatchExpect: Boolean? = null): PhonePlanResult {
@@ -338,6 +339,8 @@ internal class PhoneInterpreter(
                 frameCurrent = dispatch.frame != null
                 rememberConditions(dispatch.frame)
                 message = dispatch.message
+                if (action !is PlanAction.Read && action !is PlanAction.Wait && action !is PlanAction.Collect)
+                    lastWriteReceipt = message
                 if (!dispatch.targetRecordable) {
                     resolved = null
                     targetRecordable = false
@@ -400,9 +403,10 @@ internal class PhoneInterpreter(
         }
         if (!legacy && frame?.let { !it.complete || it.formatted.hidden != 0 } == true) {
             val reason = "返回页面仍不完整，尚不能确认计划完成；请根据当前屏幕继续观察。" // l10n:keep
-            val output = results.lastOrNull { !it.skipped }?.output
+            val last = results.lastOrNull { !it.skipped }
+            val earlierWrite = lastWriteReceipt.takeIf { last?.action == "read" || last?.action == "wait" }
             return finish(PlanOutcome.STOPPED, currentStep,
-                reason = joinReceipts(listOfNotNull(message?.takeUnless { it == output }, reason)
+                reason = joinReceipts(listOfNotNull(earlierWrite, message?.takeUnless { it == last?.output }, reason)
                     .filter { it.isNotEmpty() }.distinct()))
         }
         return finish(PlanOutcome.DONE, null)

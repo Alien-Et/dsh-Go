@@ -1401,6 +1401,9 @@ class PhoneCore(
                     }
                 }
                 val observed = if (driver == null) RuntimeDriverResult(invoke()) else driver.withRuntimeWait(request, ::invoke)
+                // A trailing partial read may still need the write receipt this collection replaces.
+                if (!legacy && action is PlanAction.Collect)
+                    lastOut?.let { rememberReceipt(it, input = it.inputPackage != null) }
                 val out = observed.value.also { lastOut = it }
                 if (out.candidates.isNotEmpty()) candidateSources.set(out.readSources)
                 // MAIN open returns success only after the system has returned its launch receipt.
