@@ -119,6 +119,35 @@ class PhoneTaskSessionsTest {
 
     private fun journalCount(): Int = journalBytes?.let { ((Json.parse(it) as Map<*, *>)["records"] as List<*>).size } ?: 0
 
+    @Test fun interruptingTheCallerDuringAnAppQueryDoesNotReportAUserStopOrRetryTheQuery() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicLong()
+        lookup = {
+            calls.incrementAndGet()
+            entered.countDown()
+            release.await()
+        }
+        val result = java.util.concurrent.FutureTask { legacyCore.call(PhoneToolCatalog.APPS, emptyMap()) }
+        val caller = Thread(result)
+        try {
+            caller.start()
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val owner = checkNotNull(legacy.activeOwner())
+            caller.interrupt()
+            val out = result.get(5, TimeUnit.SECONDS)
+            assertTrue(out.isError)
+            assertEquals("本次手机调用被中断。请先核对回执和当前状态，不要自动重试。", out.text)
+            assertEquals(1L, calls.get())
+            assertTrue(legacy.isCurrent(owner))
+            assertFalse(legacy.isStopped())
+        } finally {
+            release.countDown()
+            caller.interrupt()
+            caller.join(5_000)
+        }
+    }
+
     @Test fun callerCapabilitySurvivesRetirementAndOnlyANewLaunchResetsIt() {
         sessions.beginCallerLaunch()
         assertEquals(mapOf("launch" to 1L, "modernSeen" to false), sessions.callerCapability())
