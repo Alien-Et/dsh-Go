@@ -1574,6 +1574,51 @@ class PhoneInterpreterTest {
         assertTrue(host.referenceActionCounts.isEmpty())
     }
 
+    @Test fun groupedConditionsKeepTheFirstAmbiguityUnlessAnyMemberMatches() {
+        val current = frame(nodes = listOf(button("first"), button("first", 100),
+            button("second", 180), button("second", 260)))
+        fun ambiguous(text: String) = PlanCondition.TextEquals(PlanSelector.Literal(text = text), text)
+        val first = ambiguous("first")
+        val second = ambiguous("second")
+        val match = PlanCondition.App("example.app")
+        val missing = PlanCondition.Exists(PlanSelector.Literal(text = "absent"))
+        val expected = RuntimeConditions.check(first, current, null)
+        assertTrue(expected is ConditionCheck.Ambiguous)
+        fun check(condition: PlanCondition) = RuntimeConditions.check(condition, current, null)
+        assertEquals(ConditionCheck.Met, check(PlanCondition.AnyOf(listOf(first, second, match))))
+        assertEquals(expected, check(PlanCondition.AnyOf(listOf(missing, first, second))))
+        assertEquals(expected, check(PlanCondition.AllOf(listOf(missing, first, second))))
+        assertEquals(expected, check(PlanCondition.AllOf(listOf(match, first, second))))
+        assertEquals(ConditionCheck.Met, check(PlanCondition.AnyOf(listOf(
+            PlanCondition.AllOf(listOf(missing, first)), match))))
+    }
+
+    @Test fun decisiveGroupedConditionsAvoidScanningLaterRows() {
+        val original = frame(nodes = listOf(button("duplicate"), button("duplicate", 100)))
+        val page = original.formatted
+        var accesses = 0
+        val rows = object : AbstractList<ScreenElement>() {
+            override val size get() = page.elements.size
+            override fun get(index: Int): ScreenElement {
+                accesses++
+                return page.elements[index]
+            }
+        }
+        val counted = original.copy(formatted = FormattedScreen(page.text, rows, page.textNodes,
+            page.poorTree, page.keys, page.hidden, page.readOnlyOcrTexts, page.nativeRead))
+        fun accessesFor(condition: PlanCondition): Int {
+            accesses = 0
+            RuntimeConditions.check(condition, counted, null)
+            return accesses
+        }
+        val hit = PlanCondition.App("example.app")
+        val duplicate = PlanCondition.TextEquals(PlanSelector.Literal(text = "duplicate"), "duplicate")
+        val absent = PlanCondition.Exists(PlanSelector.Literal(text = "absent"))
+        assertTrue(accessesFor(absent) > 0)
+        assertEquals(accessesFor(hit), accessesFor(PlanCondition.AnyOf(listOf(hit, absent))))
+        assertEquals(accessesFor(duplicate), accessesFor(PlanCondition.AllOf(listOf(duplicate, absent))))
+    }
+
     @Test fun conditionsUseSetExistenceAndUniqueTextValues() {
         val duplicate = frame(nodes = listOf(button("same"), button("same", 100)))
         val selector = PlanSelector.Literal(text = "same")

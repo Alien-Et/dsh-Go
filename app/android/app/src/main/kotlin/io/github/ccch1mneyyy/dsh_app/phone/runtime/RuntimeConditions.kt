@@ -41,15 +41,27 @@ internal object RuntimeConditions {
                 met(value != null && value == condition.text)
             }
         }
-        is PlanCondition.AnyOf -> {
-            val results = condition.conditions.map { check(it, current, before, selectorFrames, knownOcrSelectors, nativeOrigins, allowPartial) }
-            if (ConditionCheck.Met in results) ConditionCheck.Met
-            else results.filterIsInstance<ConditionCheck.Ambiguous>().firstOrNull() ?: ConditionCheck.Pending
+        is PlanCondition.AnyOf -> run {
+            var firstAmbiguous: ConditionCheck.Ambiguous? = null
+            for (child in condition.conditions) {
+                when (val result = check(child, current, before, selectorFrames, knownOcrSelectors, nativeOrigins, allowPartial)) {
+                    ConditionCheck.Met -> return@run ConditionCheck.Met
+                    is ConditionCheck.Ambiguous -> if (firstAmbiguous == null) firstAmbiguous = result
+                    ConditionCheck.Pending -> Unit
+                }
+            }
+            firstAmbiguous ?: ConditionCheck.Pending
         }
-        is PlanCondition.AllOf -> {
-            val results = condition.conditions.map { check(it, current, before, selectorFrames, knownOcrSelectors, nativeOrigins, allowPartial) }
-            results.filterIsInstance<ConditionCheck.Ambiguous>().firstOrNull()
-                ?: met(results.all { it == ConditionCheck.Met })
+        is PlanCondition.AllOf -> run {
+            var result: ConditionCheck = ConditionCheck.Met
+            for (child in condition.conditions) {
+                when (val checked = check(child, current, before, selectorFrames, knownOcrSelectors, nativeOrigins, allowPartial)) {
+                    is ConditionCheck.Ambiguous -> return@run checked
+                    ConditionCheck.Pending -> result = ConditionCheck.Pending
+                    ConditionCheck.Met -> Unit
+                }
+            }
+            result
         }
     }
 
