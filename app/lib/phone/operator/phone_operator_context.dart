@@ -66,12 +66,17 @@ class PhoneOperatorScreen {
 
   bool get canVerifyEvidence => true;
 
+  Iterable<String> get evidenceRows => const LineSplitter().convert(text).where(_element.hasMatch);
+
   late final _quoted = const LineSplitter().convert(text).firstOrNull?.endsWith('（歧义原文加引号）') == true;
 
   bool _supportsQuote(String row, String? quote) {
     final fields = PhoneOperatorElement.visibleFields(row, background: text.startsWith('屏幕 b'), quoted: _quoted);
     if (fields == null) return false;
-    return !_hasNegative(row) &&
+    final source = row.trim();
+    // OCR annotations describe the capture. Only the quoted app text carries a status.
+    final ocr = PhoneOperatorElement.ocrRow.hasMatch(source) || PhoneOperatorElement.visualLine.hasMatch(source);
+    return (ocr || !_hasNegative(row)) &&
         !fields.any(_hasNegative) &&
         fields.any((field) => field.isNotEmpty && (quote == null || field.contains(quote)));
   }
@@ -79,7 +84,7 @@ class PhoneOperatorScreen {
   /// Return the source rows, retaining their actual indentation.
   List<String>? verifyEvidence(List<String> quotes) {
     if (!canVerifyEvidence) return null;
-    final rows = const LineSplitter().convert(text).where(_element.hasMatch).toList();
+    final rows = evidenceRows.toList();
     final evidence = <String>[];
     for (final quote in quotes) {
       final literal = quote.trim();
@@ -105,7 +110,7 @@ class PhoneOperatorScreen {
       return trimmed.replaceFirstMapped(_rowNumber, (match) => match[1]!);
     }
 
-    final rows = const LineSplitter().convert(text).where(_element.hasMatch);
+    final rows = evidenceRows;
     final evidence = <String>[];
     for (final quote in quotes) {
       final expected = withoutNumber(quote);
