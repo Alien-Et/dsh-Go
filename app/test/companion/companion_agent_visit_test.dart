@@ -2552,6 +2552,38 @@ void main() {
     });
   }
 
+  test('an observation without a sample token never creates a floating chat row', () async {
+    const words = '灯光照到了书页上。';
+    final visit = await _Visit.open([
+      _message(words: jsonEncode({
+        'scene': 'reading', 'mood': 'calm', 'salience': .9, 'busy': false, 'quip': words, 'emotion': 'neutral',
+      })),
+    ]);
+    final ambient = _AmbientUi();
+    final resident = _screenStoryResident(visit, ambient);
+    await resident.openMemory();
+    final native = _ScreenSamplePort(observedAt: _now)
+      ..sampleId = (number) => number == 1 ? null : 'live-sample'
+      ..install();
+    final observer = CompanionScreenObserver(agent: visit.agent);
+    try {
+      observer.start();
+      await native.noted.future.timeout(const Duration(seconds: 8));
+      native.releaseNote.complete();
+      await _until(() => ambient.presented.isNotEmpty);
+      expect(native.samples, 2);
+      expect(visit.requests, hasLength(1));
+      expect(ambient.presented.map((line) => line.text), [words]);
+    } finally {
+      if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+      observer.dispose();
+      await pumpEventQueue();
+      native.close();
+      resident.close();
+      await visit.close();
+    }
+  });
+
   test('an ordinary route cancellation keeps a quip that saved history no longer covers', () async {
     const quip = '第八集这句还挺好笑。';
     var wall = _now;
