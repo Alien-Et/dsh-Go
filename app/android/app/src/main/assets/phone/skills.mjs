@@ -38,9 +38,9 @@ export function nativeBridge() {
     child.stdin.on('error', connection.fail);
     child.stdout.setEncoding('utf8').on('data', data => {
       connection.buffer += data;
-      if (connection.buffer.length > 2 * 1024 * 1024) { connection.fail(); return; }
       for (;;) {
         const end = connection.buffer.indexOf('\n');
+        if ((end < 0 ? connection.buffer.length : end + 1) > 2 * 1024 * 1024) { connection.fail(); return; }
         if (end < 0) break;
         let response;
         try { response = JSON.parse(connection.buffer.slice(0, end)); }
@@ -408,9 +408,9 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
       signal.throwIfAborted();
       if (state.closed || disposed) throw new Error('PHONE_SKILLS_RETIRED');
       const ticket = proposal.ticket;
-      proposal = undefined;
       const response = [...textBlocks].sort(([a], [b]) => a - b).map(([, text]) => text).join('');
       const accepted = await bridge.call({ op: 'offer', ticket, response });
+      proposal = undefined;
       if (accepted.draftSkipped) warn('DRAFT_SKIPPED: ' + accepted.draftSkipped + ' phase=offer');
       if (accepted.error) warn('DRAFT_REFUSED');
     } catch {
