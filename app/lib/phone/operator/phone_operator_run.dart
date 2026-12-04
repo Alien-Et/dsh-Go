@@ -103,6 +103,10 @@ Future<PhoneOperatorStepResult> _runOne(
                 plan['stopped_at'] is int &&
                 plan['stopped_at'] == 1 &&
                 const {'open', 'key', 'tap', 'type', 'scroll'}.contains(step.action));
+    final settleDetail = actionConfirmed && outcome == PhoneOperatorOutcome.done && reply.postScreenConfirmed &&
+            after != null && row['waited_for'] == 'timeout' && step.json['expect'] == null && step.json['until'] == null
+        ? '屏幕还在变化。'
+        : '';
     final risk =
         step.json['submit'] == true ||
         step.action == 'tap' && (outcome != PhoneOperatorOutcome.done || reply.targetSensitive != false);
@@ -319,7 +323,7 @@ Future<PhoneOperatorStepResult> _runOne(
         return unknown();
       }
     }
-    return PhoneOperatorStepResult(outcome, screen, data: data, warnings: warnings);
+    return PhoneOperatorStepResult(outcome, screen, detail: settleDetail, data: data, warnings: warnings);
   } catch (_) {
     return unknown();
   }
