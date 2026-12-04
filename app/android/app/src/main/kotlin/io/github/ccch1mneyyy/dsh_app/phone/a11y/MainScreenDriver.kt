@@ -1354,20 +1354,21 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         // the scroll area; elsewhere the cached list may be stale, so always read the tree.
         val target = Rect(area.left, area.top, area.right, area.bottom)
         val liveWindows = Build.VERSION.SDK_INT in 34..37 && runCatching { service.clearCache() }.getOrDefault(false)
-        val covered = !liveWindows || try {
+        val systemOver = try {
             val bounds = Rect()
             service.windows.any { window ->
                 window.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
                     run { window.getBoundsInScreen(bounds); Rect.intersects(bounds, target) }
             }
         } catch (_: Throwable) { true }
-        if (!covered) return true
+        if (liveWindows && !systemOver) return true
         val fresh = capture()
         try {
             if (ProtectedPages.ownNotificationIn(fresh.windows, ownPackage, area)) return false
-            // Notifications live in System UI. An incomplete read there may have missed one;
-            // an app's own truncated tree cannot hide a DSH notification.
-            return fresh.targetComplete || fresh.windows.none { it.packageName == ProtectedPages.SYSTEM_UI }
+            // Notifications live in System UI. An incomplete read there may have missed one, also
+            // when its root could not be read at all; an app's own truncated tree cannot hide one.
+            return fresh.targetComplete ||
+                !systemOver && fresh.windows.none { it.packageName == ProtectedPages.SYSTEM_UI }
         } finally { fresh.recycle() }
     }
 
