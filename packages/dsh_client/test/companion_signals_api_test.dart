@@ -317,6 +317,11 @@ void main() {
     host.event({
       'type': 'emit',
       'event': 'api-session/status',
+      'args': ['other', false],
+    });
+    host.event({
+      'type': 'emit',
+      'event': 'api-session/status',
       'args': ['s', false],
     });
     await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -325,6 +330,7 @@ void main() {
     sub.resume();
     await Future<void>.delayed(const Duration(milliseconds: 5));
     final old = events.firstWhere((r) => r.event is SessionStatusEvent);
+    expect((old.event as SessionStatusEvent).sessionId, 's');
     expect(old.provenance.current, isFalse);
     await sub.cancel();
   });
