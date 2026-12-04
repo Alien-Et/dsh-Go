@@ -23,7 +23,13 @@ data class RuntimeFrame(
     internal val unpublishedOcrTexts: Set<String> = emptySet(),
     /** Last displayed element number. A native-only copy can drop an issued OCR number. */
     internal val lastReturnedElementId: Int = 0,
+    /** Main-display enumeration did not establish that every eligible window was visited. */
+    internal val mayOmitTargetWindows: Boolean = false,
 ) {
+    /** A missed window may contain a second parent for an otherwise closed native region. */
+    internal fun mayOmitScope(selector: PlanSelector) = mayOmitTargetWindows && selector is PlanSelector.Literal &&
+        (selector.within != null || selector.bound?.within != null)
+
     /** A visual refusal drops selectors; only the returned V lines remain public OCR evidence. */
     internal fun withoutOcrTargets(shown: ScreenSnapshot = snapshot): RuntimeFrame {
         val removed = formatted.elements.filter { it.coordinate != null }

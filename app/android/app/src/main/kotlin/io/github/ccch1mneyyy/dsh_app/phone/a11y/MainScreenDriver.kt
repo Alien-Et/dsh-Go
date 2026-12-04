@@ -133,6 +133,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val runtimeKeys: List<String>,
         val runtimeComplete: Boolean,
         val targetComplete: Boolean,
+        val mayOmitTargetWindows: Boolean,
         val treeNodeVisits: Long,
         val coordinateElements: List<ScreenElement>,
     ) {
@@ -251,7 +252,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         if (!published()) return null
         val snap = numberedSnapshot(screenId, forAction = false) ?: return null
         return RuntimeFrame(toSnapshot(snap), snap.ocrConditionScreen ?: snap.ocrScreen ?: snap.screen, snap.runtimeKeys, snap.runtimeComplete,
-            snap.observation.hasSecretFields, snap.treeNodeVisits, targetComplete = snap.targetComplete)
+            snap.observation.hasSecretFields, snap.treeNodeVisits, targetComplete = snap.targetComplete,
+            mayOmitTargetWindows = snap.mayOmitTargetWindows)
     }
 
     override fun runtimeBaseline(): RuntimeFrame? = synchronized(lock) {
@@ -1454,7 +1456,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 // Core's userWait pauses the active budget; the original absolute deadline still applies.
                 actionDeadline = SystemClock.uptimeMillis() + remainingBudget
                 if (remainingBudget <= 0L || !deadline.permits())
-                    return refused(ACTION_DEADLINE, deadlineReached = true)
+                    return refused(ACTION_DEADLINE, deadlineReached = true).beforeWrite(!inputApplied)
                 val fresh = submitTarget(snapshot, element, witness, sameFingerprint = true)
                     ?: return refused(SUBMIT_CHANGED)
                 try {
@@ -1726,7 +1728,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         } finally { cap.recycle() }
         if (cancelled(gen)) throw InterruptedException()
         // A dispatched gesture consumes the coordinates even if its callback or verification fails.
-        if (!coordinateEpochCurrent(snap) || !visual.consume(snap.id)) return ActionResult(false, "本次截图已失效，没有执行。请重新读屏。") // l10n:keep agent result
+        if (!coordinateEpochCurrent(snap) || !visual.consume(snap.id)) return ActionResult(false, "本次截图已失效，没有执行。请用 screen(image:true) 重新查看主屏，收到新截图后核对目标。") // l10n:keep agent result
         snap.image = null
         val before = clock.count
         var dispatchScope = visual.currentScope()
@@ -2083,7 +2085,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private fun runtimeCapture(cap: Capture, observed: ScreenObservation): RuntimeFrame {
         val snap = formatCapture(cap, false, "${screen.prefix}0", observed)
         return RuntimeFrame(toSnapshot(snap), snap.screen, snap.runtimeKeys, snap.runtimeComplete,
-            observed.hasSecretFields, snap.treeNodeVisits, targetComplete = snap.targetComplete)
+            observed.hasSecretFields, snap.treeNodeVisits, targetComplete = snap.targetComplete,
+            mayOmitTargetWindows = snap.mayOmitTargetWindows)
     }
 
     private fun looksUnfinished(cap: Capture, previousPoorTree: Boolean): Boolean =
@@ -2304,7 +2307,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             id, formatted, pkg, appLabel, protectedPage, cap.ownAppInFront,
             cap.hiddenWindowTitle != null, cap.unreadableWindowTitle != null, observed, noteKeys,
             visualEvidence(cap), cap.windows.mapNotNull { it.packageName }.toSet(),
-            runtimeKeys(cap, observed), runtimeComplete(cap), cap.targetComplete, cap.visitedNodes.toLong(),
+            runtimeKeys(cap, observed), runtimeComplete(cap), cap.targetComplete, cap.mayOmitTargetWindows, cap.visitedNodes.toLong(),
             ScreenFormat.index(cap.windows).map { it.element },
         )
     }
@@ -2313,7 +2316,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private fun nativeSnapshot(s: Snapshot) = Snapshot(
         s.id, s.screen, s.packageName, s.appLabel, s.protectedPage, s.ownApp, s.hidden,
         s.unreadable, s.observation, s.noteKeys, null, s.readPackages, s.runtimeKeys,
-        s.runtimeComplete, s.targetComplete, s.treeNodeVisits, emptyList(),
+        s.runtimeComplete, targetComplete = s.targetComplete, mayOmitTargetWindows = s.mayOmitTargetWindows,
+        treeNodeVisits = s.treeNodeVisits, coordinateElements = emptyList(),
     )
 
     private fun numberedSnapshot(screenId: String, forAction: Boolean = true): Snapshot? {
