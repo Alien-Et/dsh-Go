@@ -24,11 +24,14 @@ void main() {
     for (final status in ['未发送', '没有发送', '已发送：否', '不发送', '发送失败', '发送取消', '发送错误']) {
       final lone = PhoneOperatorScreen('屏幕 s2 · App\n  [1] 文本 $status');
       expect(lone.verifyEvidence(['发送']), isNull, reason: status);
+      expect(lone.verifyEvidence([status]), isNull, reason: status);
       expect(lone.verifyEvidence(['[1] 文本 $status']), isNull, reason: status);
       expect(lone.verifyEvidenceRows(['[9] 文本 $status']), isNull, reason: status);
     }
     for (final status in ['Failed: sent', 'NOT sent', 'sent: no', 'sent error', 'unsent']) {
-      expect(PhoneOperatorScreen('屏幕 s2 · App\n[1] 文本 $status').verifyEvidence(['sent']), isNull, reason: status);
+      final lone = PhoneOperatorScreen('屏幕 s2 · App\n[1] 文本 $status');
+      expect(lone.verifyEvidence(['sent']), isNull, reason: status);
+      expect(lone.verifyEvidence([status]), isNull, reason: status);
     }
     const note = '[1] 文本 Note sent';
     expect(PhoneOperatorScreen('屏幕 s2 · App\n$note').verifyEvidence(['sent']), [note]);

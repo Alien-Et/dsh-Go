@@ -59,11 +59,6 @@ class PhoneOperatorScreen {
 
   bool get canVerifyEvidence => true;
 
-  static bool _negativeOutside(String text, String? quote) {
-    final start = quote == null ? -1 : text.indexOf(quote);
-    return _negative.allMatches(text).any((m) => start < 0 || m.start < start || m.end > start + quote!.length);
-  }
-
   late final _quoted = const LineSplitter().convert(text).firstOrNull?.endsWith('（歧义原文加引号）') == true;
 
   bool _supportsQuote(String row, String? quote) {
@@ -72,9 +67,9 @@ class PhoneOperatorScreen {
       background: text.startsWith('屏幕 b'),
       quoted: _quoted,
     ).toList();
-    return fields.any((field) => field.isNotEmpty && (quote == null || field.contains(quote))) &&
-        !_negativeOutside(row, quote) &&
-        !fields.any((field) => _negativeOutside(field, quote));
+    return !_negative.hasMatch(row) &&
+        !fields.any(_negative.hasMatch) &&
+        fields.any((field) => field.isNotEmpty && (quote == null || field.contains(quote)));
   }
 
   /// Return the source rows, retaining their actual indentation.
