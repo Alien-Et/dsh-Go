@@ -307,6 +307,23 @@ void main() {
     }
   });
 
+  test('lap times and results keep their numbers while a clock can tick past midnight', () {
+    for (final (earlier, line, repeats) in [
+      ('这一圈跑完了，时间是1:10。', '这一圈跑完了，时间是1:05。', false),
+      ('上一圈的成绩出来了，时间是１：１０。', '上一圈的成绩出来了，时间是１：０５。', false),
+      ('刚才的用时，时间是1:10。', '刚才的用时，时间是1:05。', false),
+      ('这一圈跑完了，时间是1:10。', '这一圈跑完了，时间是１：１０。', true),
+      ('这一圈跑完了，时间已经23:59。', '这一圈跑完了，时间已经00:01。', true),
+      ('这一圈跑完了，时钟显示23:59。', '这一圈跑完了，时钟显示00:01。', true),
+      ('抬头看了一眼，时间是23:59。', '抬头看了一眼，时间是00:01。', true),
+      ('上一圈有成绩了。看一眼墙上的表，时间是23:59。', '上一圈有成绩了。看一眼墙上的表，时间是00:01。', true),
+    ]) {
+      expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), repeats, reason: line);
+      final pace = CompanionScreenPace()..shown(0, reading(quip: earlier), quip: true);
+      expect(pace.quipIsNew(line, now: 1000), !repeats, reason: line);
+    }
+  });
+
   test('screen repeats compare fullwidth numbers without treating a ticking clock as progress', () {
     for (final (earlier, line, repeats) in [
       ('这一轮构建跑完后还剩１８个失败用例。', '这一轮构建跑完后还剩１９个失败用例。', false),
