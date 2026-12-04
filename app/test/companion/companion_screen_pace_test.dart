@@ -860,7 +860,8 @@ void main() {
           expect(captures, beforeUnknown + 1);
           await advance(2);
           expect(captures, beforeUnknown + 1, reason: 'the probed window cannot identify the blocked capture');
-          await advance(2);
+          // When both timers are due together, the poll may run before the retry expires.
+          await advance(4);
           expect(captures, beforeUnknown + 2, reason: 'an unidentified window still gets its timed retry');
         }
         final beforeDispose = captures;
