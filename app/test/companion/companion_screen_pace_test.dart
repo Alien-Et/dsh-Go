@@ -618,6 +618,84 @@ void main() {
     }
   }
 
+  for (final (words, op) in [('别看了', 'pause'), ('先别吵', 'mute')]) {
+    testWidgets('an earlier read cannot confirm a later $op', (tester) async {
+      const phone = MethodChannel('dsh/phone');
+      const states = MethodChannel('dsh/companion_screen/state');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final get = Completer<Map<String, Object?>>();
+      final command = Completer<Map<String, Object?>>();
+      final deadline = DateTime.now().millisecondsSinceEpoch + 3660000;
+      var gets = 0;
+      var samples = 0;
+      var probes = 0;
+      Map<String, Object?> snapshot(int generation, {bool quiet = false}) => {
+        'generation': generation, 'resident_active': true, 'frequency': 'live',
+        'enabled': !(quiet && op == 'pause'), 'muted_until_ms': quiet && op == 'mute' ? deadline : 0,
+        'vision_enabled': false, 'today_estimated_cny': generation.toDouble(),
+      };
+      messenger.setMockMethodCallHandler(states, (_) async => null);
+      messenger.setMockMethodCallHandler(phone, (call) async {
+        if (call.method == 'companionScreenSample') {
+          if ((call.arguments as Map?)?['probe'] == true) {
+            probes++;
+            return {'status': 'unknown_application'};
+          }
+          samples++;
+          return {'status': 'unknown_application'};
+        }
+        if (call.method != 'companionScreenState') return null;
+        final operation = (call.arguments as Map?)?['op'];
+        if (operation == null) { gets++; return get.future; }
+        if (operation == op) return command.future;
+        return snapshot(1);
+      });
+      final agent = CompanionAgent(client: http.Client.new, apiKey: () => '');
+      final observer = CompanionScreenObserver(agent: agent);
+      bool quiet() => op == 'pause' ? observer.state.value['enabled'] == false :
+          (observer.state.value['muted_until_ms']! as num) > DateTime.now().millisecondsSinceEpoch;
+      Future<void> event(Map<String, Object?> value) async {
+        await messenger.handlePlatformMessage(states.name, const StandardMethodCodec().encodeSuccessEnvelope(value), (_) {});
+        await tester.pump();
+      }
+      try {
+        observer.start();
+        await tester.pump();
+        final refresh = observer.refresh();
+        await tester.pump();
+        expect(gets, 1);
+        final readBeforeCommand = snapshot(2, quiet: true);
+        final restoredBeforeCommand = snapshot(3);
+        agent.onScreenUserText!(words);
+        await tester.pump();
+        get.complete(readBeforeCommand);
+        await refresh;
+        await tester.pump();
+        await event(restoredBeforeCommand);
+        await tester.pump(const Duration(seconds: 2));
+        expect(quiet(), isTrue);
+        expect(samples, 0);
+        expect(probes, 0);
+        expect(observer.state.value['today_estimated_cny'], 3);
+        command.complete(snapshot(4, quiet: true));
+        await tester.pump();
+        await event(snapshot(5));
+        await tester.pump(const Duration(seconds: 2));
+        expect(quiet(), isFalse);
+        expect(samples, 1, reason: 'native watching can resume after the current command is confirmed');
+        expect(gets, 1);
+      } finally {
+        if (!command.isCompleted) command.complete(snapshot(4));
+        if (!get.isCompleted) get.complete(snapshot(2));
+        observer.dispose();
+        await tester.pump();
+        agent.dispose();
+        messenger.setMockMethodCallHandler(phone, null);
+        messenger.setMockMethodCallHandler(states, null);
+      }
+    });
+  }
+
   testWidgets('inactive screen polling backs off, skips vision checks and resumes after wake or restart', (tester) async {
     const phone = MethodChannel('dsh/phone');
     const states = MethodChannel('dsh/companion_screen/state');
