@@ -433,7 +433,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
                             else {
                                 child.operatorReceipt = AtomicReference()
                                 child.operatorObservationOnly = step.verificationOnly
-                                if (step.name == PhoneToolCatalog.RUN && step.action in setOf("tap", "type")) {
+                                if (step.name == PhoneToolCatalog.RUN && step.action in setOf("tap", "type", "scroll")) {
                                     child.operatorWriteRetry = task.operatorRetry(checkNotNull(owner))
                                 }
                                 active = child
