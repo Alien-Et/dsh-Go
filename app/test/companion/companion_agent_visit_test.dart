@@ -3231,7 +3231,8 @@ void main() {
         expect(diagnostics, isNot(contains(line)));
         expect(diagnostics, isNot(contains('INSERT INTO memory_messages')));
         expect(diagnostics, isNot(contains('parameters:')));
-        await Future<void>.delayed(const Duration(seconds: 3));
+        final probes = native.probes;
+        await _until(() => native.probes > probes || native.samples > 1);
         expect(native.samples, 1, reason: 'a shown line starts its glance interval even when SQLite rejects the save');
         expect(native.finishCalls, 1);
         expect(native.seriousUsed, 10);
@@ -3332,13 +3333,13 @@ void main() {
       observer.start();
       await native.noted.future.timeout(const Duration(seconds: 5));
       native.releaseNote.complete();
-      await pumpEventQueue();
+      await _until(() => native.finished.isNotEmpty);
       expect(native.finished, [{'sample_id': 'screen-sample-1', 'outcome': 'skipped'}]);
-      await Future<void>.delayed(const Duration(seconds: 3));
+      final probes = native.probes;
+      await _until(() => native.probes > probes || native.samples > 1);
       expect(native.samples, 1, reason: 'the completed skip still consumes the quiet glance interval');
-      expect(native.probes, greaterThan(0));
       native.packageName = 'test.reader';
-      await Future<void>.delayed(const Duration(seconds: 3));
+      await _until(() => native.finished.length == 2);
       expect(native.sampledPackages, ['test.video', 'test.reader']);
       expect(visit.requests, hasLength(2));
       expect(native.finished.map((entry) => entry['outcome']), ['skipped', 'skipped']);

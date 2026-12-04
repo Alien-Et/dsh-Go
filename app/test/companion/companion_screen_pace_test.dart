@@ -561,6 +561,67 @@ void main() {
     }
   });
 
+  for (final identity in ['captured', 'legacy', 'unknown']) {
+    testWidgets('a failed capture cannot claim the next foreground app: $identity', (tester) async {
+      const phone = MethodChannel('dsh/phone');
+      const states = MethodChannel('dsh/companion_screen/state');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var resident = false;
+      String? foreground = switch (identity) {
+        'captured' => 'test.next',
+        'legacy' => 'test.failed',
+        _ => null,
+      };
+      final captures = <String>[];
+      messenger.setMockMethodCallHandler(states, (_) async => null);
+      messenger.setMockMethodCallHandler(phone, (call) async {
+        final args = call.arguments as Map?;
+        if (call.method == 'companionScreenState') {
+          if (args?['op'] == 'resident') resident = args?['active'] == true;
+          return {'enabled': true, 'resident_active': resident, 'generation': 1, 'frequency': 'live'};
+        }
+        if (call.method == 'companionScreenSample') {
+          if (args?['probe'] == true) {
+            return foreground == null
+                ? {'status': 'unknown_application'}
+                : {'status': 'active', 'package_name': foreground};
+          }
+          final app = captures.isEmpty ? 'test.failed' : foreground!;
+          captures.add(app);
+          if (identity != 'unknown') foreground = 'test.next';
+          return {'status': 'unchanged', if (identity == 'captured') 'package_name': app};
+        }
+        return null;
+      });
+      final agent = CompanionAgent(client: http.Client.new, apiKey: () => '');
+      final observer = CompanionScreenObserver(agent: agent);
+      Future<void> tick() async {
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+      }
+      try {
+        observer.start();
+        await tester.pump();
+        await tick();
+        expect(captures, ['test.failed']);
+        if (identity == 'unknown') {
+          await tick();
+          expect(captures, ['test.failed'], reason: 'an unknown foreground waits during backoff');
+          foreground = 'test.next';
+        }
+        await tick();
+        expect(captures, ['test.failed', 'test.next'], reason: 'the new foreground gets one immediate capture');
+        await tick();
+        expect(captures, hasLength(2), reason: 'the newly failed foreground has its own backoff');
+      } finally {
+        observer.dispose();
+        agent.dispose();
+        messenger.setMockMethodCallHandler(phone, null);
+        messenger.setMockMethodCallHandler(states, null);
+      }
+    });
+  }
+
   for (final blocked in ['unchanged', 'protected', 'phone_busy']) {
     testWidgets('active $blocked capture backs off, then recovers and cancels its retry', (tester) async {
       const phone = MethodChannel('dsh/phone');
