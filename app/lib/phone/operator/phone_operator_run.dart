@@ -323,7 +323,7 @@ Future<PhoneOperatorStepResult> _runOne(
         warnings: warnings,
       );
     }
-    if (nativeTapVerified) return PhoneOperatorStepResult(outcome, screen, data: data, warnings: warnings);
+    // An expectation already true before dispatch cannot show that this tap worked.
     if (actionConfirmed && risk && reply.expectMetAtDispatch == true) {
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.unknown,
@@ -334,6 +334,7 @@ Future<PhoneOperatorStepResult> _runOne(
         warnings: warnings,
       );
     }
+    if (nativeTapVerified) return PhoneOperatorStepResult(outcome, screen, data: data, warnings: warnings);
     if (after == null) {
       if (!actionConfirmed) return unknown();
       return PhoneOperatorStepResult(

@@ -57,6 +57,8 @@ internal class Actuator(private val service: AccessibilityService, private val o
             val ok = node.performAction(action)
             return Outcome(ok, if (ok) Via.NODE else null, attempted = true)
         }
+        // A disabled control does nothing; its clickable row would be a different target.
+        if (!node.isEnabled) return Outcome(false, null)
         // A text inside a clickable row: a finger there would hit the row.
         val rect = Rect()
         var parent: AccessibilityNodeInfo? = node.parent
@@ -71,7 +73,6 @@ internal class Actuator(private val service: AccessibilityService, private val o
             parent = parent.parent
             depth++
         }
-        if (!node.isEnabled) return Outcome(false, null)
         val point = visiblePoint(bounds, screen) ?: return Outcome(false, null)
         var attempted = false
         val ok = tap(point.first, point.second, long, start = { send ->

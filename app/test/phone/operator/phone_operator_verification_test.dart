@@ -48,22 +48,25 @@ PhoneOperatorStep tap([Map<String, Object?>? condition]) => PhoneOperatorCommand
 void main() {
   for (final background in [false, true]) {
     test('native confirmed ${background ? 'background' : 'main'} tap owns its expectation check', () async {
-      for (final (condition, fact, afterRow) in <(Map<String, Object?>?, bool?, String)>[
-        (null, null, '  [1] 文本 Saved'),
-        ({'changed': true}, false, '  [1] 文本 Saved'),
+      for (final (condition, fact, afterRow, verified) in <(Map<String, Object?>?, bool?, String, bool)>[
+        (null, null, '  [1] 文本 Saved', true),
+        ({'changed': true}, false, '  [1] 文本 Saved', true),
         (
           {
             'exists': {'view_id': 'app:id/saved'},
           },
           false,
           '  [1] 文本 Saved',
+          true,
         ),
+        // The Send button was already there before the tap: its presence cannot show the tap worked.
         (
           {
             'exists': {'text': 'Send'},
           },
           true,
           '  ⚠[1] 按钮 Send',
+          false,
         ),
       ]) {
         var calls = 0;
@@ -81,8 +84,8 @@ void main() {
           PhoneOperatorScreen(frame(background, 1, '  ⚠[1] 按钮 Send')),
           PhoneOperatorCancellation(),
         );
-        expect(result.outcome, PhoneOperatorOutcome.done, reason: '$condition');
-        expect(result.effectUnverified, isFalse);
+        expect(result.outcome, verified ? PhoneOperatorOutcome.done : PhoneOperatorOutcome.unknown, reason: '$condition');
+        expect(result.effectUnverified, !verified);
         expect(result.screen.text, after);
         expect(calls, 1);
       }

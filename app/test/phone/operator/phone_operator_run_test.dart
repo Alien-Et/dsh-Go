@@ -181,29 +181,32 @@ void main() {
 
   for (final prefix in ['s', 'b']) {
     test('$prefix passive recovery must establish the original write effect before another write', () async {
-      for (final (write, expected, probe, shown, baseline, mayContinue)
-          in <(String, String?, String?, String, bool?, bool)>[
-        ('tap', null, null, 'Clock', null, false),
-        ('tap', null, 'Clock', 'Clock', false, false),
-        ('tap', 'Sent', null, 'Clock', false, false),
-        ('tap', 'Sent', 'Clock', 'Clock', false, false),
-        ('tap', 'Sent', null, '按钮 Sent', false, false), // An old unquoted row can look like the required label.
-        ('tap', 'Sent', 'Clock', '按钮 Sent', false, false),
-        ('tap', 'Sent', 'Sent', 'Sent', null, false),
-        ('tap', 'Sent', 'Sent', 'Sent', true, false),
-        ('tap', 'Next', 'Next', 'Next', true, false),
-        ('key', 'Sent', 'Sent', 'Sent', null, false),
-        ('key', 'Sent', 'Sent', 'Sent', false, false),
-        ('tap', 'Sent', 'Sent', 'Sent', false, true),
+      for (final (write, expected, probe, shown, baseline, mayContinue, otherApp)
+          in <(String, String?, String?, String, bool?, bool, bool)>[
+        ('tap', null, null, 'Clock', null, false, false),
+        ('tap', null, 'Clock', 'Clock', false, false, false),
+        ('tap', 'Sent', null, 'Clock', false, false, false),
+        ('tap', 'Sent', 'Clock', 'Clock', false, false, false),
+        ('tap', 'Sent', null, '按钮 Sent', false, false, false), // An old unquoted row can look like the required label.
+        ('tap', 'Sent', 'Clock', '按钮 Sent', false, false, false),
+        ('tap', 'Sent', 'Sent', 'Sent', null, false, false),
+        ('tap', 'Sent', 'Sent', 'Sent', true, false, false),
+        ('tap', 'Next', 'Next', 'Next', true, false, false),
+        ('key', 'Sent', 'Sent', 'Sent', null, false, false),
+        ('key', 'Sent', 'Sent', 'Sent', false, false, false),
+        ('tap', 'Sent', 'Sent', 'Sent', false, true, false),
+        // Another app in front showing the expected text does not establish the original write.
+        ('tap', 'Sent', 'Sent', 'Sent', false, false, true),
       ]) {
         var writes = 0;
         var rounds = 0;
         final tools = <String>[];
         String complete(String screen) => prefix == 'b' ? '$screen\n（树扫描完整；已读元素全列出）' : screen;
         final before = complete(start.replaceFirst('s1', '${prefix}1'));
-        final after = complete(shown == '按钮 Sent'
+        final shownPage = shown == '按钮 Sent'
             ? page('${prefix}3', '  [1] 按钮 Sent\n  [2] 文本 Clock', 2)
-            : page('${prefix}3', '  [1] 文本 $shown', 1));
+            : page('${prefix}3', '  [1] 文本 $shown', 1);
+        final after = complete(otherApp ? shownPage.replaceFirst(' · 商店 · ', ' · 闹钟 · ') : shownPage);
         final adapter = PhoneOperatorLegacy(supportsRun: true, supportsVerificationWait: true,
           call: (name, args) async {
             tools.add(name);

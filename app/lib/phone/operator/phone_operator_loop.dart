@@ -193,7 +193,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
   }
 
   var verificationPending = false;
-  String? pendingCondition;
+  String? pendingCondition, pendingApp;
   PhoneOperatorOpenRecovery? unverifiedOpen;
   var reusedOpen = false;
   String? previousFailure;
@@ -343,14 +343,18 @@ Future<PhoneOperatorResult> runPhoneOperator({
               if (result.verifyBeforeWrite) {
                 verificationPending = true;
                 final condition = result.recoveryExpectation;
-                pendingCondition = condition == null ? null : jsonEncode(_ordered(condition));
+                // Element numbers belong to one capture; keep the full screen id here.
+                pendingCondition = condition == null ? null : jsonEncode(_ordered(condition, exactScreen: true));
+                pendingApp = _appOf(before);
                 break plan;
               }
               if (verificationPending && result.outcome == PhoneOperatorOutcome.done) {
-                if (result.verifiedObservation && pendingCondition != null) {
+                // Another app showing the expected text does not show that this write happened.
+                if (result.verifiedObservation && pendingCondition != null && pendingApp != null &&
+                    _appOf(result.screen) == pendingApp) {
                   final conditions = [step.json['until'], step.json['expect']];
                   verificationPending = !conditions.any((condition) =>
-                      condition != null && jsonEncode(_ordered(condition)) == pendingCondition);
+                      condition != null && jsonEncode(_ordered(condition, exactScreen: true)) == pendingCondition);
                 }
                 // The next decision must see this observation. Discard writes buffered before it.
                 break plan;
@@ -453,12 +457,20 @@ bool _dependsOnFrame(Object? value) {
       value.values.any(_dependsOnFrame);
 }
 
-Object? _ordered(Object? value) {
-  if (value is List) return [for (final item in value) _ordered(item)];
+Object? _ordered(Object? value, {bool exactScreen = false}) {
+  if (value is List) return [for (final item in value) _ordered(item, exactScreen: exactScreen)];
   if (value is! Map<String, Object?>) return value;
   final keys = value.keys.toList()..sort();
   return {
     for (final key in keys)
-      key: key == 'screen' && value.containsKey('id') ? (value[key] as String)[0] : _ordered(value[key]),
+      key: !exactScreen && key == 'screen' && value.containsKey('id')
+          ? (value[key] as String)[0]
+          : _ordered(value[key], exactScreen: exactScreen),
   };
 }
+
+// The app part of a screen header: "屏幕 s·微信·竖屏…" or "屏幕 b · 后台屏 · 微信 · 竖屏…".
+final _headerApp = RegExp(r'^屏幕 [sb]\d*( · |·)(.*?)\1(?:横屏|竖屏)');
+
+String? _appOf(PhoneOperatorScreen screen) =>
+    screen.identity.split('\n').map(_headerApp.firstMatch).nonNulls.firstOrNull?[2];

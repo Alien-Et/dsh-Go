@@ -404,7 +404,7 @@ class PhoneTaskSessions(
                 is Either.Right -> result.value
             }
             val directRetry = if (admission.operatorWriteRetry == null &&
-                (name == PhoneToolCatalog.TAP || name == PhoneToolCatalog.TYPE)) task.tasks.operatorRetry(owner, existingOnly = true)
+                (name == PhoneToolCatalog.TAP || name == PhoneToolCatalog.TYPE || name == PhoneToolCatalog.RUN)) task.tasks.operatorRetry(owner, existingOnly = true)
                 else null
             call.operatorWriteRetry = admission.operatorWriteRetry ?: directRetry
             call.operatorObservationOnly = admission.operatorObservationOnly
