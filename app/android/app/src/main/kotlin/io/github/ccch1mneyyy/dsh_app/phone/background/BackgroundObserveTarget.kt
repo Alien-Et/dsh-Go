@@ -16,7 +16,7 @@ internal object BackgroundObserveTarget {
     }
 
     fun request(target: PhoneAppIdentity, element: Element, original: List<Element>): Map<String, Any?>? {
-        if (element.packageName != target.packageName) return null
+        if (element.packageName != null && element.packageName != target.packageName) return null
         val fields = BackgroundTargetMatch.request(element, original) + mapOf(
             Proto.PKG to target.packageName, Proto.TARGET_UID to target.uid, Proto.OBSERVE_TARGET_VERSION to 1)
         return fields.takeIf { validRequest(Proto.OP_OBSERVE, true, it::get) }

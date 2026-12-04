@@ -1393,57 +1393,8 @@ class BackgroundDisplay internal constructor(
             singleWindow = response.get(Proto.COORDINATE_SCOPE_KNOWN) == true)
     }
 
-    private fun buildElements(response: Bundle, markNew: Boolean): List<Element> {
-        val n = response.getInt(Proto.COUNT, 0)
-        val role = response.getStringArray(Proto.A_ROLE) ?: return emptyList()
-        val label = response.getStringArray(Proto.A_LABEL) ?: return emptyList()
-        val viewIds = response.getStringArray(Proto.A_VIEW_ID)
-        val inputLabels = response.getStringArray(Proto.A_INPUT_LABEL)
-        val states = response.getStringArray(Proto.A_STATES) ?: arrayOfNulls(n)
-        val flags = response.getIntArray(Proto.A_FLAGS) ?: IntArray(n)
-        val region = response.getIntArray(Proto.A_REGION) ?: IntArray(n)
-        val indent = response.getIntArray(Proto.A_INDENT) ?: IntArray(n)
-        val bounds = response.getIntArray(Proto.A_BOUNDS)?.takeIf { it.size == n * 4 }
-        val native = BackgroundTargetMatch.native(n, response::get)
-        val out = ArrayList<Element>(n)
-        for (i in 0 until n) {
-            val lbl = label[i].orEmpty()
-            val f = flags.getOrElse(i) { 0 }
-            out.add(
-                Element(
-                    id = i + 1,
-                    role = role[i].orEmpty(),
-                    label = lbl,
-                    region = regionOf(region.getOrElse(i) { 1 }),
-                    indent = indent.getOrElse(i) { 0 },
-                    states = states[i]?.split('\u0001')?.filter { it.isNotEmpty() } ?: emptyList(),
-                    sensitive = f and Proto.FLAG_SENSITIVE != 0,
-                    isNew = markNew && lbl.isNotEmpty() && lbl !in previousLabels,
-                    isPassword = f and Proto.FLAG_PASSWORD != 0,
-                    isSecretField = f and Proto.FLAG_SECRET != 0,
-                    isEditable = f and Proto.FLAG_EDITABLE != 0,
-                    viewId = viewIds?.getOrNull(i),
-                    isScrollable = f and Proto.FLAG_SCROLLABLE != 0,
-                    bounds = bounds?.let { ElementBounds(it[i * 4], it[i * 4 + 1], it[i * 4 + 2], it[i * 4 + 3]) },
-                    inputLabel = inputLabels?.getOrNull(i),
-                    isSearchField = f and Proto.FLAG_SEARCH_FIELD != 0,
-                    nativeWindowId = native?.get(i)?.windowId,
-                    nativeBounds = native?.get(i)?.bounds,
-                    nativeChecked = native?.get(i)?.checked,
-                    nativeLabelHash = native?.get(i)?.labelHash,
-                    nativeIdentityCount = native?.get(i)?.identityCount,
-                    nativeCaptureComplete = native?.get(i)?.complete == true,
-                ),
-            )
-        }
-        return out
-    }
-
-    private fun regionOf(code: Int): Region = when (code) {
-        0 -> Region.TOP
-        2 -> Region.BOTTOM
-        else -> Region.MIDDLE
-    }
+    private fun buildElements(response: Bundle, markNew: Boolean): List<Element> =
+        BackgroundElements.decode(response::get, markNew, previousLabels)
 
     /** A line when the app read is not the one opened: which app it is, and where the opened one went. */
     private fun shownNote(shown: PhoneAppIdentity, appLabel: String?, placement: String?): String {

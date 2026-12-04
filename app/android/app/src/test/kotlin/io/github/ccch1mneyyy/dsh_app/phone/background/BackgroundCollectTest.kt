@@ -91,6 +91,38 @@ class BackgroundCollectTest {
         assertEquals(1, h.requests.single()!![Proto.ELEMENT])
     }
 
+    @Test fun aListFromTheRealObservationDecoderUsesItsEnclosingCaptureIdentity() {
+        val wire = mapOf<String, Any?>(
+            Proto.COUNT to 2, Proto.A_ROLE to arrayOf("列表", "文本"),
+            Proto.A_LABEL to arrayOf("list", "old row"),
+            Proto.A_VIEW_ID to arrayOf("example:id/list", null),
+            Proto.A_FLAGS to intArrayOf(Proto.FLAG_SCROLLABLE, 0),
+            Proto.A_INDENT to intArrayOf(0, 1),
+            Proto.A_BOUNDS to intArrayOf(0, 0, 400, 300, 0, 20, 400, 60),
+            Proto.ELEMENT_MATCH_VERSION to 1, Proto.TREE_COMPLETE to true,
+            Proto.A_WINDOW_ID to intArrayOf(41, 41),
+            Proto.A_NATIVE_BOUNDS to intArrayOf(0, 0, 400, 300, 0, 20, 400, 60),
+            Proto.A_CHECKED to intArrayOf(-1, -1), Proto.A_MATCH_COUNT to intArrayOf(1, 1),
+            Proto.A_LABEL_HASH to arrayOf(BackgroundTree.labelHash("list", "", false, false, false),
+                BackgroundTree.labelHash("old row", "", false, false, false)),
+        )
+        val decoded = BackgroundElements.decode(wire::get, markNew = false, previousLabels = emptySet())
+        assertEquals(2, decoded.size)
+        assertTrue(decoded.all { it.packageName == null })
+        assertTrue(decoded.first().isScrollable)
+        assertNotNull(decoded.first().nativeBounds)
+        val h = Harness(Capture(listOf(list(bounds = movedBounds), row(2, "fresh row"))))
+        val result = h.run(decoded)
+        assertNull(result.rejection)
+        assertEquals(listOf("fresh row"), result.items)
+        assertEquals(1, result.pages)
+        assertEquals(1, h.requests.size)
+        assertEquals(app.packageName, h.requests.single()!![Proto.PKG])
+        assertEquals(app.uid, h.requests.single()!![Proto.TARGET_UID])
+        assertTrue(h.scrolls.isEmpty())
+        assertNull(BackgroundObserveTarget.request(app, decoded.first().copy(packageName = "other.app"), decoded))
+    }
+
     @Test fun aRowReferencesItsOriginalNativeContainerAndEmptySinglePagesStillHavePageLimit() {
         val h = Harness(Capture(listOf(list(), row(2, "nested", 1), row(3, "outside", 0))))
         assertEquals(listOf("nested"), h.run(listOf(list(), row(2, "old")), id = 2).items)
