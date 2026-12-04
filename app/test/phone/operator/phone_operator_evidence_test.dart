@@ -73,6 +73,52 @@ void main() {
     expect(PhoneOperatorScreen('屏幕 s1 · App\n$input').verifyEvidence(['Saved · Trip']), [input]);
   });
 
+  test('legacy input quotes cannot hide a clipped value behind its closing delimiter', () {
+    const header = '屏幕 s1 · App';
+    const later = '[2] 文本 Saved in full';
+    for (final length in [59, 60]) {
+      final value = 'Saved "${'x' * (length - 8)}…';
+      expect(value.length, length);
+      for (final tail in ['', ' 已聚焦', ' 已聚焦 @10,20']) {
+        final row = '[1] 输入框 Field "$value"$tail';
+        final one = PhoneOperatorScreen('$header\n$row');
+        expect(one.verifyEvidence(['Saved']), isNull);
+        expect(one.verifyEvidence([row]), isNull);
+        expect(one.verifyEvidenceRows([row]), isNull);
+        expect(PhoneOperatorScreen('$header\n$row\n$later').verifyEvidence(['Saved']), [later]);
+      }
+    }
+    for (final value in ['said "yes"', 'Saved "x…', 'Saved "${'x' * 52}!']) {
+      final row = '[1] 输入框 Field "$value" 已聚焦';
+      expect(PhoneOperatorScreen('$header\n$row').verifyEvidence([value]), [row]);
+    }
+  });
+
+  test('the printed spelling belongs to the same quoted native label or input value', () {
+    const header = '屏幕 s1 · App（歧义原文加引号）';
+    const label = r'[1] 文本 "Saved \"Trip\""';
+    const value = r'[1] 输入框 Name = "Saved \"Trip\"" · 已聚焦 @10,20';
+    const negative = r'[1] 文本 "Saved \"Trip\": no"';
+    const decorated = r'[1] 文本 Other · "Saved \"Trip\"" @10,20';
+    const boundary = r'[1] 文本 "Key \\u0054 \"x\" and T \"x\""';
+    for (final row in [label, value]) {
+      final screen = PhoneOperatorScreen('$header\n$row');
+      expect(screen.verifyEvidence([r'Saved \"Trip\"']), [row]);
+      expect(screen.verifyEvidence(['Saved "Trip"']), [row]);
+      expect(screen.verifyEvidence([r'\u0053aved']), isNull);
+      expect(screen.verifyEvidence(['10,20']), isNull);
+      expect(screen.verifyEvidence(['已聚焦']), isNull);
+    }
+    for (final row in [negative, decorated]) {
+      expect(PhoneOperatorScreen('$header\n$row').verifyEvidence([r'Saved \"Trip\"']), isNull);
+    }
+    expect(PhoneOperatorScreen('$header\n$boundary').verifyEvidence([r'\\u0054 \"x\"']), [boundary]);
+    // This spelling would have to start in the middle of the encoded backslash.
+    expect(PhoneOperatorScreen('$header\n$boundary').verifyEvidence([r'\u0054 \"x\"']), isNull);
+    final joined = '$label   [2] 文本 Payment failed';
+    expect(PhoneOperatorScreen('$header\n$joined').verifyEvidence([r'Saved \"Trip\"']), isNull);
+  });
+
   test('background state words cannot supply a completion quote', () {
     const row = '[1] 列表 Orders（已选，可滚动） @[12,34,56,78]';
     final screen = PhoneOperatorScreen('屏幕 b1 · 后台屏 · App\n$row');
