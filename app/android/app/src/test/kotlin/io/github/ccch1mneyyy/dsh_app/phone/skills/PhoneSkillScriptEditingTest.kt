@@ -104,6 +104,87 @@ class PhoneSkillScriptEditingTest {
         assertEquals(Json.write(before.script), Json.write(call("skills.restore", s)["script"]))
     }
 
+    @Test fun restoredParameterWithReusedNameCannotBeRenamedFromThePreviousSheet() {
+        val s = store()
+        val key = "run_1_input_1"
+        fun step(field: String) = mapOf("do" to "type", "text" to mapOf("parameter" to key),
+            "on" to mapOf("view_id" to "example:id/$field"))
+        fun program(label: String, field: String) = mapOf("version" to 1, "revision" to 1,
+            "parameters" to listOf(mapOf("name" to key, "label" to label)), "apps" to emptyList<Any>(),
+            "steps" to listOf(step(field)))
+        val previous = install(s, program("Category", "category"))
+        val shown = s.putDraft(previous.document, PhoneSkillOrigin("chat", 8), previous.targetSnapshot(),
+            script = program("Keyword", "keyword"))
+        call("skills.accept", s, mapOf("draftId" to shown.id))
+        call("skills.restore", s)
+        val restored = s.get(name)
+        fun renameFrom(label: String, field: String) = call("skills.renameScriptParameter", s,
+            mapOf("parameter" to key, "newName" to "searchValue", "expectedTarget" to
+                mapOf("label" to label, "screen" to "main", "apps" to emptyList<String>(), "steps" to listOf(step(field)))))
+        fails("changed") { renameFrom("Keyword", "keyword") }
+        fails("changed") { renameFrom("Category", "keyword") } // Same label, different input.
+        fails("changed") { renameFrom("Keyword", "category") } // Same input, different observed label.
+        assertEquals(restored, store().get(name))
+        renameFrom("Category", "category")
+        val after = store().get(name)
+        assertEquals(restored.history.size + 1, after.history.size)
+        assertEquals("searchValue", PhoneSkillScript.parse(after.script!!).parameters.single().name)
+        assertEquals(restored.body, after.body)
+    }
+
+    @Test fun sharedInputCanBeReachedFromDifferentAppsOrPages() {
+        val field = mapOf("view_id" to "example:id/text", "role" to "input")
+        fun open(pkg: String) = mapOf("do" to "open", "app" to pkg)
+        fun enter(page: String) = mapOf("do" to "tap", "on" to mapOf("view_id" to page),
+            "expect" to mapOf("exists" to field))
+        val type = mapOf("do" to "type", "text" to mapOf("parameter" to "query"), "on" to field)
+        val actual = listOf(open("example.notes"), enter("example:id/category"), type)
+        val program = PhoneSkillScript.parse(mapOf("version" to 1, "revision" to 1,
+            "parameters" to listOf(mapOf("name" to "query", "label" to "")), "steps" to actual,
+            "apps" to emptyList<Any>()))
+        fun matches(steps: List<Map<String, Any?>>, apps: List<String> = emptyList()) = program.matchesRenameTarget("query",
+            mapOf("label" to "", "screen" to "main", "apps" to apps, "steps" to steps))
+        assertFalse(matches(listOf(open("example.mail"), actual[1], type)))
+        assertFalse(matches(listOf(actual[0], enter("example:id/search"), type)))
+        assertFalse(matches(actual, listOf("example.other")))
+        val title = mapOf("exists" to mapOf("text" to "New folder"))
+        assertFalse(matches(listOf(actual[0], actual[1] + ("expect" to title), type)))
+        assertFalse(matches(listOf(actual[0], actual[1], mapOf("do" to "wait", "until" to title), type)))
+        val tap = mapOf("do" to "tap", "on" to mapOf("text" to "Expand"))
+        val read = mapOf("do" to "read")
+        val reorderedType = type.entries.reversed().associate { it.key to it.value }
+        assertFalse(matches(listOf(actual[0], actual[1], tap, type)))
+        assertTrue(matches(listOf(actual[0], read, actual[1], read, reorderedType, tap)))
+    }
+
+    @Test fun guardedRenameKeepsOtherParameterEditsAndIndependentChanges() {
+        val s = store()
+        val shown = script()
+        val first = install(s, shown.toMap())
+        val originalSteps = shown.steps
+        // No references to query in the last step: its literal "query" is ordinary text.
+        val target = mapOf("label" to "Search query", "screen" to "background", "apps" to listOf("example.app"),
+            "steps" to originalSteps.dropLast(1))
+        val tweaked = originalSteps.first() + mapOf("timeout_ms" to 1000, "optional" to false)
+        val next = shown.toMap() + mapOf("revision" to 8,
+            "apps" to listOf(mapOf("package" to "example.app", "version" to 4, "signature" to "updated")),
+            "steps" to listOf(mapOf("do" to "read"), tweaked) + originalSteps.drop(1))
+        val update = s.putDraft(first.document, PhoneSkillOrigin("chat", 8), first.targetSnapshot(), script = next)
+        call("skills.accept", s, mapOf("draftId" to update.id))
+        s.renameScriptParameter(name, "scope", "region")
+        s.save(name, description = "Updated description")
+        val before = s.record(name, "ok").skill
+        call("skills.renameScriptParameter", s, mapOf("parameter" to "query", "newName" to "term",
+            "expectedTarget" to target))
+        val after = store().get(name)
+        val savedScript = PhoneSkillScript.parse(after.script!!)
+        assertEquals(listOf("term", "region"), savedScript.parameters.map { it.name })
+        assertEquals(8, savedScript.revision)
+        assertEquals("read", savedScript.steps.first()["do"])
+        assertEquals(before.body, after.body)
+        assertEquals(before.status, after.status)
+    }
+
     @Test fun renameKeepsACompiledFallbackLabelWithItsParameter() {
         val input = PlanSelector.Literal(viewId = "example:id/input", role = "input")
         val submit = PlanSelector.Literal(text = "Search", role = "button")

@@ -210,11 +210,15 @@ internal class PhoneSkillStore(
 
     fun removeScript(name: String): PhoneSkillSaved = changeScript(existing(name), null)
 
-    fun renameScriptParameter(name: String, parameter: String, newName: String): PhoneSkillSaved {
+    fun renameScriptParameter(name: String, parameter: String, newName: String,
+        expectedTarget: Map<*, *>? = null): PhoneSkillSaved {
         val old = existing(name)
-        val source = old.script ?: invalidSkill("This skill has no replay script.")
-        val renamed = try { PhoneSkillScript.parse(source).renameParameter(parameter, newName) }
-        catch (_: IllegalArgumentException) { invalidSkill("Invalid replay script or parameter name.") }
+        val source = old.script ?: if (expectedTarget != null) changedSkill() else invalidSkill("This skill has no replay script.")
+        val renamed = try {
+            val script = PhoneSkillScript.parse(source)
+            if (expectedTarget != null && !script.matchesRenameTarget(parameter, expectedTarget)) changedSkill()
+            script.renameParameter(parameter, newName)
+        } catch (_: IllegalArgumentException) { invalidSkill("Invalid replay script or parameter name.") }
         return changeScript(old, renamed.toMap())
     }
 

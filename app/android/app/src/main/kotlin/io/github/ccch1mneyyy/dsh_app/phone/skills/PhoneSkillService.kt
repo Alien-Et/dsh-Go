@@ -30,8 +30,11 @@ internal class PhoneSkillService(
         "skills.save" -> store.save(args.string("name"), args.optionalString("display"),
             args.optionalString("description"), args.optionalString("whenToUse"), args.sections("sections")).toMap()
         "skills.removeScript" -> store.removeScript(args.string("name")).toMap()
-        "skills.renameScriptParameter" -> store.renameScriptParameter(args.string("name"), args.string("parameter"),
-            args.string("newName")).toMap()
+        "skills.renameScriptParameter" -> {
+            val target = if ("expectedTarget" in args) args["expectedTarget"] as? Map<*, *>
+                ?: invalidSkill("expectedTarget") else null
+            store.renameScriptParameter(args.string("name"), args.string("parameter"), args.string("newName"), target).toMap()
+        }
         "skills.setEnabled" -> store.setEnabled(args.string("name"), args["on"] as? Boolean ?: invalidSkill("on")).toMap()
         "skills.restore" -> store.restore(args.string("name")).toMap()
         "skills.delete" -> { store.delete(args.string("name")); emptyMap() }
