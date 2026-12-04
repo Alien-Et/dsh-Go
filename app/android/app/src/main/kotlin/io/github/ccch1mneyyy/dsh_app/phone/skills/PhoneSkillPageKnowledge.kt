@@ -1,6 +1,10 @@
 package io.github.ccch1mneyyy.dsh_app.phone.skills
 
 import io.github.ccch1mneyyy.dsh_app.phone.Json
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhoneSelector
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanCondition
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeFrame
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.SelectorResolution
 
 /** Independent historical facts: coexisting features and verified close-control text, never actions. */
 internal object PhoneSkillPageKnowledge {
@@ -12,6 +16,30 @@ internal object PhoneSkillPageKnowledge {
     }
     data class Knowledge(val apps: Map<String, List<Group>> = emptyMap(),
         val closedControls: Map<String, List<String>> = emptyMap())
+
+    /** The compiler can conjoin a verified alternative with the required expectation. Establish
+     * attribution before the frame is released, without retaining any labels or element ids. */
+    fun attributable(frame: RuntimeFrame?, required: PlanCondition?, alternatives: List<PlanCondition>): Boolean {
+        if (required !is PlanCondition.AllOf &&
+            !(required is PlanCondition.Exists && alternatives.any { it is PlanCondition.Exists })) return false
+        val pkg = frame?.snapshot?.packageName ?: return false
+        val screen = frame.formatted
+        if (screen.elements.isEmpty()) return false
+        if (screen.nativeWindowPackage == pkg) return true
+        fun belongs(condition: PlanCondition): Boolean = when (condition) {
+            is PlanCondition.AllOf -> condition.conditions.all(::belongs)
+            is PlanCondition.Exists -> when (val match = PhoneSelector.resolve(condition.selector, screen,
+                complete = frame.complete && frame.targetComplete && screen.hidden == 0)) {
+                is SelectorResolution.Found -> match.element.packageName == pkg && match.element.coordinate == null
+                is SelectorResolution.Ambiguous -> !match.scope && match.candidates.any { candidate ->
+                    screen.element(candidate.id)?.let { it.packageName == pkg && it.coordinate == null } == true
+                }
+                SelectorResolution.NotFound -> false
+            }
+            else -> true // project() only keeps positive exists leaves outside any.
+        }
+        return belongs(required) && alternatives.all(::belongs)
+    }
 
     /** Only call for one admitted, finally sanitized step's native satisfied expectation.
      * Dropping input references, scope and index weakens existence; ancestor attributes stay out. */
