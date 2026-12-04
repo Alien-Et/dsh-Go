@@ -97,6 +97,14 @@ Future<PhoneOperatorStepResult> _runOne(
                 plan['stopped_at'] is int &&
                 plan['stopped_at'] == 1 &&
                 const {'open', 'key', 'tap', 'type', 'scroll'}.contains(step.action));
+    // Native DONE includes its expectation check. Bind that fact to the original
+    // same-route post-frame; a later passive read cannot supply this attestation.
+    final nativeTapVerified =
+        step.action == 'tap' &&
+        actionConfirmed &&
+        outcome == PhoneOperatorOutcome.done &&
+        reply.postScreenConfirmed &&
+        after != null;
     final risk =
         step.json['submit'] == true ||
         step.action == 'tap' && (outcome != PhoneOperatorOutcome.done || reply.targetSensitive != false);
@@ -251,6 +259,7 @@ Future<PhoneOperatorStepResult> _runOne(
         after == null || after.text == before.text ? current : after,
       );
     }
+    if (nativeTapVerified) return PhoneOperatorStepResult(outcome, screen, data: data);
     if (actionConfirmed && risk && reply.expectMetAtDispatch == true) {
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.unknown,
