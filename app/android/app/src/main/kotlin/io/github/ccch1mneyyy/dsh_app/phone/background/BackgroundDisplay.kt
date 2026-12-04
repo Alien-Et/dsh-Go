@@ -883,7 +883,7 @@ class BackgroundDisplay internal constructor(
             // l10n:keep agent coordinate protocol
             val deadlineReached = response.getString(Proto.ERROR) == "deadlineReached"
             val message = if (deadlineReached) Reasons.of("deadlineReached", null, actionAttempted = result.attempted)
-                else if (result.attempted) "后台坐标手势可能已经产生作用，但后续结果未确认。请重新读屏，不要直接重试。" else
+                else if (result.attempted) "后台坐标手势可能已经产生作用，但后续结果未确认。请用 screen(background:true) 核对后台屏，不要直接重试。" else
                     "后台坐标动作在注入前被拒绝，原观察不再可用。如需核对后台屏，请用 screen(image:true, background:true) 读取新观察。"
             return ActionResult(false, message, deadlineReached = deadlineReached)
         }
@@ -1430,6 +1430,6 @@ class BackgroundDisplay internal constructor(
     }
     companion object {
         // l10n:keep agent coordinate protocol
-        private const val COORDINATE_UNKNOWN = "后台坐标请求未获得可信回执，可能已产生作用。请重新读屏，不要直接重试。"
+        private const val COORDINATE_UNKNOWN = "后台坐标请求未获得可信回执，可能已产生作用。请用 screen(background:true) 核对后台屏，不要直接重试。"
     }
 }
