@@ -465,14 +465,17 @@ class CompanionScreenObserver {
     return hint?['status'] == 'active' && app is String && app.isNotEmpty ? app : null;
   }
 
-  void _retryCaptureAfter(String status) {
+  void _retryCaptureAfter(String status, String? app) {
     _captureRetry?.cancel();
     _captureRetry = null;
     // ocr_unavailable never reaches finish(), so the sampler keeps its old baseline.
     if (!const {'unchanged', 'protected', 'phone_busy', 'ocr_unavailable'}.contains(status)) {
       _captureRetrySeconds = 0;
+      _retryPackage = null;
       return;
     }
+    if (_retryPackage != app) _captureRetrySeconds = 0;
+    _retryPackage = app;
     // Full capture and capability discovery can wait while the lit screen
     // stays unavailable. Keep the existing slow-probe ceiling, without
     // treating a failed capture as a completed glance or a spoken line.
@@ -524,12 +527,8 @@ class CompanionScreenObserver {
       // A missing reply is not evidence of recovery.
       if (status is String) {
         _setInactive(status == 'inactive');
-        _retryCaptureAfter(status);
-        if (_captureRetry != null) {
-          final blockedApp = await _foregroundPackage(generation);
-          if (!_enabled || generation != _generation) return;
-          _retryPackage = blockedApp;
-        }
+        final app = sample?['package_name'];
+        _retryCaptureAfter(status, app is String && app.isNotEmpty ? app : null);
       }
       if (status != 'observed') {
         if (status == 'projection_required' || status == 'usage_access_required') {
