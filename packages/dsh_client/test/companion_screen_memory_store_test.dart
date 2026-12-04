@@ -128,16 +128,19 @@ void main() {
     expect(store.messages().single['extraction_state'], 'done');
   });
 
-  for (final (detail, retained) in [
-    ('字幕「这段用时1.5秒！」', false),
-    ('对白“这段用时1.5秒？”', false),
-    ('对白"这段用时1.5秒!"', false),
-    ('片名《「这段用时1.5秒！」》', true),
-    ('对白“这段用时1.50秒！”', true),
-    ('对白“这段用时1.5秒以上！”', true),
+  const timing = '这段用时1.5秒。';
+  for (final (fact, detail, retained) in [
+    (timing, '字幕「这段用时1.5秒！」', false),
+    (timing, '对白“这段用时1.5秒？”', false),
+    (timing, '对白"这段用时1.5秒!"', false),
+    (timing, '片名《「这段用时1.5秒！」》', true),
+    (timing, '对白“这段用时1.50秒！”', true),
+    (timing, '对白“这段用时1.5秒以上！”', true),
+    ('字幕。', '字幕「欢迎！」', true),
+    ('对白。', '“欢迎！”对白', true),
+    ('事实。', '字幕“她说「事实！」。”', false),
   ]) {
     test('forgetting a quoted screen sentence after reopening the archive: $detail', () {
-      const fact = '这段用时1.5秒。';
       final original = say('user:host:timing', fact, role: 'user');
       final turn = store.beginAgentTurn(
         messageId: original['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
