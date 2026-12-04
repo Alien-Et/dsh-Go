@@ -739,7 +739,7 @@ void main() {
         'gone': {'text': wanted, 'role': ?role, 'index': ?index},
       };
       final page = '屏幕 s2 · 微信 · 竖屏 · 键盘收起 · 共 2 项（歧义原文加引号）\n  [1] 文本 $label\n  [2] 按钮 Next';
-      final f = Fixture();
+      final f = Fixture(targetSensitive: false);
       final work = f.run();
       await f.opening.future;
       f.server.add(
@@ -893,7 +893,7 @@ void main() {
 
   test('a different first open or a second matching open still retires the buffered plan', () async {
     for (final first in [true, false]) {
-      final f = Fixture();
+      final f = Fixture(targetSensitive: false);
       final work = f.run();
       await f.opening.future;
       f.server.add(
@@ -986,7 +986,7 @@ void main() {
   test(
     'one early step waits for actual open, duplicate is suppressed, next dispatch need not wait for end of stream',
     () async {
-      final f = Fixture();
+      final f = Fixture(targetSensitive: false);
       final future = f.run();
       await Future.wait([f.sent.future, f.opening.future]);
       f.server.add(

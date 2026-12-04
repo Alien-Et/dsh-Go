@@ -731,10 +731,10 @@ void main() {
           ),
           execute: adapter.execute,
         );
-        final done = fact != true && markerAppears;
+        final done = fact == false && markerAppears;
         expect(r.completed, done);
         expect(calls, done ? ['tap', 'screen', 'read'] : ['tap', 'screen']);
-        if (fact == true) {
+        if (fact != false) {
           expect(r.confirmedActions, ['tap']);
           expect(r.steps.single, contains('acknowledged'));
           expect(r.message, contains('勿重试'));
@@ -1145,10 +1145,10 @@ void main() {
         calls.add(cmd);
         if (calls.length == 1) {
           first.complete();
-          return result('tap', detail, resolved: {'text': 'Next', 'role': 'button'});
+          return result('tap', detail, resolved: {'text': 'Next', 'role': 'button'}, expectMetAtDispatch: false);
         }
         second.complete();
-        return result('tap', end, resolved: {'view_id': 'some:id/next'});
+        return result('tap', end, resolved: {'view_id': 'some:id/next'}, expectMetAtDispatch: false);
       },
     );
     final future = runPhoneOperator(
@@ -1287,10 +1287,11 @@ void main() {
           'expect': ?cond,
         });
         final r = await adapter.execute(cmd, PhoneOperatorScreen(before), PhoneOperatorCancellation());
-        expect(r.outcome, action == 'tap' ? PhoneOperatorOutcome.done : PhoneOperatorOutcome.unknown);
-        expect(r.actionConfirmed, action == 'type');
-        expect(r.effectUnverified, action == 'type');
-        if (action == 'type') expect(r.detail, contains('动作已执行，效果未核实，勿重试'));
+        final verified = action == 'tap' && (cond == null || cond.containsKey('changed'));
+        expect(r.outcome, verified ? PhoneOperatorOutcome.done : PhoneOperatorOutcome.unknown);
+        expect(r.actionConfirmed, !verified);
+        expect(r.effectUnverified, !verified);
+        if (!verified) expect(r.detail, contains('动作已执行，效果未核实，勿重试'));
         expect(calls, 1);
       }
     }
@@ -1584,7 +1585,8 @@ void main() {
         call: (name, _) async {
           names.add(name);
           return name == 'run'
-              ? result(action, delta, resolved: {'text': 'Send'}, outcome: label == 'expect_failed' ? label : 'done')
+              ? result(action, delta, resolved: {'text': 'Send'}, outcome: label == 'expect_failed' ? label : 'done',
+                  expectMetAtDispatch: action == 'tap' ? false : null)
               : PhoneOperatorToolOutput(label == 'stale' ? start : end);
         },
       );
@@ -1929,7 +1931,7 @@ void main() {
     final original = PhoneOperatorScreen(start);
     final adapter = PhoneOperatorLegacy(
       supportsRun: true,
-      call: (_, _) async => result('tap', detail, resolved: {'view_id': 'sample:id/target'}),
+      call: (_, _) async => result('tap', detail, resolved: {'view_id': 'sample:id/target'}, expectMetAtDispatch: false),
     );
     for (final entry in [
       (condition: {'changed': true}, outcome: PhoneOperatorOutcome.done),

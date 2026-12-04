@@ -893,6 +893,7 @@ void main() {
               'text': '已完成',
               'isError': false,
               'postScreenConfirmed': true,
+              'expectMetAtDispatch': false,
               'planResult': {
                 'outcome': 'done',
                 'candidates': [],
