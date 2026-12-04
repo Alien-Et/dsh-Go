@@ -957,6 +957,41 @@ class PhoneInterpreterTest {
         assertFalse(result.steps.single().skipped)
     }
 
+    @Test fun aMissingOptionalTargetCannotAdvanceFromAnIncompleteObservation() {
+        val next = PlanAction.Key(PhoneAction.GlobalKey.BACK)
+        val selector = PlanSelector.Literal(text = "Destination")
+        val cases = listOf(
+            PlanAction.Tap(selector) to button("Destination", 330),
+            PlanAction.Collect(selector) to UiNode(desc = "Destination", scrollable = true, bounds = Box(0, 330, 300, 379)),
+            PlanAction.Type("sample") to UiNode(hint = "Destination", editable = true, focused = true, bounds = Box(0, 330, 300, 379)),
+        )
+        val prefix = (1..120).map { button("row $it " + "x".repeat(40), it * 2) }
+        for ((action, wanted) in cases) {
+            val absent = frame(nodes = listOf(button("Other")))
+            val clipped = frame(nodes = prefix + wanted)
+            assertTrue(clipped.formatted.hidden > 0)
+            assertEquals(SelectorResolution.NotFound, PhoneSelector.resolve(selector, clipped.formatted))
+            assertTrue(PhoneSelector.resolve(selector, frame(nodes = listOf(wanted)).formatted) is SelectorResolution.Found)
+            for (seen in listOf(absent, absent.copy(complete = false), absent.copy(targetComplete = false), clipped)) {
+                for (optional in listOf(false, true)) {
+                    val host = Host(seen).apply { nextFrames.add(frame("s2")) }
+                    val result = execute(host, PlanStep(action, optional = optional), PlanStep(next))
+                    val skipped = optional && seen === absent
+                    val outcome = when {
+                        skipped -> PlanOutcome.DONE
+                        optional -> PlanOutcome.AMBIGUOUS
+                        else -> PlanOutcome.NOT_FOUND
+                    }
+                    assertEquals(outcome, result.outcome)
+                    assertEquals(skipped, result.steps.first().skipped)
+                    assertEquals(if (skipped) listOf(next) else emptyList(), host.actions)
+                    assertEquals(1, host.observes)
+                    if (!skipped) assertEquals(seen.snapshot.text, result.screen)
+                }
+            }
+        }
+    }
+
     @Test fun onlyAnAbsentOptionalTargetIsSkipped() {
         val host = Host(frame())
         val result = execute(host, tap("dismiss", PlanCondition.Exists(PlanSelector.Literal(text = "also absent")), true), tap())
