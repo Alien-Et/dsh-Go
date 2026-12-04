@@ -6068,7 +6068,7 @@ void main() {
     });
   }
 
-  for (final terminal in ['interrupted', 'user-abort', 'completed']) {
+  for (final terminal in ['interrupted', 'interrupted-after-tool', 'user-abort', 'completed']) {
     for (final partial in [false, true]) {
       test('full room reconciles $terminal with prior words: $partial',
           () => HttpOverrides.runWithHttpOverrides(() async {
@@ -6097,19 +6097,23 @@ void main() {
           void saved(String type, Map<String, Object?> data) => log.add({
             'seq': log.length, 'time': _now + log.length, 'type': type, 'data': data,
           });
+          final usedTool = terminal == 'interrupted-after-tool';
+          if (partial || usedTool) saved('step/start', {'turn': 1, 'step': 1});
+          if (usedTool) {
+            saved('tool/call', {'turn': 1, 'step': 1, 'callId': 'known-call', 'name': 'read_file', 'arguments': '{}'});
+          }
           if (partial) {
-            saved('step/start', {'turn': 1, 'step': 1});
             saved('assistant/message', {
               'turn': 1, 'step': 1,
               'message': {'id': 'heard-before-end', 'role': 'assistant', 'source': {'kind': 'model'},
                 'content': [{'type': 'text', 'text': words}]},
             });
-            saved('step/end', {'turn': 1, 'step': 1});
           }
+          if (partial || usedTool) saved('step/end', {'turn': 1, 'step': 1});
           saved('turn/end', {
             'turn': 1, 'reason': terminal == 'user-abort'
                 ? {'kind': 'aborted', 'reason': {'kind': 'user'}}
-                : {'kind': terminal},
+                : {'kind': usedTool ? 'interrupted' : terminal},
           });
           expect(await visit.container.read(chatProvider(room).notifier).resync(), isTrue);
           gate.complete();
@@ -6121,7 +6125,7 @@ void main() {
           expect(visit.attachment.text, partial ? words : '');
           expect(replies.map((row) => [row['id'], row['text']]),
               [if (partial) ['reply:${source['id']}:$req', words]]);
-          if (terminal == 'interrupted') {
+          if (terminal == 'interrupted' || usedTool) {
             final failure = visit.ui.failures.single;
             expect(failure.error, isA<CompanionHostError>()
                 .having((e) => e.hostFailure.name, 'host outcome', 'interrupted'));
@@ -6132,6 +6136,12 @@ void main() {
           expect(peer.prompts.map((p) => p.requestId), [req]);
           peer.holdBeforeResponse = null;
           peer.serial = 1;
+          if (usedTool) {
+            await visit.attachment.submit('接着说。');
+            expect(peer.prompts.map((p) => p.requestId), [req], reason: 'the original tool may already have acted');
+            expect(visit.ui.failures.last.error, isA<DshRemoteException>()
+                .having((e) => e.code, 'closed', 'companion/agent-retry-closed'));
+          }
           await visit.attachment.submit('这是下一句话。');
           expect(peer.prompts.map((p) => p.text), ['接着说。', '这是下一句话。']);
           expect(peer.prompts.last.requestId, isNot(req));
