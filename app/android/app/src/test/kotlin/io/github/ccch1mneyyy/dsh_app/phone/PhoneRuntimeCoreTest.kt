@@ -2411,6 +2411,16 @@ class PhoneRuntimeCoreTest {
         for (screen in PhoneScreen.entries) for (legacy in listOf(false, true)) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
             driver.nodes = listOf(button("搜索"))
+            driver.beforeAction = { action, wait ->
+                if (action is PhoneAction.Type) {
+                    assertTrue(action.requiresPreparedFocus)
+                    assertNull("prepared TYPE must retain the snapshot target, not reselect a literal", wait?.dispatchSelector)
+                    assertEquals(driver.latest!!.snapshot.id, action.screenId)
+                    val input = driver.latest!!.formatted.element(action.elementId)!!
+                    assertTrue(input.focused)
+                    assertEquals("关键字", input.label)
+                }
+            }
             f.afterAction = { action ->
                 if (action is PhoneAction.Tap) driver.nodes = listOf(input(hint = "关键字"))
             }
@@ -2434,7 +2444,35 @@ class PhoneRuntimeCoreTest {
             assertNull(out.nativePlanResult!!.steps.single().resolved)
             assertFalse(out.nativePlanResult!!.steps.single().targetRecordable)
             assertEquals(2, f.core.skillTrace.snapshot(f.tasks.activeOwner()!!)!!.steps.size)
+            println("R5_PREPARED_TYPE " + Json.write(mapOf("screen" to screen.name, "legacy" to legacy,
+                "required" to typed.requiresPreparedFocus, "reads" to driver.reads, "actions" to f.actions.size,
+                "wait_ms" to out.nativePlanResult!!.steps.single().waitMs)))
         }
+    }
+
+    @Test fun explicitInputTargetsKeepOrdinaryTypingWithOrWithoutPriorFocus() {
+        for (screen in PhoneScreen.entries) for (legacy in listOf(false, true))
+            for (focused in listOf(false, true)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                driver.nodes = listOf(input(focused = focused, hint = "备注"))
+                val out = if (legacy) {
+                    f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false, "background" to (screen == PhoneScreen.BACKGROUND)))
+                    f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to driver.latest!!.snapshot.id,
+                        "id" to 1, "text" to "replacement"))
+                } else {
+                    f.runOn(screen, mapOf("do" to "type", "on" to mapOf("role" to "input"), "text" to "replacement"))
+                    f.lastOutput!!
+                }
+                assertFalse(out.text, out.isError)
+                val typing = f.actions.single() as PhoneAction.Type
+                assertFalse(typing.requiresPreparedFocus)
+                assertEquals(2, driver.reads)
+                assertEquals(7L, out.nativePlanResult!!.steps.single().waitMs)
+                println("R5_ORDINARY_TYPE " + Json.write(mapOf("screen" to screen.name, "legacy" to legacy,
+                    "focused" to focused, "required" to typing.requiresPreparedFocus,
+                    "reads" to driver.reads, "actions" to f.actions.size,
+                    "wait_ms" to out.nativePlanResult!!.steps.single().waitMs)))
+            }
     }
 
     @Test fun preparationNeverUsesAnUnchangedUnrelatedFocus() {
@@ -2873,6 +2911,7 @@ class PhoneRuntimeCoreTest {
             val action = f.actions.single() as PhoneAction.Type
             assertEquals("replacement", action.text)
             assertTrue(action.submit)
+            assertFalse(action.requiresPreparedFocus)
             assertEquals("text_1", steps(result).single()["text_parameter"])
             assertFalse(Json.write(steps(result)).contains("replacement"))
         }

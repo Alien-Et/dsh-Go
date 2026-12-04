@@ -30,11 +30,22 @@ class PrivilegedInputReasonTest {
     }
 
     @Test fun acceptedTextThenChangedTargetDoesNotClaimThatNoInputHappened() {
-        val reason = Reasons.of("textTargetChanged", null, textAccepted = true)
-        assertTrue(reason, reason.contains("已接受文字请求"))
-        assertTrue(reason, reason.contains("焦点发生变化"))
-        assertTrue(reason, reason.contains("不要自动重复输入或提交"))
-        assertFalse(reason, reason.contains("未继续输入"))
+        for (code in listOf("textTargetChanged", "preparedFocusChanged")) {
+            val reason = Reasons.of(code, null, textAccepted = true)
+            assertTrue(reason, reason.contains("已接受文字请求"))
+            assertTrue(reason, reason.contains("焦点发生变化"))
+            assertTrue(reason, reason.contains("不要自动重复输入或提交"))
+            assertFalse(reason, reason.contains("未继续输入"))
+            assertFalse(reason, reason.contains("没有继续输入"))
+        }
+    }
+
+    @Test fun changedPreparedFocusBeforeTheWriteExplicitlyRefusesInput() {
+        val reason = Reasons.of("preparedFocusChanged", null, textAccepted = false)
+        assertTrue(reason, reason.contains("焦点已变"))
+        assertTrue(reason, reason.contains("没有继续输入或提交"))
+        assertFalse(reason, reason.contains("已接受文字请求"))
+        assertFalse(reason, reason.contains("可能"))
     }
 
     @Test fun acceptedTextKeepsUnverifiedStatusForReadbackCancellationAndSubmitFailure() {
