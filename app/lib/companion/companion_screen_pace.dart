@@ -114,14 +114,19 @@ class CompanionScreenPace {
     r'(?=\s*(?:$|[，。！？；!?;”」』）)\]]|[.,](?![0-9])|了|还|该|就|才|也|呢))',
   );
 
-  // Fold fullwidth digits and their numeric separators only for comparison.
+  // Normalize the digits before checking adjacent signs and separators.
   // A Chinese comma still separates observations, including adjacent counts.
-  static final _fullwidthNumberChar = RegExp(r'[０-９]|[＋－](?=[.．]?[0-9０-９])|[．：](?=[0-9０-９])');
+  static final _arabicIndicDigit = RegExp(r'[\u0660-\u0669\u06f0-\u06f9]');
+  static final _numberChar = RegExp(r'[０-９]|[＋－](?=[.．٫]?[0-9０-９])|[．：٫](?=[0-9０-９])');
 
   static String _withoutClockTimes(String text) {
-    final narrow = text.replaceAllMapped(
-      _fullwidthNumberChar,
-      (match) => String.fromCharCode(match[0]!.codeUnitAt(0) - 0xfee0),
+    final digits = text.replaceAllMapped(_arabicIndicDigit, (match) {
+      final code = match[0]!.codeUnitAt(0);
+      return (code - (code >= 0x06f0 ? 0x06f0 : 0x0660)).toString();
+    });
+    final narrow = digits.replaceAllMapped(
+      _numberChar,
+      (match) => match[0] == '٫' ? '.' : String.fromCharCode(match[0]!.codeUnitAt(0) - 0xfee0),
     );
     return narrow.replaceAllMapped(_clockTime, (match) => '${match[1]}${match[2] ?? match[3]}时刻');
   }
