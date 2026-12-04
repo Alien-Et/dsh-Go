@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.net.Uri
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.injectGuard
 import io.github.ccch1mneyyy.dsh_app.R
 import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
 import java.util.concurrent.CountDownLatch
@@ -132,6 +133,7 @@ class NotificationGate(
                 val raw = intent.getStringExtra(EXTRA_CHOICE)
                 if (raw == "dismiss") { p.ticket.dismiss(); return }
                 val choice = PromptChoice.entries.firstOrNull { it.name == raw } ?: return
+                if (injectGuard.blocksNotificationChoice()) return
                 p.choose(choice)
             }
         }
@@ -217,7 +219,10 @@ class NotificationGate(
         val latch = CountDownLatch(1)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (answer.compareAndSet(null, intent.getStringExtra(EXTRA_CHOICE))) latch.countDown()
+                val raw = intent.getStringExtra(EXTRA_CHOICE) ?: return
+                if (raw != "dismiss" && injectGuard.blocksNotificationChoice()) return
+                val choice = if (raw == "dismiss") dismissed else raw
+                if (answer.compareAndSet(null, choice)) latch.countDown()
             }
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -251,7 +256,7 @@ class NotificationGate(
                         .setContentTitle(AppStrings.get(app, R.string.overlay_public_approval))
                         .build(),
                 )
-                .setDeleteIntent(pending(dismissed, 7))
+                .setDeleteIntent(pending("dismiss", 7))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) b.setTimeoutAfter(timeoutMs)
             buttons.forEachIndexed { i, (label, choice) ->
                 b.addAction(Notification.Action.Builder(null, label, pending(choice, i)).build())
