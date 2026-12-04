@@ -36,11 +36,41 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import '../../../packages/dsh_client/test/support/companion_signal_host.dart';
 import 'initiative_memory.dart';
 
 const _done = '这一轮已完成。';
+
+class _UnavailablePaceRead extends InMemorySharedPreferencesStore {
+  _UnavailablePaceRead(bool enabled)
+    : super.withData({
+        'flutter.companion_initiative_enabled': enabled,
+        'flutter.companion_initiative_pace': 'chatty',
+      });
+
+  bool unavailable = true;
+  int failures = 0;
+  int settingWrites = 0;
+
+  @override
+  Future<Map<String, Object>> getAll() async {
+    if (unavailable) {
+      failures++;
+      throw StateError('preferences unavailable');
+    }
+    return super.getAll();
+  }
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) {
+    if (key == 'flutter.companion_initiative_enabled' || key == 'flutter.companion_initiative_pace') {
+      settingWrites++;
+    }
+    return super.setValue(type, key, value);
+  }
+}
 
 class _ModelSettings extends SettingsController {
   @override
@@ -366,6 +396,47 @@ void main() {
       await room.close();
     }
   });
+
+  for (final savedOn in [true, false]) {
+    testWidgets('opening the pace menu recovers saved settings after a failed read (enabled: $savedOn)', (tester) async {
+      final room = _Room(tester, root);
+      await room.open();
+      try {
+        await room.wait(const Duration(seconds: 8));
+        final previous = SharedPreferencesStorePlatform.instance;
+        final disk = _UnavailablePaceRead(savedOn);
+        SharedPreferences.resetStatic();
+        SharedPreferencesStorePlatform.instance = disk;
+        addTearDown(() {
+          SharedPreferences.resetStatic();
+          SharedPreferencesStorePlatform.instance = previous;
+        });
+        // Start both setting owners against the failed read in this open room.
+        room.container.invalidate(companionInitiativeEnabledProvider);
+        room.container.invalidate(companionInitiativePaceProvider);
+        room.container.read(companionInitiativeEnabledProvider);
+        room.container.read(companionInitiativePaceProvider);
+        await tester.pump();
+        expect(disk.failures, greaterThan(0));
+        expect(room.container.read(companionInitiativeEnabledProvider), isNull);
+
+        disk.unavailable = false;
+        await tester.tap(find.byIcon(AppIcons.more));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('她多主动'));
+        await tester.pumpAndSettle();
+        expect(room.container.read(companionInitiativeEnabledProvider), savedOn);
+        expect(room.container.read(companionInitiativePaceProvider), CompanionInitiativePace.chatty);
+        expect(disk.settingWrites, 0, reason: 'opening reads the historical choice');
+        await tester.tap(find.text('常常'));
+        await tester.pumpAndSettle();
+        expect(room.container.read(companionInitiativeEnabledProvider), isTrue);
+        expect(room.container.read(companionInitiativePaceProvider), CompanionInitiativePace.often);
+      } finally {
+        await room.close();
+      }
+    });
+  }
 
   testWidgets('another conversation ends: she holds it until you have been quiet, then says it once', (tester) async {
     final posts = <Map<String, Object?>>[];
