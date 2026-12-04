@@ -32,6 +32,8 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
             }
         }
         private val reference = ThreadLocal<Reference?>()
+        // Guarded by seen. Only this wrapper's own last observation may need late physical cleanup.
+        private var observedVisualId: String? = null
         private fun current() {
             if (!tasks.isCurrent(owner) || Thread.currentThread().isInterrupted) throw InterruptedException()
         }
@@ -91,6 +93,7 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
                     val previous = seen[driver.screen]?.takeIf { it.driver === driver &&
                         it.owner.taskId == owner.taskId && it.owner.lifecycle == owner.lifecycle }
                     if (previous != null) {
+                        observedVisualId = snapshot.id.takeUnless { snapshot.hidden }
                         if (snapshot.hidden) seen[driver.screen] = Seen(driver, null, owner)
                         else {
                             seen[driver.screen] = previous.copy(id = snapshot.id)
@@ -263,6 +266,12 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
                         // Memory only; Tasks -> ledger -> driver state.
                         if (accept) driver.acceptVisualObservation(screenId) else driver.rejectVisualObservation(screenId)
                         tasks.syncVisualScope(owner, driver.screen, driver.visualScope(screenId))
+                        if (!accept) observedVisualId = null
+                    } else if (!accept && value != null && value.driver !== driver &&
+                        value.owner.taskId == owner.taskId && value.owner.lifecycle == owner.lifecycle &&
+                        observedVisualId == screenId) {
+                        observedVisualId = null
+                        driver.rejectVisualObservation(screenId)
                     }
                 }
             }) throw InterruptedException()

@@ -339,14 +339,64 @@ class PhoneTaskObservationsTest {
         bound.rejectVisualObservation("sOther")
         assertTrue(physical.imageRejections.isEmpty())
         val replacement = Driver()
-        ledger.bind(replacement, checkNotNull(a.activeOwner())).rejectVisualObservation("s1")
+        val active = checkNotNull(a.activeOwner())
+        val rebound = ledger.bind(replacement, active)
+        rebound.rejectVisualObservation("s1")
         assertTrue(replacement.imageRejections.isEmpty())
+        val newScope = VisualScope.Main(Any(), Any(), 7, "new.app")
+        replacement.scope = newScope
+        rebound.observeReturned(false, true)
+        rebound.acceptVisualObservation("s1")
+        assertTrue(a.confirmVisualIfCurrent(active, newScope))
+        bound.acceptVisualObservation("s1")
+        assertTrue(physical.imageCommits.isEmpty())
+        assertNull(bound.target("s1", 1))
+        assertFalse(bound.perform(PhoneAction.Tap("s1", 1)).ok)
+        assertEquals(0, physical.actions)
+        assertTrue(physical.imageRejections.isEmpty())
+        bound.rejectVisualObservation("s1")
         bound.rejectVisualObservation("s1")
         assertEquals(listOf("s1"), physical.imageRejections)
+        assertTrue(replacement.imageRejections.isEmpty())
+        assertTrue(a.hasVisualGrant(active, newScope))
+        rebound.rejectVisualObservation("s1")
+        assertEquals(listOf("s1"), replacement.imageRejections)
         a.stop("stop"); a.clearStop(); a.begin()
         assertThrows(InterruptedException::class.java) { bound.rejectVisualObservation("s1") }
         assertEquals(1, physical.imageRejections.size)
     }
+
+    @Test fun theCurrentOwnerCanWithdrawAnUnnumberedOrDeliveredVisualObservation() {
+        for (delivered in listOf(false, true)) {
+            val tasks = PhoneTasks()
+            val physical = Driver()
+            val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
+            if (delivered) bound.observeReturned(false, true) else bound.observe(false, true)
+            assertEquals(delivered, bound.returnedObservationContext("s1") != null)
+            bound.acceptVisualObservation("s1")
+            bound.rejectVisualObservation("s1")
+            assertEquals(listOf("s1"), physical.imageCommits)
+            assertEquals(listOf("s1"), physical.imageRejections)
+            assertEquals(delivered, bound.returnedObservationContext("s1") != null)
+        }
+    }
+
+    @Test fun aRetiredOwnerCannotWithdrawTheNewOwnersIdenticallyNumberedImage() {
+        val tasks = PhoneTasks()
+        val physical = Driver()
+        val ledger = PhoneTaskObservations(tasks)
+        val original = ledger.bind(physical, owner(tasks))
+        original.observe(false, true)
+        tasks.stop("stop"); tasks.clearStop(); tasks.begin()
+        val current = ledger.bind(physical, checkNotNull(tasks.activeOwner()))
+        current.observeReturned(false, true)
+        current.acceptVisualObservation("s1")
+        assertThrows(InterruptedException::class.java) { original.rejectVisualObservation("s1") }
+        assertTrue(physical.imageRejections.isEmpty())
+        current.rejectVisualObservation("s1")
+        assertEquals(listOf("s1"), physical.imageRejections)
+    }
+
     @Test fun pauseWhileTheMainDriverResolvesATargetRefusesItsPhysicalDispatch() {
         val tasks = PhoneTasks(); val physical = Driver(); val owner = owner(tasks)
         val bound = PhoneTaskObservations(tasks).bind(physical, owner)
