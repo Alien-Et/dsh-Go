@@ -113,6 +113,20 @@ class PhoneSkillStoreTest {
         assertEquals("Revised", store().accept(second.id).document.display)
     }
 
+    @Test fun retryingAnAcceptedDraftOnlyAcknowledgesTheSectionsAlreadySaved() {
+        val s = store(PhoneSkillValidation::clean)
+        val draft = s.putDraft(document, from)
+        val edited = document.sections + ("steps" to "Select 12 notes.")
+        val accepted = s.accept(draft.id, edited)
+        assertEquals("Select <parameter> notes.", accepted.document.sections["steps"])
+        val restarted = store(PhoneSkillValidation::clean)
+        assertEquals(accepted, restarted.accept(draft.id))
+        assertEquals(accepted, restarted.accept(draft.id, edited))
+        assertEquals(accepted, restarted.accept(draft.id, accepted.document.sections))
+        error("changed") { restarted.accept(draft.id, document.sections) }
+        assertEquals(accepted, restarted.get(document.name))
+    }
+
     @Test fun archiveIsBoundedAndDeletedSkillCanRestoreWithoutAdoptingGuestArchives() {
         val s = store()
         install(s)
@@ -220,6 +234,7 @@ class PhoneSkillStoreTest {
         val restarted = store().list()
         assertEquals("Updated", restarted.skills.single().document.display)
         assertEquals(restarted.skills.single(), store().accept(draft.id))
+        error("changed") { store().accept(draft.id, document.sections + ("entry" to "Open the folder.")) }
         assertTrue(restarted.drafts.isEmpty())
         assertEquals(1, restarted.skills.single().history.size)
     }
