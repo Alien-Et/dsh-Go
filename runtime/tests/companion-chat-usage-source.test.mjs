@@ -30,6 +30,7 @@ sourceTest('ordinary marked request uses actual AsyncLocal ownership, preserves 
   assert.equal(f.requests[0].body.extension_synthetic, 123);
   assert.deepEqual(f.requests[0].body.tools, [{ name: tools[0].name, description: tools[0].description, input_schema: tools[0].parameters }]);
   assert.equal(f.requests[0].init.headers['x-deepseek-harness-session-id'], 'chat-session');
+  assert.equal(receipt.usage.start_usage.input_tokens, 3);
   assert.equal(chunks.at(-1).reason.kind, 'stop'); assert.equal(chunks.find(c => c.type === 'usage').usage.inputTokens, 11);
   assert.equal(result.state, 'settled'); assert.equal(result.complete, true);
   assert.equal(result.physicalRequests, 1); assert.equal(result.observedAdapterCalls, 1); assert.equal(result.activeCalls, 0);
@@ -60,6 +61,8 @@ sourceTest('final usage followed by EOF remains known while the response is inco
   f.prepare(); f.claim(); const chunks = await f.run();
   const result = finish(f), receipt = result.receipts[0];
   assert.equal(chunks.at(-1).reason.failure.code, 'STREAM_CLOSED');
+  const updates = chunks.filter(c => c.type === 'usage');
+  assert.equal(updates.at(-1).usage.outputTokens, 7);
   assert.equal(chunks.some(c => c.type === 'usage'), false);
   assert.equal(result.complete, true, 'physical coverage can be closed while the provider response is incomplete');
   assert.equal(receipt.complete, false); assert.equal(receipt.terminal, 'incomplete');
