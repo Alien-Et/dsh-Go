@@ -41,7 +41,8 @@ class CompanionScreenObserver {
   Timer? _timer;
   Timer? _captureRetry;
   int _captureRetrySeconds = 0;
-  String? _retryPackage;
+  String? _capturePackage;
+  bool _probedCapturePackage = false;
 
   /// Publishes the state again when a 先别吵 runs out, for what shows "quiet until".
   Timer? _muteEnd;
@@ -287,7 +288,8 @@ class CompanionScreenObserver {
     _captureRetry?.cancel();
     _captureRetry = null;
     _captureRetrySeconds = 0;
-    _retryPackage = null;
+    _capturePackage = null;
+    _probedCapturePackage = false;
   }
 
   void _cancel() {
@@ -437,11 +439,18 @@ class CompanionScreenObserver {
     try {
       if (await isPresenting?.call() ?? false) return;
       if (!_enabled || generation != _generation || agent.running) return;
-      if (_captureRetry != null || !_pace.cheapDue(agent.screenElapsedMs)) {
-        // A package switch can end a blocked capture's backoff or a completed glance's wait.
-        final retry = _captureRetry;
-        final app = await _foregroundPackage(generation);
-        if (app == null || app == (retry != null ? _retryPackage : _lastReadPackage)) return;
+      final retry = _captureRetry;
+      final waiting = retry != null || !_pace.cheapDue(agent.screenElapsedMs);
+      var attemptedPackage = _capturePackage;
+      if (waiting || !_probedCapturePackage) {
+        // A legacy failure may omit its package. Take the first hint before capture.
+        attemptedPackage = await _foregroundPackage(generation);
+        if (!_enabled || generation != _generation || agent.running) return;
+        _probedCapturePackage = true;
+        if (waiting &&
+            (attemptedPackage == null || attemptedPackage == (retry != null ? _capturePackage : _lastReadPackage))) {
+          return;
+        }
         if (retry != null) {
           retry.cancel();
           _captureRetry = null;
@@ -466,10 +475,11 @@ class CompanionScreenObserver {
       if (status is String) {
         _setInactive(status == 'inactive');
         _retryCaptureAfter(status);
-        if (_captureRetry != null) {
-          final blockedApp = await _foregroundPackage(generation);
-          if (!_enabled || generation != _generation) return;
-          _retryPackage = blockedApp;
+        if (status == 'observed' || _captureRetry != null) {
+          final captured = sample?['package_name'];
+          _capturePackage = (status == 'observed' || status == 'unchanged') && captured is String && captured.isNotEmpty
+              ? captured
+              : attemptedPackage;
         }
       }
       if (status != 'observed') {

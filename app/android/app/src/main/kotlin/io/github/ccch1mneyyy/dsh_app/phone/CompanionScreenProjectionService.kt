@@ -268,11 +268,11 @@ class CompanionScreenProjectionService : Service() {
             if (!permitted(control, excluded, app.packageName)) return@synchronized status("protected")
             val now = SystemClock.uptimeMillis()
             if (lastSampleAt != Long.MIN_VALUE && now >= lastSampleAt && now - lastSampleAt < 2000)
-                return@synchronized status("unchanged")
+                return@synchronized status("unchanged") + ("package_name" to app.packageName)
             val epoch = ocr.enabledEpoch() ?: return@synchronized status("ocr_unavailable")
             val frame = try { frame(app, now) } catch (_: Exception) { null }
                 ?: return@synchronized status("capture_unavailable")
-            val bitmap = frame.bitmap ?: return@synchronized status("unchanged")
+            val bitmap = frame.bitmap ?: return@synchronized status("unchanged") + ("package_name" to app.packageName)
             // The shared OCR callback polls frequently. Keep its cancellation
             // check cheap; query actual foreground identity on either side of
             // OCR, before any recognized text may leave this native method.

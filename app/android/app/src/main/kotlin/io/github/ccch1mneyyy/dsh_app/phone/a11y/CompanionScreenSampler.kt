@@ -59,7 +59,7 @@ internal class CompanionScreenSampler(private val service: PhoneA11yService, ove
                     due && (readLocal || imageQualified)
                 })
             if (!live() || shot.secure || shot.error != null || shot.luminanceGrid == null) return skipped("capture_unavailable")
-            if (!due) return skipped("unchanged")
+            if (!due) return skipped("unchanged") + ("package_name" to pkg)
             // A second tree read prevents an already-observed app/page transition
             // during asynchronous screenshot/OCR from being returned as current.
             val checkFresh = Build.VERSION.SDK_INT in 34..37 && runCatching { service.clearCache() }.getOrDefault(false)
