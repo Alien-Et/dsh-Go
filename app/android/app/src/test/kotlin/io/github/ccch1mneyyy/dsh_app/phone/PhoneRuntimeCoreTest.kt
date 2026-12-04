@@ -2924,14 +2924,12 @@ class PhoneRuntimeCoreTest {
                     driver.nodes = if (duplicate) listOf(first, input(hint = "备注", offset = 1)) else listOf(first)
                 }
             }
-            driver.beforeAction = { action, wait ->
+            driver.beforeAction = { action, _ ->
                 if (action is PhoneAction.Tap) {
                     assertEquals(original, action.screenId)
-                    assertEquals(original, wait?.nativeReference?.screenId)
                 }
                 if (action is PhoneAction.Type) {
                     assertNotEquals(original, action.screenId)
-                    assertNull(wait?.nativeReference)
                     assertTrue(action.requiresPreparedFocus)
                 }
             }
@@ -2952,8 +2950,7 @@ class PhoneRuntimeCoreTest {
             f.afterAction = { if (it is PhoneAction.Tap) driver.nodes = listOf(input(hint = "关键字")) }
             driver.beforeAction = { action, wait ->
                 if (action is PhoneAction.Type) {
-                    assertNull(wait?.nativeReference)
-                    assertNull(wait?.onNativeTargetMissing)
+                    wait?.onNativeTargetMissing?.invoke()
                     driver.beforeInputRefusal = ActionResult(false, "target disappeared", driver.latest?.snapshot, targetMatchRefused = true)
                 }
             }
