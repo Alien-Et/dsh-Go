@@ -269,6 +269,12 @@ void main() {
       ('室外气温－１８°C', '室外气温-18°C', true),
       ('室外气温－１８°C', '室外气温18°C', false),
       ('还剩１，５项。', '还剩15项。', false),
+      ('占用．５%', '占用５%', false),
+      ('占用＋５%', '占用+5%', true),
+      ('时钟显示：１２：０１', '时钟显示：１２：０２', true),
+      ('时钟显示：１２：０１', '时钟显示12:02', true),
+      ('比分：１８：１１，比分差距拉大。', '比分：１８：１２，比分差距拉大。', false),
+      ('剩余时间是：１：１０，快点。', '剩余时间是：０：５０，快点。', false),
     ]) {
       expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), repeats, reason: '$earlier → $line');
       final pace = CompanionScreenPace()..shown(0, reading(quip: earlier), quip: true);
