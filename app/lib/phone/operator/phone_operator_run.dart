@@ -19,6 +19,14 @@ bool _otherRunPlane(Object? value, String prefix) => switch (value) {
   _ => false,
 };
 
+bool _conflictingWriteFrame(String raw, String prefix) {
+  final lines = const LineSplitter().convert(raw);
+  if (_ambiguousHeaders(lines)) return true;
+  final start = lines.indexWhere(_header.hasMatch);
+  if (start < 0 || start > 0 && lines[start - 1].isNotEmpty) return false;
+  return _header.firstMatch(lines[start])![1]![0] != prefix;
+}
+
 /// One NDJSON step gets exactly one native plan. Never retry via a different tool
 /// once this plan may have reached the device.
 Future<PhoneOperatorStepResult> _runOne(
@@ -195,7 +203,10 @@ Future<PhoneOperatorStepResult> _runOne(
       );
     }
     if (verifyWrite) {
-      if (source != null && source != before.id[0]) return unknown();
+      if (source != null && source != before.id[0] ||
+          after == null && raw is String && _conflictingWriteFrame(raw, before.id[0])) {
+        return unknown();
+      }
       // A failure's raw screen can be the interpreter's pre-action baseline.
       final read = await native._read(task, current, background: before.id.startsWith('b'));
       if (read.outcome != PhoneOperatorOutcome.done) {

@@ -107,11 +107,15 @@ void main() {
       final initial = start.replaceFirst('s1', '${prefix}1');
       final observed = end.replaceFirst('s3', '${prefix}3');
       final foreign = detail.replaceFirst('s2', '${other}2');
+      final digest = '屏幕 ${other}2 · 商店 · 竖屏 · 键盘收起 · 共 3 项\n（与 ${other}1 相同，编号不变）';
       for (final state in ['timeout', 'expect_failed', 'ambiguous', 'not_found', 'done']) {
         for (final (carrier, allowRead) in <(String?, bool)>[
           (foreign, false),
           ('native receipt\n\n$foreign', false),
-          ('屏幕 ${other}2 · 商店 · 竖屏 · 键盘收起 · 共 3 项\n（与 ${other}1 相同，编号不变）', false),
+          (digest, false),
+          ('native receipt\n\n$digest', false),
+          ('$initial\n\n$foreign', false),
+          ('提示：${foreign.split('\n').first}', true),
           (null, true),
           (detail.replaceFirst('s2', '${prefix}2'), true),
         ]) {
