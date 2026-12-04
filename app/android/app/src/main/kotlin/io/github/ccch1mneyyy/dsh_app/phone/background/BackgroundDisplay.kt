@@ -1295,7 +1295,10 @@ class BackgroundDisplay internal constructor(
         }
         val count = response.getInt(Proto.COUNT, 0)
         val overflow = (response.get(Proto.ELEMENT_OVERFLOW) as? Int)?.takeIf { it >= 0 }
+        val nativeComplete = !response.containsKey(Proto.ELEMENT_MATCH_VERSION) ||
+            BackgroundTargetMatch.native(count, response::get) != null
         val complete = overflow != null && response.get(Proto.TREE_COMPLETE) == true && response.get(Proto.FRAME_NOT_READY) != true &&
+            nativeComplete &&
             elements.size == count && elements.all { it.bounds != null } && response.getStringArray(Proto.A_ROLE)?.size == count &&
             response.getStringArray(Proto.A_LABEL)?.size == count && flags?.size == count &&
             response.getIntArray(Proto.A_INDENT)?.size == count && response.getIntArray(Proto.A_BOUNDS)?.size == count * 4
