@@ -736,7 +736,7 @@ void main() {
       ('A…', '$prefix draft', null, null, true),
     ]) {
       final condition = {
-        'gone': {'text': wanted, if (role != null) 'role': role, if (index != null) 'index': index},
+        'gone': {'text': wanted, 'role': ?role, 'index': ?index},
       };
       final page = '屏幕 s2 · 微信 · 竖屏 · 键盘收起 · 共 2 项（歧义原文加引号）\n  [1] 文本 $label\n  [2] 按钮 Next';
       final f = Fixture();
