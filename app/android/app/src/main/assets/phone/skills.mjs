@@ -75,8 +75,8 @@ function plainText(message) {
 
 function userHint(messages) {
   // Used only to choose a local index; never forwarded into the drafting request.
-  return messages.filter(message => message.role === 'user' && message.source?.kind === 'user')
-    .slice(-1).map(plainText).join('').toLowerCase();
+  const user = messages.findLast(message => message.role === 'user' && message.source?.kind === 'user');
+  return user ? plainText(user).toLowerCase() : '';
 }
 
 export function selectSkills(skills, hint) {
