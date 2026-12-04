@@ -427,6 +427,52 @@ void main() {
         }
       });
     }
+
+    test('a reference-only episode inherits the dated proof of the shared screen source', () {
+      now = DateTime.utc(2026, 3, 8, 18).millisecondsSinceEpoch;
+      final parent = screenStory([(spring, -300)]);
+      final source = store.submitMessage(
+        id: 'after-screen', sessionId: store.lightSessionId, text: '记住那条小船。', saidAtUtc: now,
+        offsetMinutes: -240, characterId: character,
+      );
+      final turn = store.beginAgentTurn(
+        messageId: source['id']! as String, expectedSourceRev: 1,
+        shownCardRevisions: {parent['id']! as String: parent['row_rev']! as int},
+      );
+      final derived = store.applyAgentMemoryTool(
+        turnId: turn['id']! as String, callId: 'linked', toolName: 'remember',
+        input: {'collection': 'our_story', 'text': '我们说起了小船。', 'sources': <String>[], 'references': [parent['id']]},
+      );
+      expect(derived.applied, isTrue, reason: derived.code);
+      store.closeAgentTurn(turn['id']! as String);
+      reopen();
+      final first = choose(offsetMinutes: -240)!;
+      final second = choose(offsetMinutes: -240, excludedKeys: {first['key']! as String})!;
+      expect([first['card_id'], second['card_id']], unorderedEquals([parent['id'], derived.targetId]));
+    });
+
+    test('an edit instant does not borrow the offset recorded for the original speech', () {
+      now = spring.millisecondsSinceEpoch;
+      final source = store.submitMessage(
+        id: 'edited-source', sessionId: store.lightSessionId, text: '那条小船。', saidAtUtc: now - _day,
+        offsetMinutes: -300, characterId: character,
+      );
+      store.editMessage(id: source['id']! as String, expectedSourceRev: 1, text: '那条纸船。');
+      final turn = store.beginAgentTurn(
+        messageId: source['id']! as String, expectedSourceRev: 2, shownCardRevisions: const {},
+      );
+      final saved = store.applyAgentMemoryTool(
+        turnId: turn['id']! as String, callId: 'edited', toolName: 'remember',
+        input: {'collection': 'our_story', 'text': '我们想起纸船。'},
+      );
+      expect(saved.applied, isTrue, reason: saved.code);
+      store.closeAgentTurn(turn['id']! as String);
+      now = DateTime.utc(2026, 3, 8, 18).millisecondsSinceEpoch;
+      reopen();
+      expect(choose(offsetMinutes: -240), isNull);
+      now += _day;
+      expect(choose(offsetMinutes: -240)?['card_id'], saved.targetId);
+    });
   });
 
   test('memory signals share invitation spacing and the existing daily presentation budget', () {
