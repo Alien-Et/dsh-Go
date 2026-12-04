@@ -358,6 +358,142 @@ void main() {
     }
   }
 
+  for (final withReference in [false, true]) {
+    test('a wholly forgotten source cannot supply an empty proof group (reference: $withReference)', () {
+      const forgottenText = '我喝咖啡不加糖。';
+      final target = seed(forgottenText);
+      final original = say('forgotten-original', forgottenText);
+      store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+      expect(store.messages().single['extraction_state'], 'skipped');
+      reopen();
+
+      final fresh = say('valid-original', '周末我会去爬山。');
+      final creating = begin(fresh);
+      final saved = call(creating, 'remember-hiking', 'remember', {'text': fresh['text']});
+      expect(saved.applied, isTrue, reason: saved.code);
+      store.closeAgentTurn(creating);
+      final before = store.cards();
+      final turn = begin(original, [actualCard(saved.targetId!)]);
+      final input = <String, Object?>{
+        'text': '我偏爱无糖的咖啡',
+        if (withReference) 'references': [saved.targetId],
+      };
+      final restored = call(turn, 'restore-without-proof', 'remember', input);
+      expect(restored.applied, isFalse, reason: 'a paraphrase still needs nonempty direct evidence');
+      expect(restored.code, 'source_not_in_turn');
+      expect(store.cards(), before);
+      final replayed = call(turn, 'restore-without-proof', 'remember', input);
+      expect(replayed.replayed, isTrue);
+      expect(replayed.code, restored.code);
+      expect(store.cards(), before);
+
+      final referenced = call(turn, 'remember-from-valid-reference', 'remember', {
+        'text': '我周末喜欢去山里走走', 'sources': <String>[], 'references': [saved.targetId],
+      });
+      expect(referenced.applied, isTrue, reason: 'a valid reference alone remains a complete proof');
+      store.closeAgentTurn(turn);
+      expect(store.messages().singleWhere((row) => row['id'] == original['id'])['text'], forgottenText);
+    });
+  }
+
+  test('editing another fact preserves a local exclusion and its earlier confirmation boundary', () {
+    const forgottenText = '我喝咖啡不加糖。';
+    const oldInterest = '我开始学长笛。';
+    const newInterest = '我改成学小提琴。';
+    final target = seed(forgottenText);
+    final mixed = say('mixed-pending', '$forgottenText$oldInterest');
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    final fresh = say('later-confirmation', forgottenText);
+    final edited = store.editMessage(
+      id: mixed['id']! as String, expectedSourceRev: 1, text: '$forgottenText$newInterest',
+    );
+    expect(edited['first_seq'], mixed['first_seq']);
+    expect(edited['event_seq']! as int, greaterThan(fresh['event_seq']! as int));
+    reopen();
+
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    )!;
+    final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+    final projected = (extracting['sources'] as List<MemoryRow>)
+        .singleWhere((source) => source['id'] == mixed['id']);
+    expect(projected['text'], newInterest);
+    expect(projected['source_rev'], 2);
+    final turn = extracting['id']! as String;
+    final denied = call(turn, 'restore-from-edited-source', 'remember', {
+      'text': forgottenText, 'source': mixed['id'],
+    });
+    expect(denied.applied, isFalse);
+    expect(denied.code, 'source_fact_forgotten');
+    final kept = call(turn, 'remember-new-interest', 'remember', {
+      'text': newInterest, 'source': mixed['id'],
+    });
+    expect(kept.applied, isTrue, reason: kept.code);
+    final reaffirmed = call(turn, 'remember-later-confirmation', 'remember', {
+      'text': forgottenText, 'sources': [mixed['id'], fresh['id']],
+    });
+    expect(reaffirmed.applied, isTrue,
+        reason: 'confirmation after forgetting remains new even when it predates the unrelated edit');
+    expect((actualCard(reaffirmed.targetId!)['evidence'] as List).cast<MemoryRow>()
+        .map((proof) => proof['message_id']), contains(fresh['id']));
+    store.finishAgentMaintenance(turnId: turn, complete: true);
+    expect(store.messages().singleWhere((row) => row['id'] == mixed['id'])['text'], '$forgottenText$newInterest');
+    expect(store.cards().map((card) => card['text']), unorderedEquals([newInterest, forgottenText]));
+  });
+
+  test('literal withdrawal finds an overlapping occurrence after a rejected word boundary', () {
+    final target = seed('AB-AB');
+    const text = 'XAB-AB-AB，我开始学长笛。';
+    final mixed = say('overlapping-original', text);
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    reopen();
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    final source = batch.sources.singleWhere((row) => row['id'] == mixed['id']);
+    expect(source['quote_parts'], ['XAB-', '，我开始学长笛。']);
+    expect(source['text'], 'XAB-\n，我开始学长笛。');
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    )!;
+    final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+    final turn = extracting['id']! as String;
+    final kept = call(turn, 'remember-flute', 'remember', {'text': '我开始学长笛', 'source': mixed['id']});
+    expect(kept.applied, isTrue, reason: kept.code);
+    for (final proof in (actualCard(kept.targetId!)['evidence'] as List).cast<MemoryRow>()) {
+      expect(text.contains(proof['quote']! as String), isTrue);
+      expect(proof['quote'], isNot(contains('AB-AB')));
+    }
+    store.finishAgentMaintenance(turnId: turn, complete: true);
+    expect(store.messages().single['text'], text);
+  });
+
+  for (final hasLiteral in [false, true]) {
+    test('terminal-dot withdrawal preserves a decimal before a later literal (literal: $hasLiteral)', () {
+      final target = seed('费率是 1.');
+      final text = hasLiteral ? '费率是 1.5；费率是 1. 我开始学长笛。' : '费率是 1.5，我开始学长笛。';
+      final mixed = say('decimal-original', text);
+      store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+      expect(store.messages().single['extraction_state'], 'pending');
+      reopen();
+      final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+      final source = batch.sources.singleWhere((row) => row['id'] == mixed['id']);
+      expect(source['text'], hasLiteral ? '费率是 1.5；\n我开始学长笛。' : text);
+      if (hasLiteral) expect(source['quote_parts'], ['费率是 1.5；', '我开始学长笛。']);
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      )!;
+      final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+      final turn = extracting['id']! as String;
+      final kept = call(turn, 'remember-decimal', 'remember', {'text': '费率是 1.5', 'source': mixed['id']});
+      expect(kept.applied, isTrue, reason: kept.code);
+      expect(actualCard(kept.targetId!)['evidence'], isNotEmpty);
+      for (final proof in (actualCard(kept.targetId!)['evidence'] as List).cast<MemoryRow>()) {
+        expect(text.contains(proof['quote']! as String), isTrue);
+      }
+      store.finishAgentMaintenance(turnId: turn, complete: true);
+      expect(store.messages().single['text'], text);
+    });
+  }
+
   for (final equivalent in [false, true]) {
     test('a ${equivalent ? "formatting" : "changed"} edit keeps the forgotten part out of retained pending facts', () {
       const forgottenText = '我喝咖啡不加糖';
@@ -4035,6 +4171,7 @@ void main() {
       final initial = begin(old);
       final interview = call(initial, 'first-interview', 'remember', {'text': '面试安排在周四。'}).targetId!;
       store.closeAgentTurn(initial);
+      final unretiredOld = say('unretired-old-interview', '面试原定周四。');
       final beforeEdit = actualCard(interview);
       now += 3600000;
       store.saveManual(
@@ -4045,6 +4182,9 @@ void main() {
       );
       final corrected = actualCard(interview);
       expect(corrected['current_basis_seq'], greaterThan(old['first_seq']! as int));
+      expect(corrected['current_basis_seq'], greaterThan(unretiredOld['first_seq']! as int));
+      expect(store.messages().singleWhere((row) => row['id'] == old['id'])['extraction_reason'], 'history_cutoff');
+      expect(store.messages().singleWhere((row) => row['id'] == unretiredOld['id'])['extraction_state'], 'pending');
       now += 3600000;
       final fresh = say('new-interview', '面试又改成周六了；我也开始学提琴。');
       final later = begin(fresh);
@@ -4061,6 +4201,9 @@ void main() {
       final turn = store.beginAgentMaintenance(kind: 'organize', claimId: claim['id']! as String);
       final turnId = turn['id']! as String;
       grantMaintenance(turn);
+      final availableSources = (turn['sources'] as List<MemoryRow>).map((row) => row['id']);
+      expect(availableSources, isNot(contains(old['id'])), reason: 'a locally retired original stays outside maintenance');
+      expect(availableSources, contains(unretiredOld['id']), reason: 'independent older evidence still reaches the basis guard');
       expect(
         store.isAgentTurnCurrent(turnId),
         isTrue,
@@ -4087,6 +4230,24 @@ void main() {
         'source_not_in_turn',
       );
       expect(actualCard(violin), independent, reason: 'an earlier valid member cannot survive a rejected group');
+      expect(actualCard(interview), corrected);
+      expect(
+        call(turnId, 'unretired-old-again', 'revise', {
+          'card': interview, 'source': unretiredOld['id'], 'text': '面试安排在周四。',
+        }).code,
+        'older_than_current',
+      );
+      expect(actualCard(interview), corrected);
+      expect(
+        call(turnId, 'group-unretired-old', 'revise', {
+          'changes': [
+            {'card': violin, 'source': fresh['id'], 'text': '我在学提琴。'},
+            {'card': interview, 'source': unretiredOld['id'], 'text': '面试安排在周四。'},
+          ],
+        }).code,
+        'older_than_current',
+      );
+      expect(actualCard(violin), independent, reason: 'an earlier valid member cannot survive a rejected stale-evidence group');
       expect(actualCard(interview), corrected);
       expect(store.archive['control_revision'], control);
       expect(store.beginAgentMaintenance(kind: 'organize', claimId: claim['id']! as String)['changed_cards'], isEmpty);
