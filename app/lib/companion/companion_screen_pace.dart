@@ -71,17 +71,22 @@ class CompanionScreenPace {
     _seriousAt = now;
   }
 
-  bool quipIsNew(String text, {int? now}) {
+  bool quipIsNew(String text, {int? now, bool Function()? earlierRepeats}) {
     if (now != null) _recentQuips.removeWhere((line) => now - line.at > companionScreenRepeatWindow);
-    return _normalize(text).isNotEmpty && !_repeats(text, _recentQuips.map((line) => line.text));
+    return _normalize(text).isNotEmpty &&
+        !(_repeats(text, _recentQuips.map((line) => line.text)) ?? earlierRepeats?.call() ?? false);
   }
 
+  /// A different history retires only its cached words, keeping the real pace.
+  void clearQuips() => _recentQuips.clear();
+
   /// Only an actual visible presentation creates an unanswered opportunity.
-  void shown(int now, CompanionScreenReading reading, {required bool quip}) {
+  void shown(int now, CompanionScreenReading reading, {required bool quip, String? text}) {
     _unanswered++;
     _recentQuips.removeWhere((line) => now - line.at > companionScreenRepeatWindow);
-    if (quip) {
-      _recentQuips.add((text: reading.quip, at: now));
+    final words = text ?? (quip ? reading.quip : null);
+    if (words != null) {
+      _recentQuips.add((text: words, at: now));
     }
   }
 
@@ -89,19 +94,21 @@ class CompanionScreenPace {
       text.toLowerCase().replaceAll(RegExp(r'[\s，。！？、；：,.!?;:“”「」『』（）()【】\[\]—…]+'), '');
 
   static final _number = RegExp(r'[-−]?[0-9]+(?:[.,:][0-9]+)*');
-  // Fold a bounded time phrase, not a number inside a price, score or unit.
-  // Unclear wording keeps its numbers and stays for the model to interpret.
+  // Colon numbers need a clock cue; generic prefixes can also introduce scores.
+  // Point-form hours keep their existing bounded wording and sentence ending.
   static final _clockTime = RegExp(
-    r'(^|[，。！？；,.!?;\n])(\s*(?:现在|已经|都|到了|凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜)\s*)'
-    r'(?:(?:[01]?[0-9]|2[0-3])[:：][0-5][0-9](?:[:：][0-5][0-9])?'
-    r'|(?:[01]?[0-9]|2[0-3]|[零〇一二两三四五六七八九]|十[一二三四五六七八九]?|二十[一二三]?)点'
+    r'(^|[，。！？；,.!?;\n])(?:'
+    r'(\s*(?:现在|已经|都|到了|凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜)\s*)'
+    r'(?:[01]?[0-9]|2[0-3]|[零〇一二两三四五六七八九]|十[一二三四五六七八九]?|二十[一二三]?)点'
     r'(?:[0-5]?[0-9]分|[0-5][0-9]|(?:[零〇]|[零〇]?[一二两三四五六七八九]|十[一二三四五六七八九]?'
-    r'|[二三四五]十[一二三四五六七八九]?)分|钟|半|一刻|三刻)?)'
+    r'|[二三四五]十[一二三四五六七八九]?)分|钟|半|一刻|三刻)?'
+    r'|(\s*(?:凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜|时间(?:已经|是)|时钟显示)\s*)'
+    r'(?:[01]?[0-9]|2[0-3])[:：][0-5][0-9](?:[:：][0-5][0-9])?)'
     r'(?=\s*(?:$|[，。！？；!?;”」』）)\]]|[.,](?![0-9])|了|还|该|就|才|也|呢))',
   );
 
   static String _withoutClockTimes(String text) =>
-      text.replaceAllMapped(_clockTime, (match) => '${match[1]}${match[2]}时刻');
+      text.replaceAllMapped(_clockTime, (match) => '${match[1]}${match[2] ?? match[3]}时刻');
 
   /// The words of [text] with every number as one mark, so 18 and 1.8 read alike here.
   static String _words(String text) => _normalize(_withoutClockTimes(text).replaceAll(_number, '#'));
@@ -124,14 +131,26 @@ class CompanionScreenPace {
   /// Whether [line] is nearly the same words as [earlier] (oldest first). The
   /// newest such line decides: its numbers again say nothing new, a changed one
   /// is news (18 failing, then 1, then 18 again; 1.8% then 18%). A clock ticking
-  /// forward is still the same observation, not that kind of progress.
-  static bool _repeats(String line, Iterable<String> earlier) {
-    if (_normalize(line).isEmpty) return false;
+  /// forward is still the same observation, not that kind of progress. Null
+  /// means no related line here, so the caller may consult earlier history.
+  static bool? _repeats(String line, Iterable<String> earlier) {
+    if (_normalize(line).isEmpty) return null;
     final words = _words(line);
     for (final old in earlier.toList().reversed) {
       if (_alike(_words(old), words)) return _numbers(old) == _numbers(line);
     }
-    return false;
+    return null;
+  }
+}
+
+// Repeat checks, presentation, storage and her history use the same screen
+// line: marks and NUL go, again until nothing changes, so a mark that only
+// forms once an inner one is gone goes too, and a second pass changes nothing.
+String companionScreenLineWords(String text) {
+  for (var words = text;;) {
+    final next = companionWithoutMarks(words).replaceAll('\u0000', '');
+    if (next == words) return next;
+    words = next;
   }
 }
 
@@ -142,7 +161,7 @@ typedef CompanionScreenLine = ({String text, int at});
 /// Whether [line] says again, in nearly the same words, what she said lately.
 /// The same thing in other words is the model's call: it is shown [earlier].
 bool companionScreenLineRepeats(String line, Iterable<CompanionScreenLine> earlier) =>
-    CompanionScreenPace._repeats(line, earlier.map((old) => old.text));
+    CompanionScreenPace._repeats(line, earlier.map((old) => old.text)) ?? false;
 
 /// [lines] for her model: what she said and how many minutes ago.
 List<Map<String, Object?>> companionScreenLinesInput(List<CompanionScreenLine> lines, {required int now}) => [
