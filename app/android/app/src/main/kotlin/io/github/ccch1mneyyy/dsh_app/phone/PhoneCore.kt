@@ -2260,7 +2260,7 @@ class PhoneCore(
         val stopReason = if (timedOut) "本次手机调用总期限已到" else r.stopReason // l10n:keep
         val text = buildString {
             // l10n:keep agent tool result
-            append("收集到 ${r.items.size} 条（翻了 ${r.pages} 页，停下原因：$stopReason）：\n")
+            append("收集到 ${r.items.size} 条（读取 ${r.pages} 页，停下原因：$stopReason）：\n")
             var size = 0
             for ((i, item) in r.items.withIndex()) {
                 val line = "${i + 1}. $item\n"
