@@ -268,8 +268,12 @@ sourceTest('locked pi-ai prepareCall and streamWithSnapshot preserve the current
     { role: 'system', content: 'Fixed extraction' },
     { role: 'user', content: 'PI_AI_ONLY_SOURCE' },
   ]);
-  assert.deepEqual(pi.calls[0].context.messages, [{ role: 'user', content: 'PI_AI_ONLY_SOURCE', timestamp: 0 }]);
-  assert.equal(pi.calls[0].context.systemPrompt, 'Fixed extraction');
+  // The provider receives the transcript after Models normalizes the request-level prompt.
+  assert.deepEqual(pi.calls[0].context.messages, [
+    { role: 'system', content: 'Fixed extraction', timestamp: 0 },
+    { role: 'user', content: 'PI_AI_ONLY_SOURCE', timestamp: 0 },
+  ]);
+  assert.equal(pi.calls[0].context.systemPrompt, undefined);
   assert.deepEqual(chunks.find(c => c.type === 'usage').usage, { inputTokens: 4, outputTokens: 2, totalTokens: 6,
     reported: { inputTokens: 4, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0 } });
   assert.equal(chunks.at(-1).reason.kind, 'stop'); assert.deepEqual(pi.events.map(e => e.type), ['handoff']);
