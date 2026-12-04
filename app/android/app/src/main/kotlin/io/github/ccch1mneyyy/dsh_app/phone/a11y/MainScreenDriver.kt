@@ -1253,12 +1253,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 if (!typedCurrent(r.cap)) navigation = null
                 admitted
             }
+            if (!out.accepted && !out.attempted && !deadline.blocked)
+                return undispatchedMainTap(a.long, refusalScreen)
             val what = short(r.el.label.ifEmpty { r.el.role })
-            if (!out.accepted && !out.attempted && !deadline.blocked) {
-                // l10n:keep agent screen result
-                return ActionResult(false, "没有发出这次${if (a.long) "长按" else "点击"}「$what」，可以按新屏幕重新选择后重试。",
-                    refusalScreen ?: toSnapshot(publish(r.cap, false)))
-            }
             // l10n:keep agent screen result
             if (!out.accepted) return after(before, r.snap, gen,
                 "系统未确认这次${if (a.long) "长按" else "点击"}「$what」完成，可能已有部分效果；请先核对新屏幕，不要直接重试。", ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
