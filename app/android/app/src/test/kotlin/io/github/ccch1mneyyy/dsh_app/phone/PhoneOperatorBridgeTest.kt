@@ -1274,7 +1274,7 @@ class PhoneOperatorBridgeTest {
         val id = invocation()
         try {
             val result = step(id, "run", mapOf("screen" to "background",
-                "steps" to listOf(mapOf("do" to "scroll", "direction" to "down"))))
+                "steps" to listOf(mapOf("do" to "scroll", "dir" to "down"))))
             assertEquals(result.text, 1, calls)
             assertEquals(PlanOutcome.STOPPED, result.nativePlanResult!!.outcome)
             assertEquals(preflight, result.nativePlanResult!!.steps.single().stoppedBeforeDispatch)
