@@ -144,6 +144,11 @@ class PhoneCorePromptOwnerTest {
             awaitCalls++
             return awaiting()
         }
+        val registeredScreens = mutableListOf<String>()
+        override fun commitReturnedObservation(screenId: String): Boolean {
+            registeredScreens += screenId
+            return true
+        }
         var reads = 0
         var writes = 0
         var targetPackage = "example.app"
@@ -1447,7 +1452,16 @@ class PhoneCorePromptOwnerTest {
             assertEquals(1, driver.collects)
         }
     }
-    @Test fun finalCollectionBatchAndAttachedScreenUseTheSamePolicySnapshot() {
+    @Test fun finalCollectionBatchAndAttachedScreenUseTheSamePolicySnapshot() =
+        checkFinalCollection(CollectionDelivery.REVOKED)
+
+    @Test fun anAllowedCollectionRegistersItsSelectedScreen() = checkFinalCollection(CollectionDelivery.ALLOWED)
+
+    @Test fun anExpiredCollectionDoesNotRegisterItsEncodedScreen() = checkFinalCollection(CollectionDelivery.EXPIRED)
+
+    private enum class CollectionDelivery { ALLOWED, REVOKED, EXPIRED }
+
+    private fun checkFinalCollection(delivery: CollectionDelivery) {
         for (driver in listOf(main, background)) {
             policyRead = null
             policies = PhonePolicies()
@@ -1455,23 +1469,46 @@ class PhoneCorePromptOwnerTest {
             driver.collectSnapshot = ScreenSnapshot("${driver.screen.prefix}2", "late collected screen",
                 "Example", "example.app", image = byteArrayOf(1, 2, 3), imageMime = "image/png",
                 readPackages = linkedSetOf("example.app", "other.app"))
+            var encoded = false
             var finalReads = 0
             var original: PhoneTasks.Owner? = null
             driver.collecting = {
                 original = checkNotNull(tasks.activeOwner())
                 policyRead = {
                     finalReads++
-                    if (finalReads == 1) PhonePolicies()
-                    else PhonePolicies(denyPackages = listOf("other.app"))
+                    if (encoded && delivery == CollectionDelivery.REVOKED) PhonePolicies(denyPackages = listOf("other.app"))
+                    else PhonePolicies()
                 }
             }
-            val result = collectCall("${driver.screen.prefix}1")
+            val ticket = PhoneReplyCommit()
+            val args = mapOf("screen" to "${driver.screen.prefix}1", "list" to 1, "max_pages" to 3)
+            val server = McpServer(emptyList(), { _, _, _ -> error("use the prepared collect") })
+            val call = McpServer.Dispatch.Call(1, PhoneToolCatalog.COLLECT, args, null, server)
+            lateinit var result: ToolOutput
+            var readsWhenEncoded = 0
+            val work = PhoneCallWork({
+                call.runWithCommit(ticket) { name, fields, _ -> core.call(name, fields).also { result = it } }
+                    .also {
+                        readsWhenEncoded = finalReads
+                        encoded = true
+                    }
+            }, remainingMs = { if (encoded && delivery == CollectionDelivery.EXPIRED) 0L else 100L },
+                expiredReply = { call.run { _, _, _ -> ToolOutput("collection deadline", true) } }, nativeReplyCommit = ticket)
+            val selected = checkNotNull(work.run())
+            val sent = delivery != CollectionDelivery.EXPIRED
+            assertEquals(sent, "late collected item" in selected)
+            assertEquals(sent, "late collected screen" in selected)
+            assertEquals(sent, "\"data\":\"AQID\"" in selected)
+            assertEquals(!sent, "collection deadline" in selected)
+            assertEquals(1, readsWhenEncoded)
             assertFalse(result.text, result.isError)
             assertTrue(result.text.contains("late collected item"))
             assertTrue(result.text.contains("late collected screen"))
             assertArrayEquals(byteArrayOf(1, 2, 3), result.image)
             assertEquals("ok", core.log.last()!!.decision)
-            assertEquals(1, finalReads)
+            assertEquals(if (sent) 2 else 1, finalReads)
+            val registered = if (delivery == CollectionDelivery.ALLOWED) listOf("${driver.screen.prefix}2") else emptyList()
+            assertEquals(registered, driver.registeredScreens)
             assertTrue(tasks.isCurrent(checkNotNull(original)))
             assertFalse(tasks.isStopped())
             assertEquals(1, driver.collects)
