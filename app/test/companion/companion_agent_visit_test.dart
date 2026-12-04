@@ -1559,19 +1559,30 @@ void main() {
             final body = visit.requests.single;
             final system = body['system']! as String;
             final said = store.messages().last;
-            expect((said['said_at_utc'], said['offset_minutes']), (at, sample.offset));
-            expect(visit.agent.screenLineRepeats(recent), isTrue);
-            expect(visit.agent.screenLineRepeats(old), isFalse);
+            final String requestTime;
+            final bool recentWasSevenMinutesAgo;
             if (classify) {
-              expect(system, contains('"local_time":"${sample.local} 星期'));
+              final clockLine = jsonDecode(system.split('\n').last) as Map;
+              requestTime = (clockLine['local_time'] as String).split(' 星期').first;
               final message = (body['messages']! as List).single as Map;
               final input = jsonDecode(message['content']! as String) as Map;
               final lines = (input['your_recent_screen_lines']! as List).cast<Map>();
-              expect(lines.singleWhere((line) => line['text'] == recent)['minutes_ago'], 7);
+              recentWasSevenMinutesAgo = lines.any((line) => line['text'] == recent && line['minutes_ago'] == 7);
             } else {
-              expect(_context(body)['localTime'], sample.local);
-              expect(system, contains('"text":"$recent","minutes_ago":7'));
+              requestTime = _context(body)['localTime'] as String;
+              recentWasSevenMinutesAgo = system.contains('"text":"$recent","minutes_ago":7');
             }
+            expect({
+              'saved': (said['said_at_utc'], said['offset_minutes']),
+              'repeats': [visit.agent.screenLineRepeats(recent), visit.agent.screenLineRepeats(old)],
+              'request time': requestTime,
+              'request age': recentWasSevenMinutesAgo,
+            }, {
+              'saved': (at, sample.offset),
+              'repeats': [true, false],
+              'request time': sample.local,
+              'request age': true,
+            });
           });
         });
       }
