@@ -1355,7 +1355,8 @@ void main() {
       const quip = '蓝灯塔亮起来了。';
       const detail = '蓝灯塔顶';
       final spoken = keepsQuip ? quip : '船长换上了那件红雨衣。';
-      final visit = await _Visit.open([_message(words: spoken), _message(words: '我记得。')]);
+      final visit = await _Visit.open([_message(words: spoken), _message(words: '我记得。')],
+        clock: () => CompanionInitiativeClock(wallMs: DateTime.now().millisecondsSinceEpoch, monoMs: 0, offsetMinutes: 480));
       final ambient = _AmbientUi();
       await _screenStoryResident(visit, ambient).openMemory();
       final current = await visit.agent.observeScreen(context: {
@@ -1369,7 +1370,10 @@ void main() {
       expect(saved['text'], spoken);
       expect(saved['screen_saw'], keepsQuip ? detail : null);
       expect(saved['screen_app_label'], '影院');
+      visit.clockAt = DateTime.now().millisecondsSinceEpoch;
       await visit.attachment.submit('刚才你说的是什么？');
+      expect(visit.attachment.error, isNull);
+      expect(visit.requests, hasLength(2));
       final history = jsonEncode(visit.requests.last['messages']);
       expect(history, contains(spoken));
       expect(history.contains(detail), keepsQuip);
