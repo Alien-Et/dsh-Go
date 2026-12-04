@@ -66,7 +66,7 @@ class PhoneOperatorStepResult {
     this.sourceReadDenied = false,
     this.actionConfirmed = false,
     this.effectUnverified = false,
-    this.verifyBeforeWrite = false,
+    this.verifiesWriteEffect,
     this.warnings = const [],
   });
 
@@ -100,8 +100,9 @@ class PhoneOperatorStepResult {
   /// A stopped task kept this execution without verifying the risky action's effect.
   final bool effectUnverified;
 
-  /// A possibly dispatched write returned a fresh public screen for passive verification.
-  final bool verifyBeforeWrite;
+  /// Recheck the original postcondition after a possibly dispatched write.
+  final bool Function(PhoneOperatorScreen)? verifiesWriteEffect;
+  bool get verifyBeforeWrite => verifiesWriteEffect != null;
 
   /// Stable resolved identity if the executor knows the actual target and expectation.
   final String? expectationKey;
@@ -184,7 +185,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
     return repeatedScreens >= 3;
   }
 
-  var verificationPending = false;
+  bool Function(PhoneOperatorScreen)? pendingWriteEffect;
   PhoneOperatorOpenRecovery? unverifiedOpen;
   var reusedOpen = false;
   String? previousFailure;
@@ -272,7 +273,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
           if (interrupted() case final reason?) return handoff(reason);
           switch (commands.current) {
             case PhoneOperatorFinish(:final evidence, :final ignoreRowNumber):
-              if (verificationPending) return handoff(phoneOperatorUnverifiedWrite); // l10n:keep
+              if (pendingWriteEffect != null) return handoff(phoneOperatorUnverifiedWrite); // l10n:keep
               final verified = ignoreRowNumber
                   ? context.current.verifyEvidenceRows(evidence)
                   : context.current.verifyEvidence(evidence);
@@ -281,7 +282,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
             case PhoneOperatorHandoff(:final reason):
               return handoff(reason);
             case PhoneOperatorStep step:
-              if (verificationPending && step.action != 'read' && step.action != 'wait') {
+              if (pendingWriteEffect != null && step.action != 'read' && step.action != 'wait') {
                 return handoff(phoneOperatorUnverifiedWrite);
               }
               final recovery = unverifiedOpen;
@@ -303,7 +304,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
               final before = context.current;
               PhoneOperatorStepResult result;
               try {
-                result = await execute(step, before, task);
+                result = await execute(pendingWriteEffect != null ? step.forVerification() : step, before, task);
               } catch (_) {
                 // The action may have happened. Never redispatch it on transport failure.
                 context.record('${step.action} → unknown', context.current);
@@ -331,12 +332,12 @@ Future<PhoneOperatorResult> runPhoneOperator({
                       : reason,
                 );
               }
-              if (result.verifyBeforeWrite) {
-                verificationPending = true;
+              if (result.verifiesWriteEffect case final verifies?) {
+                pendingWriteEffect = verifies;
                 break plan;
               }
-              if (verificationPending && result.outcome == PhoneOperatorOutcome.done) {
-                verificationPending = false;
+              if (pendingWriteEffect != null && result.outcome == PhoneOperatorOutcome.done) {
+                if (pendingWriteEffect(result.screen)) pendingWriteEffect = null;
                 // The next decision must see this observation. Discard writes buffered before it.
                 break plan;
               }

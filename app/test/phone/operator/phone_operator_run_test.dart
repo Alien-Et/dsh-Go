@@ -23,6 +23,7 @@ PhoneOperatorToolOutput result(
   bool postScreenConfirmed = true,
   bool writeNotDispatched = false,
   bool? expectMetAtDispatch,
+  bool? targetSensitive,
   String raw = 'opaque public wrapper',
   List<Map<String, Object?>>? rows,
   List<Map<String, Object?>> candidates = const [],
@@ -33,6 +34,7 @@ PhoneOperatorToolOutput result(
   postScreenConfirmed: postScreenConfirmed,
   writeNotDispatched: writeNotDispatched,
   expectMetAtDispatch: expectMetAtDispatch,
+  targetSensitive: targetSensitive,
   planResult: {
     'outcome': outcome,
     'stopped_at': outcome == 'done' ? null : 1,
@@ -58,7 +60,7 @@ void main() {
           final observed = detail.replaceFirst('s2', '${prefix}2');
           final confirmed = end.replaceFirst('s3', '${prefix}3');
           const tap = '{"do":"tap","on":{"text":"Send"}}';
-          final adapter = PhoneOperatorLegacy(supportsRun: true, call: (name, args) async {
+          final adapter = PhoneOperatorLegacy(supportsRun: true, supportsVerificationWait: true, call: (name, args) async {
             if (name == 'screen') {
               expect(args['background'], prefix == 'b' ? true : null);
               commands.add('screen');
@@ -98,6 +100,140 @@ void main() {
         }
       });
     }
+  }
+
+  group('uncertain write receipt route', () {
+    final command = step({'do': 'tap', 'on': {'text': 'Send'}});
+    for (final prefix in ['s', 'b']) {
+      final other = prefix == 's' ? 'b' : 's';
+      final initial = start.replaceFirst('s1', '${prefix}1');
+      final observed = end.replaceFirst('s3', '${prefix}3');
+      final foreign = detail.replaceFirst('s2', '${other}2');
+      final digest = '屏幕 ${other}2 · 商店 · 竖屏 · 键盘收起 · 共 3 项\n（与 ${other}1 相同，编号不变）';
+      for (final state in ['timeout', 'expect_failed', 'ambiguous', 'not_found', 'done']) {
+        for (final (kind, carrier, allowRead) in <(String, String?, bool)>[
+          ('foreign frame', foreign, false),
+          ('foreign frame after receipt', 'native receipt\n\n$foreign', false),
+          ('foreign delta', digest, false),
+          ('foreign delta after receipt', 'native receipt\n\n$digest', false),
+          ('conflicting headers', '$initial\n\n$foreign', false),
+          ('header inside text', '提示：${foreign.split('\n').first}', true),
+          ('ordinary screen-like text', '屏幕 ${other}2xyz 只是文字', true),
+          ('no frame', null, true),
+          ('same route', detail.replaceFirst('s2', '${prefix}2'), true),
+        ]) {
+          test('$prefix/$state/$kind', () async {
+            final calls = <String>[];
+            final native = PhoneOperatorLegacy(supportsRun: true, call: (name, args) async {
+              calls.add(name);
+              if (name == 'screen') {
+                expect(args['background'], prefix == 'b' ? true : null);
+                return PhoneOperatorToolOutput(observed);
+              }
+              return result('tap', carrier, outcome: state, completed: false, postScreenConfirmed: false);
+            });
+            final outcome = await native.execute(command, PhoneOperatorScreen(initial), PhoneOperatorCancellation());
+            expect(calls, allowRead ? ['run', 'screen'] : ['run']);
+            expect(outcome.verifyBeforeWrite, allowRead);
+            expect(outcome.actionConfirmed, isFalse);
+            if (allowRead) {
+              expect(outcome.screen.text, observed);
+            } else {
+              expect(outcome.outcome, PhoneOperatorOutcome.unknown);
+              expect(outcome.screen.text, isEmpty);
+            }
+          });
+        }
+      }
+    }
+  });
+
+  for (final prefix in ['s', 'b']) {
+    for (final acknowledged in [true, false]) {
+      test('$prefix conflicting digest stops the buffered write (acknowledged: $acknowledged)', () async {
+        final other = prefix == 's' ? 'b' : 's';
+        final initial = start.replaceFirst('s1', '${prefix}1');
+        final observed = end.replaceFirst('s3', '${prefix}3');
+        final digest = '屏幕 ${prefix}2 · 商店 · 竖屏 · 键盘收起 · 共 3 项\n（与 ${prefix}1 相同，编号不变）';
+        final foreign = detail.replaceFirst('s2', '${other}2');
+        final calls = <String>[];
+        final native = PhoneOperatorLegacy(supportsRun: true, call: (name, args) async {
+          if (name == 'screen') {
+            calls.add('screen');
+            return PhoneOperatorToolOutput(observed);
+          }
+          final action = (args['steps'] as List).single['do'] as String;
+          calls.add(action);
+          if (action != 'tap') return result(action, observed);
+          return result('tap', '$digest\n\n$foreign', completed: acknowledged, targetSensitive: false);
+        });
+        final task = await runPhoneOperator(
+          goal: 'Open Next', initialScreen: PhoneOperatorScreen(initial), cancellation: PhoneOperatorCancellation(),
+          execute: native.execute, maxSteps: 4, timeBudget: const Duration(seconds: 2),
+          request: (_, _, _) => Stream.value('{"do":"tap","on":{"text":"Next"}}\n{"do":"key","key":"back"}\n'),
+        );
+        expect(calls, ['tap']);
+        expect(task.completed, isFalse);
+        expect(task.confirmedActions, acknowledged ? ['tap'] : isEmpty);
+      });
+    }
+  }
+
+  for (final prefix in ['s', 'b']) {
+    test('$prefix passive recovery must establish the original write effect before another write', () async {
+      for (final (write, expected, probe, shown, baseline, mayContinue)
+          in <(String, String?, String?, String, bool?, bool)>[
+        ('tap', null, null, 'Clock', null, false),
+        ('tap', null, 'Clock', 'Clock', false, false),
+        ('tap', 'Sent', null, 'Clock', false, false),
+        ('tap', 'Sent', 'Clock', 'Clock', false, false),
+        ('tap', 'Sent', 'Sent', 'Sent', null, false),
+        ('tap', 'Sent', 'Sent', 'Sent', true, false),
+        ('tap', 'Next', 'Next', 'Next', true, false),
+        ('key', 'Sent', 'Sent', 'Sent', null, false),
+        ('key', 'Sent', 'Sent', 'Sent', false, false),
+        ('tap', 'Sent', 'Sent', 'Sent', false, true),
+      ]) {
+        var writes = 0;
+        var rounds = 0;
+        final tools = <String>[];
+        String complete(String screen) => prefix == 'b' ? '$screen\n（树扫描完整；已读元素全列出）' : screen;
+        final before = complete(start.replaceFirst('s1', '${prefix}1'));
+        final after = complete(page('${prefix}3', '  [1] 文本 $shown', 1));
+        final adapter = PhoneOperatorLegacy(supportsRun: true, supportsVerificationWait: true,
+          call: (name, args) async {
+            tools.add(name);
+            if (name == 'screen') return PhoneOperatorToolOutput(complete(detail.replaceFirst('s2', '${prefix}2')));
+            final action = (args['steps'] as List).single['do'] as String;
+            if ((action == 'key' || action == 'tap') && ++writes == 1) {
+              return result(action, null, outcome: 'timeout', completed: false, expectMetAtDispatch: baseline);
+            }
+            return result(action, after);
+          },
+        );
+        final task = await runPhoneOperator(
+          goal: 'check original write', initialScreen: PhoneOperatorScreen(before),
+          cancellation: PhoneOperatorCancellation(), execute: adapter.execute,
+          maxSteps: 5, timeBudget: const Duration(seconds: 2),
+          request: (_, _, _) {
+            rounds++;
+            final command = switch (rounds) {
+              1 => {'do': write, if (write == 'tap') 'on': {'text': 'Next'} else 'key': 'back',
+                if (expected != null) 'expect': {'exists': {'text': expected}}},
+              2 => {'do': 'read', if (probe != null) 'expect': {'exists': {'text': probe}}},
+              _ => {'do': 'key', 'key': mayContinue ? 'home' : 'back'},
+            };
+            final plan = [jsonEncode(command), if (rounds == 2) '{"do":"key","key":"back"}',
+              if (rounds == 3) '{"handoff":"checked"}'];
+            return Stream.value('${plan.join('\n')}\n');
+          },
+        );
+        expect(writes, mayContinue ? 2 : 1, reason: '$expected / $probe / $shown');
+        expect(tools, ['run', 'screen', 'observeForVerification', if (mayContinue) 'run']);
+        expect(rounds, 3);
+        expect(task.reason, mayContinue ? 'checked' : contains('结果未核实'));
+      }
+    });
   }
 
   test('an incomplete write row cannot authorize recovery from a native refusal', () async {

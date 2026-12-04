@@ -49,6 +49,7 @@ class PhoneOperatorLegacy {
   PhoneOperatorLegacy({
     required this.call,
     this.supportsRun = false,
+    this.supportsVerificationWait = false,
     Duration Function()? now,
     Future<void> Function(Duration)? sleep,
   }) : _sleep = sleep ?? Future<void>.delayed {
@@ -57,6 +58,7 @@ class PhoneOperatorLegacy {
   }
 
   final bool supportsRun;
+  final bool supportsVerificationWait;
   final Future<PhoneOperatorToolOutput> Function(String tool, Map<String, Object?> args) call;
   late final Duration Function() _now;
   final Future<void> Function(Duration) _sleep;
@@ -313,13 +315,18 @@ class PhoneOperatorLegacy {
     if (before == null) {
       return PhoneOperatorStepResult(PhoneOperatorOutcome.unknown, current, detail: '当前屏幕不完整'); // l10n:keep
     }
-    if (supportsRun) return _runOne(this, step, before, current, task);
+    if (supportsRun && (!step.verificationOnly || supportsVerificationWait)) {
+      return _runOne(this, step, before, current, task);
+    }
     final json = step.json;
     final background = before.id.startsWith('b');
     final wait = step.action == 'wait';
     // MainScreenDriver caps settling at 3000 ms and retries weak captures every 400 ms.
     // Ordinary postconditions use the already-settled native result without an added delay.
-    final limit = json['timeout_ms'] as int? ?? (wait ? 3000 : 0);
+    // A version-1 host without the private observation call must poll SCREEN only.
+    // Keep the native conditional wait default for these formerly native steps.
+    final oldRunVerification = supportsRun && step.verificationOnly && (wait || json.containsKey('expect'));
+    final limit = json['timeout_ms'] as int? ?? (oldRunVerification ? 8000 : wait ? 3000 : 0);
     final timeout = Duration(milliseconds: limit);
     var started = _now();
     PhoneOperatorElement? target;
