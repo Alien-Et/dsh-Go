@@ -91,7 +91,7 @@ class _PhoneSkillScriptPageState extends ConsumerState<PhoneSkillScriptPage> {
                       : l10n.phoneSkillScriptParamFrom(parameter.label),
                   trailing: Icon(AppIcons.edit, size: 18, color: DshColors.of(context).textTertiary),
                   chevron: false,
-                  onTap: () => unawaited(_rename(context, ref, parameter.name)),
+                  onTap: () => unawaited(_rename(context, ref, skill, parameter.name)),
                 ),
             ],
           ),
@@ -122,8 +122,11 @@ class _PhoneSkillScriptPageState extends ConsumerState<PhoneSkillScriptPage> {
   }
 
   /// Steps and selectors are not editable here: a wrong one is fixed by doing the task again.
-  Future<void> _rename(BuildContext context, WidgetRef ref, String parameter) async {
+  Future<void> _rename(BuildContext context, WidgetRef ref, PhoneSkill displayedSkill, String parameter) async {
     if (_renaming) return;
+    // A readback can finish before the next frame replaces this row's callback.
+    final detail = ref.read(phoneSkillDetailProvider(widget.name));
+    if (!detail.hasValue || detail.hasError || !identical(detail.value, displayedSkill)) return;
     _renaming = true;
     final l10n = context.l10n;
     try {
