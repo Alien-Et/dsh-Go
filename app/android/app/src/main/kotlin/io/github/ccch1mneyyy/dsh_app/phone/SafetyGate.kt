@@ -118,7 +118,7 @@ enum class ConfirmMode(val wire: String) {
  */
 object SafetyRules {
     const val OWN_PACKAGE = "io.github.ccch1mneyyy.dsh_app"
-    internal const val OWN_COLLECT_STOP = "已读取当前页。DSH 不会翻动自己的界面。" // l10n:keep agent collect result
+    internal const val OWN_COLLECT_STOP = "这是 DSH 自己的界面，只读当前这一页，不翻页。" // l10n:keep agent collect result
     internal fun isOwnCollectTarget(pkg: String?, installedPackage: String) =
         pkg == OWN_PACKAGE || pkg == installedPackage
 
