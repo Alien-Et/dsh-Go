@@ -76,13 +76,16 @@ Future<PhoneOperatorStepResult> _runOne(
     if (after != null && (after.id[0] != before.id[0] || sourceReadDenied && _protectedScreen(after.text))) {
       after = null;
     }
+    final isWrite = const {'tap', 'type', 'open', 'key', 'scroll'}.contains(step.action);
+    final conflictingWriteFrame = isWrite && after == null && raw is String && _conflictingWriteFrame(raw, before.id[0]);
     final digest =
+        !conflictingWriteFrame &&
         raw is String &&
         raw.startsWith('屏幕 ${before.id[0]}') &&
         _header.hasMatch(raw.split('\n').first) &&
         const LineSplitter().convert(raw).any(_delta.hasMatch);
     if (after != null) screen = after;
-    final handoffText = raw is String && (source == null || source == before.id[0]) ? raw : '';
+    final handoffText = !conflictingWriteFrame && raw is String && (source == null || source == before.id[0]) ? raw : '';
     if (plan != null && after == null && !digest) screen = PhoneOperatorScreen('');
     final rows = plan?['steps'];
     final row = rows is List && rows.length == 1 && rows.single is Map ? rows.single as Map : null;
@@ -171,7 +174,7 @@ Future<PhoneOperatorStepResult> _runOne(
     final pendingReceipt = matches && row['completed'] == false && row['skipped'] == false;
     final verifyWrite =
         !reply.writeNotDispatched &&
-        const {'tap', 'type', 'open', 'key', 'scroll'}.contains(step.action) &&
+        isWrite &&
         (done && pendingReceipt ||
             outcome == PhoneOperatorOutcome.ambiguous ||
             outcome == PhoneOperatorOutcome.timeout ||
@@ -204,9 +207,7 @@ Future<PhoneOperatorStepResult> _runOne(
       );
     }
     if (verifyWrite) {
-      if (after == null && raw is String && _conflictingWriteFrame(raw, before.id[0])) {
-        return unknown();
-      }
+      if (conflictingWriteFrame) return unknown();
       // A failure's raw screen can be the interpreter's pre-action baseline.
       final read = await native._read(task, current, background: before.id.startsWith('b'));
       if (read.outcome != PhoneOperatorOutcome.done) {

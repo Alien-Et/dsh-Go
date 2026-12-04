@@ -23,6 +23,7 @@ PhoneOperatorToolOutput result(
   bool postScreenConfirmed = true,
   bool writeNotDispatched = false,
   bool? expectMetAtDispatch,
+  bool? targetSensitive,
   String raw = 'opaque public wrapper',
   List<Map<String, Object?>>? rows,
   List<Map<String, Object?>> candidates = const [],
@@ -33,6 +34,7 @@ PhoneOperatorToolOutput result(
   postScreenConfirmed: postScreenConfirmed,
   writeNotDispatched: writeNotDispatched,
   expectMetAtDispatch: expectMetAtDispatch,
+  targetSensitive: targetSensitive,
   planResult: {
     'outcome': outcome,
     'stopped_at': outcome == 'done' ? null : 1,
@@ -145,6 +147,37 @@ void main() {
       }
     }
   });
+
+  for (final prefix in ['s', 'b']) {
+    for (final acknowledged in [true, false]) {
+      test('$prefix conflicting digest stops the buffered write (acknowledged: $acknowledged)', () async {
+        final other = prefix == 's' ? 'b' : 's';
+        final initial = start.replaceFirst('s1', '${prefix}1');
+        final observed = end.replaceFirst('s3', '${prefix}3');
+        final digest = '屏幕 ${prefix}2 · 商店 · 竖屏 · 键盘收起 · 共 3 项\n（与 ${prefix}1 相同，编号不变）';
+        final foreign = detail.replaceFirst('s2', '${other}2');
+        final calls = <String>[];
+        final native = PhoneOperatorLegacy(supportsRun: true, call: (name, args) async {
+          if (name == 'screen') {
+            calls.add('screen');
+            return PhoneOperatorToolOutput(observed);
+          }
+          final action = (args['steps'] as List).single['do'] as String;
+          calls.add(action);
+          if (action != 'tap') return result(action, observed);
+          return result('tap', '$digest\n\n$foreign', completed: acknowledged, targetSensitive: false);
+        });
+        final task = await runPhoneOperator(
+          goal: 'Open Next', initialScreen: PhoneOperatorScreen(initial), cancellation: PhoneOperatorCancellation(),
+          execute: native.execute, maxSteps: 4, timeBudget: const Duration(seconds: 2),
+          request: (_, _, _) => Stream.value('{"do":"tap","on":{"text":"Next"}}\n{"do":"key","key":"back"}\n'),
+        );
+        expect(calls, ['tap']);
+        expect(task.completed, isFalse);
+        expect(task.confirmedActions, acknowledged ? ['tap'] : isEmpty);
+      });
+    }
+  }
 
   test('an incomplete write row cannot authorize recovery from a native refusal', () async {
     for (final state in ['denied', 'sensitive', 'stopped']) {
