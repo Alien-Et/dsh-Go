@@ -580,6 +580,11 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
                     if (!plan.sourceReadDenied && plan.stoppedAt == 1 && step?.step == 1 && !step.skipped &&
                         !step.stoppedBeforeDispatch && step.action in setOf("tap", "type", "scroll")) {
                         plan.recoveryExpectMetAtDispatch?.let { put("expectMetAtDispatch", it) }
+                        if (plan.recoveryExpectMetAtDispatch == false) plan.recoveryDispatchPackage?.let { put("verificationPackage", it) }
+                    }
+                    if (tool == VERIFICATION_OBSERVATION && !value.isError && !plan.sourceReadDenied &&
+                        plan.confirmedPostScreen() != null && (step?.action == "read" || step?.action == "wait")) {
+                        step.packageAfter?.let { put("verificationPackage", it) }
                     }
                     if (plan.outcome == PlanOutcome.DONE && step?.action == "tap" && step.completed && !step.skipped) {
                         step.targetSensitive?.let { put("targetSensitive", it) }
