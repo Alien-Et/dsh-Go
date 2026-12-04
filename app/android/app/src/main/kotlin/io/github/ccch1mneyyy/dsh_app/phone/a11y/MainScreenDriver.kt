@@ -1077,6 +1077,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     val node = cap.native(list.ref) ?: run { stop = "列表不见了（界面变了）"; null } ?: break
                     // Without a node action, scrolling can use a gesture across another known window.
                     val scrollSources = cap.windows.mapNotNull { it.packageName }.toSet()
+                    // Reading DSH's own screens may be allowed; paging them is a gesture on DSH and never is.
+                    if (cap.ownAppInFront || ownPackage in scrollSources) {
+                        stop = OWN_APP_NO_PAGING
+                        break
+                    }
                     if (ProtectedPages.ownNotificationIn(cap.windows, ownPackage, list.bounds)) {
                         stop = OWN_NOTIFICATION
                         break
@@ -2330,6 +2335,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     companion object {
         private const val OWN_NOTIFICATION = "这是 DSH 自己的通知或回复框，请由用户操作。" // l10n:keep agent result
+        private const val OWN_APP_NO_PAGING = "这是 DSH 自己的界面，只读当前这一页，不翻页。" // l10n:keep agent result
         private const val TAG = "DshA11y"
         // l10n:keep agent screen result
         private const val ACTION_DEADLINE = "本次操作已到截止时间，没有继续派发新的动作。"
