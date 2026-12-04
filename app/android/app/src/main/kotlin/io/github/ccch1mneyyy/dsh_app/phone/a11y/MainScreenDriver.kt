@@ -519,14 +519,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             ProtectedPages.titleTexts(cap.windows.firstOrNull()?.root, cap.screen.height)
         if ((cap.ownAppInFront || cap.packageName == ownPackage) && !lifted.ownApp ||
             isProtectedPage(service, cap.packageName, titles) && !lifted.systemPages) return null
-        val matching = ScreenFormat.index(cap.windows).filter { it.kind == ElementKind.INPUT &&
-            it.windowId == candidate.element.windowId && it.fingerprint == candidate.element.fingerprint }
-            .singleOrNull() ?: return null
+        val matching = focusInputElement(cap.windows, candidate.element, ownPackage) ?: return null
         val node = cap.native(matching.ref) ?: return null
         if (node != candidate.node || !focusNodeMatches(cap, candidate.element, node) ||
             node.inputType != candidate.inputType || sameSelection &&
             (node.textSelectionStart != candidate.selectionStart || node.textSelectionEnd != candidate.selectionEnd)) return null
-        if (ownNotification(cap, matching.bounds.centerX, matching.bounds.centerY)) return null
         val classified = ScreenFormat.format(ScreenInput("focus-check", candidate.snapshot.appLabel,
             cap.packageName, cap.screen.width, cap.screen.height, cap.keyboardShown, cap.windows))
             .elements.singleOrNull { it.ref == matching.ref } ?: return null
@@ -2159,7 +2156,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         ScreenFormat.index(cap.windows).singleOrNull { it.fingerprint == el.fingerprint }
 
     private fun ownNotification(cap: Capture, x: Int, y: Int, x2: Int = x, y2: Int = y): Boolean =
-        ProtectedPages.ownNotificationBounds(cap.windows, ownPackage).any { it.intersectsSegment(x, y, x2, y2) }
+        ProtectedPages.ownNotificationAt(cap.windows, ownPackage, x, y, x2, y2)
 
     /** Private conditions and the final published screen use the same formatting limits and notes. */
     private fun formatCapture(cap: Capture, detail: Boolean, id: String,
@@ -2402,4 +2399,13 @@ internal fun focusSampleMatchesSelection(sample: FocusReadback.Sample?, start: I
     return boundary(sample.selectionStart) && boundary(sample.selectionEnd) &&
         sample.offset.toLong() + sample.selectionStart == start.toLong() &&
         sample.offset.toLong() + sample.selectionEnd == end.toLong()
+}
+
+/** Match the saved editor against this capture, excluding editors in our own notification row. */
+internal fun focusInputElement(windows: List<UiWindow>, original: ScreenElement, ownPackage: String): IndexedElement? {
+    val input = ScreenFormat.index(windows).singleOrNull { it.kind == ElementKind.INPUT &&
+        it.windowId == original.windowId && it.fingerprint == original.fingerprint } ?: return null
+    val bounds = input.bounds
+    if (ProtectedPages.ownNotificationAt(windows, ownPackage, bounds.centerX, bounds.centerY)) return null
+    return input
 }

@@ -2261,9 +2261,8 @@ class PrivilegedDisplayCore internal constructor(
         val long = request.getBoolean(Proto.LONG)
         requireShown(pkg, null)
         injectTap(cx, cy, long, actionDeadline, beforeDown = if (request.containsKey(Proto.PERMISSION_PACKAGE)) ({
-            val current = resolveElement(pkg, request)
-            if (current.bounds != e.bounds) throw Fault("permissionChanged")
-            requireShown(pkg, null)
+            if (!sameShownPermissionTarget({ resolveElement(pkg, request).bounds == e.bounds }, { requireShown(pkg, null) }))
+                throw Fault("permissionChanged")
         }) else null)
     }
 
@@ -2694,4 +2693,11 @@ class BgNode(
     internal val readNode: Int = -1,
 ) {
     var region: Int = 1
+}
+
+/** Reading the controller tree may outlive its foreground task. Check the task after the read. */
+internal inline fun sameShownPermissionTarget(resolveSameBounds: () -> Boolean, requireShown: () -> Unit): Boolean {
+    if (!resolveSameBounds()) return false
+    requireShown()
+    return true
 }

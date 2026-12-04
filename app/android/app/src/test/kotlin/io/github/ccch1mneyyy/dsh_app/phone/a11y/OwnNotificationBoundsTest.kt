@@ -87,4 +87,20 @@ class OwnNotificationBoundsTest {
             row(marker("copied text", buttonBounds)))
         assertTrue(ProtectedPages.ownNotificationBounds(listOf(window), own).isEmpty())
     }
+
+    @Test fun focusedReplyFollowsTheCurrentNotificationRow() {
+        val editor = UiNode(ref = 4, className = "android.widget.EditText", editable = true, focused = true,
+            viewId = "com.android.systemui:id/remote_input_text", bounds = buttonBounds)
+        fun windows(vararg rows: UiNode) = listOf(UiWindow(1, WindowKind.SYSTEM, "com.android.systemui", null,
+            screen, UiNode(bounds = screen, children = rows.toList())))
+        val ordinary = windows(row(editor))
+        val saved = ScreenFormat.format(ScreenInput("s1", "System UI", "com.android.systemui", 400, 800,
+            false, ordinary)).elements.single { it.kind == ElementKind.INPUT }
+        val label = marker("Resident notification", Box(20, 110, 200, 145))
+        assertNull(focusInputElement(windows(row(label, editor)), saved, own))
+        assertEquals(editor.ref, focusInputElement(ordinary, saved, own)?.ref)
+        val adjacent = Box(0, 330, 400, 470)
+        assertEquals(editor.ref, focusInputElement(windows(row(editor),
+            row(marker("Confirmation", adjacent), bounds = adjacent)), saved, own)?.ref)
+    }
 }

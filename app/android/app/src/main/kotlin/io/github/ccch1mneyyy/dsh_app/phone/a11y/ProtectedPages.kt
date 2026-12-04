@@ -21,6 +21,10 @@ object ProtectedPages {
         return bounds.toList()
     }
 
+    internal fun ownNotificationAt(windows: List<UiWindow>, ownPackage: String, x: Int, y: Int,
+                                   x2: Int = x, y2: Int = y): Boolean =
+        ownNotificationBounds(windows, ownPackage).any { it.intersectsSegment(x, y, x2, y2) }
+
     private val permissionControllers = setOf(
         "com.android.permissioncontroller", "com.google.android.permissioncontroller",
         "com.android.packageinstaller", "com.google.android.packageinstaller",
