@@ -42,6 +42,16 @@ class PhoneOperatorElement {
         (background && _backgroundMask.hasMatch(field));
   }
 
+  // In an unmarked main-screen row a role-like prefix and a following state can
+  // both be part of the app label. Check either reading at the actual cut point.
+  static bool _clippedLegacyLabel(String text) {
+    for (final length in [nativeLabelCap - 1, nativeLabelCap]) {
+      if (text.length == length && text.endsWith('…')) return true;
+      if (text.length > length && text.startsWith('… · ', length - 1)) return true;
+    }
+    return false;
+  }
+
   PhoneOperatorElement(this.id, this.role, this.label, this.value, this.focused, this.risky);
   final int id;
   final String role, label;
@@ -67,16 +77,16 @@ class PhoneOperatorElement {
     }
     final fields = <String>[];
     for (final part in background ? [line] : line.split(joined)) {
-      final element = parse(quoted ? part : part.replaceFirst(_legacyCoordinates, ''), background, quoted: quoted);
+      final content = quoted ? part : part.replaceFirst(_legacyCoordinates, '');
+      final element = parse(content, background, quoted: quoted);
       if (element == null) continue;
       var label = element.label;
       if (mayBeClipped(label, background: background)) return null;
       if (!background && !quoted) {
         // Legacy ScreenFormat did not escape its label/state separator.
         // The clipped label may precede a short, app-provided state description.
-        for (final length in [nativeLabelCap - 1, nativeLabelCap]) {
-          if (label.length > length && label.startsWith('… · ', length - 1)) return null;
-        }
+        final rawLabel = row.firstMatch(content)?[5] ?? '';
+        if (_clippedLegacyLabel(label) || _clippedLegacyLabel(rawLabel)) return null;
         if (label.startsWith('· ')) label = '';
         final separator = label.indexOf(' · ');
         if (separator >= 0) label = label.substring(0, separator);

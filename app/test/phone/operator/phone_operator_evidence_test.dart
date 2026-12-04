@@ -61,7 +61,9 @@ void main() {
     expect(PhoneOperatorScreen('屏幕 s1 · App\n$empty').verifyEvidence([empty]), isNull);
     final clipped = '[1] 按钮 Saved${'x' * 54}… · Ready';
     final ambiguous = '[1] 按钮 Saved · ${'x' * 51}… · Ready';
-    for (final row in [clipped, ambiguous]) {
+    // The legacy producer can omit a role when the actual label starts with a role word.
+    final roleLikeLabel = '按钮 Saved${'x' * 51}…';
+    for (final row in [clipped, ambiguous, '[1] $roleLikeLabel', '[1] $roleLikeLabel · Ready']) {
       final screen = PhoneOperatorScreen('屏幕 s1 · App\n$row');
       expect(screen.verifyEvidence(['Saved']), isNull);
       expect(screen.verifyEvidence([row]), isNull);
