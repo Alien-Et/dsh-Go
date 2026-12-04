@@ -53,6 +53,44 @@ internal object RuntimeConditions {
         }
     }
 
+    /** On the dispatch capture, Pending alone does not prove the expectation false. */
+    fun atDispatch(condition: PlanCondition, frame: RuntimeFrame, evaluate: (PlanCondition) -> ConditionCheck): Boolean? {
+        fun membership(opposite: PlanCondition) = when {
+            evaluate(condition) == ConditionCheck.Met -> true
+            evaluate(opposite) == ConditionCheck.Met -> false
+            else -> null
+        }
+        fun combine(children: List<PlanCondition>, decisive: Boolean): Boolean? {
+            var unknown = false
+            for (child in children) when (atDispatch(child, frame, evaluate)) {
+                decisive -> return decisive
+                null -> unknown = true
+                else -> Unit
+            }
+            return if (unknown) null else !decisive
+        }
+        return when (condition) {
+            is PlanCondition.Exists -> membership(PlanCondition.Gone(condition.selector))
+            is PlanCondition.Gone -> membership(PlanCondition.Exists(condition.selector))
+            is PlanCondition.App -> frame.snapshot.packageName?.let { it == condition.packageName }
+            // A capture has not changed relative to itself.
+            PlanCondition.Changed -> false
+            is PlanCondition.AnyOf -> combine(condition.conditions, decisive = true)
+            is PlanCondition.AllOf -> combine(condition.conditions, decisive = false)
+            is PlanCondition.TextEquals -> when (val found = resolve(condition.selector, frame)) {
+                is SelectorResolution.Found -> {
+                    val element = found.element
+                    val value = if (element.kind == ElementKind.INPUT) element.value else element.label
+                    value?.let { it == condition.text }?.takeIf {
+                        it || frame.complete && frame.targetComplete && frame.formatted.hidden == 0
+                    }
+                }
+                SelectorResolution.NotFound -> false.takeIf { evaluate(PlanCondition.Gone(condition.selector)) == ConditionCheck.Met }
+                is SelectorResolution.Ambiguous -> null
+            }
+        }
+    }
+
     private fun resolve(selector: PlanSelector, frame: RuntimeFrame) = PhoneSelector.resolve(selector, frame.formatted,
         complete = frame.complete && frame.targetComplete && frame.formatted.hidden == 0)
 

@@ -630,7 +630,7 @@ class PhoneInterpreterTest {
         }
     }
 
-    @Test fun dispatchExpectationStaysUnknownForNonActionAndCompositeExpectations() {
+    @Test fun dispatchExpectationStaysUnknownForActionsWithoutAnAttestedBaseline() {
         val expected = PlanCondition.Exists(PlanSelector.Literal(text = "next"))
         val gone = PlanCondition.Gone(PlanSelector.Literal(text = "absent"))
         val current = frame()
@@ -640,16 +640,55 @@ class PhoneInterpreterTest {
             PlanStep(PlanAction.Open(OpenTarget.App("example.app")), expected),
             PlanStep(PlanAction.Collect(PlanSelector.Literal(text = "next")), expected),
             PlanStep(PlanAction.Type("value", PlanSelector.Literal(text = "next"), submit = true), expected),
-            tap(expect = PlanCondition.AnyOf(listOf(expected, PlanCondition.App("other.app")))),
             PlanStep(PlanAction.Scroll(PhoneAction.Direction.DOWN), gone),
-            PlanStep(PlanAction.Type("value", PlanSelector.Literal(text = "next")), gone),
-            tap(expect = PlanCondition.AnyOf(listOf(gone, PlanCondition.App("other.app")))),
-            tap(expect = PlanCondition.AllOf(listOf(gone, expected))))) {
+            PlanStep(PlanAction.Type("value", PlanSelector.Literal(text = "next")), gone))) {
             val host = Host(current).apply { dispatchObservation = { current } }
             val result = execute(host, step)
             assertEquals(PlanOutcome.DONE, result.outcome)
             assertNull(result.steps.single().expectMetAtDispatch)
         }
+    }
+
+    @Test fun tapConditionsUseOnlyTheActualDispatchCaptureAndKeepUnknownDistinctFromFalse() {
+        val marker = PlanSelector.Literal(text = "marker")
+        val present = frame(nodes = listOf(button("next"), button("marker", 100)))
+        val absent = frame()
+        val partial = frame(complete = false)
+        val statusSelector = PlanSelector.Literal(viewId = "example.app:id/status")
+        val statusEquals = PlanCondition.TextEquals(statusSelector, "marker")
+        fun status(text: String) = frame(nodes = listOf(button("next"), UiNode(text = text, clickable = true,
+            viewId = statusSelector.viewId, bounds = Box(20, 100, 380, 150))))
+        val exists = PlanCondition.Exists(marker)
+        val equal = PlanCondition.TextEquals(marker, "marker")
+        val app = PlanCondition.App("example.app")
+        for ((condition, dispatch, fact) in listOf(
+            Triple(PlanCondition.AllOf(listOf(exists, app)), present, true),
+            Triple(PlanCondition.AllOf(listOf(exists, app)), absent, false),
+            Triple(PlanCondition.AllOf(listOf(exists, app)), partial, null),
+            Triple(PlanCondition.AnyOf(listOf(exists, app)), partial, true),
+            Triple(PlanCondition.AnyOf(listOf(exists, equal)), partial, null),
+            Triple(PlanCondition.AnyOf(listOf(exists, equal)), absent, false),
+            Triple(equal, present, true), Triple(equal, absent, false), Triple(equal, null, null),
+            Triple(statusEquals, status("old"), false), Triple(statusEquals, status("marker"), true),
+            Triple(statusEquals, status("old").copy(complete = false), null),
+            Triple(app, frame(pkg = "other.app"), false),
+        )) {
+            val host = Host(present).apply { dispatchObservation = { dispatch }; nextFrames += status("marker") }
+            val result = execute(host, tap(expect = condition))
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals("$condition / ${dispatch?.snapshot?.text}", fact, result.steps.single().expectMetAtDispatch)
+            assertEquals(1, host.observes)
+            assertEquals(1, host.actions.size)
+            assertEquals(1, host.awaits)
+        }
+    }
+
+    @Test fun aFailedCompositeTapDoesNotPublishARecoveryBaseline() {
+        val expect = PlanCondition.AllOf(listOf(PlanCondition.Exists(PlanSelector.Literal(text = "missing"))))
+        val host = Host(frame()).apply { dispatchObservation = { current } }
+        val result = execute(host, tap(expect = expect))
+        assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+        assertNull(result.recoveryExpectMetAtDispatch)
     }
 
     @Test fun allStepsSucceedAndReuseThePreviousPostActionCapture() {

@@ -25,7 +25,9 @@ internal class PhoneInterpreter(
                    reason: String? = message, dispatchExpect: Boolean? = null): PhonePlanResult {
             checkpoint()
             return PhonePlanResult(outcome, at, candidates, frame?.snapshot?.text, results.toList(), reason, warnings = plan.warnings,
-                recoveryExpectMetAtDispatch = dispatchExpect?.takeIf { plan.steps.size == 1 &&
+                recoveryExpectMetAtDispatch = dispatchExpect?.takeIf {
+                    val expectation = plan.steps.singleOrNull()?.expect
+                    (expectation is PlanCondition.Exists || expectation is PlanCondition.Gone) &&
                     outcome in setOf(PlanOutcome.TIMEOUT, PlanOutcome.AMBIGUOUS, PlanOutcome.NOT_FOUND, PlanOutcome.EXPECT_FAILED) })
         }
         fun check() = host.check() ?: if (remainingMs() <= 0) RuntimeStop(PlanOutcome.TIMEOUT) else null
@@ -51,7 +53,8 @@ internal class PhoneInterpreter(
         val observedSelectors = prepared.flatMap { item ->
             when (val bound = item.bound) {
                 is Bound.Value -> listOfNotNull(bound.value.expect, (bound.value.action as? PlanAction.Wait)?.until)
-                    .flatMap { it.goneSelectors() } + listOfNotNull((bound.value.expect as? PlanCondition.Exists)?.selector)
+                    .flatMap { it.absenceSelectors(includeOpposites = bound.value.action is PlanAction.Tap) } +
+                    listOfNotNull((bound.value.expect as? PlanCondition.Exists)?.selector)
                 is Bound.Failed -> emptyList()
             }
         }.distinct()
@@ -196,12 +199,9 @@ internal class PhoneInterpreter(
                 val dispatchFrame = frame.takeIf { frameCurrent }
                 val selectorFrames = listOfNotNull(previousFrame, dispatchFrame)
                 var before = dispatchFrame.takeUnless { needsDispatchBaseline }
-                val dispatchExpectation = when (val expected = step.expect) {
-                    is PlanCondition.Exists -> expected.takeIf {
-                        action is PlanAction.Tap || action is PlanAction.Scroll || action is PlanAction.Type && !action.submit
-                    }
-                    is PlanCondition.Gone -> expected.takeIf { action is PlanAction.Tap }
-                    else -> null
+                val dispatchExpectation = step.expect?.takeIf {
+                    action is PlanAction.Tap || it is PlanCondition.Exists &&
+                        (action is PlanAction.Scroll || action is PlanAction.Type && !action.submit)
                 }
                 var expectMetAtDispatch: Boolean? = null
                 var observedBefore: RuntimeFrame? = null
@@ -265,16 +265,8 @@ internal class PhoneInterpreter(
                         if (projected != null && target != null)
                             clippedSources = PhoneSkillClippedSources.observe(projected, target!!, fresh)
                         expectMetAtDispatch = dispatchExpectation?.let { expected -> fresh?.let { current ->
-                            val opposite = when (expected) {
-                                is PlanCondition.Exists -> PlanCondition.Gone(expected.selector)
-                                is PlanCondition.Gone -> PlanCondition.Exists(expected.selector)
-                                else -> null
-                            }
-                            when {
-                                RuntimeConditions.check(expected, current, before, selectorFrames, knownOcrSelectors, nativeEvidence.origins) == ConditionCheck.Met -> true
-                                opposite != null && RuntimeConditions.check(opposite, current, before,
-                                    selectorFrames, knownOcrSelectors, nativeEvidence.origins) == ConditionCheck.Met -> false
-                                else -> null
+                            RuntimeConditions.atDispatch(expected, current) { probe ->
+                                RuntimeConditions.check(probe, current, current, selectorFrames, knownOcrSelectors, nativeEvidence.origins)
                             }
                         } }
                     } else null,
@@ -480,10 +472,12 @@ internal class PhoneInterpreter(
         else -> false
     }
 
-    private fun PlanCondition.goneSelectors(): List<PlanSelector> = when (this) {
+    private fun PlanCondition.absenceSelectors(includeOpposites: Boolean): List<PlanSelector> = when (this) {
         is PlanCondition.Gone -> listOf(selector)
-        is PlanCondition.AnyOf -> conditions.flatMap { it.goneSelectors() }
-        is PlanCondition.AllOf -> conditions.flatMap { it.goneSelectors() }
+        is PlanCondition.Exists -> if (includeOpposites) listOf(selector) else emptyList()
+        is PlanCondition.TextEquals -> if (includeOpposites) listOf(selector) else emptyList()
+        is PlanCondition.AnyOf -> conditions.flatMap { it.absenceSelectors(includeOpposites) }
+        is PlanCondition.AllOf -> conditions.flatMap { it.absenceSelectors(includeOpposites) }
         else -> emptyList()
     }
 

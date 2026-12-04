@@ -19,6 +19,14 @@ bool _otherRunPlane(Object? value, String prefix) => switch (value) {
   _ => false,
 };
 
+// Native DONE for a condition that requires changed already compares against the dispatch capture.
+bool _requiresChange(Map<String, Object?> condition) => switch (condition) {
+  {'changed': true} => true,
+  {'all': List<Map<String, Object?>> children} => children.any(_requiresChange),
+  {'any': List<Map<String, Object?>> children} => children.every(_requiresChange),
+  _ => false,
+};
+
 bool _conflictingWriteFrame(String raw, String prefix) {
   if (_headerStart.hasMatch(raw) && !raw.startsWith('屏幕 $prefix')) return true;
   final lines = const LineSplitter().convert(raw);
@@ -324,11 +332,14 @@ Future<PhoneOperatorStepResult> _runOne(
       );
     }
     // An expectation already true before dispatch cannot show that this tap worked.
-    if (actionConfirmed && risk && reply.expectMetAtDispatch == true) {
+    final expected = step.json['expect'];
+    final missingTapBaseline = step.action == 'tap' && expected is Map<String, Object?> &&
+        reply.expectMetAtDispatch == null && !(nativeTapVerified && _requiresChange(expected));
+    if (actionConfirmed && risk && (reply.expectMetAtDispatch == true || missingTapBaseline)) {
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.unknown,
         screen,
-        detail: '派发前预期已成立；$effectNotice',
+        detail: missingTapBaseline ? effectNotice : '派发前预期已成立；$effectNotice',
         actionConfirmed: true,
         effectUnverified: true,
         warnings: warnings,
