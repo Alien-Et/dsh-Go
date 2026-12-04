@@ -130,6 +130,20 @@ void main() {
     const protected = '[1] 输入框(密码，不可代填) Field · 已聚焦';
     expect(PhoneOperatorScreen('$header\n$protected').verifyEvidence(['Field']), isNull);
 
+    for (final state in ['已聚焦', '已选']) {
+      final tail = '"X" · $state';
+      expect(tail.length, lessThanOrEqualTo(10));
+      final row = '[1] 输入框 F · $tail';
+      final wrapped = PhoneOperatorScreen('$header\n$row');
+      expect(wrapped.verifyEvidence(['F']), [row]);
+      expect(wrapped.verifyEvidence(['X']), isNull);
+      expect(wrapped.verifyEvidence([state]), isNull);
+    }
+    const empty = '[1] 输入框 · 空 · 已聚焦';
+    expect(PhoneOperatorScreen('$header\n$empty').verifyEvidence([empty]), isNull);
+    final noValue = '[1] 输入框 ${'F' * 47} · Target · 已聚焦';
+    expect(PhoneOperatorScreen('$header\n$noValue').verifyEvidence(['Target']), [noValue]);
+
     const ordinary = '[1] 输入框 Field "Saved" 已聚焦';
     expect(PhoneOperatorScreen('$header\n$ordinary').verifyEvidence(['Saved']), [ordinary]);
 
