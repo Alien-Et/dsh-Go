@@ -529,7 +529,8 @@ class CompanionScreenObserver {
           emotion: reading.emotion,
           observedAtMs: sample['observed_at_ms']! as int,
           source: classification.source,
-          app: sample['package_name']! as String,
+          app: context['app_label'] as String?,
+          saw: reading.saw,
           scene: reading.scene,
           onShown: presented,
         );
@@ -551,7 +552,7 @@ class CompanionScreenObserver {
             'salience': reading.salience,
             'emotion': reading.emotion,
             'quip': reading.quip,
-            if (classification.reading['saw'] case final String saw) 'saw': saw,
+            if (reading.saw.isNotEmpty) 'saw': reading.saw,
           },
           isCurrentObservation: () => _valid(token, generation, requireIdle: _pace.waitsForIdle(reading)),
           lineRepeats: (text) => !isNewLine(text),

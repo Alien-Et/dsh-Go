@@ -567,6 +567,17 @@ void main() {
       expect(excluded['dflt_value'], "'[]'");
       expect(database.select('SELECT excluded_facts FROM memory_events').single['excluded_facts'],
           legacyVersion == 19 ? exclusions : '[]');
+      final shown = store.submitMessage(id: 'screen::v20-line', sessionId: store.lightSessionId,
+          role: 'assistant', text: '灯塔真的亮起来了。', saidAtUtc: now + 1, offsetMinutes: 480,
+          screenSaw: '灯塔亮起', screenAppLabel: '星河视频');
+      store.close();
+      database = sqlite3.open(path);
+      store = CompanionMemoryStore(database, nowMilliseconds: () => now, createId: createId);
+      expect(database.select('PRAGMA user_version').single['user_version'], 20);
+      final reopened = store.messages().singleWhere((row) => row['id'] == shown['id']);
+      for (final field in ['text', 'source_rev', 'first_seq', 'screen_saw', 'screen_app_label']) {
+        expect(reopened[field], shown[field]);
+      }
       expect(database.select('SELECT excluded_facts FROM memory_events WHERE message_id=?', [original['id']])
           .single['excluded_facts'], legacyVersion == 19 ? exclusions : '[]');
     });

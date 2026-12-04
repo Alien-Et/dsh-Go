@@ -117,6 +117,7 @@ extension on _CompanionAgentVisit {
             sessionId: session,
             id: id,
             text: row['text']! as String,
+            saw: row['screen_saw'] as String?,
             saidAtUtc: row['said_at_utc']! as int,
             // Phone history has no original route; do not attribute it to today's model.
             source: const ModelSelection(provider: 'unknown', model: 'unknown'),

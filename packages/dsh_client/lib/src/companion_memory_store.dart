@@ -133,7 +133,7 @@ class CompanionMemoryStore {
       _db.execute('PRAGMA foreign_keys = ON');
       _db.execute('PRAGMA busy_timeout = 1000');
       final version = _db.select('PRAGMA user_version').single['user_version'] as int;
-      if (version > 19) {
+      if (version > 20) {
         throw const DshRemoteException('companion/newer-store', 'This memory store needs a newer app', {'status': 409});
       }
       if (version == 0) {
@@ -379,6 +379,13 @@ class CompanionMemoryStore {
         _transaction(() {
           _db.execute("ALTER TABLE memory_events ADD COLUMN excluded_facts TEXT NOT NULL DEFAULT '[]'");
           _db.execute('PRAGMA user_version = 19');
+        });
+      }
+      if (version < 20) {
+        _transaction(() {
+          _db.execute('ALTER TABLE memory_messages ADD COLUMN screen_saw TEXT');
+          _db.execute('ALTER TABLE memory_messages ADD COLUMN screen_app_label TEXT');
+          _db.execute('PRAGMA user_version = 20');
         });
       }
       _transaction(() {
@@ -811,12 +818,19 @@ class CompanionMemoryStore {
     String? zoneId,
     int? offsetSeconds,
     String? characterId,
+    String? screenSaw,
+    String? screenAppLabel,
   }) {
     _messageText(text);
+    if (screenSaw != null) _messageText(screenSaw);
+    if (screenAppLabel != null) _messageText(screenAppLabel);
     if (id.trim().isEmpty ||
         sessionId.trim().isEmpty ||
         !const ['user', 'assistant'].contains(role) ||
         !const ['real', 'story'].contains(scope) ||
+        ((screenSaw != null || screenAppLabel != null) &&
+            (role != 'assistant' || scope != 'real' || !id.startsWith('screen:'))) ||
+        (screenSaw != null && (screenSaw.trim() != screenSaw || screenSaw.runes.length > 20)) ||
         (zoneId != null && (zoneId.isEmpty || zoneId.trim() != zoneId)) ||
         (offsetSeconds != null &&
             (offsetSeconds < -64800 || offsetSeconds > 64800 || offsetSeconds ~/ 60 != offsetMinutes)) ||
@@ -842,7 +856,9 @@ class CompanionMemoryStore {
             row['offset_minutes'] != offsetMinutes ||
             row['zone_id'] != zoneId ||
             row['offset_seconds'] != offsetSeconds ||
-            row['character_id'] != characterId) {
+            row['character_id'] != characterId ||
+            row['screen_saw'] != screenSaw ||
+            row['screen_app_label'] != screenAppLabel) {
           throw _conflict;
         }
         return Map<String, Object?>.from(row);
@@ -852,7 +868,8 @@ class CompanionMemoryStore {
       _db.execute(
         '''
         INSERT INTO memory_messages(id,session_id,first_seq,source_rev,event_seq,role,scope,text,
-          said_at_utc,offset_minutes,zone_id,offset_seconds,character_id) VALUES(?,?,?,1,?,?,?,?,?,?,?,?,?)
+          said_at_utc,offset_minutes,zone_id,offset_seconds,character_id,screen_saw,screen_app_label)
+        VALUES(?,?,?,1,?,?,?,?,?,?,?,?,?,?,?)
       ''',
         [
           id,
@@ -867,6 +884,8 @@ class CompanionMemoryStore {
           zoneId,
           offsetSeconds,
           characterId,
+          screenSaw,
+          screenAppLabel,
         ],
       );
       _queueMessage(id, sequence, 1, role: role, scope: scope, firstSeq: sequence, at: at);

@@ -572,11 +572,14 @@ extension CompanionApi on DshClient {
     required String text,
     required int saidAtUtc,
     required ModelSelection source,
+    String? saw,
   }) async {
+    if (saw != null && saw.runes.length > 20) throw ArgumentError.value(saw, 'saw');
     final line = <String, Object?>{
       'sessionId': sessionId,
       'id': id,
       'text': text,
+      if (saw != null && saw.isNotEmpty) 'saw': saw,
       'saidAtUtc': saidAtUtc,
       'source': {'provider': source.provider, 'model': source.model},
     };
