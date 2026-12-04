@@ -1591,6 +1591,15 @@ class PhoneRuntimeCoreTest {
         val privateScope = "PRIVATE_DISPATCH_SCOPE"
         val viewId = "sample.app:id/query"
         for (revoke in listOf(false, true)) Fixture().use { f ->
+            val runs = PhoneSkillRuns(f.core.skillTrace)
+            val key = PhoneSkillRuns.Key("chat", "dispatch-source-cleanup")
+            val owner = (f.tasks.begin() as PhoneTasks.Begin.Go).owner
+            val epoch = checkNotNull(runs.start(owner, key.session, key.run))
+            val recordedPlans = mutableListOf<PhonePlan>()
+            f.recordPlan = { actualOwner, plan, result, start, end ->
+                recordedPlans += plan
+                runs.recordPlan(actualOwner, plan, result, start, end)
+            }
             val driver = f.background
             driver.nodes = listOf(UiNode(ref = 1, text = "Active", scrollable = true,
                 className = "android.widget.ListView", viewId = "active", bounds = bounds,
@@ -1641,6 +1650,7 @@ class PhoneRuntimeCoreTest {
             val result = checkNotNull(f.lastOutput!!.nativePlanResult)
             assertEquals(PlanOutcome.DONE, result.outcome)
             val step = result.steps.single()
+            assertEquals(setOf("sample.app", "capture.app"), step.resolvedReadPackages)
             assertEquals(!revoke, step.targetRecordable)
             if (revoke) assertNull(step.resolved)
             else assertEquals(privateScope, (step.resolved!!.within as PlanSelector.Literal).text)
@@ -1650,6 +1660,22 @@ class PhoneRuntimeCoreTest {
             assertEquals(2, driver.reads)
             assertEquals(1, f.actions.size)
             assertEquals(1, f.prompts.size)
+            val prepared = PhoneSkillScriptCompiler.prepareRun(recordedPlans.single(), result)
+            val appended = PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared).single()
+            assertEquals(if (revoke) PhoneSkillScriptCompiler.Reason.MISSING_RESOLUTION else null,
+                prepared.record.rejection)
+            assertEquals(prepared.record.rejection, appended.record.rejection)
+            assertTrue(runs.complete(owner, epoch, "completed"))
+            f.tasks.finish(owner.taskId)
+            val drained = checkNotNull(runs.awaitFinish(key, epoch))
+            assertTrue(drained.planCoverageComplete)
+            val records = mapOf("prepared" to prepared.record, "appended" to appended.record,
+                "drained" to drained.plans.single())
+            println("receiptSources revoke=$revoke raw=${step.resolvedReadPackages?.size} retained=" +
+                records.mapValues { it.value.result.steps.single().resolvedReadPackages?.size ?: 0 })
+            assertEquals(listOf(1, 2, 1), listOf(f.actions.size, driver.reads, f.prompts.size))
+            for ((stage, record) in records)
+                assertNull("$stage revoke=$revoke", record.result.steps.single().resolvedReadPackages)
         }
     }
 
