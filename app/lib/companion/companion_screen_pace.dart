@@ -117,7 +117,165 @@ class CompanionScreenPace {
   // A bare 时间是 after a lap or result can introduce its duration.
   static final _durationContext = RegExp(
     r'(?:(?:^|[，。！？；,.!?;\n])\s*用时|(?:的|总|净|实际|累计|预计|本次|这次)用时|耗时|成绩(?!单)|'
-    r'圈速|单圈|本圈|[这那上下]一?圈|一圈)[^，。！？；,.!?;\n]*[，,]$',
+    r'圈速|单圈|本圈|[这那上下]一?圈|一圈)(?:[^，。！？；,.!?;\n]|(?<=[0-9])[.,](?=[0-9]))*[，,]
+  );
+
+  // Fold fullwidth digits and their numeric separators only for comparison.
+  // A Chinese comma still separates observations, including adjacent counts.
+  static final _fullwidthNumberChar = RegExp(r'[０-９]|[＋－](?=[.．]?[0-9０-９])|[．：](?=[0-9０-９])');
+
+  static String _withoutClockTimes(String text) {
+    final narrow = text.replaceAllMapped(
+      _fullwidthNumberChar,
+      (match) => String.fromCharCode(match[0]!.codeUnitAt(0) - 0xfee0),
+    );
+    return narrow.replaceAllMapped(_clockTime, (match) {
+      if (match[3]?.trim() == '时间是' &&
+          _durationContext.hasMatch(narrow.substring(0, match.start + match[1]!.length))) {
+        return match[0]!;
+      }
+      return '${match[1]}${match[2] ?? match[3]}时刻';
+    });
+  }
+
+  /// The words of [text] with every number as one mark, so 18 and 1.8 read alike here.
+  static String _words(String text) => _normalize(_withoutClockTimes(text).replaceAll(_number, '#'));
+
+  static String _numbers(String text) => _number.allMatches(_withoutClockTimes(text)).map((match) => match[0]).join(' ');
+
+  static bool _alike(String left, String right) {
+    if (left == right) return true;
+    Set<String> pairs(String text) {
+      final chars = text.runes.toList();
+      return {
+        for (var i = 0; i + 1 < chars.length; i++) String.fromCharCodes([chars[i], chars[i + 1]]),
+      };
+    }
+
+    final a = pairs(left), b = pairs(right);
+    return a.isNotEmpty && b.isNotEmpty && 2 * a.intersection(b).length / (a.length + b.length) >= .8;
+  }
+
+  /// Whether [line] is nearly the same words as [earlier] (oldest first). The
+  /// newest such line decides: its numbers again say nothing new, a changed one
+  /// is news (18 failing, then 1, then 18 again; 1.8% then 18%). A clock ticking
+  /// forward is still the same observation, not that kind of progress. Null
+  /// means no related line here, so the caller may consult earlier history.
+  static bool? _repeats(String line, Iterable<String> earlier) {
+    if (_normalize(line).isEmpty) return null;
+    final words = _words(line);
+    for (final old in earlier.toList().reversed) {
+      if (_alike(_words(old), words)) return _numbers(old) == _numbers(line);
+    }
+    return null;
+  }
+}
+
+// Unicode mode matches an isolated UTF-16 surrogate and preserves a valid pair.
+final _unpairedSurrogate = RegExp(r'[\uD800-\uDFFF]', unicode: true);
+
+// Repeat checks, presentation, storage and her history use the same screen
+// line: marks and NUL go, again until nothing changes, so a mark that only
+// forms once an inner one is gone goes too, and a second pass changes nothing.
+String companionScreenLineWords(String text) {
+  var words = text.replaceAll(_unpairedSurrogate, '\uFFFD');
+  for (;;) {
+    final next = companionWithoutMarks(words).replaceAll('\u0000', '');
+    if (next == words) return next;
+    words = next;
+  }
+}
+
+/// A line she said about the screen, kept in the conversation on this phone,
+/// and when she said it (ms on the caller's clock).
+typedef CompanionScreenLine = ({String text, int at});
+
+/// Whether [line] says again, in nearly the same words, what she said lately.
+/// The same thing in other words is the model's call: it is shown [earlier].
+bool companionScreenLineRepeats(String line, Iterable<CompanionScreenLine> earlier) =>
+    CompanionScreenPace._repeats(line, earlier.map((old) => old.text)) ?? false;
+
+/// [lines] for her model: what she said and how many minutes ago.
+List<Map<String, Object?>> companionScreenLinesInput(List<CompanionScreenLine> lines, {required int now}) => [
+  for (final line in lines) {'text': line.text, 'minutes_ago': now > line.at ? (now - line.at) ~/ 60000 : 0},
+];
+
+/// [lines] as her aside is told them: 「…」（N 分钟前） each.
+String companionScreenLinesSaid(List<CompanionScreenLine> lines, {required int now}) =>
+    [for (final line in companionScreenLinesInput(lines, now: now)) '「${line['text']}」（${line['minutes_ago']} 分钟前）']
+        .join();
+
+/// Model detail is a small piece of screen data, never another spoken line.
+String companionScreenSaw(Object? value) {
+  if (value is! String || !companionScalarText(value, controls: true)) return '';
+  var words = value;
+  for (;;) {
+    final clean = companionWithoutMarks(words.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f\s]+'), ' '));
+    if (clean == words) break;
+    words = clean;
+  }
+  return String.fromCharCodes(words.runes.take(20)).trim();
+}
+
+String _screenQuip(String raw) {
+  // Lone surrogates are repaired before NULs go, so removal cannot join two into one emoji.
+  final words = companionScreenLineWords(raw);
+  final runes = words.runes.toList();
+  if (runes.length <= 45) return words;
+  final prefix = String.fromCharCodes(runes.take(45));
+  final endings = RegExp(r'[。！？!?]|\.(?=\s|$)').allMatches(words).where((match) => match.end <= prefix.length);
+  return endings.isNotEmpty
+      ? prefix.substring(0, endings.last.end).trimRight()
+      : '${String.fromCharCodes(runes.take(44))}…';
+}
+
+class CompanionScreenReading {
+  const CompanionScreenReading({
+    required this.scene,
+    required this.mood,
+    required this.salience,
+    required this.busy,
+    required this.quip,
+    required this.emotion,
+    this.saw = '',
+  });
+  final String scene;
+  final String mood;
+  final double salience;
+  final bool busy;
+  final String quip;
+  final String emotion;
+  final String saw;
+
+  static const _fields = {'scene', 'mood', 'salience', 'busy', 'quip', 'emotion'};
+
+  /// A wrong field keeps the rest; an object with none of them is no reading.
+  static CompanionScreenReading? parse(Map<String, Object?>? value) {
+    if (value == null || !value.keys.any(_fields.contains)) return null;
+    String text(String key, [String fallback = '']) => switch (value[key]) {
+      final String word => word.trim(),
+      _ => fallback,
+    };
+    final scene = text('scene').toLowerCase();
+    final salience = switch (value['salience']) {
+      final num number => number.toDouble(),
+      final String number => double.tryParse(number.trim()) ?? 0.0,
+      _ => 0.0,
+    };
+    final quip = text('quip');
+    const scenes = {'gaming', 'coding', 'video', 'reading', 'chatting', 'idle', 'other'};
+    return CompanionScreenReading(
+      scene: scenes.contains(scene) ? scene : 'other',
+      mood: String.fromCharCodes(text('mood', 'calm').runes.take(40)),
+      salience: salience.isFinite ? salience.clamp(0.0, 1.0).toDouble() : 0.0,
+      busy: value['busy'] == true || text('busy').toLowerCase() == 'true',
+      quip: _screenQuip(quip),
+      saw: companionScreenSaw(value['saw']),
+      emotion: companionEmotionName(text('emotion')) ?? 'calm',
+    );
+  }
+}
+,
   );
 
   // Fold fullwidth digits and their numeric separators only for comparison.
