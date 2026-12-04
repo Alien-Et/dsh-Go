@@ -131,6 +131,7 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     final epoch = _bindingsEpoch;
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (ref.mounted && epoch == _bindingsEpoch) screenOrigins.attach(prefs);
       final raw = prefs.getString(_sessionsKey);
       if (raw != null && ref.mounted && epoch == _bindingsEpoch) {
         state = {

@@ -259,7 +259,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   double _bottomHeight = _composerRoom;
   ({(CompanionMemoryStore, int, int, String?, String) key, List<CompanionLogEntry> entries})? _savedLightLog;
   ({
-    (CompanionMemoryStore, int, int, String?, String, String, int, HostRef, Object) key,
+    (CompanionMemoryStore, int, int, String?, String, String, int, HostRef, Object, bool) key,
     List<({String id, DateTime at, String text})> lines,
   })? _savedScreenLines;
 
@@ -2774,8 +2774,14 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final afterSeq = binding != null && binding.sessionId == session && binding.memoryArchiveId == archive['id']
         ? binding.phoneScreenAfterSeq
         : 0;
+    final routes = bindings.screenOrigins;
+    if (!routes.loaded) {
+      unawaited(routes.ready.then((_) {
+        if (mounted && routes.loaded) setState(() {});
+      }));
+    }
     final key = (store, archive['next_seq']! as int, archive['control_revision']! as int, role, session, phone,
-        afterSeq, host, ref.read(companionSessionsProvider));
+        afterSeq, host, ref.read(companionSessionsProvider), routes.loaded);
     final previous = _savedScreenLines;
     if (previous != null && previous.key == key) return previous.lines;
     final archiveId = archive['id'] as String;
@@ -2783,7 +2789,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       hostSessionId: session, phoneSessionId: phone, characterId: role, phoneAfterSeq: afterSeq,
     );
     final lines = [
-      for (final row in bindings.screenOrigins.select(
+      for (final row in routes.select(
         archive: archiveId, role: role, session: session, host: companionHostKey(host),
         possibleHosts: bindings.screenRoomHosts(host, _characterSourceKey, archiveId, session), rows: rows,
       ))

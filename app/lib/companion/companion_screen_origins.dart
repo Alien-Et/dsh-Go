@@ -18,22 +18,44 @@ class CompanionScreenOrigins {
   CompanionMemoryStore? _prunedStore;
   int? _lastDeletion;
 
-  Future<void> get ready => _loading ??= _load();
+  bool get loaded => _preferences != null;
+
+  Future<void> get ready => loaded ? Future.value() : _loading ??= _load();
 
   Future<void> _load() async {
     try {
-      _preferences = await SharedPreferences.getInstance();
+      attach(await SharedPreferences.getInstance());
     } on Object {
-      // Keep the local source and in-process ownership if preferences are unavailable.
+      // Unknown durable history cannot authorize a legacy row.
+    } finally {
       _loading = null;
+    }
+  }
+
+  void attach(SharedPreferences preferences) {
+    if (identical(_preferences, preferences)) return;
+    _preferences = preferences;
+    for (final entry in _rooms.entries) {
+      final disk = _readSaved(preferences, entry.key);
+      final local = entry.value;
+      local.hosts.addAll(disk.hosts);
+      local.uncertain = local.uncertain || disk.uncertain;
+      for (final row in disk.sources.entries) {
+        final other = local.sources[row.key];
+        local.sources[row.key] = other == null || other == row.value ? row.value : '';
+      }
+      if (_failed.contains(entry.key)) _save(entry.key, local);
     }
   }
 
   String _key(_Room room) => '$_prefix${jsonEncode([room.archive, room.role, room.session])}';
 
-  _RoomOrigins _read(_Room room) => _rooms.putIfAbsent(room, () {
+  _RoomOrigins _read(_Room room) => _rooms.putIfAbsent(room,
+      () => _preferences == null ? _RoomOrigins() : _readSaved(_preferences!, room));
+
+  _RoomOrigins _readSaved(SharedPreferences preferences, _Room room) {
     try {
-      final raw = _preferences?.getString(_key(room));
+      final raw = preferences.getString(_key(room));
       if (raw == null) return _RoomOrigins();
       final data = jsonDecode(raw) as Map;
       return _RoomOrigins()
@@ -44,7 +66,7 @@ class CompanionScreenOrigins {
       // An unreadable record cannot attribute a legacy source to one Host.
       return _RoomOrigins()..uncertain = true;
     }
-  });
+  }
 
   void _save(_Room room, _RoomOrigins data) {
     _dirty[room] = data;
@@ -104,7 +126,7 @@ class CompanionScreenOrigins {
     final before = data.hosts.length;
     data.hosts.addAll(possibleHosts);
     if (data.hosts.length != before || _failed.contains(room)) _save(room, data);
-    final legacy = !data.uncertain && data.hosts.length == 1 && data.hosts.contains(host);
+    final legacy = loaded && !data.uncertain && data.hosts.length == 1 && data.hosts.contains(host);
     final prefix = 'screen:$session:';
     return [
       for (final row in rows)
@@ -117,6 +139,7 @@ class CompanionScreenOrigins {
   // Called after source controls and on opening an archive. Only IDs remain
   // in preferences, and an empty/deleted room leaves no routing record.
   void prune(CompanionMemoryStore store) {
+    if (!loaded) return;
     final lastDeletion = store.latestMessageDeletion;
     if (identical(_prunedStore, store) && _lastDeletion == lastDeletion) return;
     _prunedStore = store;

@@ -576,10 +576,6 @@ class _CompanionAgentVisit {
     if (ref.read(provider).hasError) ref.invalidate(provider);
     final owner = await ref.read(provider.future);
     if (!active) return owner;
-    final routes = ref.read(companionSessionsProvider.notifier).screenOrigins;
-    await routes.ready;
-    if (!active) return owner;
-    routes.prune(owner.store);
     memory = owner;
     bindCharacter();
     controlRevision = owner.store.archive['control_revision']! as int;

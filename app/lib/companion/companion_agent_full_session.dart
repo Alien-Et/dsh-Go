@@ -30,6 +30,9 @@ extension on _CompanionAgentVisit {
     }
     await bindings.ready;
     if (!current()) return;
+    // The user turn and the live Host transcript can continue when local
+    // routing preferences are unavailable. Only proven bound rows may replay.
+    unawaited(bindings.screenOrigins.ready);
     final firstScreenLines = retry == null && bindings.ofCharacter(host, role) == null
         ? _unboundScreenLinesBefore(run)
         : const <MemoryRow>[];
@@ -438,6 +441,7 @@ class _CompanionFullSession {
           ];
           final bindings = visit.ref.read(companionSessionsProvider.notifier);
           final archive = run.memory.store.archive['id'] as String;
+          bindings.screenOrigins.prune(run.memory.store);
           final allowed = bindings.screenOrigins.select(
             archive: archive, role: run.source['character_id'] as String?, session: id,
             host: companionHostKey(visit.boundHost),
