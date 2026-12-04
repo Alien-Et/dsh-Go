@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ElementKind
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
 
 /** Conditions have already had their numbered selectors bound to literals. */
 internal object RuntimeConditions {
@@ -87,6 +88,49 @@ internal object RuntimeConditions {
                 }
                 SelectorResolution.NotFound -> false.takeIf { evaluate(PlanCondition.Gone(condition.selector)) == ConditionCheck.Met }
                 is SelectorResolution.Ambiguous -> null
+            }
+        }
+    }
+
+    /** Only direct exists/gone expectations are eligible for passive recovery. The ordinary
+     * condition check establishes absence. Any observed presence must have an app-owned native row. */
+    fun recoveryPackage(condition: PlanCondition, frame: RuntimeFrame, met: Boolean,
+                        nativeOrigins: Map<PlanSelector, List<NativeGoneConditions.Origin>>): String? {
+        val pkg = frame.snapshot.packageName?.takeIf { it.isNotBlank() } ?: return null
+        val read = frame.formatted.nativeRead
+        fun owned(element: ScreenElement): Boolean {
+            if (element.coordinate != null) return false
+            val owner = element.packageName ?: read?.elements?.get(element.id)?.let { read.nodes[it].key.packageName }
+            return owner == pkg
+        }
+        val selector = when (condition) {
+            is PlanCondition.Exists -> condition.selector
+            is PlanCondition.Gone -> condition.selector
+            else -> return null
+        }
+        val present = (condition is PlanCondition.Exists) == met
+        if (!present) {
+            val visible = read?.nodes?.any { it.parent < 0 && it.key.packageName == pkg } == true ||
+                frame.formatted.elements.any(::owned)
+            if (!visible) return null
+            if (frame.complete && frame.targetComplete && frame.formatted.hidden == 0) return pkg
+            // A partial global search cannot establish absence. An explicit, still visible native
+            // scope can: the same witnessed container must cover every one of its current children.
+            val origins = nativeOrigins[selector].orEmpty()
+            return pkg.takeIf { read != null && origins.isNotEmpty() && origins.all { origin ->
+                val scope = origin.scope ?: return@all false
+                val matched = (resolve(scope.selector, frame) as? SelectorResolution.Found)?.element
+                matched != null && owned(matched) && origin.targets.regions.all { it.key.packageName == pkg } &&
+                    read.sameRegion(matched.id, scope.targets) && read.closed(matched.id)
+            } }
+        }
+        return pkg.takeIf {
+            when (val match = resolve(selector, frame)) {
+                is SelectorResolution.Found -> owned(match.element)
+                is SelectorResolution.Ambiguous -> !match.scope && match.candidates.any { candidate ->
+                    frame.formatted.element(candidate.id)?.let(::owned) == true
+                }
+                SelectorResolution.NotFound -> false
             }
         }
     }

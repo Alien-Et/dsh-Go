@@ -14,9 +14,10 @@ internal class PhoneInterpreter(
     /** The host retains source provenance when receipt text is combined. */
     private val joinReceipts: (List<String>) -> String = { it.joinToString("\n") },
 ) {
-    fun run(plan: PhonePlan, remainingMs: () -> Long, legacy: Boolean = false): PhonePlanResult {
+    fun run(plan: PhonePlan, remainingMs: () -> Long, legacy: Boolean = false, verificationOnly: Boolean = false): PhonePlanResult {
         var frame: RuntimeFrame? = null
         var frameCurrent = false
+        var recoveryPackage: String? = null
         var currentStep = 1
         val results = mutableListOf<PlanStepResult>()
         var message: String? = null
@@ -25,11 +26,12 @@ internal class PhoneInterpreter(
         fun finish(outcome: PlanOutcome, at: Int?, candidates: List<PlanCandidate> = emptyList(),
                    reason: String? = message, dispatchExpect: Boolean? = null): PhonePlanResult {
             checkpoint()
+            val recovery = dispatchExpect?.takeIf {
+                val expectation = plan.steps.singleOrNull()?.expect
+                (expectation is PlanCondition.Exists || expectation is PlanCondition.Gone) &&
+                outcome in setOf(PlanOutcome.TIMEOUT, PlanOutcome.AMBIGUOUS, PlanOutcome.NOT_FOUND, PlanOutcome.EXPECT_FAILED) }
             return PhonePlanResult(outcome, at, candidates, frame?.snapshot?.text, results.toList(), reason, warnings = plan.warnings,
-                recoveryExpectMetAtDispatch = dispatchExpect?.takeIf {
-                    val expectation = plan.steps.singleOrNull()?.expect
-                    (expectation is PlanCondition.Exists || expectation is PlanCondition.Gone) &&
-                    outcome in setOf(PlanOutcome.TIMEOUT, PlanOutcome.AMBIGUOUS, PlanOutcome.NOT_FOUND, PlanOutcome.EXPECT_FAILED) })
+                recoveryExpectMetAtDispatch = recovery, recoveryDispatchPackage = recoveryPackage.takeIf { recovery == false })
         }
         fun check() = host.check() ?: if (remainingMs() <= 0) RuntimeStop(PlanOutcome.TIMEOUT) else null
 
@@ -299,6 +301,8 @@ internal class PhoneInterpreter(
                                 RuntimeConditions.check(probe, current, current, selectorFrames, knownOcrSelectors, nativeEvidence.origins)
                             }
                         } }
+                        recoveryPackage = if (fresh != null && dispatchExpectation != null && expectMetAtDispatch == false)
+                            RuntimeConditions.recoveryPackage(dispatchExpectation, fresh, met = false, nativeEvidence.origins) else null
                     } else null,
                     onExistingDispatchCapture = if (!legacy) { fresh ->
                         rememberConditions(fresh)
@@ -408,6 +412,12 @@ internal class PhoneInterpreter(
                 results[results.lastIndex] = results.last().copy(
                     packageAfter = afterFrame?.snapshot?.packageName,
                     pageFeaturesInPackage = PhoneSkillPageKnowledge.attributable(afterFrame, satisfiedExpect, postconditions),
+                    verifiedRecoveryRows = verificationOnly && afterFrame != null &&
+                        listOfNotNull(step.expect, (action as? PlanAction.Wait)?.until)
+                            .filter { it is PlanCondition.Exists || it is PlanCondition.Gone }
+                            .let { eligible -> eligible.isNotEmpty() && eligible.all {
+                                RuntimeConditions.recoveryPackage(it, afterFrame, met = true, nativeEvidence.origins) != null
+                            } },
                     satisfiedExpect = satisfiedExpect,
                     satisfiedUntil = publishedCondition((action as? PlanAction.Wait)?.until),
                     expectMetAtDispatch = expectMetAtDispatch, repairRegionAtDispatch = dispatch.repairRegionAtDispatch,

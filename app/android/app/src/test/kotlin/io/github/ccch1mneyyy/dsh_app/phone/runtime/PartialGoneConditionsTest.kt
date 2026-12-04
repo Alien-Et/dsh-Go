@@ -181,6 +181,24 @@ class PartialGoneConditionsTest {
         assertEquals(ConditionCheck.Pending, gone(before, current))
     }
 
+    @Test fun recoveryKeepsOnlyCompleteGlobalOrAnOwnedClosedLocalScope() {
+        val before = frame(region(item(), scrollable = true), unreadTail())
+        val partial = frame(region(scrollable = true), unreadTail())
+        val missedWindow = partial.copy(complete = true, targetComplete = false)
+        fun app(target: PlanSelector.Literal, current: RuntimeFrame, origin: RuntimeFrame = before): String? {
+            val witness = NativeGoneConditions.capture(target, origin)
+            val origins = mapOf<PlanSelector, List<NativeGoneConditions.Origin>>(target to listOfNotNull(witness))
+            return RuntimeConditions.recoveryPackage(PlanCondition.Gone(target), current, true, origins)
+        }
+        assertNull(app(loading, missedWindow))
+        assertNull(app(loading, partial))
+        assertEquals("sample.app", app(scopedLoading, missedWindow))
+        assertEquals("sample.app", app(scopedLoading, partial))
+        assertNull(app(scopedLoading, frame(unreadTail()).copy(complete = true, targetComplete = false)))
+        assertNull(app(scopedLoading, frame(region(scrollable = true), unreadTail(), window = 8)))
+        assertEquals("sample.app", app(loading, partial.copy(complete = true, targetComplete = true)))
+    }
+
     @Test fun outputOmissionOutsideTheEntireReadScopeDoesNotBlockGone() {
         val before = frame(region(item(), scrollable = true), unreadTail())
         val other = captured(Box(0, 200, 400, 800), id = "other", slots = listOf(

@@ -70,6 +70,8 @@ Future<PhoneOperatorStepResult> _runOne(
     });
     sourceReadDenied = reply.readRestricted;
     if (sourceReadDenied) screen = PhoneOperatorScreen('');
+    final package = reply.verificationPackage;
+    final verificationApp = package == null || package.trim().isEmpty ? null : (before.id[0], package);
     final plan = reply.planResult;
     final adjustments = plan?['warnings'];
     if (adjustments is List && adjustments.every((value) => value is String)) {
@@ -250,6 +252,7 @@ Future<PhoneOperatorStepResult> _runOne(
         read.screen,
         detail: phoneOperatorUnverifiedWrite,
         verifyBeforeWrite: true,
+        verificationApp: verificationApp,
         recoveryExpectation: absentAtDispatch && expected is Map<String, Object?> ? expected : null,
         warnings: warnings,
       );
@@ -395,7 +398,7 @@ Future<PhoneOperatorStepResult> _runOne(
       }
     }
     return PhoneOperatorStepResult(outcome, screen, detail: settleDetail, data: data, warnings: warnings,
-        verifiedObservation: verifiedObservation);
+        verifiedObservation: verifiedObservation, verificationApp: verifiedObservation ? verificationApp : null);
   } catch (_) {
     // No native receipt establishes permission to resume this invocation or read its source.
     return unknown();
