@@ -397,7 +397,7 @@ class CompanionScreenObserver {
   void _retryCaptureAfter(String status) {
     _captureRetry?.cancel();
     _captureRetry = null;
-    if (!const {'unchanged', 'protected', 'phone_busy'}.contains(status)) {
+    if (!const {'unchanged', 'protected', 'phone_busy', 'ocr_unavailable'}.contains(status)) {
       _captureRetrySeconds = 0;
       return;
     }
