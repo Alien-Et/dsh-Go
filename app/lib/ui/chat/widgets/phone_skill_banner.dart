@@ -27,13 +27,23 @@ class PhoneSkillBanner extends ConsumerStatefulWidget {
 }
 
 class _PhoneSkillBannerState extends ConsumerState<PhoneSkillBanner> {
+  Stream<PhoneSkillOutcomeEvent>? _earlyOutcomes;
+  Stream<PhoneSkillEvent>? _source;
   StreamSubscription<PhoneSkillEvent>? _outcomes;
 
-  /// Once the native side has answered (its event channel exists), outcomes for this chat.
-  void _listen() {
-    _outcomes ??= ref.read(phoneChannelProvider).skillEvents.listen((event) {
+  void _listen({required bool listed}) {
+    final early = ref.read(phoneSkillsProvider.notifier).outcomes;
+    final native = ref.read(phoneChannelProvider).skillEvents;
+    // After a successful list, keep this chat's native subscription through later list failures.
+    if (!listed && _earlyOutcomes == early && _source == native) return;
+    _earlyOutcomes = early;
+    final source = listed ? native : early;
+    if (_source == source) return;
+    unawaited(_outcomes?.cancel());
+    _source = source;
+    _outcomes = source.listen((event) {
       if (event is PhoneSkillOutcomeEvent && event.from.sessionId == widget.sessionId) _note(event);
-    }, onError: (_) {}); // The listing controller refreshes after a malformed event.
+    }, onError: (_) {}); // The listing controller handles malformed events.
   }
 
   @override
@@ -79,7 +89,7 @@ class _PhoneSkillBannerState extends ConsumerState<PhoneSkillBanner> {
     if (!PhoneSkillBanner.supported) return const SizedBox.shrink();
     final hidden = ref.watch(hiddenSkillDraftsProvider);
     final listing = ref.watch(phoneSkillsProvider).value;
-    if (listing != null) _listen();
+    _listen(listed: listing != null);
     final drafts = listing?.drafts ?? const <PhoneSkillDraft>[];
     final mine = drafts.where((d) => d.from.sessionId == widget.sessionId && !hidden.contains(d.id)).toList()
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));

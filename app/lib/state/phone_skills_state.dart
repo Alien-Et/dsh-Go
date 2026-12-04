@@ -6,11 +6,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../runtime/runtime_state.dart';
 import 'phone_state.dart';
 
+// Until the first list succeeds, deliver each live outcome before that event can refresh the listing.
+final _skillOutcomesProvider = Provider<StreamController<PhoneSkillOutcomeEvent>>((ref) {
+  final outcomes = StreamController<PhoneSkillOutcomeEvent>.broadcast(sync: true);
+  ref.onDispose(outcomes.close);
+  return outcomes;
+});
+
 /// 手机技能 (docs/design/phone-skills.md §6): the learned skills, the drafts
 /// waiting for the person, and the 「从做过的事里学」 switch, as the native side
 /// keeps them. A new draft or a promotion / suspension reloads the listing.
 class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
   PhoneChannel get _channel => ref.read(phoneChannelProvider);
+  Stream<PhoneSkillOutcomeEvent> get outcomes => ref.read(_skillOutcomesProvider).stream;
 
   @override
   Future<PhoneSkillListing> build() async {
@@ -19,6 +27,7 @@ class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
     // the initial retries are exhausted. Ordinary engine starts do not reread it.
     owner.watch(localRuntimeProvider.select((s) => s.status.installedVersion));
     final channel = owner.read(phoneChannelProvider);
+    final outcomes = owner.read(_skillOutcomesProvider);
     var initialRead = true;
     var changed = false;
     void refresh() {
@@ -30,7 +39,10 @@ class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
     }
 
     StreamSubscription<PhoneSkillEvent> listen() {
-      final sub = channel.skillEvents.listen((_) => refresh(), onError: (_) => refresh());
+      final sub = channel.skillEvents.listen((event) {
+        if (event is PhoneSkillOutcomeEvent) outcomes.add(event);
+        refresh();
+      }, onError: (_) => refresh());
       owner.onDispose(sub.cancel);
       return sub;
     }
