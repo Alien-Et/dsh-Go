@@ -92,6 +92,7 @@ class BackgroundDisplay internal constructor(
         val id get() = frame.snapshot.id
     }
     @Volatile private var numberedScreens = emptyList<NativeScreen>()
+    @Volatile private var currentNativeScreen: NativeScreen? = null
     @Volatile private var nativeContext = Any()
     private class NativeScreenReference(val issuer: BackgroundDisplay, val context: Any,
                                         val screen: NativeScreen, val allowed: () -> Boolean) : NativeReference {
@@ -111,12 +112,29 @@ class BackgroundDisplay internal constructor(
             if (forAction) return null
         }
         return numberedScreens.firstOrNull { it.id == screenId }
+            ?: currentNativeScreen?.takeIf { it.id == screenId &&
+                (!forAction || runtimeWaits.current()?.request?.allowPrivateTargets == true) }
     }
 
     private fun numberedElements(screenId: String): List<Element>? {
         if (runtimeWaits.current()?.request?.nativeReference != null) return nativeScreen(screenId)?.elements
         if (resourceIo.previewClosed()) return null
-        return if (screenId == lastScreenId) lastElements else nativeScreen(screenId)?.elements
+        val native = nativeScreen(screenId) ?: return null
+        return if (screenId == lastScreenId) lastElements else native.elements
+    }
+
+    override fun commitReturnedObservation(screenId: String): Boolean {
+        if (resourceIo.previewClosed()) return false
+        return try {
+            resourceIo.commitObservation {
+                val screen = currentNativeScreen?.takeIf { it.id == screenId && lastScreenId == screenId }
+                    ?: return@commitObservation false
+                numberedScreens = listOf(screen) + numberedScreens.filter { it.id != screenId }.take(1)
+                true
+            }
+        } catch (error: IllegalStateException) {
+            if (resourceIo.previewClosed()) false else throw error
+        }
     }
 
     override fun nativeReference(screenId: String, allowed: () -> Boolean): NativeReference? {
@@ -128,6 +146,7 @@ class BackgroundDisplay internal constructor(
 
     private fun clearNativeScreens() {
         numberedScreens = emptyList()
+        currentNativeScreen = null
         nativeContext = Any()
     }
 
@@ -1364,7 +1383,7 @@ class BackgroundDisplay internal constructor(
         if (snapshot.hidden || target == null || response.get(Proto.FRAME_NOT_READY) == true) clearNativeScreens()
         else {
             val retained = NativeScreen(native, elements, target)
-            numberedScreens = listOf(retained) + numberedScreens.filter { it.id != snapshot.id }.take(1)
+            currentNativeScreen = retained
         }
         lastRuntime = native.copy(snapshot = snapshot,
             formatted = if (ocr != null) ocr.appendTo(native.formatted, snapshot.text) else native.formatted)

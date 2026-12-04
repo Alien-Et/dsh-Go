@@ -1921,7 +1921,7 @@ class PhoneCorePromptOwnerTest {
     @Test fun foreignObservationCollectIsARealLedgerRefusalWithoutPhysicalCollectionOrStop() {
         val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
         boundMain = PhoneTaskObservations(tasks).bind(main, owner)
-        boundMain!!.observe(false, false)
+        boundMain!!.observe(false, false).also { boundMain!!.commitReturnedObservation(it.id) }
         val result = collectCall("s999")
         assertTrue(result.text, result.isError)
         assertTrue(result.text.contains("屏幕编号不属于本任务"))
@@ -1935,7 +1935,7 @@ class PhoneCorePromptOwnerTest {
     @Test fun currentLedgerAllowsAnActuallyEmptyCollectionAndKeepsNormalPartialResults() {
         val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
         boundMain = PhoneTaskObservations(tasks).bind(main, owner)
-        boundMain!!.observe(false, false)
+        boundMain!!.observe(false, false).also { boundMain!!.commitReturnedObservation(it.id) }
         main.collectScreen = false
         main.collectItems = emptyList()
         main.collectPages = 0

@@ -223,6 +223,13 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             isPassword = false, isSecretField = false, isEditable = false), unreadable = unreadable) // l10n:keep native role
     }
 
+    override fun commitReturnedObservation(screenId: String): Boolean = synchronized(lock) {
+        if (!published()) return false
+        val snap = latest?.takeIf { it.id == screenId && !it.hidden } ?: return false
+        numberedScreens = listOf(nativeSnapshot(snap)) + numberedScreens.filter { it.id != screenId }.take(1)
+        true
+    }
+
     override fun nativeReference(screenId: String, allowed: () -> Boolean): NativeReference? = synchronized(lock) {
         val generation = abortGen
         if (!published() || !allowed()) return null
@@ -2211,8 +2218,10 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             // A supplied action reference is exclusive; new readback frames use the ordinary cache.
             if (forAction) return null
         }
-        val native = numberedScreens.firstOrNull { it.id == screenId } ?: return null
-        return latest?.takeIf { it.id == screenId } ?: native
+        val current = latest?.takeIf { it.id == screenId }
+        val native = numberedScreens.firstOrNull { it.id == screenId }
+        if (native != null) return current ?: native
+        return current.takeIf { !forAction || runtimeWaits.current()?.request?.allowPrivateTargets == true }
     }
 
     /** Formats [cap] as the next snapshot (`s<n>`) and makes it the latest. */
@@ -2220,7 +2229,6 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val id = "${PhoneScreen.MAIN.prefix}${counter.incrementAndGet()}"
         val snap = formatCapture(cap, detail, id)
         latest = snap
-        numberedScreens = listOf(nativeSnapshot(snap)) + numberedScreens.filter { it.id != id }.take(1)
         replaceFocusCandidate(cap, snap)
         visual.publish(id)
         return snap

@@ -347,6 +347,7 @@ class BackgroundCollectTest {
             dispatchTargetAuthorization = { null }, onDispatchTargetObserved = {}, onNativeTargetMissing = {},
             deadlineElapsedMs = 900L)
         val next = BackgroundCollect.followingWait(original)
+        assertTrue(next.allowPrivateTargets)
         assertNull(next.nativeReference)
         assertNull(next.dispatchSelector)
         assertNull(next.onBeforeDispatch)

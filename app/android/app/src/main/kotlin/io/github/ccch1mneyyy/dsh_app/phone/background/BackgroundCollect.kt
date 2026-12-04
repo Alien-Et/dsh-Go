@@ -14,6 +14,7 @@ internal object BackgroundCollect {
 
     /** Following-page scrolls use their new screen; the caller retains the original allowed closure. */
     fun followingWait(wait: RuntimeWait): RuntimeWait = wait.copy(nativeReference = null, dispatchSelector = null,
+        allowPrivateTargets = true,
         onBeforeDispatch = null, onDispatchObservation = null, onExistingDispatchCapture = null,
         onDispatchTarget = null, dispatchTargetAuthorization = null, onDispatchTargetObserved = null,
         onNativeTargetMissing = null)

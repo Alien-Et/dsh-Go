@@ -205,6 +205,9 @@ interface PhoneDriver {
     /** Freezes native identity from a recent returned screen for this call's existing lifetime. Memory only. */
     fun nativeReference(screenId: String, allowed: () -> Boolean): NativeReference? = null
 
+    /** Commits exactly the observation included in the caller's result. Memory only; no new capture. */
+    fun commitReturnedObservation(screenId: String): Boolean = true
+
     /** Revokes this task binding's returned ids and visual scope after a read refusal. Memory only. */
     fun forgetObservations() {}
 

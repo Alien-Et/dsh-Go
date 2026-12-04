@@ -88,11 +88,13 @@ class PhoneRuntimeCoreTest {
             var latest: RuntimeFrame? = null
             var keepRecentRuntime = false
             var previousRuntime: RuntimeFrame? = null
+            private var returnedRuntime: RuntimeFrame? = null
+            var nativeCommitAvailable = true
             private val nativeFrames = mutableMapOf<String, Pair<RuntimeFrame, List<IndexedElement>>>()
             val nativeSelections = mutableListOf<String>()
             val issuedReferences = mutableListOf<NativeFixture>()
             override fun nativeReference(screenId: String, allowed: () -> Boolean): NativeReference? {
-                if (!allowed() || latest?.snapshot?.id != screenId && previousRuntime?.snapshot?.id != screenId) return null
+                if (!allowed() || returnedRuntime?.snapshot?.id != screenId && previousRuntime?.snapshot?.id != screenId) return null
                 val native = nativeFrames[screenId] ?: return null
                 return NativeFixture(this, native.first, native.second, allowed).also(issuedReferences::add)
             }
@@ -151,8 +153,15 @@ class PhoneRuntimeCoreTest {
                     observationKeys = native.elements.map { it.observationKey }) to ScreenFormat.index(windows)
                 return frame
             }
+            override fun commitReturnedObservation(screenId: String): Boolean {
+                if (!nativeCommitAvailable || latest?.snapshot?.id != screenId || latest?.snapshot?.hidden == true) return false
+                if (returnedRuntime?.snapshot?.id != screenId) {
+                    previousRuntime = returnedRuntime.takeIf { keepRecentRuntime }
+                    returnedRuntime = nativeFrames[screenId]?.first
+                }
+                return true
+            }
             private fun publish(): ScreenSnapshot {
-                if (keepRecentRuntime) previousRuntime = latest?.let { nativeFrames[it.snapshot.id]?.first }
                 latest = capture("${screen.prefix}${++counter}")
                 return latest!!.snapshot
             }
@@ -172,7 +181,9 @@ class PhoneRuntimeCoreTest {
                 val supplied = waiting.current()?.request?.nativeReference
                 val frame = if (supplied?.screenId == screenId) (supplied as? NativeFixture)
                     ?.takeIf { it.issuer === this && it.allowed() }?.frame
-                else latest?.takeIf { it.snapshot.id == screenId } ?: previousRuntime?.takeIf { it.snapshot.id == screenId }
+                else latest?.takeIf { it.snapshot.id == screenId }
+                    ?: returnedRuntime?.takeIf { it.snapshot.id == screenId }
+                    ?: previousRuntime?.takeIf { it.snapshot.id == screenId }
                 return frame?.also { afterRuntimeFrame() }
             }
             override fun <T> withRuntimeWait(wait: RuntimeWait, block: () -> T) = waiting.within(wait) {
@@ -240,7 +251,6 @@ class PhoneRuntimeCoreTest {
                 return fresh to matched
             }
             private fun nativeRefusal(fresh: RuntimeFrame, result: DispatchTargetMatch.Result<*>): ActionResult {
-                if (keepRecentRuntime) previousRuntime = latest?.let { nativeFrames[it.snapshot.id]?.first }
                 counter++
                 latest = fresh
                 return ActionResult(false, DispatchTargetMatch.refusal(result, "target"), fresh.snapshot,
@@ -2692,6 +2702,55 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun onlyTheScreenDeliveredByAPlanAdvancesItsCrossCallNativeWindow() {
+        for (screen in PhoneScreen.entries) for (systemOpen in if (screen == PhoneScreen.MAIN) listOf(false, true) else listOf(false)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.keepRecentRuntime = true
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND)))
+            val original = checkNotNull(driver.latest).snapshot.id
+            val firstStep = if (systemOpen) mapOf("do" to "open", "app" to "sample.app") else tap("继续")
+            val result = f.runOn(screen, firstStep, tap("继续"))
+            assertEquals("done", result["outcome"])
+            val delivered = checkNotNull(driver.latest).snapshot.id
+            assertEquals(checkNotNull(driver.latest).snapshot.text, f.lastOutput!!.nativePlanResult!!.screen)
+            val bound = f.ledger.bind(driver, checkNotNull(f.tasks.activeOwner()))
+            assertNotNull("the first publicly returned screen must survive private reads", bound.nativeReference(original) { true })
+            assertNotNull(bound.nativeReference(delivered) { true })
+            val privateId = "${screen.prefix}2"
+            assertNotEquals(delivered, privateId)
+            assertNull(bound.nativeReference(privateId) { true })
+            assertNull(bound.target(privateId, 1))
+            val priorActions = f.actions.size
+            assertFalse(bound.perform(PhoneAction.Tap(privateId, 1)).ok)
+            assertEquals(priorActions, f.actions.size)
+            val follow = f.runOn(screen, mapOf("do" to "tap", "on" to mapOf("screen" to original, "id" to 1)))
+            assertEquals("done", follow["outcome"])
+            assertEquals(original, f.actions.last().screenId)
+            assertNull("the third public screen now evicts the first", bound.nativeReference(original) { true })
+            assertNotNull(bound.nativeReference(delivered) { true })
+            assertNull(bound.nativeReference(privateId) { true })
+            println("returnedWindow screen=$screen systemOpen=$systemOpen toolCalls=3 reads=${driver.reads} actions=${f.actions.size} confirmations=${f.prompts.size}")
+        }
+    }
+
+    @Test fun aDeliveredFrameWithoutNativeStorageStillRefusesOptionalNumberedActions() {
+        for (optional in listOf(false, true)) Fixture().use { f ->
+            f.main.nativeCommitAvailable = false
+            val shown = f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+            assertTrue(shown.text.contains("[1]"))
+            assertNull(f.ledger.bind(f.main, checkNotNull(f.tasks.activeOwner())).nativeReference("s1") { true })
+            val result = f.run(mapOf("do" to "tap", "on" to mapOf("screen" to "s1", "id" to 1), "optional" to optional),
+                mapOf("do" to "key", "key" to "back"))
+            assertEquals("denied", result["outcome"])
+            assertEquals(1, result["stopped_at"])
+            assertEquals(1, steps(result).size)
+            assertEquals(false, steps(result).single()["skipped"] ?: false)
+            assertTrue(f.lastOutput!!.text.contains("编号授权已不可用"))
+            assertTrue(f.actions.isEmpty())
+            assertEquals(2, f.main.reads)
+        }
+    }
+
     @Test fun aBoundNativeIdUsesOriginalMultiplicityAndCoverageWithoutOrdinalSubstitution() {
         for (screen in PhoneScreen.entries) for (scenario in listOf("unique", "duplicate", "replaced", "partial_exact", "partial_moved",
             "target_partial_exact", "target_partial_moved")) Fixture().use { f ->
@@ -2973,6 +3032,15 @@ class PhoneRuntimeCoreTest {
             assertFalse(out.nativePlanResult!!.screen!!.contains("[1]"))
             assertEquals(1, f.actions.size)
             assertEquals(2, f.main.reads)
+            val bound = f.ledger.bind(f.main, checkNotNull(f.tasks.activeOwner()))
+            assertNull(bound.nativeReference("s1") { true })
+            assertNull(bound.nativeReference("s2") { true })
+            f.afterRuntimeFrame = {}
+            f.policies = PhonePolicies()
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+            assertNotNull(bound.nativeReference("s3") { true })
+            assertNull(bound.nativeReference("s1") { true })
+            assertNull(bound.nativeReference("s2") { true })
         }
     }
 

@@ -18,6 +18,8 @@ class PhoneRecentObservationsTest {
         var focusPlan: FocusInput? = null
         var scope: VisualScope? = null
         var nativeForgetCalls = 0
+        var nativeCommitAvailable = true
+        var beforeReturnCommit: () -> Unit = {}
         var beforeCommit: () -> Unit = {}
         var capturedAllowed: (() -> Boolean)? = null
         var capturedReadAllowed: ((String?) -> Boolean)? = null
@@ -32,10 +34,16 @@ class PhoneRecentObservationsTest {
         override fun <T> withRuntimeWait(wait: RuntimeWait, block: () -> T) = waits.within(wait, block)
         val imageCommits = mutableListOf<String>()
         override fun availability() = Availability(true)
-        override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
-            nativeIds.remove(observationId)
-            nativeIds.add(0, observationId)
+        override fun commitReturnedObservation(screenId: String): Boolean {
+            if (screenId != observationId || observationHidden) return false
+            beforeReturnCommit()
+            if (!nativeCommitAvailable) return false
+            nativeIds.remove(screenId)
+            nativeIds.add(0, screenId)
             while (nativeIds.size > 2) nativeIds.removeAt(nativeIds.lastIndex)
+            return true
+        }
+        override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
             return ScreenSnapshot(observationId, "screen", "App", "app", hidden = observationHidden)
         }
         override fun runtimeFrame(screenId: String) = runtime?.takeIf { it.snapshot.id == screenId }
@@ -80,6 +88,136 @@ class PhoneRecentObservationsTest {
     private fun runtimeFrame(id: String) = RuntimeFrame(ScreenSnapshot(id, "screen", "App", "app"),
         FormattedScreen("screen", emptyList(), 0, false, emptySet(), 0), emptyList(), complete = true)
 
+    private fun PhoneDriver.observeReturned(detail: Boolean, image: Boolean): ScreenSnapshot =
+        observe(detail, image).also { commitReturnedObservation(it.id) }
+
+    @Test fun privateReadsDoNotConsumeAnyReturnedScreenSlots() {
+        for (screen in PhoneScreen.entries) {
+            val tasks = PhoneTasks(); val physical = Driver(screen)
+            val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
+            val first = "${screen.prefix}1"
+            physical.observationId = first; bound.observeReturned(false, false)
+            assertNotNull(bound.nativeReference(first) { true })
+            for (number in 2..3) {
+                physical.observationId = "${screen.prefix}$number"
+                bound.observe(false, false) // Capturing is not evidence that this screen reached the model.
+            }
+            assertNotNull("private reads must not evict the caller's returned screen", bound.nativeReference(first) { true })
+            assertNotNull(bound.target(first, 1))
+            assertNull(bound.nativeReference("${screen.prefix}2") { true })
+            assertNull(bound.nativeReference("${screen.prefix}3") { true })
+            assertEquals(0, physical.actions)
+        }
+    }
+
+    @Test fun unavailableNativeStorageDoesNotPreserveIdsBeyondTwoActualDeliveries() {
+        val tasks = PhoneTasks(); val physical = Driver()
+        val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
+        bound.observeReturned(false, false)
+        assertNotNull(bound.nativeReference("s1") { true })
+        physical.nativeCommitAvailable = false
+        for (number in 2..3) {
+            physical.observationId = "s$number"
+            val snapshot = bound.observe(false, false)
+            assertTrue(bound.commitReturnedObservation(snapshot.id))
+            assertNull(bound.nativeReference(snapshot.id) { true })
+        }
+        assertNull(bound.target("s1", 1))
+        assertNull(bound.nativeReference("s1") { true })
+        assertFalse(bound.perform(PhoneAction.Tap("s1", 1)).ok)
+        assertEquals(0, physical.actions)
+    }
+
+    @Test fun deliveryRechecksTheOriginalContextAfterEnteringNativeStorage() {
+        for (change in listOf("none", "forget", "forget_and_refresh")) {
+            val tasks = PhoneTasks(); val physical = Driver()
+            val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
+            bound.observeReturned(false, false)
+            physical.observationId = "s2"; bound.observe(false, false)
+            var entries = 0
+            physical.beforeReturnCommit = {
+                entries++
+                if (change != "none") bound.forgetObservations()
+                if (change == "forget_and_refresh") bound.observe(false, false)
+            }
+            assertEquals(change == "none", bound.commitReturnedObservation("s2"))
+            assertEquals(1, entries)
+            assertEquals(change == "none", bound.target("s2", 1) != null)
+            assertEquals(change == "none", bound.nativeReference("s1") { true } != null)
+            assertEquals(0, physical.actions)
+        }
+    }
+
+    @Test fun privateCapturesRemainLocalUntilTheExactDeliveredObservationIsCommitted() {
+        for (screen in PhoneScreen.entries) {
+            val tasks = PhoneTasks(); val ledger = PhoneTaskObservations(tasks); val physical = Driver(screen)
+            val owner = owner(tasks); val bound = ledger.bind(physical, owner)
+            val first = "${screen.prefix}1"; val second = "${screen.prefix}2"; val third = "${screen.prefix}3"
+            physical.observationId = first; bound.observeReturned(false, false)
+            val privateWait = RuntimeWait({ 1000 })
+            bound.withRuntimeWait(privateWait) {
+                // Core obtains fresh wrappers while executing the same owned driver invocation.
+                val alias = ledger.bind(physical, owner)
+                physical.observationId = second; physical.runtime = runtimeFrame(second)
+                alias.observe(false, false)
+                assertNotNull(alias.runtimeFrame(second)) // Local condition evidence is still available.
+                assertNull(alias.target(second, 1)) // A wait scope alone grants no private action id.
+                assertNull(alias.nativeReference(second) { true })
+                alias.withRuntimeWait(privateWait.copy(allowPrivateTargets = true)) {
+                    assertNotNull(alias.target(second, 1))
+                    assertTrue(alias.perform(PhoneAction.Tap(second, 1)).ok)
+                    assertNull(alias.nativeReference(second) { true })
+                }
+                physical.observationId = third; physical.runtime = runtimeFrame(third)
+                // A nested wait also supplies no evidence of model delivery.
+                alias.withRuntimeWait(RuntimeWait({ 1000 })) { alias.observe(false, false) }
+            }
+            assertNotNull(bound.nativeReference(first) { true })
+            assertNull(bound.nativeReference(second) { true }); assertNull(bound.nativeReference(third) { true })
+            assertFalse(bound.perform(PhoneAction.TapXY(third, 1, 1)).ok)
+            assertTrue(bound.prepareFocusInput(third) is Either.Left)
+            assertEquals(0, physical.focusPreparations)
+            assertFalse(bound.commitReturnedObservation(second)) // Never promote an earlier private id.
+            assertTrue(bound.commitReturnedObservation(third))
+            assertTrue(bound.commitReturnedObservation(third)) // Same-id publication is idempotent.
+            assertNotNull(bound.nativeReference(first) { true }); assertNotNull(bound.nativeReference(third) { true })
+            assertNull(bound.target(second, 1)); assertFalse(bound.perform(PhoneAction.Tap(second, 1)).ok)
+            physical.observationId = "${screen.prefix}4"
+            bound.withRuntimeWait(privateWait) { bound.observe(false, false) }
+            assertNotNull(bound.nativeReference(first) { true })
+            assertTrue(bound.commitReturnedObservation(physical.observationId))
+            assertNull(bound.nativeReference(first) { true }); assertNotNull(bound.nativeReference(third) { true })
+            assertEquals(1, physical.actions)
+        }
+    }
+
+    @Test fun aRefusedPrivateObservationRevokesTheWholePublicContext() {
+        for (hidden in listOf(false, true)) {
+            val tasks = PhoneTasks(); val ledger = PhoneTaskObservations(tasks); val physical = Driver()
+            val bound = ledger.bind(physical, owner(tasks))
+            bound.observeReturned(false, false)
+            val original = checkNotNull(bound.nativeReference("s1") { true })
+            val privateWait = RuntimeWait({ 1000 })
+            bound.withRuntimeWait(privateWait) {
+                physical.observationId = "s2"; physical.observationHidden = hidden
+                bound.observe(false, false)
+                if (!hidden) bound.forgetObservations()
+            }
+            assertFalse(bound.commitReturnedObservation("s2"))
+            assertNull(bound.nativeReference("s1") { true }); assertNull(bound.nativeReference("s2") { true })
+            physical.observationId = "s3"; physical.observationHidden = false
+            bound.withRuntimeWait(privateWait) { bound.observe(false, false) }
+            assertTrue(bound.commitReturnedObservation("s3"))
+            assertNull(bound.nativeReference("s1") { true })
+            assertNotNull(bound.nativeReference("s3") { true })
+            try {
+                bound.withRuntimeWait(privateWait.copy(nativeReference = original)) { fail("revoked reference entered") }
+                fail("revoked reference was accepted")
+            } catch (_: InterruptedException) { }
+            assertEquals(0, physical.actions)
+        }
+    }
+
     @Test fun ordinaryTargetsKeepTwoObservationsWithoutRetainingOldCoordinateOrFocusAdmission() {
         for (screen in PhoneScreen.entries) {
             val tasks = PhoneTasks(); val physical = Driver(screen)
@@ -87,10 +225,10 @@ class PhoneRecentObservationsTest {
             val first = "${screen.prefix}1"; val second = "${screen.prefix}2"; val third = "${screen.prefix}3"
             physical.observationId = first
             physical.runtime = runtimeFrame(first)
-            bound.observe(false, false)
+            bound.observeReturned(false, false)
             physical.observationId = second
-            bound.observe(false, false)
-            bound.observe(false, false) // Re-publishing one id does not evict the previous observation.
+            bound.observeReturned(false, false)
+            bound.observeReturned(false, false) // Re-publishing one id does not evict the previous observation.
             assertNotNull(bound.target(first, 1))
             assertTrue(bound.resolveTarget(first, 1) is Either.Right)
             assertSame(physical.runtime, bound.runtimeFrame(first))
@@ -105,7 +243,7 @@ class PhoneRecentObservationsTest {
             assertTrue(physical.imageCommits.isEmpty())
             assertEquals(2, physical.actions)
             physical.observationId = third
-            bound.observe(false, false)
+            bound.observeReturned(false, false)
             assertNull(bound.target(first, 1))
             assertTrue(bound.resolveTarget(first, 1) is Either.Left)
             assertNull(bound.runtimeFrame(first))
@@ -122,9 +260,9 @@ class PhoneRecentObservationsTest {
             val tasks = PhoneTasks(); val ledger = PhoneTaskObservations(tasks); val physical = Driver()
             val original = owner(tasks)
             val bound = ledger.bind(physical, original)
-            bound.observe(false, false)
+            bound.observeReturned(false, false)
             physical.observationId = "s2"
-            bound.observe(false, false)
+            bound.observeReturned(false, false)
             val replacement = if (replaceDriver) Driver() else physical
             if (!replaceDriver) { tasks.stop("retired"); tasks.clearStop(); tasks.begin() }
             val next = ledger.bind(replacement, checkNotNull(tasks.activeOwner()))
@@ -133,7 +271,7 @@ class PhoneRecentObservationsTest {
                 assertFalse(next.perform(PhoneAction.Tap(id, 1)).ok)
             }
             replacement.observationId = "s3"
-            next.observe(false, false)
+            next.observeReturned(false, false)
             assertNull(next.target("s2", 1))
             assertNotNull(next.target("s3", 1))
             assertEquals(0, replacement.actions)
@@ -143,14 +281,14 @@ class PhoneRecentObservationsTest {
     @Test fun aHiddenObservationDropsRecentIdsBeforeAnotherVisiblePage() {
         val tasks = PhoneTasks(); val physical = Driver()
         val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
-        bound.observe(false, false)
+        bound.observeReturned(false, false)
         physical.observationId = "s2"
-        bound.observe(false, false)
+        bound.observeReturned(false, false)
         physical.observationId = "s3"; physical.observationHidden = true
-        bound.observe(false, false)
+        bound.observeReturned(false, false)
         for (id in listOf("s1", "s2", "s3")) assertNull(bound.target(id, 1))
         physical.observationId = "s4"; physical.observationHidden = false
-        bound.observe(false, false)
+        bound.observeReturned(false, false)
         assertNull(bound.target("s3", 1))
         assertNotNull(bound.target("s4", 1))
         assertEquals(0, physical.actions)
@@ -159,19 +297,23 @@ class PhoneRecentObservationsTest {
     @Test fun returnedFocusResultKeepsOnlyTheOrdinaryPreviousId() {
         val tasks = PhoneTasks(); val physical = Driver()
         val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
-        bound.observe(false, false)
+        bound.observeReturned(false, false)
         physical.focusPlan = object : FocusInput {
             override val target = TargetInfo("s1", 1, "输入框", "query", "app", "App", false, false, true)
             override fun perform(text: String, allowed: () -> Boolean): ActionResult {
                 if (!allowed()) return ActionResult(false, "stopped")
                 physical.actions++
+                physical.observationId = "s2"
                 return ActionResult(true, "done", ScreenSnapshot("s2", "new input", "App", "app"))
             }
             override fun close() {}
         }
         val prepared = (bound.prepareFocusInput("s1") as Either.Right).value
         try {
-            assertTrue(prepared.perform("x") { true }.ok)
+            val result = prepared.perform("x") { true }
+            assertTrue(result.ok)
+            assertNull(bound.target("s2", 1))
+            assertTrue(bound.commitReturnedObservation(checkNotNull(result.screen).id))
             assertNotNull(bound.target("s1", 1))
             assertNotNull(bound.target("s2", 1))
             assertTrue(bound.prepareFocusInput("s1") is Either.Left)
@@ -186,15 +328,15 @@ class PhoneRecentObservationsTest {
         val bound = PhoneTaskObservations(tasks).bind(physical, original)
         val visual = VisualScope.Main(Any(), Any(), 1, "app")
         physical.scope = visual
-        bound.observe(false, false)
-        physical.observationId = "s2"; bound.observe(false, false)
+        bound.observeReturned(false, false)
+        physical.observationId = "s2"; bound.observeReturned(false, false)
         assertTrue(tasks.confirmVisualIfCurrent(original, visual))
         bound.forgetObservations()
         assertNull(bound.target("s1", 1)); assertNull(bound.target("s2", 1))
         assertFalse(tasks.hasVisualGrant(original, visual))
         assertFalse(bound.perform(PhoneAction.Tap("s2", 1)).ok)
         assertEquals(0, physical.nativeForgetCalls)
-        physical.observationId = "s3"; bound.observe(false, false)
+        physical.observationId = "s3"; bound.observeReturned(false, false)
         assertNotNull(bound.target("s3", 1))
         assertNull(bound.target("s2", 1))
         assertFalse(tasks.hasVisualGrant(original, visual))
@@ -204,14 +346,14 @@ class PhoneRecentObservationsTest {
         for (replaceOwner in listOf(false, true)) {
             val tasks = PhoneTasks(); val ledger = PhoneTaskObservations(tasks); val original = owner(tasks)
             val first = Driver(); val old = ledger.bind(first, original)
-            old.observe(false, false)
+            old.observeReturned(false, false)
             if (replaceOwner) { tasks.stop("replacement"); tasks.clearStop(); tasks.begin() }
             val currentOwner = checkNotNull(tasks.activeOwner())
             val replacement = Driver()
             val current = ledger.bind(replacement, currentOwner)
             val visual = VisualScope.Main(Any(), Any(), 2, "app")
             replacement.scope = visual; replacement.observationId = "s2"
-            current.observe(false, false)
+            current.observeReturned(false, false)
             assertTrue(tasks.confirmVisualIfCurrent(currentOwner, visual))
             old.forgetObservations()
             assertNotNull(current.target("s2", 1))
@@ -228,11 +370,11 @@ class PhoneRecentObservationsTest {
         val tasks = PhoneTasks(); val physical = Driver(); val ledger = PhoneTaskObservations(tasks)
         val original = owner(tasks)
         val bound = ledger.bind(physical, original)
-        bound.observe(false, false)
+        bound.observeReturned(false, false)
         var active = true
         val reference = checkNotNull(bound.nativeReference("s1") { active })
-        physical.observationId = "s2"; bound.observe(false, false)
-        physical.observationId = "s3"; bound.observe(false, false)
+        physical.observationId = "s2"; bound.observeReturned(false, false)
+        physical.observationId = "s3"; bound.observeReturned(false, false)
         assertNull(bound.target("s1", 1))
         assertNull(bound.nativeReference("s1") { true })
         val dispatch = ledger.bind(physical, original) // Core obtains a fresh wrapper around the same raw driver.
@@ -255,10 +397,10 @@ class PhoneRecentObservationsTest {
     @Test fun aReadRevocationNeverRevivesAnOldReferenceAfterANewObservation() {
         val tasks = PhoneTasks(); val physical = Driver()
         val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
-        bound.observe(false, false)
+        bound.observeReturned(false, false)
         val reference = checkNotNull(bound.nativeReference("s1") { true })
         bound.forgetObservations()
-        bound.observe(false, false) // Even the same public id belongs to a new revocation context.
+        bound.observeReturned(false, false) // Even the same public id belongs to a new revocation context.
         assertNotNull(bound.target("s1", 1))
         assertThrows(InterruptedException::class.java) {
             bound.withRuntimeWait(RuntimeWait({ 100 }, nativeReference = reference)) { fail("revoked reference revived") }
@@ -270,7 +412,7 @@ class PhoneRecentObservationsTest {
         for (collect in listOf(false, true)) {
             val tasks = PhoneTasks(); val physical = Driver()
             val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
-            bound.observe(false, false)
+            bound.observeReturned(false, false)
             val reference = checkNotNull(bound.nativeReference("s1") { true })
             physical.beforeCommit = { bound.forgetObservations() }
             bound.withRuntimeWait(RuntimeWait({ 100 }, nativeReference = reference)) {
@@ -279,7 +421,7 @@ class PhoneRecentObservationsTest {
             }
             assertEquals(0, physical.actions)
             assertEquals(0, physical.collects)
-            physical.observationId = "s2"; bound.observe(false, false)
+            physical.observationId = "s2"; bound.observeReturned(false, false)
             val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
             try {
                 assertFalse(worker.submit<Boolean> { checkNotNull(physical.capturedAllowed)() }
@@ -292,16 +434,16 @@ class PhoneRecentObservationsTest {
         for (replace in listOf("closed", "driver", "owner")) {
             val tasks = PhoneTasks(); val ledger = PhoneTaskObservations(tasks); val physical = Driver()
             val original = owner(tasks); val bound = ledger.bind(physical, original)
-            bound.observe(false, false)
+            bound.observeReturned(false, false)
             var active = true
             val reference = checkNotNull(bound.nativeReference("s1") { active })
             var dispatch = bound
             when (replace) {
                 "closed" -> active = false
-                "driver" -> dispatch = ledger.bind(Driver(), original).also { it.observe(false, false) }
+                "driver" -> dispatch = ledger.bind(Driver(), original).also { it.observeReturned(false, false) }
                 "owner" -> {
                     tasks.stop("replacement"); tasks.clearStop()
-                    dispatch = ledger.bind(physical, owner(tasks)).also { it.observe(false, false) }
+                    dispatch = ledger.bind(physical, owner(tasks)).also { it.observeReturned(false, false) }
                 }
             }
             assertNotNull(dispatch.target("s1", 1))
@@ -319,19 +461,19 @@ class PhoneRecentObservationsTest {
                 val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
                 val first = "${screen.prefix}1"
                 physical.observationId = first
-                bound.observe(false, false)
+                bound.observeReturned(false, false)
                 physical.beforeCommit = {
                     when (change) {
                         "forget", "forgetAndRefresh" -> bound.forgetObservations()
                         "hiddenAndRefresh" -> {
                             physical.observationHidden = true
-                            bound.observe(false, false)
+                            bound.observeReturned(false, false)
                             physical.observationHidden = false
                         }
                     }
                     if (change != "forget") {
                         physical.observationId = if (change == "refresh") "${screen.prefix}2" else first
-                        bound.observe(false, false)
+                        bound.observeReturned(false, false)
                     }
                 }
                 val allowed = change == "refresh"
