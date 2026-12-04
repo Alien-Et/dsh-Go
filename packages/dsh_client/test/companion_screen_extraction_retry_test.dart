@@ -200,6 +200,47 @@ void main() {
     });
   }
 
+  for (final changedField in ['kind', 'keywords']) {
+    test('replaying a differently spelled creation keeps the owner\'s edited $changedField', () {
+      final first = show('screen::first', character);
+      final second = show('screen::second', character);
+      final payload = {'collection': 'our_story', 'text': firstFact};
+      CompanionAgentMemoryResult apply(String turn, String call, MemoryRow input) =>
+          store.applyAgentMemoryTool(turnId: turn, callId: call, toolName: 'remember', input: input);
+      final original = apply(start(character), 'first', {...payload, 'sources': [first, second]});
+      expect(original.applied, isTrue);
+      reopen();
+      store.saveManual(
+        CompanionMemory(
+          id: original.targetId!, text: firstFact,
+          kind: changedField == 'kind' ? 'preference' : 'fact',
+          keywords: changedField == 'keywords' ? ['雨衣'] : [firstFact],
+        ),
+        expectedRowRev: store.cards().single['row_rev']! as int, currentValueChange: false, realityKnown: true,
+      );
+      reopen();
+
+      final retry = start(character);
+      final equivalent = {
+        ...payload, 'sources': [second, first, second], 'kind': 'fact', 'keywords': [firstFact], 'references': [],
+      };
+      final replay = apply(retry, 'retry', equivalent);
+      expect(replay.applied, isTrue, reason: replay.code);
+      expect(replay.changedCardIds, isEmpty);
+      final kept = store.cards().single;
+      expect(kept['id'], original.targetId);
+      expect(kept[changedField], changedField == 'kind' ? 'preference' : ['雨衣']);
+
+      final distinct = apply(retry, 'distinct', {
+        ...equivalent,
+        if (changedField == 'kind') 'kind': 'episode' else 'keywords': ['纸船'],
+      });
+      expect(distinct.changedCardIds, hasLength(1));
+      expect(distinct.targetId, isNot(original.targetId));
+      store.finishAgentMaintenance(turnId: retry, complete: true);
+    });
+  }
+
   for (final action in ['edit', 'delete']) {
     test('retry after an owner $action keeps their decision and accepts independent evidence', () {
       final source = show('screen::episode', character);
