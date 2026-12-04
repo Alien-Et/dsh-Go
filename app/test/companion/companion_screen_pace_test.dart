@@ -180,6 +180,40 @@ void main() {
     expect(companionScreenLineRepeats('Star 又涨了，好厉害！', const []), isFalse);
   });
 
+  test('recent quips last thirty minutes instead of twelve presentations', () {
+    const line = '紫藤绕过石桥了。';
+    final pace = CompanionScreenPace()..shown(0, reading(quip: line), quip: true);
+    for (var i = 1; i <= 13; i++) {
+      pace.shown(i * 1000, reading(quip: '画面中第$i处新变化。'), quip: true);
+    }
+    expect(pace.quipIsNew(line), isFalse, reason: 'thirteen newer lines cannot erase a recent observation');
+    pace.shown(30 * 60000, reading(quip: ''), quip: false);
+    expect(pace.quipIsNew(line), isFalse, reason: 'the thirty-minute boundary is inclusive');
+    pace.shown(30 * 60000 + 1, reading(quip: ''), quip: false);
+    expect(pace.quipIsNew(line), isTrue, reason: 'elapsed time, not a presentation count, ends the window');
+  });
+
+  test('clock changes are the same observation while other numbers remain news', () {
+    for (final (earlier, line) in [
+      ('都1点了还不睡。', '都1点05了还不睡。'),
+      ('都1点了还不睡。', '都01:05了还不睡。'),
+      ('都一点了还不睡。', '都一点零五分了还不睡。'),
+      ('已经23:59了，该休息了。', '已经00:01了，该休息了。'),
+      ('现在9点半，窗外真亮。', '现在10点一刻，窗外真亮。'),
+      ('现在12：01：04，服务器还剩18个失败。', '现在12:02:05，服务器还剩18个失败。'),
+    ]) {
+      expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), isTrue, reason: '$earlier → $line');
+    }
+    for (final (earlier, line) in [
+      ('现在12:01，服务器还剩18个失败。', '现在12:02，服务器还剩1个失败。'),
+      ('CPU占用1.8%。', 'CPU占用18%。'),
+      ('还剩1分钟就结束。', '还剩5分钟就结束。'),
+      ('第1点建议很实用。', '第2点建议很实用。'),
+    ]) {
+      expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), isFalse, reason: '$earlier → $line');
+    }
+  });
+
   test('her screen lines go to her model with how many minutes ago', () {
     const now = 10 * 60 * 60 * 1000;
     final lines = [(text: '第一句。', at: now - 25 * 60 * 1000 - 5), (text: '第二句。', at: now + 3000)];

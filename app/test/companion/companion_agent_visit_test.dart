@@ -1295,6 +1295,55 @@ void main() {
     });
   }
 
+  test('screen repeat checks use thirty minutes of saved speech before any count or scope cut', () async {
+    var at = _now;
+    final visit = await _Visit.open([], clock: () =>
+        CompanionInitiativeClock(wallMs: at, monoMs: at - _now, offsetMinutes: 480));
+    final resident = _screenStoryResident(visit, _AmbientUi());
+    await resident.openMemory();
+    final store = visit.memory.store;
+    final role = resident.characterId!;
+    final other = store.ensureCompanionCharacter(sourceKey: 'local:repeat-other')['id']! as String;
+    void say(String id, String text, int when, {
+      String? asRole, String? session, String scope = 'real', String speaker = 'assistant',
+    }) {
+      store.submitMessage(id: 'screen::$id', sessionId: session ?? store.lightSessionId,
+        characterId: asRole ?? role, role: speaker, scope: scope,
+        text: text, saidAtUtc: when, offsetMinutes: 480);
+    }
+    const first = '紫藤绕过石桥了。';
+    say('boundary', first, _now - 30 * 60000);
+    for (var i = 0; i < 24; i++) {
+      say('recent-$i', '画面中第$i处新变化。', _now - 60000 + i);
+    }
+    // These are inserted later, but their original speech is already old.
+    // Time and identity must be applied before the old eight-line allowance.
+    for (var i = 0; i < 10; i++) {
+      say('expired-$i', '旧钟声响过第$i遍。', _now - 30 * 60000 - 1);
+    }
+    say('other-role', '北岸的小船回来了。', _now, asRole: other);
+    say('other-phone', '山顶的云散开了。', _now, session: 'light:other-repeat');
+    say('story', '城堡的大门打开了。', _now, scope: 'story');
+    say('user', '南边的书店亮灯了。', _now, speaker: 'user');
+    say('future', '走廊的猫伸了个懒腰。', _now + 3000);
+
+    expect(visit.agent.screenLineRepeats(first), isTrue,
+      reason: 'a recent line survives both newer speech and late insertion of expired rows');
+    expect(visit.agent.screenLineRepeats('旧钟声响过第9遍。'), isFalse);
+    for (final text in ['北岸的小船回来了。', '山顶的云散开了。', '城堡的大门打开了。', '南边的书店亮灯了。']) {
+      expect(visit.agent.screenLineRepeats(text), isFalse, reason: text);
+    }
+    expect(visit.agent.screenLineRepeats('走廊的猫伸了个懒腰。'), isTrue,
+      reason: 'a small backward wall-clock adjustment keeps recent speech usable');
+    at++;
+    expect(visit.agent.screenLineRepeats(first), isFalse, reason: 'the exact boundary expires without another line');
+    expect(visit.agent.screenLineRepeats('画面中第23处新变化。'), isTrue);
+    at = _now + 30 * 60000 + 3001;
+    expect(visit.agent.screenLineRepeats('画面中第23处新变化。'), isFalse);
+    expect(visit.agent.screenLineRepeats('走廊的猫伸了个懒腰。'), isFalse);
+    expect(visit.requests, isEmpty, reason: 'local repetition checks do not call a model');
+  });
+
   for (final classify in [true, false]) {
     for (final related in [true, false]) {
       test('${classify ? 'a glance' : 'an aside'} selects at most two related stories despite unrelated vector candidates: $related', () async {
