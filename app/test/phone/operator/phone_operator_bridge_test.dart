@@ -22,7 +22,11 @@ final model = PhoneOperatorModel(
   apiKey: '',
 );
 
-String page(String id, String label) => '屏幕 $id · Example · 竖屏 · 键盘收起 · 共 1 项\n中部\n  [1] 文本 $label';
+String page(String id, String label) {
+  final background = id.startsWith('b');
+  return '屏幕 $id${background ? ' · 后台屏' : ''} · Example · 竖屏 · 键盘收起 · 共 1 项\n中部\n  [1] 文本 $label'
+      '${background ? '\n（树扫描完整；已读元素全列出）' : ''}';
+}
 
 Map<String, Object?> start(String id, {int budget = 10000}) => {
   'invocation': id,
@@ -207,6 +211,64 @@ void main() {
       }
     }
   });
+
+  for (final supportsVerification in [true, false]) {
+    for (final action in ['read', 'wait']) {
+      test('unverified write uses only observational $action, advertised=$supportsVerification', () async {
+        final names = <String>[];
+        var requests = 0;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method != 'operatorStep') return true;
+          final name = call.arguments['name'] as String;
+          names.add(name);
+          if (name == 'screen') return {'text': page('s2', 'Not now'), 'isError': false};
+          final command = (call.arguments['arguments']['steps'] as List).single as Map;
+          final write = command['do'] == 'key';
+          return {
+            'text': 'native result',
+            'isError': true,
+            'planResult': {
+              'outcome': write ? 'timeout' : 'expect_failed',
+              'stopped_at': 1,
+              'screen': page('s2', 'Not now'),
+              'candidates': [],
+              'steps': [
+                {'step': 1, 'do': command['do'], 'skipped': false, 'resolved': null, 'completed': false},
+              ],
+            },
+          };
+        });
+        bridge = PhoneOperatorBridge(
+          requestLog: log,
+          loadModel: (_) async => model,
+          clientFactory: () => MockClient((_) async {
+            requests++;
+            if (requests == 1) return response('{"do":"key","key":"back"}\n');
+            if (requests == 2) {
+              final field = action == 'wait' ? 'until' : 'expect';
+              return response('{"do":"$action","$field":{"exists":{"text":"Ready"}},"timeout_ms":1}\n');
+            }
+            return response('{"handoff":"still waiting"}\n');
+          }),
+        )..attach();
+        final out = await push('operatorStart', {
+          ...start('verification'),
+          'supportsRun': true,
+          'runResultVersion': 1,
+          if (supportsVerification) 'supportsVerificationWait': true,
+        }) as Map;
+        expect(requests, 3);
+        expect(out['text'], contains('still waiting'));
+        expect(names.take(2), ['run', 'screen']);
+        if (supportsVerification) {
+          expect(names.skip(2), ['observeForVerification']);
+        } else {
+          expect(names.skip(2), isNotEmpty);
+          expect(names.skip(2), everyElement('screen'));
+        }
+      });
+    }
+  }
 
   test('an unsupported public effect keeps the native action in continuation history', () async {
     final actions = <String>[];
@@ -448,6 +510,43 @@ void main() {
     expect(progress.active, isEmpty);
     expect(events, isEmpty);
   });
+
+  test('the method channel exposes only the partial input stage without confirming submit', () async {
+    var route = 'main';
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'operatorStep') return true;
+      final row = (call.arguments['arguments']['steps'] as List).single as Map;
+      calls.add(row['do'] as String);
+      return {
+        'text': 'opaque envelope', 'isError': true, 'partialInputAcknowledgedOn': route,
+        'postScreenConfirmed': false,
+        'planResult': {
+          'outcome': 'stopped', 'stopped_at': 1, 'candidates': [], 'screen': page('s2', 'Search'),
+          'steps': [{'step': 1, 'do': 'type', 'skipped': false, 'resolved': null}],
+          'message': 'private target and entered text',
+        },
+      };
+    });
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => MockClient((_) async => response(
+        '{"do":"type","on":{"role":"input"},"text":"entered","submit":true}\n{"do":"key","key":"back"}\n')),
+    )..attach();
+    for (final value in ['main', 'background', 'invalid']) {
+      route = value;
+      calls.clear();
+      final out = await push('operatorStart', {
+        ...start('partial-input'), 'supportsRun': true, 'runResultVersion': 1, 'supportsContinuation': true,
+      }) as Map;
+      expect(calls, ['type']);
+      expect(out['continuationSteps'], isEmpty);
+      expect(out['text'], isNot(contains('private target')));
+      expect((out['text'] as String).contains('输入操作已获系统确认'), route == 'main');
+    }
+  });
+
 
   test('only the native acknowledgement retains a sensitive write and never runs the buffered suffix', () async {
     const protected = '提示：这是系统权限 / 安全相关页面，DSH 只看不操作；需要的话用 handoff 交给用户。';

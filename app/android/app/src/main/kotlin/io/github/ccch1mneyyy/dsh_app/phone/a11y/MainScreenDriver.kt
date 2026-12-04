@@ -852,19 +852,19 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                          coordinateAdmission: ((() -> Boolean) -> Boolean)?,
                          actionSourcesAllowed: (Set<String>) -> Boolean): ActionResult {
         // l10n:keep agent screen result
-        if (Looper.myLooper() == Looper.getMainLooper()) return ActionResult(false, "内部错误：手机动作不能在主线程执行。")
+        if (Looper.myLooper() == Looper.getMainLooper()) return ActionResult(false, "内部错误：手机动作不能在主线程执行。").beforeWrite()
         val gen = abortGen
         val deadline = captureActionDeadline()
         synchronized(lock) {
             actionDeadline = SystemClock.uptimeMillis() + 30_000L // PhoneCore default action budget; worker interruption remains authoritative.
-            availability().let { if (!it.ok) return ActionResult(false, it.reason!!) }
+            availability().let { if (!it.ok) return ActionResult(false, it.reason!!).beforeWrite() }
             // l10n:keep agent screen result
-            if (!allowed()) return ActionResult(false, "用户在悬浮条上按了暂停。等用户点「继续」后再操作，不要换别的方式绕过。")
+            if (!allowed()) return ActionResult(false, "用户在悬浮条上按了暂停。等用户点「继续」后再操作，不要换别的方式绕过。").beforeWrite()
             // l10n:keep agent screen result
-            if (!awaitInputIdle()) return ActionResult(false, "用户正在悬浮条上输入插话，稍等再操作。")
+            if (!awaitInputIdle()) return ActionResult(false, "用户正在悬浮条上输入插话，稍等再操作。").beforeWrite()
             if (cancelled(gen)) throw InterruptedException()
             // Editing may have held this invocation for seconds after its first admission check.
-            refuseHalted(allowed)?.let { return it }
+            refuseHalted(allowed)?.let { return it.beforeWrite() }
             actionBeforeImage = null
             val previous = latest
             if (action !is PhoneAction.TapXY && previous?.screen?.poorTree == true) {
@@ -872,7 +872,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 if (remaining > 0) {
                     val beforeCap = capture(minOf(CAPTURE_MS, remaining))
                     try {
-                        refuseRuntimeSensitive(beforeCap)?.let { return it }
+                        refuseRuntimeSensitive(beforeCap)?.let { return it.beforeWrite() }
                         if (ocrAllowed(beforeCap, previous, gen) && observation(beforeCap).sameContext(previous.observation)) {
                             actionBeforeImage = captureVerificationShot(beforeCap)?.observation
                         }
@@ -881,7 +881,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             }
             // Recheck after this extra read; element handlers still resolve and gate just before input.
             if (cancelled(gen)) throw InterruptedException()
-            refuseHalted(allowed)?.let { return it }
+            refuseHalted(allowed)?.let { return it.beforeWrite() }
             return when (action) {
                 is PhoneAction.Key -> key(action, gen, allowed, deadline)
                 is PhoneAction.Tap -> tap(action, gen, allowed, actionSourcesAllowed, deadline)
@@ -1228,19 +1228,19 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private fun tap(a: PhoneAction.Tap, gen: Long, allowed: () -> Boolean,
                     actionSourcesAllowed: (Set<String>) -> Boolean, deadline: ActionDeadline): ActionResult {
         val res = resolve(a.screenId, a.elementId, typedNavigation = !a.long)
-        val r = res as? Resolved ?: return res as ActionResult
+        val r = res as? Resolved ?: return (res as ActionResult).beforeWrite()
         try {
-            refuseWrite(r, nativeSecret = r.node.isPassword || r.node.isEditable && isSecretField(r.node))?.let { return it }
+            refuseWrite(r, nativeSecret = r.node.isPassword || r.node.isEditable && isSecretField(r.node))?.let { return it.beforeWrite() }
             if (r.el.kind == ElementKind.LIST) {
                 // l10n:keep agent screen result
-                return ActionResult(false, "[${a.elementId}] 是列表本身，不能点。看更多用 scroll，整理全部条目用 collect。")
+                return ActionResult(false, "[${a.elementId}] 是列表本身，不能点。看更多用 scroll，整理全部条目用 collect。").beforeWrite()
             }
             if (!r.node.isEnabled) {
                 // l10n:keep agent screen result
-                return ActionResult(false, "目标 [${a.elementId}] 当前不可用，没有发起点击；请重新查看屏幕。")
+                return ActionResult(false, "目标 [${a.elementId}] 当前不可用，没有发起点击；请重新查看屏幕。").beforeWrite()
             }
             val sources = r.cap.windows.mapNotNull { it.packageName }.toSet()
-            refuseHalted { allowed() && actionSourcesAllowed(sources) }?.let { return it }
+            refuseHalted { allowed() && actionSourcesAllowed(sources) }?.let { return it.beforeWrite() }
             var navigation = if (!a.long) MarkorNavigation.before(service, r.cap, r.found.ref)
                 ?.takeIf { typedCurrent(r.cap) } else null
             val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = true)
@@ -1275,7 +1275,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     private fun type(a: PhoneAction.Type, gen: Long, allowed: () -> Boolean, deadline: ActionDeadline): ActionResult {
         val res = resolve(a.screenId, a.elementId)
-        val r = res as? Resolved ?: return res as ActionResult
+        val r = res as? Resolved ?: return (res as ActionResult).beforeWrite()
         return try { typeResolved(a, r, gen, allowed, deadline) } finally { r.cap.recycle() }
     }
 
@@ -1368,18 +1368,18 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     private fun typeResolved(a: PhoneAction.Type, r: Resolved, gen: Long, allowed: () -> Boolean,
                              deadline: ActionDeadline, inputApplied: Boolean = false): ActionResult {
-        refuseWrite(r, isSecretField(r.node))?.let { return it }
+        refuseWrite(r, isSecretField(r.node))?.let { return it.beforeWrite(!inputApplied) }
         if (r.el.kind != ElementKind.INPUT || !r.node.isEditable) {
             // l10n:keep agent screen result
-            return ActionResult(false, "[${a.elementId}]「${short(r.el.label)}」不是输入框：先点它，等输入框出现再输入。")
+            return ActionResult(false, "[${a.elementId}]「${short(r.el.label)}」不是输入框：先点它，等输入框出现再输入。").beforeWrite(!inputApplied)
         }
         // l10n:keep agent screen result
-        if (r.node.isPassword && !lifted.secretFields) return ActionResult(false, "这是密码框，DSH 不代填。请用 handoff 让用户自己输入。")
+        if (r.node.isPassword && !lifted.secretFields) return ActionResult(false, "这是密码框，DSH 不代填。请用 handoff 让用户自己输入。").beforeWrite(!inputApplied)
         // l10n:keep agent screen result
-        if (a.text.length > 2_000) return ActionResult(false, "一次最多输入 2000 字。")
+        if (a.text.length > 2_000) return ActionResult(false, "一次最多输入 2000 字。").beforeWrite(!inputApplied)
         if (a.submit && a.requiresSearchSubmit?.invoke() == true && !isSearchInput(r.node, r.el.packageName))
             return pendingSearchSubmit(a, r, gen, deadline, inputApplied = false)
-        refuseHalted(allowed)?.let { return it }
+        refuseHalted(allowed)?.let { return it.beforeWrite(!inputApplied) }
         val inputType = r.node.inputType
         val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = !a.submit && r.node.isFocused)
         val before = clock.count

@@ -174,7 +174,13 @@ data class ActionResult(
     internal val targetMatchCandidates: List<io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanCandidate> = emptyList(),
     /** An incomplete ordinal remains ambiguous even when this capture exposes no candidates. */
     internal val targetMatchAmbiguous: Boolean = false,
-)
+) {
+    /** Positive, native-only evidence that this driver returned before a write. */
+    internal var stoppedBeforeWrite: Boolean = false
+        private set
+
+    internal fun beforeWrite(ifNoEarlierInput: Boolean = true) = apply { stoppedBeforeWrite = ifNoEarlierInput }
+}
 
 /** One original input awaiting ordinary submit consent. Never changes target or replays applied text.
  * The caller closes this receipt on every exit, including denied consent and a retired owner.

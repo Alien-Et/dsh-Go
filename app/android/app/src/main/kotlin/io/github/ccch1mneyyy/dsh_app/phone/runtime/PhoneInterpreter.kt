@@ -21,9 +21,11 @@ internal class PhoneInterpreter(
         var message: String? = null
         fun checkpoint() = progress(RuntimeProgress(currentStep, frame?.snapshot?.text, results.toList()))
         fun finish(outcome: PlanOutcome, at: Int?, candidates: List<PlanCandidate> = emptyList(),
-                   reason: String? = message): PhonePlanResult {
+                   reason: String? = message, dispatchExpect: Boolean? = null): PhonePlanResult {
             checkpoint()
-            return PhonePlanResult(outcome, at, candidates, frame?.snapshot?.text, results.toList(), reason, warnings = plan.warnings)
+            return PhonePlanResult(outcome, at, candidates, frame?.snapshot?.text, results.toList(), reason, warnings = plan.warnings,
+                recoveryExpectMetAtDispatch = dispatchExpect?.takeIf { plan.steps.size == 1 &&
+                    outcome in setOf(PlanOutcome.TIMEOUT, PlanOutcome.AMBIGUOUS, PlanOutcome.NOT_FOUND, PlanOutcome.EXPECT_FAILED) })
         }
         fun check() = host.check() ?: if (remainingMs() <= 0) RuntimeStop(PlanOutcome.TIMEOUT) else null
 
@@ -88,7 +90,7 @@ internal class PhoneInterpreter(
                         treeNodeVisits = if (dispatch == null) resolveNodes else addCounts(resolveNodes, dispatch.treeNodeVisits),
                         targetSensitive = dispatch?.targetSensitive, inputLabel = dispatch?.inputLabel,
                         localActions = dispatch?.localActions.orEmpty(), targetRecordable = targetRecordable,
-                        resolvedReadPackages = resolvedReadPackages)
+                        resolvedReadPackages = resolvedReadPackages, stoppedBeforeDispatch = dispatch == null)
                     checkpoint()
                 }
                 val step = when (val bound = item.bound) {
@@ -337,18 +339,18 @@ internal class PhoneInterpreter(
                 rememberConditions(dispatch.frame)
                 message = dispatch.message
                 record(resolveMs, dispatch, host.nowMs() - dispatchedAt)
-                if (dispatch.outcome != PlanOutcome.DONE) return finish(dispatch.outcome, number, dispatch.candidates)
-                check()?.let { return finish(it.outcome, number, reason = it.message) }
+                if (dispatch.outcome != PlanOutcome.DONE) return finish(dispatch.outcome, number, dispatch.candidates, dispatchExpect = expectMetAtDispatch)
+                check()?.let { return finish(it.outcome, number, reason = it.message, dispatchExpect = expectMetAtDispatch) }
                 if (dispatch.waitedFor == WaitedFor.TIMEOUT && condition != null) {
-                    return finish(PlanOutcome.EXPECT_FAILED, number)
+                    return finish(PlanOutcome.EXPECT_FAILED, number, dispatchExpect = expectMetAtDispatch)
                 }
                 if (condition != null) {
                     when (val verified = frame.takeIf { frameCurrent }?.let {
                         RuntimeConditions.check(condition, it, before, selectorFrames, knownOcrSelectors, nativeEvidence.origins)
                     } ?: ConditionCheck.Pending) {
                         ConditionCheck.Met -> Unit
-                        ConditionCheck.Pending -> return finish(PlanOutcome.EXPECT_FAILED, number)
-                        is ConditionCheck.Ambiguous -> return finish(PlanOutcome.AMBIGUOUS, number, verified.candidates)
+                        ConditionCheck.Pending -> return finish(PlanOutcome.EXPECT_FAILED, number, dispatchExpect = expectMetAtDispatch)
+                        is ConditionCheck.Ambiguous -> return finish(PlanOutcome.AMBIGUOUS, number, verified.candidates, dispatchExpect = expectMetAtDispatch)
                     }
                 }
                 // Publish postconditions together only after the returned frame has passed
