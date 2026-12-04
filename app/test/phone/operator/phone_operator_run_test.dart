@@ -100,6 +100,52 @@ void main() {
     }
   }
 
+  group('uncertain write receipt route', () {
+    final command = step({'do': 'tap', 'on': {'text': 'Send'}});
+    for (final prefix in ['s', 'b']) {
+      final other = prefix == 's' ? 'b' : 's';
+      final initial = start.replaceFirst('s1', '${prefix}1');
+      final observed = end.replaceFirst('s3', '${prefix}3');
+      final foreign = detail.replaceFirst('s2', '${other}2');
+      final digest = '屏幕 ${other}2 · 商店 · 竖屏 · 键盘收起 · 共 3 项\n（与 ${other}1 相同，编号不变）';
+      for (final state in ['timeout', 'expect_failed', 'ambiguous', 'not_found', 'done']) {
+        for (final (kind, carrier, allowRead) in <(String, String?, bool)>[
+          ('foreign frame', foreign, false),
+          ('foreign frame after receipt', 'native receipt\n\n$foreign', false),
+          ('foreign delta', digest, false),
+          ('foreign delta after receipt', 'native receipt\n\n$digest', false),
+          ('conflicting headers', '$initial\n\n$foreign', false),
+          ('header inside text', '提示：${foreign.split('\n').first}', true),
+          ('ordinary screen-like text', '屏幕 ${other}2xyz 只是文字', true),
+          ('no frame', null, true),
+          ('same route', detail.replaceFirst('s2', '${prefix}2'), true),
+        ]) {
+          test('$prefix/$state/$kind', () async {
+            final calls = <String>[];
+            final native = PhoneOperatorLegacy(supportsRun: true, call: (name, args) async {
+              calls.add(name);
+              if (name == 'screen') {
+                expect(args['background'], prefix == 'b' ? true : null);
+                return PhoneOperatorToolOutput(observed);
+              }
+              return result('tap', carrier, outcome: state, completed: false, postScreenConfirmed: false);
+            });
+            final outcome = await native.execute(command, PhoneOperatorScreen(initial), PhoneOperatorCancellation());
+            expect(calls, allowRead ? ['run', 'screen'] : ['run']);
+            expect(outcome.verifyBeforeWrite, allowRead);
+            expect(outcome.actionConfirmed, isFalse);
+            if (allowRead) {
+              expect(outcome.screen.text, observed);
+            } else {
+              expect(outcome.outcome, PhoneOperatorOutcome.unknown);
+              expect(outcome.screen.text, isEmpty);
+            }
+          });
+        }
+      }
+    }
+  });
+
   test('an incomplete write row cannot authorize recovery from a native refusal', () async {
     for (final state in ['denied', 'sensitive', 'stopped']) {
       final calls = <String>[];

@@ -19,6 +19,15 @@ bool _otherRunPlane(Object? value, String prefix) => switch (value) {
   _ => false,
 };
 
+bool _conflictingWriteFrame(String raw, String prefix) {
+  if (_headerStart.hasMatch(raw) && !raw.startsWith('屏幕 $prefix')) return true;
+  final lines = const LineSplitter().convert(raw);
+  if (_ambiguousHeaders(lines)) return true;
+  final start = lines.indexWhere(_header.hasMatch);
+  if (start < 0 || start > 0 && lines[start - 1].isNotEmpty) return false;
+  return _header.firstMatch(lines[start])![1]![0] != prefix;
+}
+
 /// One NDJSON step gets exactly one native plan. Never retry via a different tool
 /// once this plan may have reached the device.
 Future<PhoneOperatorStepResult> _runOne(
@@ -63,6 +72,7 @@ Future<PhoneOperatorStepResult> _runOne(
         sourceReadDenied || outcome == PhoneOperatorOutcome.denied || outcome == PhoneOperatorOutcome.sensitive;
     final raw = plan?['screen'];
     var after = raw is String ? _Frame.parse(raw) : null;
+    final source = after?.id[0] ?? (raw is String ? RegExp(r'^屏幕 ([sb])\d+').firstMatch(raw)?.group(1) : null);
     if (after != null && (after.id[0] != before.id[0] || sourceReadDenied && _protectedScreen(after.text))) {
       after = null;
     }
@@ -72,7 +82,6 @@ Future<PhoneOperatorStepResult> _runOne(
         _header.hasMatch(raw.split('\n').first) &&
         const LineSplitter().convert(raw).any(_delta.hasMatch);
     if (after != null) screen = after;
-    final source = raw is String ? RegExp(r'^屏幕 ([sb])\d+').firstMatch(raw)?.group(1) : null;
     final handoffText = raw is String && (source == null || source == before.id[0]) ? raw : '';
     if (plan != null && after == null && !digest) screen = PhoneOperatorScreen('');
     final rows = plan?['steps'];
@@ -195,6 +204,9 @@ Future<PhoneOperatorStepResult> _runOne(
       );
     }
     if (verifyWrite) {
+      if (after == null && raw is String && _conflictingWriteFrame(raw, before.id[0])) {
+        return unknown();
+      }
       // A failure's raw screen can be the interpreter's pre-action baseline.
       final read = await native._read(task, current, background: before.id.startsWith('b'));
       if (read.outcome != PhoneOperatorOutcome.done) {

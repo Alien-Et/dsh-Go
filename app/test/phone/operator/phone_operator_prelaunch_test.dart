@@ -720,6 +720,88 @@ void main() {
     }
   });
 
+  test('a clipped marked main label cannot release an OPEN tail on a possible gone match', () async {
+    final prefix = 'A' * 59;
+    final intact = 'A' * 58;
+    for (final (label, wanted, role, index, release) in <(String, String, String?, int?, bool)>[
+      ('$prefix…', '$prefix draft', null, null, false),
+      ('$prefix…', '$prefix draft', 'text', null, false),
+      ('$prefix…', '$prefix draft', 'button', null, true),
+      ('$prefix…', '$prefix draft', 'text', 1, true),
+      ('$prefix…', 'other $prefix', null, null, true),
+      ('$prefix…', '${prefix}X', null, null, true),
+      ('$intact…', '$intact😀 draft', null, null, false),
+      ('$intact?…', '$intact😀 draft', null, null, false),
+      ('$intact�…', '$intact😀 draft', null, null, false),
+      ('A…', '$prefix draft', null, null, true),
+    ]) {
+      final condition = {
+        'gone': {'text': wanted, if (role != null) 'role': role, if (index != null) 'index': index},
+      };
+      final page = '屏幕 s2 · 微信 · 竖屏 · 键盘收起 · 共 2 项（歧义原文加引号）\n  [1] 文本 $label\n  [2] 按钮 Next';
+      final f = Fixture();
+      final work = f.run();
+      await f.opening.future;
+      f.server.add(
+        '${jsonEncode({'do': 'open', 'app': '微信', 'expect': condition})}\n'
+        '{"do":"tap","on":{"text":"Next","role":"button"},"expect":{"exists":{"text":"已到达"}}}\n'
+        '{"done":true,"evidence":["已到达"]}\n',
+      );
+      f.release.complete(PhoneOperatorToolOutput(page, openedPackage: 'com.tencent.mm'));
+      final result = await work;
+      expect(f.calls, ['openPackage', if (release) 'run'], reason: '$label / $condition');
+      expect(f.inputs, hasLength(release ? 1 : 2));
+      expect(result.confirmedActions, ['open', if (release) 'tap']);
+      expect(result.completed, release);
+    }
+  });
+
+  test('an exact OPEN selector distinguishes a short ellipsis from a possible clipping mark', () async {
+    final initial = PhoneOperatorScreen(before);
+    for (final (label, genuine) in [('Short…', true), ('${'A' * 59}…', false), ('${'A' * 58}…', false)]) {
+      final page = '屏幕 s2 · 微信 · 竖屏 · 键盘收起 · 共 1 项（歧义原文加引号）\n  [1] 按钮 $label';
+      final calls = <String>[];
+      final adapter = PhoneOperatorLegacy(call: (tool, _) async {
+        calls.add(tool);
+        return PhoneOperatorToolOutput(page, openedPackage: 'com.tencent.mm');
+      });
+      final opened = await adapter.openForPlan('com.tencent.mm', initial, PhoneOperatorCancellation(), background: false);
+      final check = opened.openExpectationMet!;
+      expect(check({'exists': {'text': label}}, initial), genuine);
+      expect(check({'gone': {'text': label}}, initial), isFalse);
+      expect(check({'gone': {'text': 'Elsewhere'}}, initial), isTrue);
+      expect(calls, ['openPackage']);
+    }
+  });
+
+  test('a background OPEN can use a visible label beside a bare native role', () async {
+    final initial = PhoneOperatorScreen(before.replaceFirst('s1', 'b1'));
+    for (final (sibling, reliable) in [
+      ('按钮', true),
+      ('开关', true),
+      ('按钮（已选）', false),
+      ('按钮 @[0,0,90,30]', false),
+      ('按钮 ${'x' * 59}…', false),
+      ('未知角色', false),
+    ]) {
+      for (final complete in [true, false]) {
+        final scan = complete ? '（树扫描完整；已读元素全列出）' : '（树扫描未完整；已读元素全列出）';
+        final seen = '屏幕 b2 · 后台屏 · Maps · 竖屏 · 键盘收起 · 共 2 项\n  [1] 按钮 Next\n  [2] $sibling\n$scan';
+        final calls = <String>[];
+        final adapter = PhoneOperatorLegacy(call: (tool, args) async {
+          calls.add(tool);
+          expect(args, {'app': 'org.dsh.maps', 'background': true});
+          return PhoneOperatorToolOutput(seen, openedPackage: 'org.dsh.maps');
+        });
+        final result = await adapter.openForPlan('org.dsh.maps', initial, PhoneOperatorCancellation(), background: true);
+        final satisfies = result.openExpectationMet!;
+        expect(satisfies({'exists': {'text': 'Next'}}, initial), reliable);
+        expect(satisfies({'gone': {'text': 'Elsewhere'}}, initial), reliable && complete);
+        expect(calls, ['openPackage']);
+      }
+    }
+  });
+
   test('only reliable background rows can prove the page reached by a background open', () async {
     const package = 'org.dsh.maps';
     const header = '屏幕 b2 · 后台屏 · Maps · 竖屏 · 键盘收起 · 共 1 项';

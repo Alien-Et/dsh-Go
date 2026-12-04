@@ -28,6 +28,17 @@ bool _protectedScreen(String text) {
   return unreadable || protected;
 }
 
+// ScreenFormat and numbered OCR use the same UTF-16 cap. Older output
+// could replace the high surrogate cut away from its low surrogate.
+List<String> _clippedLabelSpellings(String text) {
+  const cap = PhoneOperatorElement.nativeLabelCap;
+  if (text.length <= cap) return const [];
+  final prefix = text.substring(0, cap - 1);
+  if (prefix.codeUnitAt(prefix.length - 1) & 0xfc00 != 0xd800) return ['$prefix…'];
+  final intact = prefix.substring(0, prefix.length - 1);
+  return ['$prefix…', '$intact…', '$intact?…', '$intact�…'];
+}
+
 // Only the native rows can supply legacy tap targets. The visual labels distinguish
 // possible matches and prevent a later native-only read from proving visual absence.
 class _OcrAppendix {
@@ -40,21 +51,7 @@ class _OcrAppendix {
 
   bool mentions(Object? text) => truncated || coordinateLabels.contains(text) || readOnlyLabels.contains(text);
 
-  // LocalOcrVisual.numbered applies ScreenFormat.LABEL_CAP to each coordinate
-  // label without marking the appendix truncated. V records keep their full text.
-  bool couldBeClipped(String text) {
-    const cap = PhoneOperatorElement.nativeLabelCap;
-    if (text.length <= cap) return false;
-    final prefix = text.substring(0, cap - 1);
-    if (coordinateLabels.contains('$prefix…')) return true;
-    // The current producer keeps surrogate pairs whole; older UTF-8 output may
-    // replace a high surrogate clipped away from its low surrogate.
-    if (prefix.codeUnitAt(prefix.length - 1) & 0xfc00 != 0xd800) return false;
-    final intact = prefix.substring(0, prefix.length - 1);
-    return coordinateLabels.contains('$intact…') ||
-        coordinateLabels.contains('$intact?…') ||
-        coordinateLabels.contains('$intact�…');
-  }
+  bool couldBeClipped(String text) => _clippedLabelSpellings(text).any(coordinateLabels.contains);
 
   bool readLine(String line) {
     if (line.isEmpty) return true;
@@ -127,8 +124,9 @@ class _Frame extends PhoneOperatorScreen {
               .nonNulls
               .every((row) {
                 final element = elements[int.parse(row[4]!) - 1];
+                final body = element.label.isEmpty ? element.role : '${element.role} ${element.label}';
                 return element.role.isNotEmpty &&
-                    row[5] == '${element.role} ${element.label}' &&
+                    row[5] == body &&
                     !RegExp(r'（| @\[|…$|["\r\n]').hasMatch(element.label);
               });
 
@@ -286,6 +284,29 @@ bool _canCheck(Map<String, Object?> condition) {
   }
 }
 
+// A marked main row preserves field boundaries, but its printed label can
+// still stand for either a literal name or a clipped longer one.
+bool _openLabelUncertain(Map<String, Object?> selector, _Frame frame, String text) {
+  final spellings = _clippedLabelSpellings(text);
+  if (spellings.isEmpty && !PhoneOperatorElement.mayBeClipped(text, background: false)) return false;
+  final role = PhoneOperatorElement.roles[selector['role']] ?? selector['role'];
+  final index = selector['index'] as int? ?? 0;
+  var certain = 0, possible = 0;
+  for (final element in frame.elements) {
+    if (role != null && role != element.role) continue;
+    if (element.label == text) {
+      if (PhoneOperatorElement.mayBeClipped(element.label, background: false)) {
+        possible++;
+      } else {
+        certain++;
+      }
+    } else if (spellings.contains(element.label)) {
+      possible++;
+    }
+  }
+  return certain <= index && index < certain + possible;
+}
+
 // Only the marked main producer gives exact native labels in reading order.
 // LocalOcrVisual appends numbered targets after them; V lines have no ordinal.
 bool _nativeGoneIndex(Map<String, Object?> selector, _Frame frame, _Frame before) {
@@ -327,6 +348,9 @@ bool _matches(
       final text = selector['text'];
       if (openedPackage != null) {
         if (!frame.openLiteralRowsReliable || frame.partial && selector.containsKey('index')) throw _unsupported;
+        if (frame.id.startsWith('s') && text is String && _openLabelUncertain(selector, frame, text)) {
+          throw _unsupported;
+        }
         // BackgroundRuntime also accepts the original wire name. The public row trims and caps it.
         if (entry.key == 'gone' &&
             frame.id.startsWith('b') &&
