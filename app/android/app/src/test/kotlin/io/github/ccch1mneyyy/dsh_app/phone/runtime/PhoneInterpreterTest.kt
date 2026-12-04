@@ -53,6 +53,7 @@ class PhoneInterpreterTest {
         var interruptDispatchAt: Int? = null
         var interruptAwaitAt: Int? = null
         var interruptReference = false
+        var nativeReferenceAvailable = true
         var platformFailureAt: Int? = null
         var interruptDelay = 0L
         var awaits = 0
@@ -95,7 +96,8 @@ class PhoneInterpreterTest {
         private class Native(val frame: RuntimeFrame) : NativeReference {
             override val screenId get() = frame.snapshot.id
         }
-        override fun nativeReference(screenId: String): NativeReference? = references[screenId]?.let(::Native)
+        override fun nativeReference(screenId: String): NativeReference? =
+            references[screenId]?.takeIf { nativeReferenceAvailable }?.let(::Native)
         private fun identity(element: ScreenElement) = element.dispatchIdentity ?: DispatchTargetMatch.Identity(
             element.windowId, element.kind, element.role, element.viewId, element.selectorName ?: element.label, null)
         override fun dispatch(action: PlanAction, frame: RuntimeFrame?, target: ScreenElement?, wait: RuntimeWait): RuntimeDispatch {
@@ -1106,6 +1108,22 @@ class PhoneInterpreterTest {
             assertFalse(result.steps.first().targetRecordable)
             assertEquals(0, host.awaits)
             assertEquals(if (optional) 2 else 1, host.observes)
+            assertTrue(host.actions.isEmpty())
+        }
+    }
+
+    @Test fun aPresentNativeTargetWithoutItsGrantCannotBeSkipped() {
+        for (optional in listOf(false, true)) {
+            val host = Host(frame()).apply { nativeReferenceAvailable = false }
+            assertNotNull(host.current.formatted.element(1))
+            val result = execute(host, PlanStep(PlanAction.Tap(PlanSelector.Id("s1", 1)), optional = optional),
+                PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK)))
+            assertEquals(PlanOutcome.DENIED, result.outcome)
+            assertEquals(1, result.stoppedAt)
+            assertFalse(result.steps.single().skipped)
+            assertTrue(result.message.orEmpty().contains("编号授权已不可用"))
+            assertEquals(1, host.observes)
+            assertEquals(0, host.awaits)
             assertTrue(host.actions.isEmpty())
         }
     }

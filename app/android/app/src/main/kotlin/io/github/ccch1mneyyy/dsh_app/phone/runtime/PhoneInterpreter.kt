@@ -39,7 +39,8 @@ internal class PhoneInterpreter(
                     else if (target.coordinate != null) bindStep(step) // Existing latest OCR path; no retained native grant.
                     else {
                         val issued = host.nativeReference(requested.screen)
-                        if (issued == null) Bound.Failed(PlanOutcome.NOT_FOUND, target = true)
+                        if (issued == null) Bound.Failed(PlanOutcome.DENIED,
+                            message = "原屏幕的编号授权已不可用，没有执行这一步；请重新 screen 后再选择。") // l10n:keep
                         else {
                             native = NativeBinding(reference, target, issued)
                             val expected = step.expect?.let(::bindCondition) ?: Bound.Value(null)
@@ -119,7 +120,7 @@ internal class PhoneInterpreter(
                         }
                         record(item.bindMs + host.nowMs() - started, skipped = skip)
                         if (skip) continue
-                        return finish(bound.outcome, number, bound.candidates)
+                        return finish(bound.outcome, number, bound.candidates, bound.message ?: message)
                     }
                 }
                 var action = step.action
@@ -500,7 +501,7 @@ internal class PhoneInterpreter(
     private sealed interface Bound<out T> {
         data class Value<T>(val value: T) : Bound<T>
         data class Failed(val outcome: PlanOutcome, val candidates: List<PlanCandidate> = emptyList(),
-                          val target: Boolean = false) : Bound<Nothing>
+                          val target: Boolean = false, val message: String? = null) : Bound<Nothing>
     }
     private inline fun <T, R> Bound<T>.map(transform: (T) -> R): Bound<R> = when (this) {
         is Bound.Value -> Bound.Value(transform(value))
