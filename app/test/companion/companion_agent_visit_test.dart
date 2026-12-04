@@ -620,6 +620,7 @@ class _RoomUi implements CompanionAgentRoomUi, CompanionInitiativeRoom, Companio
   );
   @override
   bool get hasInvitation => false;
+  String? lastShownFollowupId;
   @override
   CompanionAgentTaskUi tasks({required bool Function() isCurrent}) => _TaskUi(isCurrent, acceptedTasks);
   @override
@@ -676,10 +677,17 @@ class _FollowupUi extends _RoomUi {
 
   @override
   bool presentFollowup(CompanionInitiativeDisplay display, String line) {
-    if (!mounted || !visible || !accepts) return false;
+    if (!showRoomLine(line)) return false;
     displays.add(display);
-    lines.add(line);
+    lastShownFollowupId = display.ticket.id;
     presented.complete(display);
+    return true;
+  }
+
+  bool showRoomLine(String line) {
+    if (!mounted || !visible || !accepts) return false;
+    lines.add(line);
+    lastShownFollowupId = null;
     return true;
   }
 }
@@ -4923,7 +4931,7 @@ void main() {
         reason: 'the same stored revision is consumed, beyond the current UI opportunity as well');
   });
 
-  for (final outcome in ['shown', 'declined', 'corrected', 'forgotten', 'restarted', 'expired']) {
+  for (final outcome in ['shown', 'declined', 'corrected', 'forgotten', 'restarted', 'expired', 'replaced', 'replacement declined']) {
     test('answer to a screen story followup carries her exact displayed wording: $outcome', () async {
       SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': true});
       const wording = '刚才想到个暗号，我们把那段叫作蓝门牌邮局怎么样？';
@@ -4979,12 +4987,19 @@ void main() {
         mono += const Duration(minutes: 31).inMilliseconds;
         wall += const Duration(minutes: 31).inMilliseconds;
       }
+      if (outcome == 'replaced' || outcome == 'replacement declined') {
+        room.accepts = outcome == 'replaced';
+        const later = '我醒啦。';
+        expect(room.showRoomLine(later), room.accepts);
+        expect(room.lines.last, room.accepts ? later : wording);
+      }
       await visit.attachment.submit(answer);
       expect(visit.attachment.error, isNull);
       final request = jsonEncode(visit.requests.single);
       expect(request, contains(answer));
-      expect(request, outcome == 'shown' ? contains(wording) : isNot(contains(wording)));
-      if (outcome == 'shown') {
+      final latest = outcome == 'shown' || outcome == 'replacement declined';
+      expect(request, latest ? contains(wording) : isNot(contains(wording)));
+      if (latest) {
         expect(jsonEncode(_context(visit.requests.single)), contains(wording));
         await visit.attachment.submit('换件事情说吧。');
         expect(visit.requests, hasLength(2));
