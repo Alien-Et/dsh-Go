@@ -1,10 +1,29 @@
 import 'dart:convert';
 
+import 'package:dsh_app/phone/operator/phone_operator_context.dart';
 import 'package:dsh_app/phone/operator/phone_operator_legacy.dart';
 import 'package:dsh_app/phone/operator/phone_operator_loop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final (status, fragment, accepted) in [
+    ('Payment unsuccessful', 'successful', false),
+    ('Payment processed unsuccessfully', 'successfully', false),
+    ('Payment successful', 'successful', true),
+    ('Order No. 123 saved', '123 saved', true),
+    ('Order No. 123 sent: no', '123 sent', false),
+    ('Sent: no. 123', 'Sent', false),
+    ('订单取消成功', '成功', false),
+  ]) {
+    test('completion evidence respects the status in "$status"', () {
+      final row = '[1] 文本 $status';
+      final screen = PhoneOperatorScreen('屏幕 s1 · App\n$row');
+      expect(screen.verifyEvidence([fragment]), accepted ? [row] : isNull);
+      expect(screen.verifyEvidence([row]), accepted ? [row] : isNull);
+      expect(screen.verifyEvidenceRows(['[9] 文本 $status']), accepted ? [row] : isNull);
+    });
+  }
+
   for (final background in [false, true]) {
     for (final partial in [false, true]) {
       for (final field in ['evidence', 'evidence_rows']) {
