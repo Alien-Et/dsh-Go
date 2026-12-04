@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dsh_app/companion/companion_keeper.dart';
 import 'package:dsh_app/companion/companion_pack.dart';
@@ -98,7 +99,11 @@ class _Room {
     await flush(tester);
   }
 
-  Future<void> open(WidgetTester tester, {bool sections = false}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    bool sections = false,
+    Future<Uint8List?> Function()? bundledPack,
+  }) async {
     Directory('${root.path}/pack/runtime').createSync(recursive: true);
     Directory('${root.path}/pack/character').createSync(recursive: true);
     File('${root.path}/pack/runtime/live2dcubismcore.min.js').writeAsStringSync('core');
@@ -120,6 +125,7 @@ class _Room {
           home: CompanionPage(
             sections: sections,
             storeOverride: CompanionPackStore(root),
+            bundledPack: bundledPack,
             stageController: CompanionStageController(sink: (type, args) => commands.add((type, args))),
             stageBuilder: (_, next) {
               events = next;
@@ -256,7 +262,8 @@ void main() {
 
   testWidgets('light deltas complete a hidden marker once and keep the current words', (tester) async {
     final room = _Room(temporary);
-    await room.open(tester);
+    // Pack discovery may finish on a later clock tick before the stage exists.
+    await room.open(tester, bundledPack: () => Future<Uint8List?>.delayed(const Duration(milliseconds: 1), () => null));
     try {
       await room.send(tester, '你好');
       room.delta('[表情:开');
