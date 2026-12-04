@@ -91,7 +91,11 @@ extension CompanionAgentAmbient on CompanionAgent {
     final shown = await ui.presentLine(id: 'screen-quip:$observedAtMs', text: text, emotion: emotion, speak: true);
     // Her voice may have taken a while: a line said as one character is never kept as another's.
     if (shown && visitCurrent() && visit.characterId == role) {
-      visit.rememberScreenLine(text, place: place, source: source, app: app, scene: scene);
+      try {
+        visit.rememberScreenLine(text, place: place, source: source, app: app, scene: scene);
+      } on Object catch (error) {
+        debugPrint('Companion screen quip $observedAtMs could not finish saving its shown line (${error.runtimeType})');
+      }
     }
     return shown;
   }
@@ -216,6 +220,7 @@ extension CompanionAgentAmbient on CompanionAgent {
     final request = _asideRequest = CompanionAgentModelRequest(id);
     owner.retainReceipt(request.settled.future);
     var requested = false;
+    var shown = false;
     try {
       final message = await runCompanionAgentLoop(
         tools: const [],
@@ -266,7 +271,7 @@ extension CompanionAgentAmbient on CompanionAgent {
       if (companionScreenLineRepeats(said, lately)) return false;
       if (!await isCurrentObservation() || !current()) return false;
       final place = visit.screenLinePlace;
-      final shown = await ui.presentLine(
+      shown = await ui.presentLine(
         id: 'screen-aside:$id',
         text: said,
         emotion: context['emotion'] as String? ?? 'neutral',
@@ -282,24 +287,34 @@ extension CompanionAgentAmbient on CompanionAgent {
         );
       }
       return shown;
-    } on Object {
-      return false;
+    } on Object catch (error) {
+      if (shown) debugPrint('Companion screen aside $id could not finish saving its shown line (${error.runtimeType})');
+      return shown;
     } finally {
-      request.client?.close();
       try {
-        await request.drain();
-      } finally {
         try {
-          if (request.notSentProven && !request.sent) {
-            owner.store.finishRequest(id, terminal: 'not_sent');
-          } else if (!request.finalized) {
-            owner.store.finishRequest(id, terminal: request.sent || request.uncertain ? 'cancelled' : 'not_sent');
+          try {
+            request.client?.close();
+          } finally {
+            await request.drain();
           }
-          recordScreenObservationCost(owner.store, id);
         } finally {
-          request.settled.complete();
-          if (identical(_asideRequest, request)) _asideRequest = null;
+          try {
+            if (request.notSentProven && !request.sent) {
+              owner.store.finishRequest(id, terminal: 'not_sent');
+            } else if (!request.finalized) {
+              owner.store.finishRequest(id, terminal: request.sent || request.uncertain ? 'cancelled' : 'not_sent');
+            }
+          } finally {
+            recordScreenObservationCost(owner.store, id);
+            request.settled.complete();
+            if (identical(_asideRequest, request)) _asideRequest = null;
+          }
         }
+      } on Object catch (error) {
+        if (!shown) rethrow;
+        // Receipt cleanup cannot undo an acknowledged display.
+        debugPrint('Companion screen aside $id cleanup failed after showing its line (${error.runtimeType})');
       }
     }
   }
