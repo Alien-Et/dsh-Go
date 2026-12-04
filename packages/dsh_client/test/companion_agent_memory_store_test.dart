@@ -6802,7 +6802,17 @@ void main() {
     expect(reserve(), isNull);
     now++;
     reopen();
-    expect(reserve(), isNotNull, reason: 'the original uncertain charge has served its daily cooldown');
+    final later = reserve();
+    expect(later, isNotNull, reason: 'the original uncertain charge has served its daily cooldown');
+    store.finishRequest(later!, terminal: 'not_sent');
+
+    // Returning to the original clock restores its ordinary rolling window.
+    now = DateTime.utc(2030, 4, 1, 12).millisecondsSinceEpoch;
+    expect(reserve(), isNull);
+    now += day - 1;
+    expect(reserve(), isNull);
+    now++;
+    expect(reserve(), isNotNull);
     expect(store.requests().singleWhere((row) => row['id'] == first), receipt);
   });
 
