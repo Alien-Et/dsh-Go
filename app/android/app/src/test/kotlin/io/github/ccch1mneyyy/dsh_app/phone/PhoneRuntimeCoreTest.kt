@@ -97,6 +97,7 @@ class PhoneRuntimeCoreTest {
             var additionalReadPackages: Set<String> = emptySet()
             var afterCollect: () -> Unit = {}
             var resolvedTarget: (TargetInfo) -> TargetInfo = { it }
+            var targetRefusal: (() -> ActionResult?)? = null
             var actionOk = true
             var actionReceipt: ActionResult? = null
             var settleDurationMs: Long? = null
@@ -192,7 +193,16 @@ class PhoneRuntimeCoreTest {
                 }
                 return if (waiting.current() == null) withRuntimeWait(wait, ::await).value else await()
             }
-            override fun target(screenId: String, elementId: Int): TargetInfo? {
+            override fun target(screenId: String, elementId: Int): TargetInfo? =
+                (resolveTarget(screenId, elementId) as? Either.Right)?.value
+
+            override fun resolveTarget(screenId: String, elementId: Int): Either<ActionResult, TargetInfo> {
+                targetRefusal?.invoke()?.let { return Either.Left(it) }
+                return findTarget(screenId, elementId)?.let { Either.Right(it) }
+                    ?: Either.Left(ActionResult(false, "", staleSnapshot = true))
+            }
+
+            private fun findTarget(screenId: String, elementId: Int): TargetInfo? {
                 val frame = runtimeFrame(screenId) ?: return null
                 val el = frame.formatted.element(elementId) ?: return null
                 return resolvedTarget(TargetInfo(screenId, el.id, el.role, el.ocrText ?: el.label, packageName, "Sample",
@@ -3020,7 +3030,62 @@ class PhoneRuntimeCoreTest {
         }
     }
 
-    @Test fun automaticInputPreparationKeepsTheSameDeviceWorkAsTwoExplicitCalls() {
+    @Test fun missingOriginalLabelIsRecheckedAgainstItsOriginalSource() {
+        for (legacy in listOf(true, false)) Fixture().use { f ->
+            val originalLabel = "earlier_private_label"
+            val oldSource = "old.overlay"
+            f.main.nodes = listOf(button(originalLabel))
+            f.main.additionalReadPackages = setOf(oldSource)
+            f.main.targetRefusal = {
+                val previous = checkNotNull(f.main.latest).snapshot
+                assertTrue(oldSource in previous.readPackages)
+                f.main.additionalReadPackages = emptySet()
+                f.main.nodes = listOf(button("safe_page"))
+                val fresh = f.main.observe(detail = false, image = false)
+                assertFalse(oldSource in fresh.readPackages)
+                f.policies = f.policies.copy(denyPackages = listOf(oldSource))
+                ActionResult(false, DispatchTargetMatch.refusal(DispatchTargetMatch.Result.Missing, originalLabel),
+                    fresh, targetMatchRefused = true)
+            }
+            val out = if (legacy) {
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+                f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to f.main.latest!!.snapshot.id, "id" to 1, "text" to "value"))
+            } else {
+                f.run(mapOf("do" to "type", "on" to mapOf("text" to originalLabel), "text" to "value"))
+                f.lastOutput!!
+            }
+            assertTrue(out.isError)
+            assertTrue(f.actions.isEmpty())
+            assertFalse("revoked old source in public response: ${out.text}", out.text.contains(originalLabel))
+            assertFalse("revoked old source in structured response", out.nativePlanResult?.toJson().toString().contains(originalLabel))
+        }
+    }
+
+    @Test fun preparationKeepsItsFirstTargetRefusal() {
+        for (screen in PhoneScreen.entries) for (legacy in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(button("搜索"))
+            var resolutions = 0
+            driver.targetRefusal = {
+                if (++resolutions == 1) ActionResult(false, "两个目标仍然相同", driver.latest!!.snapshot,
+                    targetMatchRefused = true, targetMatchAmbiguous = true) else null
+            }
+            val out = if (legacy) {
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false, "background" to (screen == PhoneScreen.BACKGROUND)))
+                f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to driver.latest!!.snapshot.id,
+                    "id" to 1, "text" to "replacement"))
+            } else {
+                f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+                f.lastOutput!!
+            }
+            assertTrue(out.text, out.isError)
+            assertTrue(out.text, out.text.contains("两个目标仍然相同"))
+            assertEquals(1, resolutions)
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
+    @Test fun automaticInputPreparationKeepsTheSameFixtureReadsAndActionsAsTwoExplicitCalls() {
         fun measure(automatic: Boolean): Map<String, Any?> = Fixture().use { f ->
             f.main.nodes = listOf(button("搜索"))
             f.afterAction = { if (it is PhoneAction.Tap) f.main.nodes = listOf(input(hint = "关键字")) }
