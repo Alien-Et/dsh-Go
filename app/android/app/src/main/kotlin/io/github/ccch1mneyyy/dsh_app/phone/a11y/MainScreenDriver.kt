@@ -1084,7 +1084,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         stop = OWN_APP_NO_PAGING
                         break
                     }
-                    if (ProtectedPages.ownNotificationIn(cap.windows, ownPackage, list.bounds)) {
+                    val overlapsOwnRow = ProtectedPages.ownNotificationIn(cap.windows, ownPackage, list.bounds)
+                    if (overlapsOwnRow && (!actuator.hasNativeScroll(el.scroll, el.horizontal, direction) ||
+                            !nativeNotificationListAllowsScroll(cap, node, list.bounds))) {
                         stop = OWN_NOTIFICATION
                         break
                     }
@@ -1094,8 +1096,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         break
                     }
                     val before = clock.count
-                    val out = actuator.scroll(node, el.scroll, el.horizontal, list.bounds, cap.screen, direction, dispatchDeadline) {
-                        if (!notificationScrollAllowed(list.bounds) || cancelled(gen) || !allowed()) false
+                    val out = actuator.scroll(node, el.scroll, el.horizontal, list.bounds, cap.screen, direction, dispatchDeadline) { native ->
+                        if (!notificationScrollAllowed(list.bounds, native, overlapsOwnRow) || cancelled(gen) || !allowed()) false
                         else if (!canRead(source) || !scrollSourcesAllowed(scrollSources)) {
                             sourceDenied = true
                             false
@@ -1348,7 +1350,32 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         } finally { if (!kept) cap.recycle() }
     }
 
-    private fun notificationScrollAllowed(area: Box): Boolean {
+    private fun nativeNotificationListAllowsScroll(cap: Capture, native: AccessibilityNodeInfo?, area: Box): Boolean {
+        if (native == null || cap.partial || cap.truncated) return false
+        val ref = cap.natives.indexOf(native)
+        if (ref < 0 || cap.natives.lastIndexOf(native) != ref) return false
+        if (!ProtectedPages.nativeNotificationListAllowsScroll(cap.windows, ownPackage, ref, area)) return false
+        // A small heads-up can be absent from the content tree. Only a window in front of this list can cover it.
+        return try {
+            val windows = service.windows
+            val receiver = windows.singleOrNull { it.id == native.windowId && it.type == AccessibilityWindowInfo.TYPE_SYSTEM }
+                ?: return false
+            val areaOnScreen = Rect()
+            cap.natives[ref].getBoundsInScreen(areaOnScreen)
+            if (areaOnScreen.isEmpty) return false
+            val bounds = Rect()
+            windows.none { window ->
+                window.id != receiver.id && window.type == AccessibilityWindowInfo.TYPE_SYSTEM && window.layer >= receiver.layer &&
+                    run {
+                        window.getBoundsInScreen(bounds)
+                        Rect.intersects(bounds, areaOnScreen) && cap.windows.none { it.id == window.id && it.packageName != null && it.root != null }
+                    }
+            }
+        } catch (_: Throwable) { false }
+    }
+
+    private fun notificationScrollAllowed(area: Box, native: AccessibilityNodeInfo? = null,
+                                          verifyList: Boolean = false): Boolean {
         // A shade or heads-up can appear after the capture. Check the live windows (cheap) and
         // read the tree only when a system window covers the scroll area.
         val target = Rect(area.left, area.top, area.right, area.bottom)
@@ -1359,10 +1386,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     run { window.getBoundsInScreen(bounds); Rect.intersects(bounds, target) }
             }
         } catch (_: Throwable) { true }
-        if (!covered) return true
+        if (!covered) return !verifyList
         val fresh = capture()
-        try { return !ProtectedPages.ownNotificationIn(fresh.windows, ownPackage, area) }
-        finally { fresh.recycle() }
+        try {
+            if (!verifyList && !ProtectedPages.ownNotificationIn(fresh.windows, ownPackage, area)) return true
+            return nativeNotificationListAllowsScroll(fresh, native, area)
+        } finally { fresh.recycle() }
     }
 
     private fun notificationTargetCurrent(r: Resolved): Boolean {
@@ -1572,14 +1601,16 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             refuseRuntimeSensitive(r.cap)?.let { return it }
             // l10n:keep agent screen result
             if ((r.el.packageName == ownPackage || r.cap.ownAppInFront) && !lifted.ownApp) return ActionResult(false, "这是 DSH 自己的界面，不操作。")
-            if (ProtectedPages.ownNotificationIn(r.cap.windows, ownPackage, r.el.bounds)) return ActionResult(false, OWN_NOTIFICATION)
+            val overlapsOwnRow = ProtectedPages.ownNotificationIn(r.cap.windows, ownPackage, r.el.bounds)
+            if (overlapsOwnRow && (!actuator.hasNativeScroll(r.el.scroll, r.el.horizontal, a.direction) ||
+                    !nativeNotificationListAllowsScroll(r.cap, r.node, r.el.bounds))) return ActionResult(false, OWN_NOTIFICATION)
             // Without a matching node action, scroll uses a screen gesture within these bounds.
             val sources = r.cap.windows.mapNotNull { it.packageName }.toSet()
             refuseHalted { allowed() && actionSourcesAllowed(sources) }?.let { return it }
             val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = true)
             val before = clock.count
-            val out = actuator.scroll(r.node, r.el.scroll, r.el.horizontal, r.el.bounds, r.cap.screen, a.direction, deadline) {
-                notificationScrollAllowed(r.el.bounds) && !cancelled(gen) && allowed() && actionSourcesAllowed(sources)
+            val out = actuator.scroll(r.node, r.el.scroll, r.el.horizontal, r.el.bounds, r.cap.screen, a.direction, deadline) { native ->
+                notificationScrollAllowed(r.el.bounds, native, overlapsOwnRow) && !cancelled(gen) && allowed() && actionSourcesAllowed(sources)
             }
             // l10n:keep agent screen result
             if (!out.accepted) return after(before, r.snap, gen,
