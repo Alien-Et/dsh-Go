@@ -280,9 +280,11 @@ private class ScreenSettings(private val app: Context) {
     // the old defaults 6 and 12 before anyone could choose, so those copies read as none too.
     private var seriousPerHour = prefs.getInt("serious_per_hour", 0).takeUnless { it == 6 || it == 12 } ?: 0
     private var mutedUntil = prefs.getLong("muted_until_ms", 0)
+    private var muteClearPending = false
     private var day = prefs.getString("activity_day", "")!!
     private var activities = prefs.getStringSet("activities", emptySet())!!.toSet()
     private var serious = readTimes("serious")
+    private var seriousClockCorrectionPending = false
     private var costDay = prefs.getString("cost_day", "")!!
     private var costs = runCatching { JSONObject(prefs.getString("costs", "{}")!!) }.getOrElse { JSONObject() }
     private var lastObservedAt: Long? = null
@@ -398,13 +400,27 @@ private class ScreenSettings(private val app: Context) {
 
     fun unmute() {
         val changed = synchronized(lock) {
-            if (mutedUntil <= System.currentTimeMillis()) false else {
-                mutedUntil = 0; generation++; captureGeneration++
-                prefs.edit().putLong("muted_until_ms", 0).commit()
-                true
-            }
+            if (mutedUntil == 0L && !muteClearPending) return
+            val wasMuted = mutedUntil > System.currentTimeMillis()
+            mutedUntil = 0
+            muteClearPending = !prefs.edit().putLong("muted_until_ms", 0).commit()
+            if (wasMuted) { generation++; captureGeneration++ }
+            wasMuted
         }
         if (changed) signal()
+    }
+
+    private fun recentSerious(now: Long): MutableList<Long> {
+        if (serious.any { it > now }) {
+            // The clock moved back. Keep each existing charge for at most one
+            // corrected hour, including after the next process restart.
+            serious.replaceAll { it.coerceAtMost(now) }
+            seriousClockCorrectionPending = true
+        }
+        if (seriousClockCorrectionPending) {
+            seriousClockCorrectionPending = !prefs.edit().putString("serious", serious.joinToString(",")).commit()
+        }
+        return serious.filter { it > now - 3600000 }.toMutableList()
     }
 
     /** Glances are never limited. A line ("serious") is checked against the persisted count only
@@ -412,8 +428,7 @@ private class ScreenSettings(private val app: Context) {
     fun permit(tier: String): Boolean {
         synchronized(lock) {
             if (tier == "cheap" || seriousPerHour == 0) return true
-            val now = System.currentTimeMillis()
-            if (serious.count { it > now - 3600000 } < seriousPerHour) return true
+            if (recentSerious(System.currentTimeMillis()).size < seriousPerHour) return true
             lastSilentReason = "quota"
         }
         signal()
@@ -424,11 +439,13 @@ private class ScreenSettings(private val app: Context) {
     fun shown(): Boolean = synchronized(lock) {
         if (seriousPerHour == 0) return true
         val now = System.currentTimeMillis()
-        val entries = serious.filter { it > now - 3600000 }.toMutableList()
+        val entries = recentSerious(now)
         entries.add(now)
-        // The observed line still counts in this process if saving preferences fails.
+        // The observed line still counts in this process if saving preferences fails;
+        // the next check writes the list again.
         serious = entries
         prefs.edit().putString("serious", entries.joinToString(",")).commit()
+            .also { seriousClockCorrectionPending = !it }
     }
 
     fun observed(at: Long, epoch: Long) {

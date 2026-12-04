@@ -730,7 +730,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
             .select(
               '''
       SELECT 1 FROM memory_agent_maintenance_requests a JOIN memory_requests r ON r.id=a.request_id
-      WHERE a.claim_id=? AND (r.sent_at_ms IS NOT NULL OR r.uncertain_at_ms IS NOT NULL OR r.state!='released')
+      WHERE a.claim_id=? AND r.state!='released'
       LIMIT 1
     ''',
               [claim['id']],
@@ -750,13 +750,15 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     if ((notSent || !current || finished) && claim['kind'] == 'extract') _dropBatch(claim['id'] as String);
   });
 
+  // A confirmed unsent Host preflight keeps its uncertainty timestamp for audit.
+  // Its released reservation cannot establish that this scope was examined.
   bool _agentMaintenanceEffectPossible(Row turn) =>
       _agentIds(turn['changed_cards'] as String).isNotEmpty ||
       _db
           .select(
             '''
         SELECT 1 FROM memory_agent_maintenance_requests a JOIN memory_requests r ON r.id=a.request_id
-        WHERE a.turn_id=? AND (r.sent_at_ms IS NOT NULL OR r.uncertain_at_ms IS NOT NULL) LIMIT 1
+        WHERE a.turn_id=? AND r.state!='released' AND (r.sent_at_ms IS NOT NULL OR r.uncertain_at_ms IS NOT NULL) LIMIT 1
       ''',
             [turn['id']],
           )
@@ -839,7 +841,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           .select(
             '''
         SELECT 1 FROM memory_agent_maintenance_requests a JOIN memory_requests r ON r.id=a.request_id
-        WHERE a.claim_id=? AND (r.sent_at_ms IS NOT NULL OR r.uncertain_at_ms IS NOT NULL) LIMIT 1
+        WHERE a.claim_id=? AND r.state!='released' AND (r.sent_at_ms IS NOT NULL OR r.uncertain_at_ms IS NOT NULL) LIMIT 1
       ''',
             [claim['id']],
           )

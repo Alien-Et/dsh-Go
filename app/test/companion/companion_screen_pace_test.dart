@@ -307,6 +307,40 @@ void main() {
     }
   });
 
+  test('screen repeats compare fullwidth numbers without treating a ticking clock as progress', () {
+    for (final (earlier, line, repeats) in [
+      ('这一轮构建跑完后还剩１８个失败用例。', '这一轮构建跑完后还剩１９个失败用例。', false),
+      ('这一轮构建跑完后还剩１８个失败用例。', '这一轮构建跑完后还剩18个失败用例。', true),
+      ('CPU占用１．８%。', 'CPU占用1.8%。', true),
+      ('服务器的平均占用一直显示１．８%。', '服务器的平均占用一直显示１８%。', false),
+      ('时钟显示１２：０１，队伍比分１８：１１。', '时钟显示12:02，队伍比分18:11。', true),
+      ('时钟显示１２：０１，队伍比分１８：１１。', '时钟显示１２：０２，队伍比分１８：１２。', false),
+      ('室外气温－１８°C', '室外气温-18°C', true),
+      ('室外气温－１８°C', '室外气温18°C', false),
+      ('还剩１，５项。', '还剩15项。', false),
+      ('占用．５%', '占用５%', false),
+      ('占用＋５%', '占用+5%', true),
+      ('时钟显示：１２：０１', '时钟显示：１２：０２', true),
+      ('时钟显示：１２：０１', '时钟显示12:02', true),
+      ('比分：１８：１１，比分差距拉大。', '比分：１８：１２，比分差距拉大。', false),
+      ('剩余时间是：１：１０，快点。', '剩余时间是：０：５０，快点。', false),
+      ('室外探头一直显示当前温度－．５°C', '室外探头一直显示当前温度．５°C', false),
+      ('温度－．５°C', '温度-.5°C', true),
+      ('温度＋.５°C', '温度+.5°C', true),
+      ('这一圈跑完了，时间是：1:10。', '这一圈跑完了，时间是：1:05。', false),
+      ('这一圈跑完了，时间是：１：１０。', '这一圈跑完了，时间是：１：０５。', false),
+      ('构建跑完了，18项失败。', '构建跑完了...18项失败。', true),
+      ('构建跑完了，１８项失败。', '构建跑完了．．．１８项失败。', true),
+      ('占用.5%', '占用5%', false),
+      ('还有...18项。', '还有...19项。', false),
+      ('时钟显示：１２：０１。', '时钟显示：１２：０２。', true),
+    ]) {
+      expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), repeats, reason: '$earlier → $line');
+      final pace = CompanionScreenPace()..shown(0, reading(quip: earlier), quip: true);
+      expect(pace.quipIsNew(line, now: 1000), !repeats, reason: '$earlier → $line');
+    }
+  });
+
   test('clock changes are the same observation while other numbers remain news', () {
     for (final (earlier, line) in [
       ('都1点了还不睡。', '都1点05了还不睡。'),
@@ -703,7 +737,7 @@ void main() {
     }
   });
 
-  for (final blocked in ['unchanged', 'protected', 'phone_busy']) {
+  for (final blocked in ['unchanged', 'protected', 'phone_busy', 'ocr_unavailable']) {
     testWidgets('active $blocked capture backs off, then recovers and cancels its retry', (tester) async {
       const phone = MethodChannel('dsh/phone');
       const states = MethodChannel('dsh/companion_screen/state');
@@ -714,10 +748,12 @@ void main() {
       var captures = 0;
       var app = 'test.first';
       var visionAttempts = 0;
+      final permits = <String>[];
       messenger.setMockMethodCallHandler(states, (_) async => null);
       messenger.setMockMethodCallHandler(phone, (call) async {
         final args = call.arguments as Map?;
         if (call.method == 'companionScreenState') {
+          if (args?['op'] == 'permit') permits.add(args!['tier'] as String);
           if (args?['op'] == 'resident') {
             resident = args?['active'] == true;
             generation++;
@@ -728,7 +764,13 @@ void main() {
         if (call.method == 'companionScreenSample') {
           if (args?['probe'] == true) return {'status': 'active', 'package_name': app};
           captures++;
-          return {'status': status};
+          return {
+            'status': status,
+            if (status == 'observed') ...{
+              'sample_id': 'readable', 'text': '阅读页', 'package_name': 'reader',
+              'capture_method': 'tree', 'observed_at_ms': 1000,
+            },
+          };
         }
         return null;
       });
@@ -756,6 +798,7 @@ void main() {
         await advance(60);
         expect(captures, inInclusiveRange(3, 7), reason: 'retry is bounded but still discovers recovery');
         expect(visionAttempts, captures);
+        expect(permits, isEmpty, reason: 'an unreadable sample has no model or presentation permit');
 
         // The old package is still blocked. A different package gets one fresh capture.
         final beforeSwitch = captures;
@@ -775,6 +818,9 @@ void main() {
         expect(captures, before + 1);
         await advance(2);
         expect(captures, before + 2);
+        status = 'observed';
+        await advance(2);
+        expect(permits, ['cheap'], reason: 'a readable tree can request its first glance after recovery');
         status = blocked;
         await advance(2);
         final stopped = captures;

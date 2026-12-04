@@ -6719,6 +6719,128 @@ void main() {
     expect(store.cards(), isEmpty);
   });
 
+  group('full maintenance dispatch receipts', () {
+    MemoryRow? next() => store.nextAgentMaintenance(
+      kind: 'organize',
+      offsetMinutes: 0,
+      estimateTokens: (text) => text.length,
+    );
+
+    String reserve(String turnId) => store.reserveAgentMaintenanceRequest(
+      turnId: turnId,
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      inputTokens: 100,
+      outputTokens: 10,
+    )!;
+
+    void preflight(String requestId) {
+      store.markRequestUncertain(requestId);
+      store.recordUsage(requestId, {'terminal': 'preflight_error'});
+      store.finishRequest(requestId, terminal: 'preflight_error');
+      store.finishRequest(requestId, terminal: 'not_sent');
+    }
+
+    for (final cold in [false, true]) {
+      test('a proven unsent organize can retry the same diary day after cold open=$cold', () {
+        now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+        final source = say('diary-source', '今天去公园散步了。');
+        final card = seed('喜欢步行。');
+        now += 86400000;
+        final claim = next()!;
+        final turn = store.beginAgentMaintenance(kind: 'organize', claimId: claim['id']! as String);
+        grantMaintenance(turn);
+        final turnId = turn['id']! as String;
+        final requestId = reserve(turnId);
+        preflight(requestId);
+        if (cold) {
+          reopen();
+        } else {
+          store.finishAgentMaintenance(turnId: turnId, complete: false);
+        }
+        final receipt = store.requests().single;
+        expect(receipt['state'], 'released');
+        expect(receipt['terminal'], 'not_sent');
+        expect(receipt['sent_at_ms'], isNull);
+        expect(receipt['uncertain_at_ms'], isNotNull);
+        expect(receipt['raw_usage'], {'terminal': 'preflight_error'});
+        final old = database.select('SELECT * FROM memory_agent_maintenance_claims WHERE id=?', [claim['id']]).single;
+        expect(old['state'], 'not_sent');
+        expect(jsonDecode(old['completed_scopes'] as String), isEmpty);
+        expect(actualCard(card['id']! as String)['maintenance_row_rev'], card['maintenance_row_rev']);
+        expect(store.isAgentTurnCurrent(turnId), isFalse);
+        final retry = next()!;
+        expect(retry['id'], isNot(claim['id']));
+        expect(retry['local_day'], claim['local_day']);
+        final live = store.beginAgentMaintenance(kind: 'organize', claimId: retry['id']! as String);
+        expect((live['sources'] as List<MemoryRow>).map((row) => row['id']), [source['id']]);
+        final second = reserve(live['id']! as String);
+        observed(second);
+        final diary = call(live['id']! as String, 'write-diary', 'diary', {'text': source['text'], 'source': source['id']});
+        expect(diary.applied, isTrue, reason: diary.code);
+        store.finishAgentMaintenance(turnId: live['id']! as String, complete: true);
+        expect(actualCard(diary.targetId!)['local_day'], '2026-10-01');
+        expect(store.requests().map((row) => row['id']), unorderedEquals([requestId, second]));
+        expect(next(), isNull);
+      });
+    }
+
+    for (final prior in ['sent', 'unknown', 'write']) {
+      test('a released receipt does not erase a prior $prior in its scope', () {
+        now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+        final source = say('source', '今天去看了画展。');
+        now += 86400000;
+        final claim = next()!;
+        final turn = store.beginAgentMaintenance(kind: 'organize', claimId: claim['id']! as String);
+        final turnId = turn['id']! as String;
+        if (prior == 'write') {
+          final diary = call(turnId, 'diary', 'diary', {'text': source['text'], 'source': source['id']});
+          expect(diary.applied, isTrue, reason: diary.code);
+        } else {
+          final first = reserve(turnId);
+          if (prior == 'sent') {
+            observed(first);
+          } else {
+            store.markRequestUncertain(first);
+          }
+        }
+        preflight(reserve(turnId));
+        reopen();
+        final old = database.select('SELECT * FROM memory_agent_maintenance_claims WHERE id=?', [claim['id']]).single;
+        expect(old['state'], 'interrupted');
+        expect(jsonDecode(old['completed_scopes'] as String), ['']);
+        expect(next(), isNull);
+        if (prior == 'write') expect(store.cards().single['local_day'], '2026-10-01');
+      });
+    }
+
+    test('a released role receipt keeps only the served shared scope examined', () {
+      now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+      final role = character('local:screen-organize');
+      store.setScreenMemoryEnabled(true);
+      final source = sayAs('screen:host:book', '阅读页上有一本纸质书。', role, role: 'assistant');
+      now += 86400000;
+      final claim = next()!;
+      final claimId = claim['id']! as String;
+      final shared = store.beginAgentMaintenance(kind: 'organize', claimId: claimId);
+      observed(reserve(shared['id']! as String));
+      store.finishAgentMaintenance(turnId: shared['id']! as String, complete: true);
+      final child = store.beginAgentMaintenance(kind: 'organize', claimId: claimId, characterId: role);
+      preflight(reserve(child['id']! as String));
+      store.finishAgentMaintenance(turnId: child['id']! as String, complete: false);
+      final old = database.select('SELECT * FROM memory_agent_maintenance_claims WHERE id=?', [claimId]).single;
+      expect(old['state'], 'interrupted');
+      expect(jsonDecode(old['completed_scopes'] as String), ['']);
+      expect(next(), isNull);
+      now += 86400000;
+      reopen();
+      final retry = next()!;
+      expect(retry['scope_characters'], [role]);
+      final live = store.beginAgentMaintenance(kind: 'organize', claimId: retry['id']! as String, characterId: role);
+      expect((live['sources'] as List<MemoryRow>).map((row) => row['id']), [source['id']]);
+    });
+  });
+
   test('local exact consolidation reads evidence once and only for potentially equal cards', () {
     for (final (i, text) in ['绿茶。', '红茶。', '绿茶。', '乌龙。'].indexed) {
       final turn = begin(say('tea-$i', text));
