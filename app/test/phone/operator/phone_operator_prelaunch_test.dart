@@ -227,7 +227,7 @@ void main() {
           label: 'Maps',
           package: 'org.dsh.maps',
         ), () async => PhoneOperatorStepResult(PhoneOperatorOutcome.done, PhoneOperatorScreen(after)));
-        final guarded = StreamIterator(launch.guard(source.stream, round, (_) => recorded.complete()));
+        final guarded = StreamIterator(launch.guard(source.stream, round, PhoneOperatorScreen(before), (_) => recorded.complete()));
         launch.modelSent();
         try {
           var pending = guarded.moveNext();
@@ -545,6 +545,53 @@ void main() {
         expect(result.screen.text, screen);
         expect(f.inputs.last['screens'], contains(screen));
       }
+    }
+  });
+
+  test('a buffered disappearance uses the OCR evidence in the actual pre-open model request', () async {
+    const visual = '本机文字区域（截图像素 100×100）：V 编号不是 tap 的原生 id；坐标仅供 tap_xy，仍须原有确认。文字不证明完整、安全或可点击。';
+    const ocr = '$visual\nV1 "Loading" [只读文字，未提供点击点]';
+    final page = after.replaceFirst('共 1 项', '共 1 项（歧义原文加引号）');
+    for (final requestHasOcr in [true, false]) {
+      final initial = PhoneOperatorScreen(requestHasOcr ? before : '$before\n$ocr');
+      final requestScreen = PhoneOperatorScreen(requestHasOcr ? '$before\n$ocr' : before);
+      final task = PhoneOperatorCancellation();
+      final calls = <String>[], requests = <Map>[];
+      final adapter = PhoneOperatorLegacy(
+        call: (tool, _) async {
+          calls.add(tool);
+          return PhoneOperatorToolOutput(page, openedPackage: 'org.dsh.maps');
+        },
+      );
+      final launch = PhoneOperatorPrelaunch((
+        label: 'Maps',
+        package: 'org.dsh.maps',
+      ), () => adapter.openForPlan('org.dsh.maps', initial, task, background: false));
+      final result = await runPhoneOperator(
+        goal: '打开地图，核对加载状态',
+        initialScreen: initial,
+        maxSteps: 3,
+        timeBudget: const Duration(seconds: 5),
+        cancellation: task,
+        prelaunch: launch,
+        observeForRequest: (screen, _) async =>
+            identical(screen, initial) ? PhoneOperatorStepResult(PhoneOperatorOutcome.done, requestScreen) : null,
+        execute: (_, _, _) => fail('no physical action should be requested'),
+        request: (_, input, _) async* {
+          requests.add(jsonDecode(input) as Map);
+          if (requests.length == 1) {
+            launch.modelSent();
+            yield '{"do":"open","app":"Maps","expect":{"gone":{"text":"Loading"}}}\n{"handoff":"已核对"}\n';
+          } else {
+            yield '{"handoff":"加载状态待核实"}\n';
+          }
+        },
+      );
+      expect((requests.first['screens'] as List).last, requestScreen.text);
+      expect(result.reason, requestHasOcr ? '加载状态待核实' : '已核对');
+      expect(requests, hasLength(requestHasOcr ? 2 : 1));
+      expect(calls, ['openPackage']);
+      expect(result.confirmedActions, ['open']);
     }
   });
 

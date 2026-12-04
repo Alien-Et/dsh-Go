@@ -183,8 +183,8 @@ class PhoneOperatorLegacy {
           return PhoneOperatorStepResult(
             PhoneOperatorOutcome.done,
             frame,
-            openExpectationMet: (condition) {
-              final baseline = before is _Frame ? before : _Frame.parse(before.text);
+            openExpectationMet: (condition, requestScreen) {
+              final baseline = requestScreen is _Frame ? requestScreen : _Frame.parse(requestScreen.text);
               if (baseline == null || baseline.id.startsWith('b') != background) return false;
               try {
                 return _matches(condition, frame, baseline, openedPackage: package);

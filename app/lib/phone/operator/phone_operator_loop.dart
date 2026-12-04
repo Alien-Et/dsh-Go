@@ -92,7 +92,7 @@ class PhoneOperatorStepResult {
   final bool replanAfterOpen;
 
   /// Verify a buffered OPEN condition against this same native launch receipt.
-  final bool Function(Map<String, Object?>)? openExpectationMet;
+  final bool Function(Map<String, Object?>, PhoneOperatorScreen requestScreen)? openExpectationMet;
 
   /// The native receipt confirmed this action before a stop took precedence.
   final bool actionConfirmed;
@@ -230,6 +230,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
           }
           if (interrupted() case final reason?) return handoff(reason);
         }
+        final requestScreen = context.current;
         final stream = request(phoneOperatorRules, context.takeModelInput(openingApp: launch?.app.package), round);
         final plan = parsePhoneOperatorStream(
           stream,
@@ -239,7 +240,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
         commands = StreamIterator(
           launch == null
               ? plan
-              : launch.guard(plan, round, (result) {
+              : launch.guard(plan, round, requestScreen, (result) {
                   context.warnings.addAll(result.warnings);
                   // OPEN reuses the launch baseline if it could not observe a new screen.
                   final reusedBaseline = identical(result.screen, initialScreen) && !result.withholdCollected;

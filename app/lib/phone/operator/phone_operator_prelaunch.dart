@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'phone_operator_context.dart';
 import 'phone_operator_loop.dart';
 import 'phone_operator_plan.dart';
 
@@ -111,6 +112,7 @@ class PhoneOperatorPrelaunch {
   Stream<PhoneOperatorCommand> guard(
     Stream<PhoneOperatorCommand> stream,
     PhoneOperatorCancellation round,
+    PhoneOperatorScreen requestScreen,
     void Function(PhoneOperatorStepResult) record,
   ) async* {
     final commands = StreamIterator(stream);
@@ -150,7 +152,7 @@ class PhoneOperatorPrelaunch {
           final json = command.json;
           if (!first || json['app'] != app.package && json['app'] != app.label) return;
           final condition = json['expect'] as Map<String, Object?>?;
-          if (condition != null && result.openExpectationMet?.call(condition) != true) return;
+          if (condition != null && result.openExpectationMet?.call(condition, requestScreen) != true) return;
           // The attested native open already ran. Only its verified tail is eligible for dispatch.
         } else {
           yield command;
