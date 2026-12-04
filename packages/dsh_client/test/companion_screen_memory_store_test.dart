@@ -128,6 +128,40 @@ void main() {
     expect(store.messages().single['extraction_state'], 'done');
   });
 
+  for (final (detail, retained) in [
+    ('字幕「这段用时1.5秒！」', false),
+    ('对白“这段用时1.5秒？”', false),
+    ('对白"这段用时1.5秒!"', false),
+    ('片名《「这段用时1.5秒！」》', true),
+    ('对白“这段用时1.50秒！”', true),
+    ('对白“这段用时1.5秒以上！”', true),
+  ]) {
+    test('forgetting a quoted screen sentence after reopening the archive: $detail', () {
+      const fact = '这段用时1.5秒。';
+      final original = say('user:host:timing', fact, role: 'user');
+      final turn = store.beginAgentTurn(
+        messageId: original['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+      );
+      final card = write(turn, 'save-timing', 'remember', {'collection': 'our_story', 'text': fact});
+      expect(card.applied, isTrue);
+      store.closeAgentTurn(turn['id']! as String);
+      const spoken = '这场比赛真好看。';
+      final screen = store.submitMessage(
+        id: 'screen:host:race', sessionId: 'light:screen', role: 'assistant', text: spoken,
+        characterId: character, saidAtUtc: ++now, offsetMinutes: 480, screenSaw: detail, screenAppLabel: '比赛直播',
+      );
+      store.deleteCard(id: card.targetId!, expectedRowRev: 1);
+      store.close();
+      open();
+      final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+      expect(sources.single['id'], screen['id']);
+      expect(sources.single['text'], spoken);
+      expect(sources.single['screen_app_label'], '比赛直播');
+      expect(sources.single['screen_saw'], retained ? detail : null);
+      expect(store.messages().singleWhere((row) => row['id'] == screen['id'])['screen_saw'], detail);
+    });
+  }
+
   test('an immediate real reply retains the prior screen line after its own extraction finished', () {
     say('screen:host:before', '这一集到这里就结束啦。');
     final earlier = begin(claim(), role: character);
