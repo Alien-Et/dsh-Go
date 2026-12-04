@@ -1354,7 +1354,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         Build.VERSION.SDK_INT in 34..37 && runCatching { service.clearCache() }.getOrDefault(false)
 
     private fun nativeNotificationListAllowsScroll(cap: Capture, native: AccessibilityNodeInfo?, area: Box): Boolean {
-        if (native == null || cap.partial || cap.truncated) return false
+        if (native == null || !cap.targetComplete || cap.partial || cap.truncated) return false
         val ref = cap.natives.indexOf(native)
         if (ref < 0 || cap.natives.lastIndexOf(native) != ref) return false
         if (!ProtectedPages.nativeNotificationListAllowsScroll(cap.windows, ownPackage, ref, area)) return false
@@ -1396,6 +1396,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         var treeCacheCleared = false
         val fresh = capture(onCacheStatus = { treeCacheCleared = it })
         try {
+            // System UI may contain a notification that this capture did not reach.
+            if (!fresh.targetComplete && fresh.windows.any { it.packageName == ProtectedPages.SYSTEM_UI }) return false
             if (!verifyList && !ProtectedPages.ownNotificationIn(fresh.windows, ownPackage, area)) return true
             return liveWindows && treeCacheCleared && nativeNotificationListAllowsScroll(fresh, native, area)
         } finally { fresh.recycle() }
