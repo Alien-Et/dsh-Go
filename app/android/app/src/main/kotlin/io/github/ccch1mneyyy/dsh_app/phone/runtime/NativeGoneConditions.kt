@@ -8,7 +8,7 @@ internal object NativeGoneConditions {
                       val scope: Origin?)
 
     fun capture(selector: PlanSelector, frame: RuntimeFrame): Origin? {
-        if (frame.snapshot.hidden) return null
+        if (frame.snapshot.hidden || frame.mayOmitScope(selector)) return null
         val native = frame.formatted.nativeRead ?: return null
         val literal = selector as? PlanSelector.Literal ?: return null
         val effective = literal.bound ?: literal
@@ -24,6 +24,7 @@ internal object NativeGoneConditions {
     }
 
     fun gone(origin: Origin, current: RuntimeFrame): Boolean {
+        if (origin.scope != null && current.mayOmitTargetWindows) return false
         val native = current.formatted.nativeRead ?: return false
         if (PhoneSelector.resolve(origin.selector, current.formatted,
                 complete = current.complete && current.targetComplete && current.formatted.hidden == 0) != SelectorResolution.NotFound) return false
@@ -49,6 +50,7 @@ internal object NativeGoneConditions {
         val origins = mutableMapOf<PlanSelector, List<Origin>>()
 
         fun remember(selector: PlanSelector, frame: RuntimeFrame, replaceComplete: Boolean = true) {
+            if (frame.mayOmitScope(selector)) return
             val origin = capture(selector, frame)
             val complete = replaceComplete && frame.complete && frame.formatted.hidden == 0 && !frame.snapshot.hidden
             if (origin != null) {
