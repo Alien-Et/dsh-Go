@@ -283,7 +283,10 @@ class PhoneRuntimeCoreTest {
                     else -> null
                 }
                 var nativeCapture: RuntimeFrame? = null
-                if (reference != null && id != null) {
+                var selectedFingerprint: String? = null
+                if (request?.nativeReference != null && id != null) {
+                    if (reference == null || reference.issuer !== this || reference.screenId != action.screenId)
+                        return ActionResult(false, "reference not issued for screen")
                     val (fresh, matched) = nativeSelection(reference, id)
                     val found = (matched as? DispatchTargetMatch.Result.Found)?.target
                         ?: return nativeRefusal(fresh, matched)
@@ -300,13 +303,17 @@ class PhoneRuntimeCoreTest {
                         return ActionResult(false, "not admitted", fresh.snapshot)
                     request.onDispatchTargetObserved?.invoke(actual)
                     if (!reference.allowed()) return ActionResult(false, "reference revoked")
-                    nativeSelections += found.fingerprint
+                    selectedFingerprint = found.fingerprint
                 }
                 // Model the native action's existing capture independently of the diagnostic consumer.
                 val observed = nativeCapture ?: dispatchCapture?.invoke()
                 waiting.current()?.request?.onExistingDispatchCapture?.invoke(observed)
                 if (reportDispatchObservation) waiting.current()?.request?.onDispatchObservation?.invoke(observed)
                 waiting.current()?.request?.onBeforeDispatch?.let { it(runtimeBaseline()) }
+                if (selectedFingerprint != null) {
+                    if (!checkNotNull(reference).allowed()) return ActionResult(false, "reference revoked")
+                    nativeSelections += selectedFingerprint
+                }
                 actions += action
                 time.addAndGet(5)
                 afterAcknowledgement?.invoke(waiting.current()?.request)
