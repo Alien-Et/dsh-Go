@@ -883,11 +883,15 @@ class CompanionMemoryStore {
         JOIN memory_events e ON e.seq=m.event_seq WHERE m.id=?
       ''', [id]);
       if (rows.isEmpty || rows.single['source_rev'] != expectedSourceRev) throw _conflict;
-      final pendingRevision = rows.single['extraction_state'] == 'pending';
+      final skippedAtCutoff = rows.single['extraction_state'] == 'skipped' &&
+          rows.single['extraction_reason'] == 'history_cutoff';
+      final pendingRevision = rows.single['extraction_state'] == 'pending' ||
+          (skippedAtCutoff && expectedSourceRev > 1 && _db.select('''
+            SELECT 1 FROM memory_events WHERE state='superseded' AND reason='edited_to_excluded'
+              AND message_id=? AND source_rev=? LIMIT 1
+          ''', [id, expectedSourceRev - 1]).isNotEmpty);
       final equivalentText = normalizeMemoryText(rows.single['text'] as String) == normalizeMemoryText(text);
-      final retiredRevision = rows.single['extraction_state'] == 'skipped' &&
-          rows.single['extraction_reason'] == 'history_cutoff' &&
-          equivalentText;
+      final retiredRevision = skippedAtCutoff && !pendingRevision && equivalentText;
       final previous = Map<String, Object?>.from(rows.single)
         ..remove('extraction_state')
         ..remove('extraction_reason')
@@ -904,9 +908,16 @@ class CompanionMemoryStore {
           WHERE message_id=? AND direct_source_rev=?
         ''', [expectedSourceRev + 1, id, expectedSourceRev]);
       }
-      _db.execute("UPDATE memory_events SET state='superseded', reason='edited' WHERE message_id=? AND source_rev=?", [
-        id,
-        expectedSourceRev,
+      final excluded = [
+        for (final fact in (jsonDecode(rows.single['excluded_facts'] as String) as List).cast<MemoryRow>())
+          if (_excludedFactSpans(text, fact['text'] as String).isNotEmpty) fact,
+      ];
+      final fullyExcluded = excluded.isNotEmpty &&
+          _remainingSourceQuotes(text, excluded.map((fact) => fact['text'] as String)).isEmpty;
+      // Keep the pending origin of an empty edit, without reopening a source
+      // that was already retired when the user made the edit.
+      _db.execute("UPDATE memory_events SET state='superseded', reason=? WHERE seq=?", [
+        pendingRevision && fullyExcluded ? 'edited_to_excluded' : 'edited', previous['event_seq'],
       ]);
       _db.execute('UPDATE memory_messages SET text=?,source_rev=source_rev+1,event_seq=?,edited_at_utc=? WHERE id=?', [
         text,
@@ -914,10 +925,6 @@ class CompanionMemoryStore {
         at,
         id,
       ]);
-      final excluded = [
-        for (final fact in (jsonDecode(rows.single['excluded_facts'] as String) as List).cast<MemoryRow>())
-          if (_excludedFactSpans(text, fact['text'] as String).isNotEmpty) fact,
-      ];
       _queueMessage(
         id,
         sequence,
@@ -926,8 +933,7 @@ class CompanionMemoryStore {
         scope: previous['scope'] as String,
         firstSeq: previous['first_seq'] as int,
         pendingRevision: pendingRevision,
-        retiredRevision: retiredRevision ||
-            (excluded.isNotEmpty && _remainingSourceQuotes(text, excluded.map((fact) => fact['text'] as String)).isEmpty),
+        retiredRevision: retiredRevision || fullyExcluded,
         excludedFacts: jsonEncode(excluded),
         at: at,
       );
@@ -1784,15 +1790,35 @@ class CompanionMemoryStore {
     }
 
     final body = normalizeMemoryText(word.replaceFirst(RegExp(r'[。.!！?？]+$'), ''));
-    if (body == word || body.isEmpty || RegExp(r'[，,。;；]|\.(?!\d)').hasMatch(body)) return;
+    if (body == word || body.isEmpty || RegExp(r'[。;；]|\.(?!\d)').hasMatch(body)) return;
     // Match both *outside* edges of each candidate. An internal ! in a title
     // belongs to the literal. Newlines delimit clauses even beside whitespace.
     const boundary = r'(?:[，,。;；!！?？\r\n]|\.(?!\d))';
     const space = r'[^\S\r\n]';
     final literal = body.split(' ').map(RegExp.escape).join('$space+');
     final clause = RegExp('(?:^|$boundary)$space*(?=($literal)$space*(?:$boundary|\$))');
+    final titleStarts = <int>[];
+    Int32List? titleDepth;
+    for (final bracket in RegExp('[《》]').allMatches(folded)) {
+      if (bracket[0] == '《') {
+        titleStarts.add(bracket.end);
+      } else if (titleStarts.isNotEmpty) {
+        final depth = titleDepth ??= Int32List(folded.length + 1);
+        depth[titleStarts.removeLast()]++;
+        depth[bracket.end]--;
+      }
+    }
+    if (titleDepth != null) {
+      for (var i = 1; i < titleDepth.length; i++) {
+        titleDepth[i] += titleDepth[i - 1];
+      }
+    }
     for (final match in clause.allMatches(folded)) {
-      yield (start: match.end, end: match.end + match.group(1)!.length);
+      final start = match.end, end = start + match.group(1)!.length;
+      // Marks inside paired book-title brackets remain literal text. A whole
+      // title can still be matched by its outside sentence boundaries.
+      if (titleDepth != null && (titleDepth[start] != 0 || titleDepth[end] != 0)) continue;
+      yield (start: start, end: end);
     }
   }
 
