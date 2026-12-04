@@ -52,17 +52,37 @@ class PhoneOperatorElement {
     return false;
   }
 
-  static final _legacyInputEnd = RegExp(r'…"(?: (?:已聚焦|不可用)(?: · (?:已聚焦|不可用))*)?$');
+  static final _legacyInputEnd = RegExp(r'"(?: (?:已聚焦(?: · 不可用)?|不可用))?$');
 
-  static bool _clippedLegacyInput(String body) {
-    final end = _legacyInputEnd.firstMatch(body);
-    if (end == null) return false;
-    // Legacy ScreenFormat capped the value before adding unescaped quotes and states.
-    for (final length in [nativeLabelCap - 1, nativeLabelCap]) {
-      final opening = end.start - length - 1;
-      if (opening >= 0 && body.startsWith(' "', opening)) return true;
+  // In old screens a space followed by a quote can open the value or belong
+  // to the label. A fragment must fit one field at every possible opening.
+  static String? _legacyInputEvidence(String body, int end, String? fragment) {
+    final separator = body.indexOf(' · ');
+    final limit = separator >= 0 && separator < end ? separator : end;
+    final visible = body.substring(0, limit);
+    final first = fragment == null ? -1 : visible.indexOf(fragment);
+    final last = fragment == null ? -1 : visible.lastIndexOf(fragment);
+    var fits = true;
+    var finalOpening = -1, commonLabelEnd = -1;
+    for (var opening = 0; opening < end && opening <= nativeLabelCap + 1; opening++) {
+      if (body[opening] != '"' || opening > 0 && body[opening - 1] != ' ') continue;
+      final length = end - opening - 1;
+      if (length <= 0 || length > nativeLabelCap || body[opening + 1] == ' ' || body[end - 1] == ' ') continue;
+      final labelEnd = opening == 0 ? 0 : opening - 1;
+      if ((length == nativeLabelCap || length == nativeLabelCap - 1) && body[end - 1] == '…' ||
+          (labelEnd == nativeLabelCap || labelEnd == nativeLabelCap - 1) && body[labelEnd - 1] == '…') {
+        return null;
+      }
+      if (commonLabelEnd < 0) commonLabelEnd = labelEnd;
+      finalOpening = opening;
+      if (fragment != null && !(first >= 0 && first + fragment.length <= labelEnd || last > opening)) fits = false;
     }
-    return false;
+    if (finalOpening < 0) return null;
+    if (fragment != null) return fits ? fragment : '';
+    // A full-row citation needs some genuine visible text. The suffix after
+    // the last possible opening is inside the value under every split.
+    if (limit > finalOpening + 1) return body.substring(finalOpening + 1, limit);
+    return body.substring(0, commonLabelEnd < limit ? commonLabelEnd : limit);
   }
 
   PhoneOperatorElement(this.id, this.role, this.label, this.value, this.focused, this.risky);
@@ -79,6 +99,7 @@ class PhoneOperatorElement {
     String source, {
     required bool background,
     required bool quoted,
+    String? fragment,
     List<(String, String)>? quotedFields,
   }) {
     final line = source.trim();
@@ -107,7 +128,20 @@ class PhoneOperatorElement {
         // The clipped label may precede a short, app-provided state description.
         final rawLabel = row.firstMatch(content)?[5] ?? '';
         if (_clippedLegacyLabel(label) || _clippedLegacyLabel(rawLabel)) return null;
-        if (element.role == '输入框' && _clippedLegacyInput(rawLabel)) return null;
+        if (element.role == '输入框' && element.value == null && rawLabel.contains('"')) {
+          final prefix = _input.firstMatch(rawLabel);
+          if (prefix == null) return null;
+          final maxLength = nativeLabelCap * 2 + ' "" 已聚焦 · 不可用'.length;
+          if (rawLabel.length - prefix.end > maxLength) return null;
+          final body = rawLabel.substring(prefix.end);
+          final end = _legacyInputEnd.firstMatch(body);
+          if (end != null) {
+            final confirmed = _legacyInputEvidence(body, end.start, fragment);
+            if (confirmed == null) return null;
+            if (confirmed.isNotEmpty) fields.add(confirmed);
+            continue;
+          }
+        }
         if (label.startsWith('· ')) label = '';
         final separator = label.indexOf(' · ');
         if (separator >= 0) label = label.substring(0, separator);

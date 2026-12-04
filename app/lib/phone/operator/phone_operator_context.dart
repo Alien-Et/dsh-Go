@@ -89,6 +89,7 @@ class PhoneOperatorScreen {
       row,
       background: text.startsWith('屏幕 b'),
       quoted: _quoted,
+      fragment: quote,
       quotedFields: quotedFields,
     );
     if (fields == null) return false;
