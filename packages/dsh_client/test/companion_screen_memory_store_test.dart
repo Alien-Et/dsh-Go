@@ -140,6 +140,11 @@ void main() {
     ('对白。', '“欢迎！”对白', true),
     ('事实。', '"欢迎！"事实！"再见！"', true),
     ('事实。', '字幕“她说「事实！」。”', false),
+    ('新品上市。', '15"新品上市！"有赠品！"', true),
+    ('有赠品。', '15"新品上市！"有赠品！"', false),
+    ('事实。', '６"屏幕字幕"事实！"', false),
+    ('事实。', '"型号22"的屏幕上写着"事实！"', false),
+    ('事实。', '上一行的引号未闭合"\n下一行显示"事实！"', false),
   ]) {
     test('forgetting a quoted screen sentence after reopening the archive: $detail', () {
       final original = say('user:host:timing', fact, role: 'user');
