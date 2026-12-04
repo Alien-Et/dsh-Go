@@ -145,6 +145,7 @@ class PhoneTaskObservations(private val tasks: PhoneTasks) {
             }
             return committed
         }
+        override fun returnedObservationContext(screenId: String): Any? = observationContext(screenId, recent = true)
         override fun nativeReference(screenId: String, allowed: () -> Boolean): NativeReference? {
             current()
             val original = observationContext(screenId, recent = true) ?: return null

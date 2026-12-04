@@ -90,7 +90,7 @@ class PhoneCore(
     /** The screen of the last screen-based call, for `handoff`. */
     @Volatile private var lastScreen: PhoneScreen = PhoneScreen.MAIN
     private class SeenFrame(val owner: PhoneTasks.Owner, val driver: PhoneDriver, val id: String,
-                            val frame: RuntimeFrame?, val previous: RuntimeFrame? = null) {
+                            val frame: RuntimeFrame?, val previous: RuntimeFrame? = null, val context: Any? = null) {
         fun belongsTo(value: PhoneTasks.Owner) = owner.taskId == value.taskId && owner.lifecycle == value.lifecycle
         fun frames() = listOfNotNull(frame, previous)
         fun contains(value: String) = id == value || previous?.snapshot?.id == value
@@ -2002,13 +2002,17 @@ class PhoneCore(
         if (!readable) {
             forgetFrames(owner, driver.screen, driver = driver)
         } else {
-            val previousId = synchronized(runtimeFrames) {
-                publishedFrames[driver.screen]?.takeIf { it.belongsTo(owner) }?.let {
-                    if (it.id == snapshot.id) it.previous?.snapshot?.id else it.id
-                }
+            val published = synchronized(runtimeFrames) {
+                publishedFrames[driver.screen]?.takeIf { it.belongsTo(owner) }
             }
-            // The owned driver's memory view verifies the physical driver and strips old visual targets.
-            val previous = previousId?.let(driver::runtimeFrame)
+            val previousId = published?.let { if (it.id == snapshot.id) it.previous?.snapshot?.id else it.id }
+            // A returned frame can lack native storage. Retain its evidence only in the same live
+            // owner/driver context; a replacement with a reused id must never borrow these facts.
+            val sameContext = previousId != null && published?.context != null &&
+                driver.returnedObservationContext(previousId) === published.context
+            val previous = previousId?.takeIf { sameContext }?.let { id ->
+                driver.runtimeFrame(id) ?: published?.frames()?.firstOrNull { it.snapshot.id == id }?.let(::nativeReferenceFrame)
+            }
             val previousReadable = previous == null || !previous.snapshot.hidden && safety.checkReadSources(policy,
                 previous.snapshot.readPackages + listOfNotNull(previous.snapshot.packageName)) == null
             if (!previousReadable) {
@@ -2023,6 +2027,20 @@ class PhoneCore(
         return shown
     }
 
+    /** Metadata fallback for a delivered native id: no OCR, image, coordinate or focus capability. */
+    private fun nativeReferenceFrame(frame: RuntimeFrame): RuntimeFrame {
+        val visual = frame.formatted.elements.filter { it.coordinate != null || it.ocrText != null }
+        val native = frame.formatted.elements - visual.toSet()
+        val visualKeys = visual.map { it.key }.toSet()
+        val visualObservations = visual.map { it.observationKey }.toSet()
+        return frame.copy(snapshot = frame.snapshot.copy(text = "", image = null, imageMime = null,
+            focus = null, imageReadPackages = emptySet()),
+            formatted = io.github.ccch1mneyyy.dsh_app.phone.a11y.FormattedScreen("", native,
+                frame.formatted.textNodes, frame.formatted.poorTree, frame.formatted.keys - visualKeys,
+                frame.formatted.hidden),
+            observationKeys = frame.observationKeys.filterNot { it in visualObservations })
+    }
+
     /** Only the exact final visible capture can advance the caller's two-screen native window. */
     private fun commitReturnedObservation(owner: PhoneTasks.Owner, snapshot: ScreenSnapshot) {
         if (snapshot.hidden) return
@@ -2033,11 +2051,12 @@ class PhoneCore(
         // Driver locks may also be held by dispatch; never enter them under Tasks or the Core cache lock.
         // Preserve delivered evidence even when no native grant can be retained; the next id binding must refuse it explicitly.
         entry.driver.commitReturnedObservation(snapshot.id)
+        val context = entry.driver.returnedObservationContext(snapshot.id)
         tasks.runIfCurrent(owner) {
             synchronized(runtimeFrames) {
                 if (runtimeFrames[screen] === entry) {
                     publishedFrames[screen] = SeenFrame(owner, entry.driver, snapshot.id,
-                        entry.frame?.copy(snapshot = snapshot), entry.previous)
+                        entry.frame?.copy(snapshot = snapshot), entry.previous, context)
                     observedScreen = owner to screen
                 }
             }

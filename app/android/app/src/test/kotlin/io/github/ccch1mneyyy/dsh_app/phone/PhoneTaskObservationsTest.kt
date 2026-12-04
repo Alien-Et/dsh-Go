@@ -532,6 +532,7 @@ class PhoneTaskObservationsTest {
             "runtimeFrame(String)",
             "forgetObservations()",
             "commitReturnedObservation(String)",
+            "returnedObservationContext(String)",
             "nativeReference(String,Function0)",
             "runtimeBaseline()",
             "withRuntimeWait(RuntimeWait,Function0)",

@@ -115,14 +115,17 @@ class PhoneRecentObservationsTest {
         val bound = PhoneTaskObservations(tasks).bind(physical, owner(tasks))
         bound.observeReturned(false, false)
         assertNotNull(bound.nativeReference("s1") { true })
+        val context = checkNotNull(bound.returnedObservationContext("s1"))
         physical.nativeCommitAvailable = false
         for (number in 2..3) {
             physical.observationId = "s$number"
             val snapshot = bound.observe(false, false)
             assertTrue(bound.commitReturnedObservation(snapshot.id))
             assertNull(bound.nativeReference(snapshot.id) { true })
+            assertSame(context, bound.returnedObservationContext(snapshot.id))
         }
         assertNull(bound.target("s1", 1))
+        assertNull(bound.returnedObservationContext("s1"))
         assertNull(bound.nativeReference("s1") { true })
         assertFalse(bound.perform(PhoneAction.Tap("s1", 1)).ok)
         assertEquals(0, physical.actions)
@@ -163,10 +166,12 @@ class PhoneRecentObservationsTest {
                 assertNotNull(alias.runtimeFrame(second)) // Local condition evidence is still available.
                 assertNull(alias.target(second, 1)) // A wait scope alone grants no private action id.
                 assertNull(alias.nativeReference(second) { true })
+                assertNull(alias.returnedObservationContext(second))
                 alias.withRuntimeWait(privateWait.copy(allowPrivateTargets = true)) {
                     assertNotNull(alias.target(second, 1))
                     assertTrue(alias.perform(PhoneAction.Tap(second, 1)).ok)
                     assertNull(alias.nativeReference(second) { true })
+                    assertNull(alias.returnedObservationContext(second))
                 }
                 physical.observationId = third; physical.runtime = runtimeFrame(third)
                 // A nested wait also supplies no evidence of model delivery.
@@ -263,6 +268,7 @@ class PhoneRecentObservationsTest {
             bound.observeReturned(false, false)
             physical.observationId = "s2"
             bound.observeReturned(false, false)
+            val originalContext = checkNotNull(bound.returnedObservationContext("s2"))
             val replacement = if (replaceDriver) Driver() else physical
             if (!replaceDriver) { tasks.stop("retired"); tasks.clearStop(); tasks.begin() }
             val next = ledger.bind(replacement, checkNotNull(tasks.activeOwner()))
@@ -270,6 +276,10 @@ class PhoneRecentObservationsTest {
                 assertNull(next.target(id, 1))
                 assertFalse(next.perform(PhoneAction.Tap(id, 1)).ok)
             }
+            replacement.observationId = "s1"
+            next.observeReturned(false, false)
+            assertNotSame(originalContext, next.returnedObservationContext("s1"))
+            assertNull(bound.returnedObservationContext("s1"))
             replacement.observationId = "s3"
             next.observeReturned(false, false)
             assertNull(next.target("s2", 1))

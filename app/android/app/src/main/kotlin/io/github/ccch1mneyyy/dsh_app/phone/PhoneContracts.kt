@@ -208,6 +208,9 @@ interface PhoneDriver {
     /** Commits exactly the observation included in the caller's result. Memory only; no new capture. */
     fun commitReturnedObservation(screenId: String): Boolean = true
 
+    /** Opaque task/driver context for a recently delivered id; this is never a native action grant. */
+    fun returnedObservationContext(screenId: String): Any? = null
+
     /** Revokes this task binding's returned ids and visual scope after a read refusal. Memory only. */
     fun forgetObservations() {}
 

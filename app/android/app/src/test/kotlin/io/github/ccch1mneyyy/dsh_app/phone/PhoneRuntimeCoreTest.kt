@@ -2734,21 +2734,28 @@ class PhoneRuntimeCoreTest {
     }
 
     @Test fun aDeliveredFrameWithoutNativeStorageStillRefusesOptionalNumberedActions() {
-        for (optional in listOf(false, true)) Fixture().use { f ->
-            f.main.nativeCommitAvailable = false
-            val shown = f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
-            assertTrue(shown.text.contains("[1]"))
-            assertNull(f.ledger.bind(f.main, checkNotNull(f.tasks.activeOwner())).nativeReference("s1") { true })
-            val result = f.run(mapOf("do" to "tap", "on" to mapOf("screen" to "s1", "id" to 1), "optional" to optional),
-                mapOf("do" to "key", "key" to "back"))
-            assertEquals("denied", result["outcome"])
-            assertEquals(1, result["stopped_at"])
-            assertEquals(1, steps(result).size)
-            assertEquals(false, steps(result).single()["skipped"] ?: false)
-            assertTrue(f.lastOutput!!.text.contains("编号授权已不可用"))
-            assertTrue(f.actions.isEmpty())
-            assertEquals(2, f.main.reads)
-        }
+        for (screen in PhoneScreen.entries) for (previous in listOf(false, true))
+            for (optional in listOf(false, true)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                driver.keepRecentRuntime = true
+                val read = mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false)
+                if (previous) f.core.call(PhoneToolCatalog.SCREEN, read)
+                driver.nativeCommitAvailable = false
+                val shown = f.core.call(PhoneToolCatalog.SCREEN, read)
+                val target = checkNotNull(driver.latest).snapshot.id
+                assertTrue(shown.text.contains("[1]"))
+                if (previous) f.core.call(PhoneToolCatalog.SCREEN, read)
+                assertNull(f.ledger.bind(driver, checkNotNull(f.tasks.activeOwner())).nativeReference(target) { true })
+                val result = f.runOn(screen, mapOf("do" to "tap", "on" to mapOf("screen" to target, "id" to 1), "optional" to optional),
+                    mapOf("do" to "key", "key" to "back"))
+                assertEquals("$screen previous=$previous optional=$optional", "denied", result["outcome"])
+                assertEquals(1, result["stopped_at"])
+                assertEquals(1, steps(result).size)
+                assertEquals(false, steps(result).single()["skipped"] ?: false)
+                assertTrue(f.lastOutput!!.text.contains("编号授权已不可用"))
+                assertTrue(f.actions.isEmpty())
+                assertEquals(if (previous) 4 else 2, driver.reads)
+            }
     }
 
     @Test fun aBoundNativeIdUsesOriginalMultiplicityAndCoverageWithoutOrdinalSubstitution() {
@@ -2862,7 +2869,8 @@ class PhoneRuntimeCoreTest {
     }
 
     @Test fun thePreviousCoreFrameDoesNotRetainAnOcrActionId() {
-        Fixture().use { f ->
+        for (nativeStorage in listOf(false, true)) Fixture().use { f ->
+            f.main.nativeCommitAvailable = nativeStorage
             f.main.keepRecentRuntime = true
             f.main.localOcr = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(
                 LocalOcrResult.Line("Continue", 20, 40, 100, 60))), 400, 800,
