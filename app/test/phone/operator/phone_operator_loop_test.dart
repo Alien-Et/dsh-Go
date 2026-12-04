@@ -147,10 +147,14 @@ void main() {
           return Stream.value('${jsonEncode(command)}\n{"done":true,"evidence_rows":["[1] 文本 Completed"]}\n');
         },
       );
-      final confirmed = const {'verified', 'missing-expect', 'already-met'}.contains(mode);
+      final confirmed = const {'verified', 'missing-expect'}.contains(mode);
       expect(result.completed, confirmed, reason: mode);
       expect(nativeCalls, 1);
       expect(requests, 1);
+      if (mode == 'already-met') {
+        expect(result.confirmedActions, ['tap']);
+        expect(result.reason, contains('效果未核实'));
+      }
       if (confirmed) expect(result.evidence, ['  [2] 文本 Completed']);
       if (mode == 'protected') expect(result.screen.text, isEmpty);
       if (!confirmed) expect(result.evidence, isEmpty);
