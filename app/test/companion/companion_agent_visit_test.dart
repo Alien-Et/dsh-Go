@@ -321,6 +321,7 @@ class _FirstScreenVisit {
     String? Function()? screenStatus,
     int? snapshotLimit,
     Future<void> Function()? beforeHistory,
+    int Function()? historyStatus,
   }) async {
     final writes = <Map<String, Object?>>[];
     final preparations = <Map<String, Object?>>[];
@@ -339,6 +340,12 @@ class _FirstScreenVisit {
         final query = Map<String, Object?>.from(args['request']! as Map);
         historyReads.add(query);
         await beforeHistory?.call();
+        final status = historyStatus?.call() ?? 200;
+        if (status != 200) {
+          request.response.statusCode = status;
+          await request.response.close();
+          return;
+        }
         final session = (query['address']! as Map)['sessionId']! as String;
         final through = query['throughSeq']! as int;
         final before = query['beforeSeq'] as int? ?? through + 1;
@@ -6983,6 +6990,65 @@ void main() {
       }
     }, _Loopback()),
   );
+
+  for (final resumed in [false, true]) {
+    test(
+      'a replacement follow rechecks bound screen receipts before the next full prompt (resumed: $resumed)',
+      () => HttpOverrides.runWithHttpOverrides(() async {
+        const session = 'first-screen-session';
+        var historyAvailable = true;
+        final fixture = await _FirstScreenVisit.open(
+          commitScreenLines: true, snapshotLimit: 2, historyStatus: () => historyAvailable ? 200 : 503,
+        );
+        fixture.bindings.binding = const CompanionBinding(session);
+        final retained = fixture.screen(1, _now - 2000, host: session);
+        final lost = fixture.screen(2, _now - 1000, host: session);
+        for (final row in [retained, lost]) {
+          fixture.peer.journal(session, 'assistant/message', {
+            'turn': 0, 'step': 0, 'saidAtUtc': row['said_at_utc'],
+            'message': {'id': row['id'], 'role': 'assistant',
+              'content': [{'type': 'text', 'text': row['text']}], 'source': {'kind': 'model'}},
+          });
+        }
+        await fixture.visit.attachment.submit('这两句我都听到了。');
+        expect(fixture.writes, isEmpty);
+
+        // Reopen the same session and bridge from its durable records. Keep the
+        // same sequence bounds so neither a cursor nor the bridge id reveals loss.
+        final chat = fixture.visit.container.read(chatProvider(session).notifier);
+        fixture.peer.journal(session, 'session/title', {'title': 'Before reopening'});
+        await _until(() => fixture.visit.container.read(chatProvider(session)).title == 'Before reopening');
+        final log = fixture.peer.records[session]!;
+        log.last = {...log.last, 'data': {'title': 'After reopening'}};
+        log[1] = {...log[1], 'type': 'session/title', 'data': {'title': 'Recovered session'}};
+        if (resumed) {
+          fixture.peer.resumeFollow(session);
+          await _until(() => fixture.visit.container.read(chatProvider(session)).title == 'After reopening');
+          expect(chat.events.whereType<AssistantMessageEvent>().any((event) => event.message.id == lost['id']), isTrue,
+              reason: 'the room retains loaded UI history outside an automatic follow tail');
+        } else {
+          expect(await chat.resync(), isTrue);
+        }
+        historyAvailable = false;
+        final fresh = fixture.screen(3, _now, host: session);
+        fixture.screen(4, _now, host: 'another-session');
+        await fixture.visit.attachment.submit('旧页还在加载。');
+        expect(fixture.writes.map((line) => line['id']), [fresh['id']],
+            reason: 'keep the first attempt for a new local line; the old receipt is still uncertain');
+        expect(fixture.peer.prompts, hasLength(2));
+
+        historyAvailable = true;
+        await fixture.visit.attachment.submit('现在说说第二句。');
+        expect(fixture.writes.map((line) => line['id']), [fresh['id'], lost['id']]);
+        expect(fixture.writes.last['text'], lost['text']);
+        expect(fixture.writes.last['saidAtUtc'], lost['said_at_utc']);
+        await fixture.visit.attachment.submit('然后呢？');
+        expect(fixture.writes, hasLength(2));
+        expect(fixture.peer.prompts, hasLength(4));
+        expect(fixture.visit.ui.failures, isEmpty);
+      }, _Loopback()),
+    );
+  }
 
   test(
     'cancelling an older screen receipt lookup never starts the replay or waiting prompt',
