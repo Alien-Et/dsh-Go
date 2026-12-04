@@ -210,14 +210,7 @@ class BackgroundDisplayTest {
             admitUse = { action -> action(); true },
             channelProvider = { error("response validation must not start a connection") },
         )
-        BackgroundDisplay::class.java.getDeclaredField("lastScreenId").apply {
-            isAccessible = true
-            set(display, "b7")
-        }
-        BackgroundDisplay::class.java.getDeclaredField("lastElements").apply {
-            isAccessible = true
-            set(display, listOf(Element(1, "按钮", "确定", Region.MIDDLE)))
-        }
+        setNativeScreens(display, "b7")
         return display
     }
 
