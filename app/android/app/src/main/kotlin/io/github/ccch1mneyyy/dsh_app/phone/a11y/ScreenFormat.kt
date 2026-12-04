@@ -267,7 +267,7 @@ object ScreenFormat {
                 for (source in item.directSources)
                     nativeRead.value(checkNotNull(nativeIds[source]), observedOwnValue(source))
                 item.labelSource?.takeUnless { it === item.node }?.let { source ->
-                    nativeRead.value(checkNotNull(nativeIds[source]), observedOwnValue(source, labelOnly = true))
+                    observedLabelValue(source)?.let { value -> nativeRead.value(checkNotNull(nativeIds[source]), value) }
                 }
             }
         }
@@ -419,13 +419,19 @@ object ScreenFormat {
 
     private fun actionable(n: UiNode) = n.clickable || n.longClickable || n.checkable
 
-    private fun observedOwnValue(node: UiNode, secret: Boolean = false, labelOnly: Boolean = false): NativeReadObservation.Value {
+    private fun observedLabelValue(node: UiNode): NativeReadObservation.Value? {
+        if (node.editable) return null
+        val text = clean(node.text)
+        if (node.password && text != null) return null
+        val label = text ?: clean(node.desc) ?: clean(node.hint) ?: idTail(node.viewId) ?: return null
+        return NativeReadObservation.Value("main-absorbed-label-v1", NativeReadObservation.digestFields(listOf(label)))
+    }
+
+    private fun observedOwnValue(node: UiNode, secret: Boolean = false): NativeReadObservation.Value {
         // Direct facts stay separate from values assembled from a possibly incomplete subtree.
         // Use the existing masking and exclude secret input contents before computing a digest.
         val privateText = node.password || secret || SensitiveWords.secretHit(node.hint, node.desc,
             node.viewId.takeIf { node.editable }) != null
-        if (labelOnly) return NativeReadObservation.Value("main-absorbed-label-v1", NativeReadObservation.digestFields(
-            listOf((clean(node.text) ?: clean(node.desc) ?: clean(node.hint) ?: idTail(node.viewId)).takeUnless { privateText })))
         return NativeReadObservation.Value("main-own-v1", NativeReadObservation.digestFields(listOf(
             if (privateText) null else clean(node.text), clean(node.desc), clean(node.hint),
             node.clickable, node.longClickable, node.editable, node.scrollable, node.checkable,
