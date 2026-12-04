@@ -121,13 +121,13 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
     fun testCollectingKeepsItsRowsAndPagesWhenAnInternalScrollMeetsTheDeadline() {
         val f = Fixture()
         try {
-            f.openList()
+            f.openList(label = "")
             f.respond = { request -> f.ack(request).apply {
                 when (request.getString(Proto.OP)) {
                     Proto.OP_OBSERVE -> {
                         putInt(Proto.COUNT, 2)
                         putStringArray(Proto.A_ROLE, arrayOf("列表", "文本"))
-                        putStringArray(Proto.A_LABEL, arrayOf("rows", "row-one"))
+                        putStringArray(Proto.A_LABEL, arrayOf("", "row-one"))
                         putIntArray(Proto.A_FLAGS, intArrayOf(Proto.FLAG_SCROLLABLE, 0))
                         putIntArray(Proto.A_INDENT, intArrayOf(0, 1))
                         putBoolean(Proto.TREE_COMPLETE, true)
@@ -516,7 +516,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             } finally { respond = peerReply }
         }
 
-        fun openList() = openFrame("列表", "rows", Proto.FLAG_SCROLLABLE, "android.widget.ListView")
+        fun openList(label: String = "rows") = openFrame("列表", label, Proto.FLAG_SCROLLABLE, "android.widget.ListView")
 
         private fun openFrame(role: String, label: String, flags: Int, className: String): String {
             assertTrue(display.open(target).ok)
@@ -534,7 +534,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                 putIntArray(Proto.A_WINDOW_ID, intArrayOf(1))
                 putIntArray(Proto.A_NATIVE_BOUNDS, bounds)
                 putIntArray(Proto.A_CHECKED, intArrayOf(-1))
-                putStringArray(Proto.A_LABEL_HASH, arrayOf(label))
+                putStringArray(Proto.A_LABEL_HASH, arrayOf(BackgroundTree.labelHash(label, "", false, false, false)))
                 putIntArray(Proto.A_MATCH_COUNT, intArrayOf(1))
                 putStringArray(Proto.A_CLASS_NAME, arrayOf(className))
                 if (request.containsKey(Proto.OBSERVE_TARGET_VERSION)) {
