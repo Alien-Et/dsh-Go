@@ -127,8 +127,9 @@ class _Frame extends PhoneOperatorScreen {
               .nonNulls
               .every((row) {
                 final element = elements[int.parse(row[4]!) - 1];
+                final body = element.label.isEmpty ? element.role : '${element.role} ${element.label}';
                 return element.role.isNotEmpty &&
-                    row[5] == '${element.role} ${element.label}' &&
+                    row[5] == body &&
                     !RegExp(r'（| @\[|…$|["\r\n]').hasMatch(element.label);
               });
 
