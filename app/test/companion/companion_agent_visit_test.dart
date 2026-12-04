@@ -2525,6 +2525,8 @@ void main() {
     expect(await visit.agent.observeScreen(context: {
       'type': 'screen_observation', 'observed_at_ms': _now, 'capture_method': 'tree',
       'app_label': '星河视频', 'package_name': 'test.video', 'text': '第八集灯塔闪了三次。', 'saw': saw,
+      // The detail belongs to the classifier's quip, so the aside keeps it only when it says that quip.
+      'quip': said,
     }, isCurrentObservation: () async => true), isTrue);
     final original = visit.memory.store.messages().single;
     expect(original['text'], said);
