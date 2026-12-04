@@ -1235,7 +1235,7 @@ class PhoneCore(
                             beforeTap = captured?.takeIf { current(owner) && !it.snapshot.hidden &&
                                 readRefusal(it.snapshot, env.policies()) == null }
                         }, onExistingDispatchCapture = null,
-                        onLocalAction = null, fullResultScreen = true)) {
+                        onLocalAction = null, fullResultScreen = true, preparingInput = true)) {
                         act(PhoneToolCatalog.TAP, Args(mapOf("screen" to sid, "id" to id)), scope, owner,
                             deadline = deadline, selectedDriver = { driver },
                             dispatchTargetAdmission = { targetAdmission = it }, dispatchTargetAuthorization = { targetAuthorization = it },
