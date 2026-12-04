@@ -161,6 +161,51 @@ void main() {
     });
   }
 
+  for (final edit in ['pin', 'keywords']) {
+    test('a resumed single-source creation preserves an intervening $edit', () {
+      final source = show('screen::edited-card', character);
+      final singular = {'source': source};
+      final plural = {'sources': [source]};
+      final before = edit == 'pin' ? singular : plural;
+      final after = edit == 'pin' ? plural : singular;
+      final fact = {'collection': 'our_story', 'kind': 'episode', 'text': firstFact, 'keywords': ['雨衣']};
+      CompanionAgentMemoryResult apply(String turn, String call, MemoryRow input) =>
+          store.applyAgentMemoryTool(turnId: turn, callId: call, toolName: 'remember', input: input);
+
+      final created = apply(start(character), 'original', {...fact, ...before});
+      expect(created.applied, isTrue, reason: created.code);
+      reopen();
+      final cardId = created.targetId!;
+      final revision = store.cards().single['row_rev'] as int;
+      if (edit == 'pin') {
+        store.setPinned(id: cardId, expectedRowRev: revision, pinned: true);
+      } else {
+        store.saveManual(
+          CompanionMemory(id: cardId, text: firstFact, kind: 'episode', keywords: ['企鹅']),
+          expectedRowRev: revision, currentValueChange: false, realityKnown: true,
+        );
+      }
+      reopen();
+
+      final retry = start(character);
+      final replayed = apply(retry, 'retry', {...fact, ...after});
+      expect(replayed.applied, isTrue, reason: replayed.code);
+      expect(replayed.changedCardIds, isEmpty);
+      expect(replayed.targetId, isNull);
+      expect(store.cards().single['id'], cardId);
+      expect(store.cards().single['pinned'], edit == 'pin');
+      expect(store.cards().single['keywords'], [edit == 'pin' ? '雨衣' : '企鹅']);
+      // A new creation can coincide with the owner's edited card.
+      final distinct = apply(retry, 'new-creation', {...fact, ...after, 'keywords': ['企鹅']});
+      expect(distinct.changedCardIds, hasLength(1));
+      expect(distinct.targetId, isNot(cardId));
+      store.finishAgentMaintenance(turnId: retry, complete: true);
+      reopen();
+      expect(store.cards(), hasLength(2));
+      expect(store.messages().single['extraction_state'], 'done');
+    });
+  }
+
   for (final action in ['edit', 'delete']) {
     test('retry after an owner $action keeps their decision and accepts independent evidence', () {
       final source = show('screen::episode', character);
