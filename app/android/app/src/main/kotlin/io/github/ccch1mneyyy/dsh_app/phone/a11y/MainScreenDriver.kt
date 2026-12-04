@@ -102,9 +102,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private val shotClock = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private val lock = Any()
     private val runtimeWaits = RuntimeDriverWait()
-    @Volatile private var latest: Snapshot? = null
-    /** Published native metadata only; older image, OCR and focus grants are never retained here. */
-    @Volatile private var numberedScreens: List<Snapshot> = emptyList()
+    private val publications = MainScreenPublications<Snapshot>()
+    private val latest: Snapshot? get() = publications.latest
     private val visual = MainVisualState(Any())
     private val focusLock = Any()
     private var focusCandidate: FocusCandidate? = null
@@ -112,7 +111,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /** Bumped by [abort] (stop, screen off): loops and waits started before it give up. */
-    @Volatile private var abortGen = 0L
+    private val abortGen: Long get() = publications.generation
 
     private class Snapshot(
         val id: String,
@@ -160,7 +159,13 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         shooter.close()
     }
 
-    fun abort() { abortGen++; numberedScreens = emptyList(); visual.invalidate(); clearFocusCandidate() }
+    fun abort() {
+        synchronized(publications) {
+            publications.abort()
+            visual.invalidate()
+        }
+        clearFocusCandidate()
+    }
 
     /** Main thread, so it runs ahead of any coordinate start queued behind the event. */
     fun windowChanged() { visual.windowChanged(); clearFocusCandidate() }
@@ -178,7 +183,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         // l10n:keep agent screen result
         keyguard.isKeyguardLocked -> Availability(false, "手机已锁屏。请用户解锁后再继续。", AppStrings.get(service, R.string.phone_availability_locked))
         else -> Availability(true)
-    }).also { if (!it.ok) { numberedScreens = emptyList(); visual.invalidate(); clearFocusCandidate() } }
+    }).also { if (!it.ok) abort() }
 
     override fun foregroundPackage(): String? {
         if (!availability().ok) return null
@@ -229,16 +234,16 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     override fun commitReturnedObservation(screenId: String): Boolean = synchronized(lock) {
         if (!published()) return false
         val snap = latest?.takeIf { it.id == screenId && !it.hidden } ?: return false
-        numberedScreens = listOf(nativeSnapshot(snap)) + numberedScreens.filter { it.id != screenId }.take(1)
-        true
+        publications.deliver(screenId, snap, nativeSnapshot(snap))
     }
 
     override fun nativeReference(screenId: String, allowed: () -> Boolean): NativeReference? = synchronized(lock) {
-        val generation = abortGen
         if (!published() || !allowed()) return null
-        // Issue only from the ordinary two-screen window, never renew a retained run reference.
-        val snap = numberedScreens.firstOrNull { it.id == screenId } ?: return null
-        NativeSnapshotReference(this, generation, snap, allowed)
+        // Read the source and its generation together; abort may run on the UI thread.
+        synchronized(publications) {
+            val snap = publications.returned(screenId) ?: return null
+            NativeSnapshotReference(this, abortGen, snap, allowed)
+        }
     }
 
     override fun runtimeFrame(screenId: String): RuntimeFrame? {
@@ -316,6 +321,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     /** Renders the final retained capture through the same OCR/privacy path as an ordinary read. */
     private fun observeCaptured(cap: Capture, detail: Boolean, image: Boolean, automaticImage: Boolean,
                                 start: Long, generation: Long): ScreenSnapshot {
+        if (cancelled(generation)) throw InterruptedException()
         val snap = publish(cap, detail)
         val publicImage = image || automaticImage && snap.screen.poorTree
         val text = StringBuilder(snap.screen.text)
@@ -400,6 +406,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             }
         }
         if (snap.screen.poorTree) text.append("\n").append(formatted?.text ?: LocalOcrBoundary.message(localText))
+        if (cancelled(generation)) throw InterruptedException()
         return ScreenSnapshot(snap.id, text.toString(), snap.appLabel, snap.packageName, secure, snap.screen.poorTree, bytes, mime,
             readPackages = snap.readPackages, focus = snap.focus,
             imageReadPackages = imageReadPackages, hidden = snap.hidden)
@@ -449,7 +456,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         if (snap.hidden || snap.unreadable || cap.partial || cap.truncated ||
             unavailable(cap) || !published()) return
         val revision = focusRevision
-        val gen = abortGen
+        val gen = cap.driverGeneration ?: return
         val candidate = try {
             val el = snap.screen.elements.filter { it.kind == ElementKind.INPUT &&
                 cap.native(it.ref)?.isFocused == true }.singleOrNull() ?: return
@@ -2126,13 +2133,14 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     } == true
 
     private fun capture(timeoutMs: Long = CAPTURE_MS, typed: Boolean = false): Capture {
+        val generation = abortGen
         val imageTransitions = visual.transitions()
         val transitions = imageTransitions.takeIf { typed }
         val events = if (typed) clock.count else null
         // Cache invalidation is a qualification input, not an assertion of an atomic WMS snapshot.
         val fresh = Build.VERSION.SDK_INT in 34..37 && runCatching { service.clearCache() }.getOrDefault(false)
         try {
-            return TreeCapture.capture(service, screenBox(), ownPackage, timeoutMs, transitions.takeIf { fresh }, events.takeIf { fresh }, imageTransitions).also { cap ->
+            return TreeCapture.capture(service, screenBox(), ownPackage, timeoutMs, transitions.takeIf { fresh }, events.takeIf { fresh }, imageTransitions, generation).also { cap ->
                 runtimeWaits.current()?.recordNodes(cap.visitedNodes.toLong())
                 val window = cap.windows.singleOrNull()
                 val titles = cap.windows.mapNotNull { it.title } + ProtectedPages.titleTexts(window?.root, cap.screen.height)
@@ -2140,9 +2148,21 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     !cap.ownAppInFront && !cap.systemInFront && cap.keyboardShown == false &&
                     !unavailable(cap) && secretFieldBounds(cap.windows).isEmpty() &&
                     !ProtectedPages.isProtected(cap.packageName, titles)
-                visual.observed(if (known) cap.visualWindowId else null, if (known) cap.packageName else null)
+                val current = synchronized(publications) {
+                    if (generation != abortGen) false else {
+                        visual.observed(if (known) cap.visualWindowId else null, if (known) cap.packageName else null)
+                        true
+                    }
+                }
+                if (!current) {
+                    cap.recycle()
+                    throw InterruptedException()
+                }
             }
-        } catch (e: Throwable) { visual.observed(null, null); throw e }
+        } catch (e: Throwable) {
+            synchronized(publications) { if (generation == abortGen) visual.observed(null, null) }
+            throw e
+        }
     }
 
     private fun visualEvidence(cap: Capture): MainVisualEvidence? = cap.windows.singleOrNull()?.let {
@@ -2266,7 +2286,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (forAction) return null
         }
         val current = latest?.takeIf { it.id == screenId }
-        val native = numberedScreens.firstOrNull { it.id == screenId }
+        val native = publications.returned(screenId)
         if (native != null) return current ?: native
         return current.takeIf { !forAction || runtimeWaits.current()?.request?.allowPrivateTargets == true }
     }
@@ -2275,9 +2295,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private fun publish(cap: Capture, detail: Boolean): Snapshot {
         val id = "${PhoneScreen.MAIN.prefix}${counter.incrementAndGet()}"
         val snap = formatCapture(cap, detail, id)
-        latest = snap
+        synchronized(publications) {
+            if (!publications.publish(cap.driverGeneration, snap)) throw InterruptedException()
+            visual.publish(id)
+        }
         replaceFocusCandidate(cap, snap)
-        visual.publish(id)
         return snap
     }
 
@@ -2301,9 +2323,6 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     // l10n:keep agent screen result
     private fun blank(reason: String): ScreenSnapshot {
-        numberedScreens = emptyList()
-        clearFocusCandidate()
-        visual.invalidate()
         return ScreenSnapshot("${PhoneScreen.MAIN.prefix}0", "屏幕读不到：$reason", null, null) // l10n:keep agent screen result
     }
 
