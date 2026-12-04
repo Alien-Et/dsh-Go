@@ -3426,6 +3426,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   void _openScreen() {
     final screen = ref.read(companionAlwaysOnOwnerProvider).screen;
     unawaited(screen.refresh());
+    final lifecycle = AppLifecycleListener(onResume: () => unawaited(screen.refresh()));
     // Read only while watching is on; a failure then shows as no memory switch.
     final memory = _openMemory()..ignore();
     unawaited(
@@ -3618,7 +3619,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             );
           },
         ),
-      ),
+      ).whenComplete(lifecycle.dispose),
     );
   }
 
