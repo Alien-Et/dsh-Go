@@ -193,21 +193,34 @@ void main() {
     expect(pace.quipIsNew(line), isTrue, reason: 'elapsed time, not a presentation count, ends the window');
   });
 
+  test('generic prefixes do not turn scores or ratios into clock times', () {
+    for (final (earlier, line) in [
+      ('现在1:10，落后不少。', '现在2:10，落后不少。'),
+      ('已经1:10，比分还没追上。', '已经2:10，比分还没追上。'),
+      ('都1:10了，分差拉大了。', '都2:10了，分差拉大了。'),
+      ('现在1:10，比例差距太大。', '现在2:10，比例差距太大。'),
+    ]) {
+      expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), isFalse, reason: '$earlier → $line');
+      final pace = CompanionScreenPace()..shown(0, reading(quip: earlier), quip: true);
+      expect(pace.quipIsNew(line, now: 1000), isTrue, reason: '$earlier → $line');
+    }
+  });
+
   test('clock changes are the same observation while other numbers remain news', () {
     for (final (earlier, line) in [
       ('都1点了还不睡。', '都1点05了还不睡。'),
       ('都1点钟了还不睡。', '都1点05了还不睡。'),
-      ('都1点了还不睡。', '都01:05了还不睡。'),
+      ('凌晨1点了还不睡。', '凌晨01:05了还不睡。'),
       ('都一点了还不睡。', '都一点零五分了还不睡。'),
       ('都二十三点了还不睡。', '都零点零五分了还不睡。'),
-      ('已经23:59了，该休息了。', '已经00:01了，该休息了。'),
+      ('时间已经23:59了，该休息了。', '时间已经00:01了，该休息了。'),
       ('现在9点半，窗外真亮。', '现在10点一刻，窗外真亮。'),
-      ('现在12：01：04，服务器还剩18个失败。', '现在12:02:05，服务器还剩18个失败。'),
+      ('时钟显示12：01：04，服务器还剩18个失败。', '时钟显示12:02:05，服务器还剩18个失败。'),
     ]) {
       expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), isTrue, reason: '$earlier → $line');
     }
     for (final (earlier, line) in [
-      ('现在12:01，服务器还剩18个失败。', '现在12:02，服务器还剩1个失败。'),
+      ('时钟显示12:01，服务器还剩18个失败。', '时钟显示12:02，服务器还剩1个失败。'),
       ('CPU占用1.8%。', 'CPU占用18%。'),
       ('还剩1分钟就结束。', '还剩5分钟就结束。'),
       ('第1点建议很实用。', '第2点建议很实用。'),
