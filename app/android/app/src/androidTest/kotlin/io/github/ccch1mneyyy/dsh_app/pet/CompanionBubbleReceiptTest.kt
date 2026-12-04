@@ -2,7 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.pet
 
 import android.os.SystemClock
 import android.test.InstrumentationTestCase
-import io.flutter.FlutterInjector
+import io.flutter.embedding.engine.loader.ApplicationInfoLoader
 import java.util.concurrent.FutureTask
 
 /** Run on an unlocked test emulator with the app's overlay permission enabled. */
@@ -25,7 +25,9 @@ class CompanionBubbleReceiptTest : InstrumentationTestCase() {
     override fun setUp() {
         super.setUp()
         onMain {
-            PetOverlay.init(instrumentation.targetContext) { FlutterInjector.instance().flutterLoader().getLookupKeyForAsset(it) }
+            val context = instrumentation.targetContext
+            val assets = ApplicationInfoLoader.load(context).flutterAssetsDir
+            PetOverlay.init(context) { "$assets/$it" }
             PetOverlay.companionMode(true, "Companion")
             PetOverlay.push(mapOf("packId" to "whale-girl", "active" to true, "reduceMotion" to true))
         }
