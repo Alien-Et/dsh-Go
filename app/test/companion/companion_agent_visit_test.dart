@@ -284,14 +284,15 @@ class _RestartScreenBinding extends CompanionSessions {
 // Binding creation/deletion and Host turns are controlled ports. The public
 // Agent, ChatController, source SQLite queries and screen-line HTTP are real.
 class _FirstScreenBinding extends CompanionSessions {
+  bool loadSavedBindings = false;
   CompanionBinding? binding;
   String? replacement;
   Future<void> Function()? beforeEnsure;
   int ensures = 0;
   @override
-  Map<String, CompanionBinding> build() => const {};
+  Map<String, CompanionBinding> build() => loadSavedBindings ? super.build() : const {};
   @override
-  CompanionBinding? ofCharacter(HostRef host, String? sourceKey) => binding;
+  CompanionBinding? ofCharacter(HostRef host, String? sourceKey) => loadSavedBindings ? super.ofCharacter(host, sourceKey) : binding;
   @override
   Future<CompanionBinding> ensureForCharacter(String? sourceKey, {
     String? memoryArchiveId, int? memoryControlRevision, int? memoryHistoryAfterSeq, String? replaceSessionId, String? requireSessionId,
@@ -317,6 +318,7 @@ class _FirstScreenVisit {
     Future<int> Function()? receipt,
     Future<int> Function()? prepareReceipt,
     bool contextSupported = true,
+    bool loadSavedBindings = false,
     bool commitScreenLines = false,
     String? Function()? screenStatus,
     int? snapshotLimit,
@@ -408,7 +410,7 @@ class _FirstScreenVisit {
     });
     peer = CompanionSessionPeer(DshConnection(Uri.parse('http://127.0.0.1:${server.port}')), snapshotLimit: snapshotLimit);
     addTearDown(peer.closeAll);
-    final bindings = _FirstScreenBinding();
+    final bindings = _FirstScreenBinding()..loadSavedBindings = loadSavedBindings;
     final visit = await _Visit.open([], connection: HostConnection(client: peer, isLocal: true), sessions: bindings);
     visit.attachment.updateCharacter(
       const CompanionCharacter(name: '伙伴'),
@@ -6066,6 +6068,29 @@ void main() {
       expect(store.messages().single['text'], source['text']);
       expect(visit.attachment.preparing, isFalse);
     });
+  }
+
+  for (final sharedRoom in [false, true]) {
+    test('saved host bindings select legacy screen speech on a real input (shared: $sharedRoom)',
+        () => HttpOverrides.runWithHttpOverrides(() async {
+      const room = 'first-screen-session';
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString('companion_sessions', jsonEncode({
+        'local:local': const CompanionBinding(room).toJson(),
+        'ssh:restored-fixture': CompanionBinding(sharedRoom ? room : 'another-room').toJson(),
+      }));
+      final fixture = await _FirstScreenVisit.open(loadSavedBindings: true);
+      await fixture.bindings.ready;
+      expect(fixture.bindings.ofCharacter(HostRef.local, companionBundledCharacterKey)?.sessionId, room);
+      expect(fixture.bindings.ofCharacter(const HostRef.ssh('restored-fixture'), companionBundledCharacterKey)?.sessionId,
+          sharedRoom ? room : 'another-room');
+      final earlier = fixture.screen(1, _now - 1000, host: room);
+      expect(fixture.writes, isEmpty);
+      await fixture.visit.attachment.submit('接着聊。');
+      expect(fixture.peer.prompts.single.session, room);
+      expect(fixture.writes.map((row) => row['id']), sharedRoom ? isEmpty : [earlier['id']]);
+      expect(fixture.visit.memory.store.messages().any((row) => row['id'] == earlier['id']), isTrue);
+    }, _Loopback()));
   }
 
   test(
