@@ -1343,15 +1343,19 @@ class PhoneInterpreterTest {
     }
 
     @Test fun partialFinalActionKeepsItsReceiptWhenAnEarlierCollectionHadTheSameText() {
-        val list = UiNode(scrollable = true, className = "android.widget.ListView", bounds = bounds,
-            children = listOf(button("item")))
+        fun listItem(label: String) = UiNode(className = "android.widget.ListView", viewId = "entries", scrollable = true,
+            bounds = bounds, rawChildCount = 1, subtreeReadComplete = true, children = listOf(UiNode(className = "android.widget.Button", text = label, clickable = true,
+                    bounds = Box(20, 20, 300, 65), subtreeReadComplete = true)))
         val receipt = "same visible text"
-        val host = Host(frame(complete = false, nodes = listOf(list))).apply {
+        val host = Host(frame(complete = false, nodes = listOf(listItem("absent")))).apply {
+            nextFrames.add(frame("s2", complete = false, nodes = listOf(listItem("item"))))
+            nextFrames.add(frame("s3", complete = false, nodes = listOf(listItem("item"))))
             collection = receipt
             dispatchMessage = receipt
         }
         val result = execute(host, PlanStep(PlanAction.Collect(PlanSelector.Literal(role = "list"), 3)),
-            PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK)), tap("absent", optional = true))
+            PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK)), PlanStep(PlanAction.Tap(PlanSelector.Literal(text = "absent",
+                within = PlanSelector.Literal(viewId = "entries"))), optional = true))
         assertEquals(PlanOutcome.STOPPED, result.outcome)
         assertEquals(receipt, result.steps.first().output)
         assertTrue(result.steps.last().skipped)
