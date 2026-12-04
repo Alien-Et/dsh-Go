@@ -132,6 +132,7 @@ class PhoneOperatorBridge {
       final expectAction = targetSensitivity ? '敏感或风险不明的 tap、提交操作' : '每次 tap'; // l10n:keep model protocol
       final legacy = PhoneOperatorLegacy(
         supportsRun: args['supportsRun'] == true && args['runResultVersion'] is int && args['runResultVersion'] == 1,
+        supportsVerificationWait: args['supportsVerificationWait'] == true,
         call: (name, arguments) async {
           if (task.isCancelled) throw StateError('operator invocation was cancelled');
           final output = _output(
@@ -172,11 +173,13 @@ class PhoneOperatorBridge {
           return {'text': '目标：$goal\n停在：$reason\n最后确认的屏幕：\n$observation', 'isError': false}; // l10n:keep
         }
         if (task.isCancelled) return stoppedHandoff();
-        final app = phoneLaunchApp(goal, apps.text);
-        if (app != null) {
+        final selection = phoneLaunchSelection(goal, apps.text);
+        if (selection != null) {
+          final app = selection.app;
           launch = PhoneOperatorPrelaunch(
             app,
             () => trackStep('open', () => legacy.openForPlan(app.package, start.screen, task, background: background)),
+            installedApps: selection.installed,
           );
         }
       }
@@ -298,6 +301,7 @@ class PhoneOperatorBridge {
       postScreenConfirmed: raw['postScreenConfirmed'] == true,
       readRestricted: raw['readRestricted'] == true,
       sensitiveWriteAcknowledged: raw['sensitiveWriteAcknowledged'] == true,
+      writeNotDispatched: raw['writeNotDispatched'] == true,
       targetSensitive: targetSensitivity && raw['targetSensitive'] is bool ? raw['targetSensitive'] as bool : null,
       expectMetAtDispatch: raw['expectMetAtDispatch'] is bool ? raw['expectMetAtDispatch'] as bool : null,
       image: raw['image'] as Uint8List?,
