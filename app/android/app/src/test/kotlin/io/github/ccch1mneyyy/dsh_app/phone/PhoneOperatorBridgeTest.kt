@@ -1796,19 +1796,26 @@ class PhoneOperatorBridgeTest {
         reply.get(3, TimeUnit.SECONDS)
     }
 
-    @Test fun ordinaryNativeActionsHonorOnlyAnOutstandingOperatorConsent() {
+    private fun directWriteForm(screen: PhoneScreen): ScreenSnapshot {
         policies = PhonePolicies(confirmMode = ConfirmMode.ALWAYS)
-        val driver = drivers.getValue(PhoneScreen.MAIN)
+        val id = "${screen.prefix}1"
+        val driver = drivers.getValue(screen)
         driver.tapLabel = "发送"
         val box = Box(0, 0, 400, 800)
-        val form = ScreenFormat.format(ScreenInput("s1", "Example", "example.app", 400, 800, false,
+        val form = ScreenFormat.format(ScreenInput(id, "Example", "example.app", 400, 800, false,
             listOf(UiWindow(1, WindowKind.APP, "example.app", null, box, UiNode(bounds = box, children = listOf(
                 UiNode(ref = 1, className = "android.widget.Button", text = "发送", clickable = true, bounds = Box(0, 0, 200, 60)),
                 UiNode(ref = 2, className = "android.widget.EditText", hint = "Note", editable = true, bounds = Box(0, 100, 200, 160)),
             ))))))
-        val before = ScreenSnapshot("s1", form.text, "Example", "example.app")
+        val before = ScreenSnapshot(id, form.text, "Example", "example.app")
         driver.collectFrame = RuntimeFrame(before, form, form.elements.map { it.observationKey }, true)
         driver.observation = before
+        return before
+    }
+
+    @Test fun ordinaryNativeActionsHonorOnlyAnOutstandingOperatorConsent() {
+        directWriteForm(PhoneScreen.MAIN)
+        val driver = drivers.getValue(PhoneScreen.MAIN)
         fun direct(name: String, args: Map<String, Any?>) = sessions.run(sessions.admit(caller), name, args)
         assertFalse(direct("screen", emptyMap()).isError)
         val task = sessions.all().single { it.sessionId == caller.sessionId }.tasks
@@ -1848,6 +1855,41 @@ class PhoneOperatorBridgeTest {
         assertFalse(direct("tap", literal).isError)
         assertEquals(3, actions.get())
         assertEquals(4, confirms.get())
+    }
+
+    @Test fun confirmedSingletonRunSettlesOnlyTheMainWrite() = settleDirectRun(PhoneScreen.MAIN)
+    @Test fun confirmedSingletonRunSettlesOnlyTheBackgroundWrite() = settleDirectRun(PhoneScreen.BACKGROUND)
+
+    private fun settleDirectRun(screen: PhoneScreen) {
+        val frame = directWriteForm(screen)
+        val read = mapOf("do" to "read")
+        fun run(vararg steps: Map<String, Any?>) = sessions.run(sessions.admit(caller), "run",
+            mapOf("screen" to screen.name.lowercase(), "steps" to steps.toList()))
+        assertFalse(run(read).isError)
+        val task = sessions.all().single { it.sessionId == caller.sessionId }.tasks
+        val owner = checkNotNull(task.activeOwner())
+        val tap = mapOf("do" to "tap", "on" to mapOf("text" to "发送"))
+        val submit = mapOf("do" to "type", "on" to mapOf("role" to "input"), "text" to "fixture", "submit" to true)
+        actionResult = ActionResult(true, "done", frame)
+        for (write in listOf(tap, submit)) {
+            val prompts = confirms.get()
+            val start = actions.get()
+            task.operatorRetry(owner).apply {
+                needsConfirmation("example.app", "发送")
+                enterDriver()
+                conclude(verified = false, uncertain = true)
+            }
+            decision = Decision.ALLOW_ONCE
+            assertFalse(run(read).isError)
+            assertFalse(run(write, read).isError)
+            assertTrue(task.operatorRetry(owner).needsConfirmation("example.app", "发送"))
+            assertFalse(run(write).isError)
+            assertFalse(task.operatorRetry(owner).needsConfirmation("example.app", "发送"))
+            decision = Decision.DENY
+            assertFalse(run(write).isError)
+            assertEquals(prompts + 2, confirms.get())
+            assertEquals(start + 3, actions.get())
+        }
     }
 
     @Test fun aCompletedStoppedWriteFromAnOlderDriverMayAlreadyHaveHadAnEffect() = stoppedWriteEvidence(false)
