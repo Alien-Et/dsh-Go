@@ -131,6 +131,8 @@ class PhoneCore(
         /** One collection batch and its attached screen were authorized together. */
         val readPolicy: PhonePolicies? = null,
         val sensitiveWriteAcknowledged: Boolean = false,
+        /** Successful native TYPE on its actual route; this neither confirms submit nor the page effect. */
+        val acknowledgedInputOn: PhoneScreen? = null,
         val candidates: List<PlanCandidate> = emptyList(),
     )
 
@@ -548,6 +550,8 @@ class PhoneCore(
         return ToolOutput(text, visible.error, image, if (image != null) visible.screen.imageMime else null).also {
             it.nativePlanResult = visible.planResult
             it.sensitiveWriteAcknowledged = owner != null && ownerCurrent && visible.sensitiveWriteAcknowledged
+            if (name == PhoneToolCatalog.RUN && owner != null && ownerCurrent && visible.error)
+                it.partialInputAcknowledgedOn = visible.acknowledgedInputOn
             it.nativeInterjections = interjections
             if (name == PhoneToolCatalog.OPEN) it.openedPackage = visible.openedPackage
             if (!visible.error && owner != null && current(owner)) it.focusObservation = visible.screen?.focus
@@ -1473,8 +1477,15 @@ class PhoneCore(
                 })
             }
         }
+        var partialInputOn: PhoneScreen? = null
         val result = PhoneInterpreter(host, ::updateProgress) { parts ->
-            lastOut?.takeIf { it.text in parts }?.let { rememberReceipt(it, input = it.inputPackage != null) }
+            lastOut?.takeIf { it.text.isNotEmpty() && it.text in parts }?.let { out ->
+                rememberReceipt(out, input = out.inputPackage != null)
+                // This callback covers only the partial final page. Use the same receipt that
+                // can already publish the source-filtered, text-free input acknowledgement.
+                if (!out.error && out.inputPackage != null && out.acknowledgementSources != null)
+                    partialInputOn = out.acknowledgedInputOn
+            }
             joinReceipts(parts)
         }.run(plan, ::remaining, legacy).let { raw ->
             val policy = returnedCollectionPolicy ?: env.policies()
@@ -1574,7 +1585,12 @@ class PhoneCore(
             row.action == single?.name && lastOut?.error == false &&
             (single is PlanAction.Key || single is PlanAction.Tap || single is PlanAction.Type ||
                 single is PlanAction.Scroll || single is PlanAction.Open)
-        return Out("", error = result.outcome != PlanOutcome.DONE, sensitiveWriteAcknowledged = confirmed,
+        val partialInput = partialInputOn?.takeIf { route ->
+            single is PlanAction.Type && route == plan.screen && current(owner) && !result.sourceReadDenied &&
+                result.outcome == PlanOutcome.STOPPED && result.stoppedAt == 1 &&
+                row?.step == 1 && row.action == "type" && row.completed && !row.skipped && !row.stoppedBeforeDispatch
+        }
+        return Out("", error = result.outcome != PlanOutcome.DONE, sensitiveWriteAcknowledged = confirmed, acknowledgedInputOn = partialInput,
             summary = "本地计划（${result.steps.size} 步）", decision = result.outcome.wire, planResult = result) // l10n:keep
     }
 
@@ -2677,6 +2693,7 @@ class PhoneCore(
             },
             inputLabel = target?.takeIf { res.ok && kind == WriteKind.TYPE && it.isEditable }
                 ?.inputLabel?.takeIf { it.isNotBlank() },
+            acknowledgedInputOn = which.takeIf { res.ok && action is PhoneAction.Type && driver.screen == which && pkg != null },
             inputPackage = pkg.takeIf { (res.ok || res.deadlineReached) && kind == WriteKind.TYPE },
             acknowledgementSources = acknowledgementSources.get().takeIf { res.ok || res.deadlineReached },
             targetPackage = target?.packageName.takeIf { res.ok && localDismiss },
