@@ -15,6 +15,13 @@ CompanionScreenReading reading({
 }) =>
     CompanionScreenReading(scene: scene, mood: 'calm', salience: salience, busy: busy, quip: quip, emotion: 'neutral');
 
+class _FixedTimeAgent extends CompanionAgent {
+  _FixedTimeAgent() : super(client: http.Client.new, apiKey: () => '');
+
+  @override
+  int get screenElapsedMs => 0;
+}
+
 void main() {
   test('glances follow the chosen frequency; only quiet backs off, and a newer user reply resets it', () {
     final beforeAnyScreenLine = CompanionScreenPace()
@@ -684,9 +691,9 @@ void main() {
       }
       return null;
     });
-    // No room is attached, so the real classifier returns null. Timer time is
-    // controlled, while the Agent still owns its real elapsed clock.
-    final agent = CompanionAgent(client: http.Client.new, apiKey: () => '');
+    // No room is attached, so the real classifier returns null. Hold elapsed
+    // time fixed to keep a wrongly consumed glance inside its cooldown.
+    final agent = _FixedTimeAgent();
     final observer = CompanionScreenObserver(agent: agent);
     try {
       observer.start();
@@ -695,7 +702,6 @@ void main() {
       expect(sampled, ['A']);
       expect(finished, isEmpty);
       page = 'B';
-      expect(agent.screenElapsedMs, lessThan(5000), reason: 'the old live interval must still be pending');
       await tester.pump(const Duration(seconds: 2));
       expect(sampled, ['A', 'B'], reason: 'no valid reading or presentation consumed the first glance');
       expect(finished, isEmpty, reason: 'a missing classifier result is not an explicit skip');

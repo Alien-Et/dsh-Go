@@ -742,6 +742,7 @@ void main() {
         await Future<void>.delayed(const Duration(seconds: 3));
         await pumpEventQueue();
         expect(captures, 0, reason: 'accepted speech blocks another screen capture');
+        lineVisible = true;
         await messenger.handlePlatformMessage(
           voiceChannel.name,
           voiceChannel.codec.encodeMethodCall(MethodCall('event', {
@@ -750,7 +751,6 @@ void main() {
           (_) {},
         );
         await pumpEventQueue();
-        lineVisible = true;
         await Future<void>.delayed(const Duration(seconds: 3));
         await pumpEventQueue();
         expect(captures, 0, reason: 'a remaining native bubble blocks capture after voice completion');
