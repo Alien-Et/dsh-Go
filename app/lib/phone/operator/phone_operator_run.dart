@@ -207,11 +207,22 @@ Future<PhoneOperatorStepResult> _runOne(
           warnings: warnings,
         );
       }
+      final expected = step.json['expect'];
+      final metAtDispatch = reply.expectMetAtDispatch == true;
       return PhoneOperatorStepResult(
         pendingReceipt ? PhoneOperatorOutcome.unknown : outcome,
         read.screen,
         detail: phoneOperatorUnverifiedWrite,
-        verifyBeforeWrite: true,
+        verifiesWriteEffect: (observed) {
+          // Only the original write's postcondition can confirm its effect on a later public read.
+          if (metAtDispatch || expected is! Map<String, Object?> || observed is! _Frame ||
+              before.partial || observed.partial || observed.id[0] != before.id[0]) return false;
+          try {
+            return _matches(expected, observed, before) && _newExpectedState(expected, observed, before);
+          } on _StepStop {
+            return false;
+          }
+        },
         warnings: warnings,
       );
     }
