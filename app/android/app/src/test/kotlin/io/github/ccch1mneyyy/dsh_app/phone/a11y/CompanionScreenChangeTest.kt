@@ -5,9 +5,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CompanionScreenChangeTest {
-    // Before explicit acknowledgements, checking a grid also committed it.
-    private fun CompanionScreenChange.read(grid: ByteArray, now: Long) { changed(grid, now, true) }
-
     @Test fun stableMinuteVisualDifferenceAndTextChangeUseTheRealGridTrigger() {
         val changes = CompanionScreenChange()
         val unchanged = ByteArray(64 * 36)
