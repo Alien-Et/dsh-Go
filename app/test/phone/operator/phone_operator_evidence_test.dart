@@ -18,6 +18,11 @@ void main() {
     ("Items weren't saved", 'saved', false),
     ('Item hasn’t been saved', 'saved', false),
     ("Item didn't get saved", 'saved', false),
+    ('This can’t be saved', 'saved', false),
+    ('This cannot be saved', 'saved', false),
+    ('Saved · >= 0 failures', 'Saved', false),
+    ('Saved by FailureTracker', 'Saved', true),
+    ("Saved field owner_won't_retry", 'Saved', true),
     ('Order No. 123 saved', '123 saved', true),
     ('Order No. 123 sent: no', '123 sent', false),
     ('Sent: no. 123', 'Sent', false),
@@ -36,8 +41,15 @@ void main() {
     ('Draft unsaved', 'Draft saved', 'saved'),
     ('Delivery failed', 'Delivery complete', 'Delivery'),
     ('Delivery failure', 'Delivery complete', 'Delivery'),
+    ('Saved · 10 failures', 'Saved · 0 failures', 'Saved'),
+    ('Saved · > 0 failures', 'Saved · 0 failures', 'Saved'),
+    ('Saved · 10.0 failures', 'Saved · 0 failures', 'Saved'),
+    ('Saved · 0 failures, draft unsaved', 'Saved · 0 failures', 'Saved'),
+    ('Saved · 0 failures, later failure', 'Saved · 0 failures', 'Saved'),
     ("This wasn't saved", 'This was saved', 'saved'),
     ('This isn’t saved', 'This is saved', 'saved'),
+    ('This couldn’t be saved', 'This was saved', 'saved'),
+    ("This won't be saved", 'This was saved', 'saved'),
   ]) {
     for (final shape in ['main', 'background', 'numbered OCR', 'read-only OCR']) {
       test('$shape completion rejects "$negative" and can cite an adjacent affirmative row', () async {
@@ -45,6 +57,7 @@ void main() {
         final background = shape == 'background';
         final ocr = shape.endsWith('OCR');
         String row(int id, String label) => switch (shape) {
+          'main' when label.contains(' · ') => '  [$id] 文本 ${jsonEncode(label)}',
           'numbered OCR' => '[$id] 文字区域 ${jsonEncode(label)}',
           'read-only OCR' => 'V$id ${jsonEncode(label)} [只读文字，未提供点击点]',
           _ => '  [$id] 文本 $label',

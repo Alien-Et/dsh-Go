@@ -57,10 +57,12 @@ class PhoneOperatorScreen {
   // l10n:keep native completion evidence
   // "No." in a numbered order reference is an abbreviation. A separate "no"
   // elsewhere in the same status must still invalidate the row.
+  // A literal zero failure count is a neutral statistic. Scan the rest of the row as usual.
   static final _statusWords = RegExp(
-    r'\border\s+no\.(?=\s*[0-9])|(未|没|否|不|失败|取消|错误|\b(?:'
-    r'failed|failures?|not|no|error|unsent|unsaved|unpaid|unsuccessful(?:ly)?|'
-    r"(?:is|are|was|were|has|have|had|do|does|did)n['’]t)\b)",
+    r'\border\s+no\.(?=\s*[0-9])|(?:^|[\s"(:])0[ \t]+failures?\b|'
+    r'(未|没|否|不|失败|取消|错误|(?:[<>]=?|[≤≥≠±])[ \t]*0[ \t]+failures?\b|\b(?:'
+    r'failed|failures?|cannot|not|no|error|unsent|unsaved|unpaid|unsuccessful(?:ly)?|'
+    r"(?:is|are|was|were|has|have|had|do|does|did|ca|could|wo|would|should|must)n['’]t)\b)",
     caseSensitive: false,
   );
 
