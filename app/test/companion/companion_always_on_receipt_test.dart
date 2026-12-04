@@ -571,7 +571,7 @@ void main() {
     });
   }
 
-  Future<void> shownWhileVoiceWaits({bool checkScreenPace = false, bool hushBeforeShown = false}) async {
+  Future<void> shownWhileVoiceWaits({bool checkScreenPace = false, bool hushBeforeShown = false, bool retireBeforeShown = false}) async {
     SharedPreferences.setMockInitialValues({});
     final root = await Directory.systemTemp.createTemp('screen-display-receipt-');
     final database = sqlite3.openInMemory();
@@ -586,6 +586,7 @@ void main() {
     final preparing = Completer<void>();
     final ready = Completer<bool>();
     final displayed = <String>[];
+    final shownReceipts = <String>[];
     final spoken = <String>[];
     final spokenCalls = <MethodCall>[];
     var screenEnabled = false;
@@ -603,7 +604,7 @@ void main() {
     messenger.setMockMethodCallHandler(overlayChannel, (call) async {
       if (call.method == 'companionLine') {
         displayed.add((call.arguments! as Map)['text']! as String);
-        if (hushBeforeShown) {
+        if (hushBeforeShown || retireBeforeShown) {
           offered.complete();
           return receipt.future;
         }
@@ -699,7 +700,23 @@ void main() {
           'text': 'A compiler error has just disappeared.',
         },
         isCurrentObservation: () async => true,
+        onShown: shownReceipts.add,
       );
+      if (retireBeforeShown) {
+        await offered.future.timeout(const Duration(seconds: 5));
+        container.invalidate(provider);
+        final replacement = container.read(provider);
+        expect(replacement.owner, isNot(same(resident.owner)));
+        expect(resident.owner.active, isFalse);
+        receipt.complete(true);
+        expect(await observation, isTrue, reason: 'the native display completed even though its owner retired');
+        expect(shownReceipts, [_line]);
+        expect(preparing.isCompleted, isFalse);
+        expect(spoken, isEmpty);
+        expect(memory.store.messages().where((row) => (row['id']! as String).startsWith('screen:')), isEmpty,
+            reason: 'a retired visit cannot save its old line in the replacement');
+        return;
+      }
       if (hushBeforeShown) {
         await offered.future.timeout(const Duration(seconds: 5));
         // Opening her composer hushes speech while the actual overlay receipt is pending.
@@ -711,6 +728,7 @@ void main() {
         receipt.complete(true);
         expect(await observation, isTrue);
         expect(displayed, [_line]);
+        expect(shownReceipts, [_line]);
         expect(memory.store.messages().where((row) => row['text'] == _line), hasLength(1));
         expect(preparing.isCompleted, isFalse, reason: 'a retired line must not start voice preparation');
         await resident.owner.screen.configure(enabled: true);
@@ -793,6 +811,8 @@ void main() {
     }
   }
 
+  test('a shown receipt outlives its retired room owner without speaking or crossing visits',
+    () => shownWhileVoiceWaits(retireBeforeShown: true));
   test('a shown receipt after hush leaves capture available without warming a retired voice',
     () => shownWhileVoiceWaits(hushBeforeShown: true));
   test('a shown screen line is recorded before voice preparation settles', () => shownWhileVoiceWaits());
