@@ -2,6 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ElementKind
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillPageKnowledge
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillPostconditions
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillSelectorProjection
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources
@@ -376,9 +377,11 @@ internal class PhoneInterpreter(
                 val postconditions = if (legacy || !targetRecordable) emptyList() else PhoneSkillPostconditions.observe(action, resolved,
                     (prepared.getOrNull(index + 1)?.bound as? Bound.Value<PlanStep>)?.value?.action?.let(::selector),
                     observedBefore, afterFrame)
+                val satisfiedExpect = publishedCondition(step.expect)
                 results[results.lastIndex] = results.last().copy(
                     packageAfter = afterFrame?.snapshot?.packageName,
-                    satisfiedExpect = publishedCondition(step.expect),
+                    pageFeaturesInPackage = PhoneSkillPageKnowledge.attributable(afterFrame, satisfiedExpect, postconditions),
+                    satisfiedExpect = satisfiedExpect,
                     satisfiedUntil = publishedCondition((action as? PlanAction.Wait)?.until),
                     expectMetAtDispatch = expectMetAtDispatch, repairRegionAtDispatch = dispatch.repairRegionAtDispatch,
                     projectionConflicts = projectionConflicts, clippedSources = clippedSources,
