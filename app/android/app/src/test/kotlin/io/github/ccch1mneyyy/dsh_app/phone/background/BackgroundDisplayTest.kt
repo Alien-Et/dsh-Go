@@ -1,8 +1,15 @@
 package io.github.ccch1mneyyy.dsh_app.phone.background
 
 import android.os.Bundle
+import io.github.ccch1mneyyy.dsh_app.phone.ConfirmMode
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAppIdentity
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
+import io.github.ccch1mneyyy.dsh_app.phone.PhonePolicies
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
+import io.github.ccch1mneyyy.dsh_app.phone.SafetyGate
+import io.github.ccch1mneyyy.dsh_app.phone.VisualBounds
+import io.github.ccch1mneyyy.dsh_app.phone.WriteKind
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -19,6 +26,79 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackgroundDisplayTest {
+    @Test fun acceptedNativeCoordinatesUseTheScopeAppForTaskConsentAndEveryWritePolicy() {
+        val app = PhoneAppIdentity("example.opened", 10123)
+        val display = withAcceptedNativeCoordinate(app)
+        try {
+            val tasks = PhoneTasks()
+            val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
+            assertTrue(tasks.confirmIfCurrent(owner, pkg = "example.other"))
+            var policy = PhonePolicies(confirmMode = ConfirmMode.ASK)
+            val gate = SafetyGate({ policy }, tasks, { null })
+            val action = PhoneAction.TapXY("b7", 30, 40)
+            val visual = checkNotNull(display.coordinateTarget(action))
+            fun verdict() = gate.checkWrite(WriteKind.TAP_XY, visual.target, visual.target.packageName, null,
+                coordinate = action, screen = PhoneScreen.BACKGROUND, visual = visual)
+
+            val first = verdict() as SafetyGate.Verdict.Confirm
+            assertTrue(first.request.firstInApp)
+            assertEquals(app.packageName, first.packageName)
+            assertTrue(tasks.confirmIfCurrent(owner, pkg = app.packageName))
+            assertEquals(SafetyGate.Verdict.Allow, verdict())
+            assertEquals(SafetyGate.Verdict.Allow, gate.checkVisual(action, visual, owner))
+
+            policy = policy.copy(confirmEveryWritePackages = listOf(app.packageName))
+            val every = verdict() as SafetyGate.Verdict.Confirm
+            assertFalse(every.request.firstInApp)
+            assertEquals(app.packageName, every.packageName)
+        } finally { display.seal() }
+    }
+
+    @Test fun acceptedNativeCoordinatesHonorADenyAddedAfterImageAcceptance() {
+        val app = PhoneAppIdentity("example.opened", 10123)
+        val display = withAcceptedNativeCoordinate(app)
+        try {
+            val tasks = PhoneTasks()
+            val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
+            assertTrue(tasks.confirmIfCurrent(owner, pkg = app.packageName))
+            var policy = PhonePolicies(confirmMode = ConfirmMode.ASK)
+            val gate = SafetyGate({ policy }, tasks, { null })
+            val action = PhoneAction.TapXY("b7", 30, 40)
+            val visual = checkNotNull(display.coordinateTarget(action))
+            policy = policy.copy(denyPackages = policy.denyPackages + app.packageName)
+
+            val refused = gate.checkWrite(WriteKind.TAP_XY, visual.target, visual.target.packageName, null,
+                coordinate = action, screen = PhoneScreen.BACKGROUND, visual = visual) as SafetyGate.Verdict.Refuse
+            assertEquals("deny-list", refused.rule)
+            val visualRefused = gate.checkVisual(action, visual, owner) as SafetyGate.Verdict.Refuse
+            assertEquals("deny-list", visualRefused.rule)
+        } finally { display.seal() }
+    }
+
+    /** Adapter contract: seed an already-proven native receipt, not an Android producer/capture. */
+    private fun withAcceptedNativeCoordinate(app: PhoneAppIdentity): BackgroundDisplay {
+        val display = withLastElement()
+        val bounds = VisualBounds(20, 30, 100, 80)
+        BackgroundDisplay::class.java.getDeclaredField("currentTarget").apply {
+            isAccessible = true
+            set(display, app)
+        }
+        BackgroundDisplay::class.java.getDeclaredField("lastElements").apply {
+            isAccessible = true
+            set(display, listOf(Element(1, "按钮", "Details", Region.TOP,
+                bounds = ElementBounds(bounds.left, bounds.top, bounds.right, bounds.bottom))))
+        }
+        val image = BackgroundDisplay::class.java.getDeclaredField("coordinateImage")
+            .apply { isAccessible = true }.get(display) as BackgroundCoordinateImage
+        image.publishScope("b7", true, display.ownerToken, app)
+        image.candidate("b7", BackgroundCoordinateImage.Receipt("native-coordinate", 400, 800), mapOf(1 to bounds))
+        assertNull(display.coordinateTarget(PhoneAction.TapXY("b7", 30, 40)))
+        display.acceptVisualObservation("b7")
+        // Ordinary element decoding remains unchanged; only the scoped coordinate target gains its app.
+        assertNull(display.target("b7", 1)?.packageName)
+        return display
+    }
+
     @Test fun inputWaitingForChannelCapacityIsFencedByPauseStopAndSealAtAdmission() {
         val display = BackgroundDisplay(
             mayUse = { true },
