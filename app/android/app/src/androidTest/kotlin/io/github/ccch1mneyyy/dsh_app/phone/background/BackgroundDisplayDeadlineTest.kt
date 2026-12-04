@@ -40,19 +40,20 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
     }
 
     fun testEveryOrdinaryRequestKeepsTheSameDeadlineWithoutAnExtraObservation() {
-        val actions = listOf(
-            PhoneAction.Tap("b7", 1) to Proto.OP_TAP,
-            PhoneAction.Tap("b7", 1, long = true) to Proto.OP_TAP,
-            PhoneAction.Type("b7", 1, "value", submit = false) to Proto.OP_TEXT,
-            PhoneAction.Type("b7", 1, "value", submit = true) to Proto.OP_TEXT,
-            PhoneAction.Scroll("b7", 1, PhoneAction.Direction.DOWN) to Proto.OP_SCROLL,
-            PhoneAction.Scroll("b7", null, PhoneAction.Direction.DOWN) to Proto.OP_SCROLL,
-            PhoneAction.Key("b7", PhoneAction.GlobalKey.BACK) to Proto.OP_KEY,
+        val actions = listOf<(String) -> Pair<PhoneAction, String>>(
+            { id -> PhoneAction.Tap(id, 1) to Proto.OP_TAP },
+            { id -> PhoneAction.Tap(id, 1, long = true) to Proto.OP_TAP },
+            { id -> PhoneAction.Type(id, 1, "value", submit = false) to Proto.OP_TEXT },
+            { id -> PhoneAction.Type(id, 1, "value", submit = true) to Proto.OP_TEXT },
+            { id -> PhoneAction.Scroll(id, 1, PhoneAction.Direction.DOWN) to Proto.OP_SCROLL },
+            { id -> PhoneAction.Scroll(id, null, PhoneAction.Direction.DOWN) to Proto.OP_SCROLL },
+            { id -> PhoneAction.Key(id, PhoneAction.GlobalKey.BACK) to Proto.OP_KEY },
         )
-        for ((action, op) in actions) {
+        for (makeAction in actions) {
             val f = Fixture()
             try {
                 f.ready()
+                val (action, op) = makeAction(f.screenId)
                 val result = f.withDeadline { f.display.perform(action) }
                 assertTrue(action.toString(), result.ok)
                 assertEquals(listOf(op), f.operations())
@@ -66,7 +67,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
         try {
             f.ready()
             val result = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 1000L })) {
-                f.display.perform(PhoneAction.Tap("b7", 1))
+                f.display.perform(PhoneAction.Tap(f.screenId, 1))
             }.value
             assertTrue(result.ok)
             assertFalse(result.deadlineReached)
@@ -83,7 +84,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             f.respond = { request -> f.ack(request).apply {
                 if (request.getString(Proto.OP) == Proto.OP_COORDINATE) f.coordinateReply(this)
             } }
-            val result = f.withDeadline { f.display.perform(PhoneAction.TapXY("b7", 4, 5)) }
+            val result = f.withDeadline { f.display.perform(PhoneAction.TapXY(f.screenId, 4, 5)) }
             assertTrue(result.ok)
             assertFalse(result.deadlineReached)
             assertEquals(listOf(Proto.OP_COORDINATE), f.operations())
@@ -109,7 +110,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                         if (!validReceipt) putString(Proto.COORDINATE_OBSERVATION, "different-nonce")
                     }
                 } }
-                val result = f.withDeadline { f.display.perform(PhoneAction.TapXY("b7", 4, 5)) }
+                val result = f.withDeadline { f.display.perform(PhoneAction.TapXY(f.screenId, 4, 5)) }
                 assertFalse(result.ok)
                 assertEquals(validReceipt, result.deadlineReached)
                 assertEquals(listOf(Proto.OP_COORDINATE), f.operations())
@@ -120,15 +121,19 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
     fun testCollectingKeepsItsRowsAndPagesWhenAnInternalScrollMeetsTheDeadline() {
         val f = Fixture()
         try {
-            f.ready()
+            f.openList()
             f.respond = { request -> f.ack(request).apply {
                 when (request.getString(Proto.OP)) {
                     Proto.OP_OBSERVE -> {
                         putInt(Proto.COUNT, 2)
                         putStringArray(Proto.A_ROLE, arrayOf("列表", "文本"))
-                        putStringArray(Proto.A_LABEL, arrayOf("", "row-one"))
+                        putStringArray(Proto.A_LABEL, arrayOf("rows", "row-one"))
                         putIntArray(Proto.A_FLAGS, intArrayOf(Proto.FLAG_SCROLLABLE, 0))
                         putIntArray(Proto.A_INDENT, intArrayOf(0, 1))
+                        putBoolean(Proto.TREE_COMPLETE, true)
+                        putInt(Proto.OBSERVE_TARGET_VERSION, 1)
+                        putString(Proto.OBSERVE_TARGET_RESULT, "found")
+                        putInt(Proto.OBSERVE_TARGET_INDEX, 1)
                     }
                     Proto.OP_SCROLL -> {
                         putBoolean(Proto.OK, false)
@@ -137,7 +142,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                     }
                 }
             } }
-            val result = f.withDeadline { f.display.collect("b7", 1, 2, null) }
+            val result = f.withDeadline { f.display.collect(f.screenId, 1, 2, null) }
             assertEquals(listOf("row-one"), result.items)
             assertEquals(1, result.pages)
             assertTrue(result.deadlineReached)
@@ -163,7 +168,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                     putString(Proto.READBACK, "private-value")
                 }
             } }
-            val result = f.withDeadline { f.display.perform(PhoneAction.Type("b7", 1, "private-value", submit = true)) }
+            val result = f.withDeadline { f.display.perform(PhoneAction.Type(f.screenId, 1, "private-value", submit = true)) }
             assertFalse(result.ok)
             assertTrue(result.deadlineReached)
             assertTrue(result.message, result.message.contains("已接受文字请求"))
@@ -185,7 +190,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                         putBoolean(Proto.ACTION_ATTEMPTED, attempted)
                     }
                 } }
-                val result = f.withDeadline { f.display.perform(PhoneAction.Type("b7", 1, "value", submit = true)) }
+                val result = f.withDeadline { f.display.perform(PhoneAction.Type(f.screenId, 1, "value", submit = true)) }
                 assertFalse(result.ok)
                 assertTrue(result.deadlineReached)
                 assertEquals(!attempted, result.message.contains("尚未开始执行"))
@@ -206,7 +211,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                     putString(Proto.ERROR, "deadlineReached")
                 }
             } }
-            val result = f.withDeadline { f.display.perform(PhoneAction.Type("b7", 1, "value", submit = true)) }
+            val result = f.withDeadline { f.display.perform(PhoneAction.Type(f.screenId, 1, "value", submit = true)) }
             assertFalse(result.ok)
             assertFalse(result.deadlineReached)
             assertFalse(result.message, result.message.contains("尚未开始执行"))
@@ -227,7 +232,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             } }
             val observed = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 100L - now },
                 deadlineElapsedMs = 100L, onBeforeDispatch = {})) {
-                f.display.perform(PhoneAction.Tap("b7", 1))
+                f.display.perform(PhoneAction.Tap(f.screenId, 1))
             }
             assertEquals(102L, now)
             assertEquals(PlanOutcome.TIMEOUT, observed.stop?.outcome)
@@ -339,7 +344,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             } }
             val observed = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 100L - now },
                 deadlineElapsedMs = 100L, condition = { ConditionCheck.Pending })) {
-                f.display.perform(PhoneAction.Tap("b7", 1))
+                f.display.perform(PhoneAction.Tap(f.screenId, 1))
             }
             assertEquals(102L, now)
             assertEquals(PlanOutcome.TIMEOUT, observed.stop?.outcome)
@@ -440,7 +445,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                 assertInterrupted {
                     f.display.withRuntimeWait(RuntimeWait(remainingMs = { 100L - now },
                         deadlineElapsedMs = 100L, onBeforeDispatch = {})) {
-                        f.display.perform(PhoneAction.Tap("b7", 1))
+                        f.display.perform(PhoneAction.Tap(f.screenId, 1))
                     }
                 }
                 assertTrue(caller.isInterrupted)
@@ -457,7 +462,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                 assertInterrupted {
                     f.display.withRuntimeWait(RuntimeWait(remainingMs = { 0L },
                         deadlineElapsedMs = absolute, onBeforeDispatch = {})) {
-                        f.display.perform(PhoneAction.Tap("b7", 1))
+                        f.display.perform(PhoneAction.Tap(f.screenId, 1))
                     }
                 }
                 assertTrue(Thread.currentThread().isInterrupted)
@@ -501,21 +506,25 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             putInt(Proto.TARGET_UID, target.uid)
         }
 
+        lateinit var screenId: String
+            private set
+
         fun ready() {
-            assertTrue(display.open(target).ok)
-            set("lastScreenId", "b7")
-            set("lastElements", listOf(Element(1, "输入框", "field", Region.MIDDLE,
-                isEditable = true, isScrollable = true)))
-            requests.clear()
+            val peerReply = respond
+            try {
+                openFrame("输入框", "field", Proto.FLAG_EDITABLE or Proto.FLAG_SCROLLABLE, "android.widget.EditText")
+            } finally { respond = peerReply }
         }
 
-        fun openList(): String {
+        fun openList() = openFrame("列表", "rows", Proto.FLAG_SCROLLABLE, "android.widget.ListView")
+
+        private fun openFrame(role: String, label: String, flags: Int, className: String): String {
             assertTrue(display.open(target).ok)
             respond = { request -> ack(request).apply {
                 putInt(Proto.COUNT, 1)
-                putStringArray(Proto.A_ROLE, arrayOf("列表"))
-                putStringArray(Proto.A_LABEL, arrayOf("rows"))
-                putIntArray(Proto.A_FLAGS, intArrayOf(Proto.FLAG_SCROLLABLE))
+                putStringArray(Proto.A_ROLE, arrayOf(role))
+                putStringArray(Proto.A_LABEL, arrayOf(label))
+                putIntArray(Proto.A_FLAGS, intArrayOf(flags))
                 putIntArray(Proto.A_INDENT, intArrayOf(0))
                 val bounds = intArrayOf(0, 0, 100, 100)
                 putIntArray(Proto.A_BOUNDS, bounds)
@@ -525,28 +534,28 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                 putIntArray(Proto.A_WINDOW_ID, intArrayOf(1))
                 putIntArray(Proto.A_NATIVE_BOUNDS, bounds)
                 putIntArray(Proto.A_CHECKED, intArrayOf(-1))
-                putStringArray(Proto.A_LABEL_HASH, arrayOf("rows"))
+                putStringArray(Proto.A_LABEL_HASH, arrayOf(label))
                 putIntArray(Proto.A_MATCH_COUNT, intArrayOf(1))
-                putStringArray(Proto.A_CLASS_NAME, arrayOf("android.widget.ListView"))
+                putStringArray(Proto.A_CLASS_NAME, arrayOf(className))
                 if (request.containsKey(Proto.OBSERVE_TARGET_VERSION)) {
                     putInt(Proto.OBSERVE_TARGET_VERSION, 1)
                     putString(Proto.OBSERVE_TARGET_RESULT, "found")
                     putInt(Proto.OBSERVE_TARGET_INDEX, 1)
                 }
             } }
-            val id = display.observe(detail = true, image = false).id
-            assertTrue(display.commitReturnedObservation(id))
+            screenId = display.observe(detail = true, image = false).id
+            assertTrue(display.commitReturnedObservation(screenId))
             requests.clear()
-            return id
+            return screenId
         }
 
         fun coordinates() {
             set("coordinateSupported", true)
             val images = BackgroundDisplay::class.java.getDeclaredField("coordinateImage")
                 .apply { isAccessible = true }.get(display) as BackgroundCoordinateImage
-            images.publishScope("b7", true, display.ownerToken, target)
-            images.candidate("b7", BackgroundCoordinateImage.Receipt("original-nonce", 40, 40))
-            display.acceptVisualObservation("b7")
+            images.publishScope(screenId, true, display.ownerToken, target)
+            images.candidate(screenId, BackgroundCoordinateImage.Receipt("original-nonce", 40, 40))
+            display.acceptVisualObservation(screenId)
         }
 
         fun coordinateReply(reply: Bundle) = reply.apply {
