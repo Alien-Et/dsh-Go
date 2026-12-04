@@ -27,6 +27,21 @@ class PhoneOperatorElement {
   };
   static const _states = {'空', '已聚焦', '已选', '已勾选', '不可用', '开', '关', '✓', '可上滑', '可下滑', '可上下滑', '可左滑', '可右滑', '可左右滑'};
 
+  static const _backgroundStates = {..._states, '可滚动', '未勾选', '密码·不可代填'};
+  // ScreenFormat.LABEL_CAP and BackgroundTree.LINE_CAP are both UTF-16 units.
+  static const nativeLabelCap = 60;
+  // l10n:keep BackgroundTree.redact masks a card or an ID after capping its label
+  static final _backgroundMask = RegExp(r'«(?:银行卡|身份证) \*{4}[0-9]{3}[0-9Xx]»');
+
+  static bool mayBeClipped(String field, {required bool background}) {
+    if (!field.endsWith('…')) return false;
+    // A cut before the low surrogate yields one fewer unit. BackgroundTree may
+    // subsequently replace a card number inside that prefix with a shorter mask.
+    return field.length == nativeLabelCap ||
+        field.length == nativeLabelCap - 1 ||
+        (background && _backgroundMask.hasMatch(field));
+  }
+
   PhoneOperatorElement(this.id, this.role, this.label, this.value, this.focused, this.risky);
   final int id;
   final String role, label;
@@ -87,7 +102,7 @@ class PhoneOperatorElement {
     final states = <String>[];
     if (background) {
       final suffix = RegExp(r'（([^（）]*)）$').firstMatch(body);
-      if (suffix != null && suffix[1]!.split('，').every(_states.contains)) {
+      if (suffix != null && suffix[1]!.split('，').every(_backgroundStates.contains)) {
         states.addAll(suffix[1]!.split('，'));
         body = body.substring(0, suffix.start);
       }
