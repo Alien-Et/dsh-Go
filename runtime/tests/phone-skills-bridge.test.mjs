@@ -67,7 +67,7 @@ test('legal reply frames survive a shared stream chunk at the buffer limit', asy
     if (sharedChunk) feed(child, first.text.slice(-16) + secondText);
     else { feed(child, first.text.slice(-16)); feed(child, secondText); }
     const replies = await pending;
-    assert.equal(replies[0].status, 'fulfilled', 'catalog must not depend on the next reply sharing its final chunk');
+    assert.equal(replies[0].status, 'fulfilled', `catalog must survive reply framing (shared chunk: ${sharedChunk})`);
     assert.equal(replies[1].status, 'fulfilled');
     assert.deepEqual(replies[0].value, first.result);
     assert.deepEqual(replies[1].value, second);
