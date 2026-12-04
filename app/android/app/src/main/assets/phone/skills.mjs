@@ -213,11 +213,12 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
               ];
             },
             async get(candidate) {
+              const readTurn = state.turn?.number;
               const skill = await bridge.call({ op: 'get', name: candidate.name });
               if (!skill || skill.error) return undefined;
               const value = { ...summary(skill, state), content: skillContent(skill) };
               // Returning a disabled definition also closes a list/get suspension race.
-              state.loaded.set(skill.name, { name: skill.name, fingerprint: skill.readFingerprint,
+              state.loaded.set(skill.name, { name: skill.name, fingerprint: skill.readFingerprint, turn: readTurn,
                 content: value.content, rendered: renderSkillContent(value) });
               return value;
             },
@@ -303,6 +304,14 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
       if (run.route && (run.route.provider !== route.provider || run.route.model !== route.model)) run.mixed = true;
       run.route = route;
       const reads = new Map(), loaded = new Map(), proofs = new Map();
+      const catalog = new Map(state.catalog.map(skill => [skill.name, skill]));
+      const eligible = proof => {
+        // This turn's slash get can be newer than its catalog; native validates fresh reads.
+        if (proof.turn === run.number) return true;
+        const current = catalog.get(proof.name);
+        return current !== undefined && current.state !== 'suspended' &&
+          current.readFingerprint === proof.fingerprint;
+      };
       for (const message of options.messages) {
         if (message.role === 'user' && message.source?.kind === 'user' &&
           run.goalCandidates.get(message.id) === plainText(message))
@@ -311,14 +320,15 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
           const proof = state.proofs.get(message.toolCallId);
           if (proof) {
             proofs.set(message.toolCallId, proof);
-            if (!message.isError && plainText(message) === proof.rendered) reads.set(proof.name, proof);
+            if (!message.isError && eligible(proof) && plainText(message) === proof.rendered)
+              reads.set(proof.name, proof);
           }
         } else if (message.role === 'user' && message.source?.kind === 'skill-invocation' &&
           message.source.form === 'instructions') {
           const proof = state.loaded.get(message.source.name);
           if (proof) {
             loaded.set(message.source.name, proof);
-            if (plainText(message) === proof.rendered) reads.set(proof.name, proof);
+            if (eligible(proof) && plainText(message) === proof.rendered) reads.set(proof.name, proof);
           }
         }
       }
