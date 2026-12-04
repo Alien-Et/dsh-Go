@@ -494,6 +494,37 @@ class PhoneRuntimeCoreTest {
                 }
     }
 
+    @Test fun identicalInputAndTapReceiptsRetainTheFinalCaptureSource() {
+        for (screen in PhoneScreen.entries) for (revoke in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            val receipt = "accepted receipt-only-label"
+            driver.nodes = listOf(input(), button("Continue", 100))
+            driver.actionReceipt = ActionResult(true, receipt)
+            driver.actionReadPackages = setOf("first.capture")
+            f.afterAction = { action ->
+                if (action is PhoneAction.Type) {
+                    driver.completeRead = false
+                    driver.actionReadPackages = setOf("second.capture")
+                } else if (revoke) {
+                    f.policyReadDeniedPackages = listOf("second.capture")
+                    f.policyReadCountdown = 2
+                }
+            }
+            f.runOn(screen, mapOf("do" to "type", "on" to mapOf("role" to "input"),
+                "text" to "draft"), tap("Continue"))
+            val output = checkNotNull(f.lastOutput)
+            val result = checkNotNull(output.nativePlanResult)
+            val message = checkNotNull(result.message)
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertEquals(2, f.actions.size)
+            assertTrue(result.steps.all { it.completed })
+            assertEquals(message, !revoke, message.contains(receipt))
+            if (revoke) assertTrue(message, message.contains("本步动作已获系统确认"))
+            assertTrue(message.contains("尚不能确认计划完成"))
+            assertEquals(message, (Json.parseStrict(mcpText(output)) as Map<*, *>)["message"])
+        }
+    }
+
     @Test fun aPartialFinalPageDoesNotCreateAnAcknowledgementForASkippedAction() {
         for (screen in PhoneScreen.entries) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background

@@ -1343,7 +1343,7 @@ class PhoneCore(
             }
         }
         val result = PhoneInterpreter(host, ::updateProgress) { parts ->
-            lastOut?.takeIf { it.text !in receiptParts }?.let { rememberReceipt(it) }
+            lastOut?.takeIf { it.text in parts }?.let { rememberReceipt(it, input = it.inputPackage != null) }
             joinReceipts(parts)
         }.run(plan, ::remaining, legacy).let { raw ->
             val policy = returnedCollectionPolicy ?: env.policies()
