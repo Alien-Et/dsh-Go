@@ -273,6 +273,34 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
         }
     }
 
+    fun testCollectionBaselineDoesNotTurnRevocationOrInterruptionIntoADeadline() {
+        for (interrupt in listOf(false, true)) {
+            var now = 98L
+            var usable = true
+            val caller = Thread.currentThread()
+            val f = Fixture(clock = { now }, canUse = { usable })
+            try {
+                val id = f.openList()
+                f.beforeSend = {
+                    if (interrupt) caller.interrupt() else usable = false
+                    now = 102L
+                }
+                assertInterrupted {
+                    f.display.withRuntimeWait(RuntimeWait(remainingMs = { 100L - now },
+                        deadlineElapsedMs = 100L, onBeforeDispatch = {})) {
+                        f.display.collect(id, 1, 1, null)
+                    }
+                }
+                assertTrue(f.operations().isEmpty())
+            } finally {
+                Thread.interrupted()
+                usable = true
+                f.beforeSend = {}
+                f.close()
+            }
+        }
+    }
+
     fun testAnExpiredCollectionBaselineIsNotReportedAsReadPermissionRefusal() {
         var now = 98L
         val f = Fixture(clock = { now })
