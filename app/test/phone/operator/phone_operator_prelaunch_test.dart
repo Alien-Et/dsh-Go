@@ -756,6 +756,24 @@ void main() {
     }
   });
 
+  test('an exact OPEN selector distinguishes a short ellipsis from a possible clipping mark', () async {
+    final initial = PhoneOperatorScreen(before);
+    for (final (label, genuine) in [('Short…', true), ('${'A' * 59}…', false), ('${'A' * 58}…', false)]) {
+      final page = '屏幕 s2 · 微信 · 竖屏 · 键盘收起 · 共 1 项（歧义原文加引号）\n  [1] 按钮 $label';
+      final calls = <String>[];
+      final adapter = PhoneOperatorLegacy(call: (tool, _) async {
+        calls.add(tool);
+        return PhoneOperatorToolOutput(page, openedPackage: 'com.tencent.mm');
+      });
+      final opened = await adapter.openForPlan('com.tencent.mm', initial, PhoneOperatorCancellation(), background: false);
+      final check = opened.openExpectationMet!;
+      expect(check({'exists': {'text': label}}, initial), genuine);
+      expect(check({'gone': {'text': label}}, initial), isFalse);
+      expect(check({'gone': {'text': 'Elsewhere'}}, initial), isTrue);
+      expect(calls, ['openPackage']);
+    }
+  });
+
   test('a background OPEN can use a visible label beside a bare native role', () async {
     final initial = PhoneOperatorScreen(before.replaceFirst('s1', 'b1'));
     for (final (sibling, reliable) in [
