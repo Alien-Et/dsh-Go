@@ -439,6 +439,7 @@ void main() {
         final earlierUnmute = Completer<Map<String, Object?>>();
         var generation = 1;
         var captures = 0;
+        var probes = 0;
         final deadline = DateTime.now().millisecondsSinceEpoch + 3600000;
         Map<String, Object?> snapshot({bool enabled = true, int mute = 0, double cost = 0}) => {
           'enabled': enabled, 'muted_until_ms': mute, 'resident_active': true, 'generation': generation,
@@ -448,6 +449,10 @@ void main() {
         messenger.setMockMethodCallHandler(phone, (call) async {
           final args = call.arguments as Map?;
           if (call.method == 'companionScreenSample') {
+            if ((call.arguments as Map?)?['probe'] == true) {
+              probes++;
+              return {'status': 'unknown_application'};
+            }
             captures++;
             return {'status': 'unknown_application'};
           }
@@ -503,6 +508,7 @@ void main() {
           }
           await tester.pump(const Duration(seconds: 2));
           expect(captures, 0);
+          expect(probes, 0);
 
           // A later quiet command owns its field even if the first reply arrives.
           agent.onScreenUserText!(words);
@@ -516,6 +522,7 @@ void main() {
           expect(observer.state.value['today_estimated_cny'], 3.5);
           expect(quiet(), isTrue);
           expect(captures, 0);
+          expect(probes, 0);
 
           generation++;
           if (external) {
@@ -587,6 +594,7 @@ void main() {
         final reads = <Completer<Map<String, Object?>>>[];
         var generation = 1;
         var captures = 0;
+        var probes = 0;
         final deadline = DateTime.now().millisecondsSinceEpoch + 3600000;
         Map<String, Object?> snapshot({bool quiet = false, double cost = 0}) => {
           'enabled': !(quiet && op == 'pause'), 'muted_until_ms': quiet && op == 'mute' ? deadline : 0,
@@ -596,6 +604,10 @@ void main() {
         messenger.setMockMethodCallHandler(states, (_) async => null);
         messenger.setMockMethodCallHandler(phone, (call) async {
           if (call.method == 'companionScreenSample') {
+            if ((call.arguments as Map?)?['probe'] == true) {
+              probes++;
+              return {'status': 'unknown_application'};
+            }
             captures++;
             return {'status': 'unknown_application'};
           }
@@ -648,6 +660,7 @@ void main() {
           await tester.pump(const Duration(seconds: 2));
           expect(quiet(), isTrue);
           expect(captures, 0);
+          expect(probes, 0);
           if (!overlaps) {
             generation++;
             if (manual) {
@@ -669,6 +682,7 @@ void main() {
             expect(reads, hasLength(2), reason: 'another read needs a new trigger');
             expect(quiet(), isTrue);
             expect(captures, 0);
+            expect(probes, 0);
             return;
           }
           final ordered = snapshot(quiet: applied, cost: 5);
@@ -716,6 +730,7 @@ void main() {
         final deadline = DateTime.now().millisecondsSinceEpoch + 3660000;
         var gets = 0;
         var samples = 0;
+        var probes = 0;
         Map<String, Object?> snapshot(int generation, {bool quiet = false}) => {
           'generation': generation, 'resident_active': true, 'frequency': 'live',
           'enabled': !(quiet && op == 'pause'), 'muted_until_ms': quiet && op == 'mute' ? deadline : 0,
@@ -723,7 +738,14 @@ void main() {
         };
         messenger.setMockMethodCallHandler(states, (_) async => null);
         messenger.setMockMethodCallHandler(phone, (call) async {
-          if (call.method == 'companionScreenSample') { samples++; return {'status': 'unknown_application'}; }
+          if (call.method == 'companionScreenSample') {
+            if ((call.arguments as Map?)?['probe'] == true) {
+              probes++;
+              return {'status': 'unknown_application'};
+            }
+            samples++;
+            return {'status': 'unknown_application'};
+          }
           if (call.method != 'companionScreenState') return null;
           final operation = (call.arguments as Map?)?['op'];
           if (operation == null) { gets++; return get.future; }
@@ -761,6 +783,7 @@ void main() {
           await tester.pump(const Duration(seconds: 2));
           expect(quiet(), isTrue);
           expect(samples, 0);
+          expect(probes, 0);
           expect(observer.state.value['today_estimated_cny'], 3);
           command.complete(snapshot(4, quiet: true));
           await tester.pump();
