@@ -2417,8 +2417,13 @@ class PhoneCore(
             if (policyFailure.get() == null) acknowledgementSources.updateAndGet { it + packages }
             return policyFailure.get() == null
         }
-        val dispatchedAction = if (action is PhoneAction.Type && action.submit) action.copy(
-            requiresSearchSubmit = { !ordinaryConfirmed && safety.requiresSearchSubmit(target, pkg) }) else action
+        val dispatchedAction = when {
+            requestedAction is PhoneAction.TapXY && requestedAction.gesture == PhoneAction.CoordinateGesture.TAP ->
+                requestedAction.copy(originalMainScope = visual?.scope as? VisualScope.Main)
+            action is PhoneAction.Type && action.submit -> action.copy(
+                requiresSearchSubmit = { !ordinaryConfirmed && safety.requiresSearchSubmit(target, pkg) })
+            else -> action
+        }
         ticket = skillTrace.beginAction(owner, action, target, pkg)
         var submitDecision: String? = null
         fun dispatchAllowed() = current(owner) && !env.isLocked() && deadline?.reached?.get() != true &&

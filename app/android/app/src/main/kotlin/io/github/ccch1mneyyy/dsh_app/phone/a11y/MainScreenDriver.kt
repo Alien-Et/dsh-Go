@@ -1535,15 +1535,19 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val image = snap.image?.takeIf { visual.imageAccepted(snap.id) && coordinateEpochCurrent(snap) }
             ?: return ActionResult(false, "屏幕 ${a.screenId} 没有已通过本次过滤的截图。坐标操作要先用 screen 加 image 拿一张实际保留的截图。")
         val geometry = image.geometry
+        val originalPoint = geometry.toScreen(a.x, a.y)
+        val originalTarget = if (a.gesture == PhoneAction.CoordinateGesture.TAP && snap.ocrOnlyEpoch == null &&
+            a.originalMainScope != null && a.originalMainScope === visual.scope(snap.id))
+            originalPoint?.let { snap.visualEvidence?.target(it.first, it.second) } else null
         // l10n:keep agent screen result
-        if (!image.isFresh(SystemClock.uptimeMillis())) return ActionResult(false, "截图已超过 ${image.ttlMs / 1_000} 秒，没有点击。请重新 screen 加 image 再点。", observeQuiet())
+        if (!image.isFresh(SystemClock.uptimeMillis()) && originalTarget == null) return ActionResult(false, "截图已超过 ${image.ttlMs / 1_000} 秒，没有点击。请重新 screen 加 image 再点。", observeQuiet())
         val swipe = a.gesture == PhoneAction.CoordinateGesture.SWIPE
         val secretPath = image.secretBounds.any {
             it.intersectsSegment(a.x, a.y, if (swipe) a.x2 ?: a.x else a.x, if (swipe) a.y2 ?: a.y else a.y)
         }
         if (secretPath && !lifted.secretFields)
             return ActionResult(false, "截图手势经过已遮罩的密码 / 验证码区域，不代操作。请交给用户。") // l10n:keep agent safety result
-        val point = geometry.toScreen(a.x, a.y)
+        val point = originalPoint
             // l10n:keep agent screen result
             ?: return ActionResult(false, "坐标 (${a.x}, ${a.y}) 不在这张截图里（${geometry.width}×${geometry.height}）。")
         // l10n:keep agent screen result
@@ -1557,6 +1561,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         } else null
         val beforeImage: ImageObservation
         val dispatchObservation: ScreenObservation
+        var verificationShot: Shot? = null
+        var renewalSources: Set<String>? = null
+        var renewalEvents = clock.count
         // Events after this read trigger one fresh local check on main, outside the Tasks lock.
         var transitions = visual.transitions()
         val cap = capture()
@@ -1572,10 +1579,20 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 return ActionResult(false, reason, toSnapshot(publish(cap, false)))
             }
             val shot = captureVerificationShot(cap)
+            verificationShot = shot
             val currentImage = shot?.observation
             if (cancelled(gen)) throw InterruptedException()
+            // Only this existing verification image may continue the same ordinary native tap.
+            // Preparing it never changes the old image's time, publication or source policy.
+            if (originalTarget != null && a.originalMainScope === visual.currentScope() &&
+                visualEvidence(cap)?.target(point.first, point.second) == originalTarget &&
+                cap.imageTransitions == visual.transitions() && renewalEvents == clock.count &&
+                shot?.viewport?.contains(point.first, point.second) == true)
+                renewalSources = ImageReadSources.knownPackages(cap, shot, ownPackage)
+            val now = SystemClock.uptimeMillis()
             // l10n:keep agent screen result
-            if (currentImage == null || image.reusablePoint(currentImage, a.x, a.y, SystemClock.uptimeMillis()) != point) {
+            if (currentImage == null || !currentImage.isFresh(now) || currentImage.capturedUptimeMs < image.capturedUptimeMs ||
+                !image.isFresh(now) && renewalSources == null) {
                 val refreshed = publish(cap, false)
                 return ActionResult(false,
                     "截图已过期或无法重新截图，没有点击。请重新 screen 加 image 再点。",
@@ -1592,18 +1609,31 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         var dispatchScope = visual.currentScope()
         val waitScope = runtimeWaits.current()
         val admission = coordinateAdmission ?: { claim: () -> Boolean -> allowed() && claim() }
+        fun renewedImageCurrent(now: Long) = renewalSources != null && beforeImage.isFresh(now) &&
+            a.originalMainScope === visual.currentScope()
         val revalidate = {
-            if (abortGen != gen || !published() || !availability().ok || !image.isFresh(SystemClock.uptimeMillis())) false
+            val now = SystemClock.uptimeMillis()
+            if (abortGen != gen || !published() || !availability().ok ||
+                !image.isFresh(now) && !renewedImageCurrent(now)) false
             else {
                 val checked = visual.revalidateCoordinates(transitions, image.readableTree) {
                     val left = actionDeadline - SystemClock.uptimeMillis()
                     if (left <= 0 || deadline.permits() == false) false
                     else {
+                        val freshEvents = clock.count
                         val fresh = capture(minOf(CAPTURE_MS, left))
                         try {
                             // The worker's invocation scope is captured before posting; main has no thread-local scope.
                             waitScope?.recordNodes(fresh.visitedNodes.toLong())
                             sources = fresh.windows.mapNotNull { it.packageName }.toSet()
+                            renewalSources?.let { packages ->
+                                val currentPackages = verificationShot?.let { ImageReadSources.knownPackages(fresh, it, ownPackage) }
+                                if (a.originalMainScope !== visual.currentScope() ||
+                                    visualEvidence(fresh)?.target(point.first, point.second) != originalTarget ||
+                                    currentPackages == null || !packages.containsAll(currentPackages) ||
+                                    freshEvents != clock.count) renewalSources = null
+                                else renewalEvents = freshEvents
+                            }
                             coordinatePageAllowed(fresh) &&
                                 observation(fresh).reusableCoordinates(snap.observation, point, end)
                         } finally { fresh.recycle() }
@@ -1615,9 +1645,15 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         }
         var gestureAttempted = false
         val start: (() -> Boolean) -> Boolean = { send ->
-            actuator.coordinateStart({ published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
-                image.isFresh(SystemClock.uptimeMillis()) && (!secretPath || lifted.secretFields) &&
-                visual.isCurrent(dispatchScope, transitions) && actionSourcesAllowed(sources) }, admission, deadline, revalidate) {
+            actuator.coordinateStart({
+                val now = SystemClock.uptimeMillis()
+                val originalFresh = image.isFresh(now)
+                published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
+                    (originalFresh || renewedImageCurrent(now) && renewalEvents == clock.count) &&
+                    (!secretPath || lifted.secretFields) &&
+                    visual.isCurrent(dispatchScope, transitions) &&
+                    actionSourcesAllowed(if (originalFresh) sources else sources + renewalSources.orEmpty())
+            }, admission, deadline, revalidate) {
                 gestureAttempted = true
                 send()
             }
