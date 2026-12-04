@@ -102,26 +102,32 @@ void main() {
 
   for (final prefix in ['s', 'b']) {
     test('$prefix passive recovery must establish the original write effect before another write', () async {
-      for (final (expected, probe, shown, mayContinue) in <(String?, String?, String, bool)>[
-        (null, null, 'Clock', false),
-        (null, 'Clock', 'Clock', false),
-        ('Sent', null, 'Clock', false),
-        ('Sent', 'Clock', 'Clock', false),
-        ('Next', 'Next', 'Next', false), // The condition was true before the write.
-        ('Sent', 'Sent', 'Sent', true),
+      for (final (write, expected, probe, shown, baseline, mayContinue)
+          in <(String, String?, String?, String, bool?, bool)>[
+        ('tap', null, null, 'Clock', null, false),
+        ('tap', null, 'Clock', 'Clock', false, false),
+        ('tap', 'Sent', null, 'Clock', false, false),
+        ('tap', 'Sent', 'Clock', 'Clock', false, false),
+        ('tap', 'Sent', 'Sent', 'Sent', null, false),
+        ('tap', 'Sent', 'Sent', 'Sent', true, false),
+        ('tap', 'Next', 'Next', 'Next', true, false),
+        ('key', 'Sent', 'Sent', 'Sent', null, false),
+        ('key', 'Sent', 'Sent', 'Sent', false, false),
+        ('tap', 'Sent', 'Sent', 'Sent', false, true),
       ]) {
         var writes = 0;
         var rounds = 0;
         final tools = <String>[];
-        final before = start.replaceFirst('s1', '${prefix}1');
-        final after = page('${prefix}3', '  [1] 文本 $shown', 1);
+        String complete(String screen) => prefix == 'b' ? '$screen\n（树扫描完整；已读元素全列出）' : screen;
+        final before = complete(start.replaceFirst('s1', '${prefix}1'));
+        final after = complete(page('${prefix}3', '  [1] 文本 $shown', 1));
         final adapter = PhoneOperatorLegacy(supportsRun: true, supportsVerificationWait: true,
           call: (name, args) async {
             tools.add(name);
-            if (name == 'screen') return PhoneOperatorToolOutput(detail.replaceFirst('s2', '${prefix}2'));
+            if (name == 'screen') return PhoneOperatorToolOutput(complete(detail.replaceFirst('s2', '${prefix}2')));
             final action = (args['steps'] as List).single['do'] as String;
-            if (action == 'key' && ++writes == 1) {
-              return result(action, null, outcome: 'timeout', completed: false);
+            if ((action == 'key' || action == 'tap') && ++writes == 1) {
+              return result(action, null, outcome: 'timeout', completed: false, expectMetAtDispatch: baseline);
             }
             return result(action, after);
           },
@@ -133,7 +139,8 @@ void main() {
           request: (_, _, _) {
             rounds++;
             final command = switch (rounds) {
-              1 => {'do': 'key', 'key': 'back', if (expected != null) 'expect': {'exists': {'text': expected}}},
+              1 => {'do': write, if (write == 'tap') 'on': {'text': 'Next'} else 'key': 'back',
+                if (expected != null) 'expect': {'exists': {'text': expected}}},
               2 => {'do': 'read', if (probe != null) 'expect': {'exists': {'text': probe}}},
               _ => {'do': 'key', 'key': mayContinue ? 'home' : 'back'},
             };

@@ -1051,6 +1051,21 @@ class PhoneOperatorBridgeTest {
         }
     }
 
+    @Test fun recoveryReportsOnlyAnObservedReadableWriteBaseline() {
+        for (fact in listOf(true, false, null)) for (action in listOf("tap", "type", "scroll", "key")) {
+            val row = PlanStepResult(1, action)
+            val plan = PhonePlanResult(PlanOutcome.EXPECT_FAILED, 1, steps = listOf(row), recoveryExpectMetAtDispatch = fact)
+            fun wire(value: PhonePlanResult) = PhoneOperatorBridge.output(ToolOutput("opaque", true).also {
+                it.nativePlanResult = value
+            }, "run")
+            assertEquals(fact.takeUnless { action == "key" }, wire(plan)["expectMetAtDispatch"])
+            for (refused in listOf(plan.copy(sourceReadDenied = true), plan.copy(steps = listOf(row.copy(skipped = true))),
+                plan.copy(steps = listOf(row.copy(stoppedBeforeDispatch = true))), plan.copy(steps = listOf(row, row)))) {
+                assertFalse(wire(refused).containsKey("expectMetAtDispatch"))
+            }
+        }
+    }
+
     @Test fun onlyThePrivateTapReceiptCarriesItsObservedDispatchExpectation() {
         for (fact in listOf(true, false, null)) {
             val step = PlanStepResult(1, "tap", expectMetAtDispatch = fact)
