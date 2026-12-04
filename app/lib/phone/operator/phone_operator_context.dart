@@ -55,7 +55,14 @@ class PhoneOperatorScreen {
       .join('\n');
 
   // l10n:keep native completion evidence
-  static final _negative = RegExp(r'未|没|否|不|失败|取消|错误|\b(?:failed|not|no|error|unsent)\b', caseSensitive: false);
+  // "No." in a numbered order reference is an abbreviation. A separate "no"
+  // elsewhere in the same status must still invalidate the row.
+  static final _statusWords = RegExp(
+    r'\border\s+no\.(?=\s*[0-9])|(未|没|否|不|失败|取消|错误|\b(?:failed|not|no|error|unsent|unsuccessful(?:ly)?)\b)',
+    caseSensitive: false,
+  );
+
+  static bool _hasNegative(String field) => _statusWords.allMatches(field).any((match) => match[1] != null);
 
   bool get canVerifyEvidence => true;
 
@@ -67,8 +74,8 @@ class PhoneOperatorScreen {
       background: text.startsWith('屏幕 b'),
       quoted: _quoted,
     ).toList();
-    return !_negative.hasMatch(row) &&
-        !fields.any(_negative.hasMatch) &&
+    return !_hasNegative(row) &&
+        !fields.any(_hasNegative) &&
         fields.any((field) => field.isNotEmpty && (quote == null || field.contains(quote)));
   }
 
