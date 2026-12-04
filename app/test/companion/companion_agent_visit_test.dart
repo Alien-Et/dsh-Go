@@ -721,7 +721,8 @@ class _ScreenSamplePort {
   final List<String>? elementTexts;
   final String? appLabel;
   final String? windowTitle;
-  final int? observedAt;
+  int? observedAt;
+  String? Function(int number) sampleId = (number) => 'screen-sample-$number';
   final reportedReasons = <String?>[];
   String sampleStatus = 'observed';
   int? lastObservedAt;
@@ -783,7 +784,7 @@ class _ScreenSamplePort {
         lastObservedAt = observedAt ?? DateTime.now().millisecondsSinceEpoch;
         return {
           'status': 'observed',
-          'sample_id': 'screen-sample-$samples',
+          'sample_id': sampleId(samples),
           'text': text,
           'element_texts': ?elementTexts,
           'package_name': 'test.video',
@@ -2499,6 +2500,57 @@ void main() {
       await visit.close();
     }
   });
+
+  for (final scenario in ['new lease', 'same lease retry', 'reused token later']) {
+    test('the floating chat keeps the presentation identity of each screen quip: $scenario', () async {
+      const first = '水壶响起来了。';
+      final retry = scenario == 'same lease retry';
+      final second = retry ? first : '远处的云正在翻过山脊。';
+      var elapsed = 0;
+      http.Response classified(String words) => _message(words: jsonEncode({
+        'scene': 'reading', 'mood': 'calm', 'salience': .9, 'busy': false, 'quip': words, 'emotion': 'neutral',
+      }));
+      final visit = await _Visit.open(
+        [classified(first), classified(second)],
+        clock: () => CompanionInitiativeClock(wallMs: _now, monoMs: elapsed, offsetMinutes: 0),
+        screenElapsedMilliseconds: () => elapsed,
+      );
+      final ambient = _AmbientUi();
+      if (retry) ambient.acknowledgement = Completer<bool>()..complete(false);
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      final native = _ScreenSamplePort(observedAt: _now);
+      if (scenario != 'new lease') native.sampleId = (_) => 'same-sample';
+      native.install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      try {
+        observer.start();
+        await native.noted.future.timeout(const Duration(seconds: 5));
+        native.releaseNote.complete();
+        await _until(() => ambient.presented.length == 1);
+        await pumpEventQueue();
+        ambient.acknowledgement = null;
+        if (scenario == 'reused token later') native.observedAt = _now + 1;
+        elapsed += 60000;
+        await _until(() => ambient.presented.length == 2);
+        await pumpEventQueue();
+        expect(ambient.presented.map((line) => line.text), [first, second]);
+        final ids = [for (final line in ambient.presented) line.id];
+        expect(ids[1] == ids[0], retry, reason: 'a tucked reply stays tucked only for that presentation');
+        final log = {for (final line in ambient.presented) line.id: line.text};
+        expect(log.values, retry ? [first] : [first, second]);
+        expect(visit.memory.store.messages().where((row) => (row['id'] as String).startsWith('screen:'))
+            .map((row) => row['text']), retry ? [first] : [first, second]);
+      } finally {
+        if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
+    });
+  }
 
   test('an ordinary route cancellation keeps a quip that saved history no longer covers', () async {
     const quip = '第八集这句还挺好笑。';
