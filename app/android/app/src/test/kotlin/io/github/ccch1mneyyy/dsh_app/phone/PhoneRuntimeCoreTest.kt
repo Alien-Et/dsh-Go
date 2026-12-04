@@ -2652,6 +2652,45 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun aBridgeReplyThatLosesTheDeadlineCannotEvictAnEarlierReturnedNumber() {
+        for (screen in PhoneScreen.entries) for (winner in listOf("normal", "clock", "timer")) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.keepRecentRuntime = true
+            f.tasks.begin()
+            f.tasks.approve("sample.app")
+            val args = mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false)
+            val server = McpServer(emptyList(), { name, input, _ -> f.core.call(name, input) })
+            val ids = (1..2).map {
+                f.core.call(PhoneToolCatalog.SCREEN, args)
+                checkNotNull(driver.latest).snapshot.id
+            }
+            val ticket = PhoneReplyCommit()
+            var remaining = 1L
+            var timerReply: String? = null
+            lateinit var work: PhoneCallWork
+            work = PhoneCallWork({
+                val line = server.runCall(7, PhoneToolCatalog.SCREEN, args, null, nativeReplyCommit = ticket)
+                if (winner != "normal") remaining = 0
+                if (winner == "timer") timerReply = work.expire()
+                line
+            }, { remaining }, { "timeout" }, ticket)
+            val reply = work.run()
+            val third = checkNotNull(driver.latest).snapshot.id
+            val case = "$screen/$winner"
+            assertTrue(case, third !in ids)
+            when (winner) {
+                "normal" -> assertTrue(case, checkNotNull(reply).contains(third))
+                "clock" -> assertEquals(case, "timeout", reply)
+                "timer" -> { assertNull(case, reply); assertEquals(case, "timeout", timerReply) }
+            }
+            assertEquals(case, 3, driver.observeCalls)
+            assertEquals(case, winner != "normal", driver.nativeReference(ids[0]) { true } != null)
+            assertNotNull(case, driver.nativeReference(ids[1]) { true })
+            assertEquals(case, winner == "normal", driver.nativeReference(third) { true } != null)
+            assertTrue(case, f.actions.isEmpty())
+        }
+    }
+
     @Test fun optionalNativeMissingKeepsCoreReadAndStopPriorityForBothScreens() {
         for (screen in PhoneScreen.entries) for (collect in listOf(false, true))
             for (resultKind in listOf("missing", "read_denied", "stopped", "sensitive")) Fixture().use { f ->
