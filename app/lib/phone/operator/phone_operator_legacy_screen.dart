@@ -103,9 +103,17 @@ class _Frame extends PhoneOperatorScreen {
   bool get canVerifyEvidence => !incompleteCapture && (elements.isNotEmpty || ocr?.truncated == false);
 
   @override
-  Iterable<String> get evidenceRows => elements.isNotEmpty
-      ? super.evidenceRows
-      : const LineSplitter().convert(text).skipWhile((line) => !_ocrHeader(line)).skip(1);
+  Iterable<String> get evidenceRows sync* {
+    var visual = false;
+    for (final line in const LineSplitter().convert(text)) {
+      if (_ocrHeader(line)) {
+        if (ocr?.truncated != false) break;
+        visual = true;
+      } else if (visual || PhoneOperatorElement.row.hasMatch(line.trimLeft())) {
+        yield line;
+      }
+    }
+  }
 
   static _Frame? parse(String text, {bool fromRead = false}) {
     final lines = const LineSplitter().convert(text);

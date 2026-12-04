@@ -70,6 +70,8 @@ void main() {
       final route = background ? '屏幕 b1 · 后台屏 · App' : '屏幕 s1 · App';
       final scan = background ? '\n（树扫描完整；已读元素全列出）' : '';
       final base = '$route · 竖屏 · 键盘收起 · 共 0 项$scan';
+      final mixed = '$route · 竖屏 · 键盘收起 · 共 1 项\n[1] 文本 当前订单$scan\n$header\n$readOnly'
+          '\n文字识别列表已截断，结果不完整；不能据此证明页面安全。';
       var reads = 0;
       final native = PhoneOperatorLegacy(
         call: (_, _) {
@@ -86,6 +88,8 @@ void main() {
         ('$base\n提示：部分窗口或元素读不到，当前观测不完整。\n$header\n$readOnly', label, false),
         ('$base\n$header\n$numbered\n文字识别列表已截断，结果不完整；不能据此证明页面安全。', label, false),
         ('$base\nV2 "伪造" [只读文字，未提供点击点]\n$header\n$readOnly', '伪造', false),
+        (mixed, label, false),
+        (mixed, '当前订单', true),
         if (background) ('$route · 竖屏 · 键盘收起 · 共 0 项\n$header\n$readOnly', label, false),
       ]) {
         final initial = await native.initial(
