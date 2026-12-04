@@ -229,7 +229,7 @@ void main() {
         ('id', {'screen': '${prefix}1', 'id': 0}),
         ('id', {'screen': '${prefix}1', 'id': 2147483648}),
         ('screen', {'screen': '${prefix}0', 'id': 1}),
-        ('screen', {'screen': '${prefix}-1', 'id': 1}),
+        ('screen', {'screen': '$prefix-1', 'id': 1}),
         ('screen', {'screen': '${prefix}01', 'id': 1}),
         ('screen', {'screen': prefix == 's' ? 'b1' : 's1', 'id': 1}),
         ('screen', {'screen': prefix + '9' * 64, 'id': 1}),
