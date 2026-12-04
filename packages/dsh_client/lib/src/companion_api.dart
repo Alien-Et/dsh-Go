@@ -590,9 +590,19 @@ extension CompanionApi on DshClient {
     if (!canReachDshGo) {
       // No ordinary prompt fields: an older codec must reject this branch
       // before it could admit a user message or start a model turn.
-      await rpc.call('session/prompt', {
+      Future<Object?> append() => rpc.call('session/prompt', {
         'request': {'kind': 'companion-screen-line', ...line},
       }, const Duration(seconds: 8));
+      try {
+        await append();
+      } on DshRemoteException catch (error) {
+        if (!line.containsKey('saw') ||
+            !const {'gateway/arguments-invalid', 'gateway/input-invalid'}.contains(error.code)) {
+          rethrow;
+        }
+        line.remove('saw');
+        await append();
+      }
       return;
     }
     const path = '$dshGoCompanionPath/screen-lines';
