@@ -1041,7 +1041,8 @@ class BackgroundDisplay internal constructor(
             targetMatchCandidates = if (!ok && snap != null && response.get(Proto.ACTION_ATTEMPTED) == false &&
                 response.getString(Proto.ERROR) == "targetMatchRefused")
                 BackgroundDispatchTarget.candidates(response.getString(Proto.DISPATCH_TARGET_CANDIDATES)) else emptyList()).apply {
-                if (!ok && response.get(Proto.ACTION_ATTEMPTED) == false) beforeWrite()
+                if (!ok && BackgroundRuntime.stoppedBeforeWrite(response.getString(Proto.ERROR),
+                        response.get(Proto.ACTION_ATTEMPTED), response.get(Proto.ACCEPTED))) beforeWrite()
             }
     }
 
