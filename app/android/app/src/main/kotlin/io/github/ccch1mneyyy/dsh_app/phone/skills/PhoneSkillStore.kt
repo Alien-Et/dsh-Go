@@ -115,7 +115,11 @@ internal class PhoneSkillStore(
                 !Files.isRegularFile(path.resolve("SKILL.md"), NOFOLLOW_LINKS)) return@mapNotNull null
             mapOf("name" to name, "path" to "skills/" + name + "/SKILL.md")
         }.sortedBy { it.getValue("name") }
-        return PhoneSkillListing(saved, drafts(), legacy, archived)
+        val pending = drafts { name ->
+            val index = managed.binarySearchBy(name) { it.name }
+            managed.getOrNull(index) ?: load(name)
+        }
+        return PhoneSkillListing(saved, pending, legacy, archived)
     }
 
     /** Suppress unconfirmed same-prefix files in the engine provider without adopting their bytes. */
@@ -155,7 +159,13 @@ internal class PhoneSkillStore(
     fun accept(id: String, editedSections: Map<String, String>? = null): PhoneSkillSaved {
         val pending = drafts()
         val draft = pending.firstOrNull { it.id == id }
-            ?: return list().skills.firstOrNull { it.status.lastAccepted == id } ?: changedSkill()
+        if (draft == null) {
+            val accepted = list().skills.firstOrNull { it.status.lastAccepted == id } ?: changedSkill()
+            // The receipt survives edits and restores; this reply describes the current saved sections.
+            if (editedSections != null &&
+                checked(accepted.document.copy(sections = editedSections)).sections != accepted.document.sections) changedSkill()
+            return accepted
+        }
         val document = checked(if (editedSections == null) draft.document else draft.document.copy(sections = editedSections))
         val old = load(document.name)
         val original = old?.body
@@ -178,8 +188,8 @@ internal class PhoneSkillStore(
     }
 
     fun discard(id: String) {
-        val pending = drafts()
-        writeDrafts(pending.filter { it.id != id })
+        val pending = drafts().toMutableList()
+        if (pending.removeAll { it.id == id }) writeDrafts(pending)
     }
 
     fun save(name: String, display: String? = null, description: String? = null, whenToUse: String? = null,
@@ -365,7 +375,7 @@ internal class PhoneSkillStore(
         return Files.exists(dir, NOFOLLOW_LINKS)
     }
 
-    private fun drafts(): List<PhoneSkillPending> {
+    private fun drafts(lookup: (String) -> Record? = ::load): List<PhoneSkillPending> {
         val path = pendingFile
         if (!Files.exists(path, NOFOLLOW_LINKS)) return emptyList()
         val rows = Json.parseStrict(read(path), maxDepth = RECORD_DEPTH) as List<*>
@@ -376,7 +386,7 @@ internal class PhoneSkillStore(
             if (at <= oldest) return@mapNotNull null
             val (document, source, from) = unpack(row["body"] as String)
             val id = row["id"] as String
-            if (load(document.name)?.status?.lastAccepted == id) return@mapNotNull null
+            if (lookup(document.name)?.status?.lastAccepted == id) return@mapNotNull null
             PhoneSkillPending(id, document, from ?: invalidSkill("Missing task origin."), at, source,
                 row["original"] as String?, row["baseFingerprint"] as String?, script(row["script"]))
         }.take(20)
@@ -557,7 +567,7 @@ internal class PhoneSkillStore(
                 digest.update(buffer, 0, n)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().toHexString()
     }
 
     private fun children(path: Path): List<Path> = Files.newDirectoryStream(path).use { it.toList() }
