@@ -57,13 +57,19 @@ class CompanionScreenObserver {
   int? _pendingMuteUntil;
   bool? _nativeEnabled;
   num? _nativeMuteUntil;
+  int? _failedPause;
+  int? _failedMute;
+  ({int? pause, int? mute})? _readingFailedQuiet;
 
   void start() {
     if (_disposed || _active) return;
     _inactive = false;
     _active = true;
     _subscription ??= _events.receiveBroadcastStream().listen(
-      _acceptState,
+      (raw) {
+        _acceptState(raw);
+        if (_failedPause != null || _failedMute != null) unawaited(_readFailedQuiet());
+      },
       onError: (Object error) {
         _cancel();
       },
@@ -196,15 +202,16 @@ class CompanionScreenObserver {
     }
   }
 
-  void _acceptState(Object? raw, {int? enabledCommand, int? muteCommand, bool resume = false}) {
+  void _acceptState(Object? raw, {int? enabledCommand, int? muteCommand, bool resume = false, bool orderedRead = false}) {
     if (_disposed || raw is! Map) return;
     final next = Map<String, Object?>.from(raw);
     final generation = next['generation'];
     final previous = state.value['generation'];
     final now = DateTime.now().millisecondsSinceEpoch;
     final muted = next['muted_until_ms'] as num? ?? 0;
-    final confirmsEnabled = next['error'] == null && (next['enabled'] == false || (resume && next['enabled'] == true));
-    final confirmsMute = next['error'] == null && (resume ? muted <= now : muted > now);
+    final confirmsEnabled = next['error'] == null &&
+        (next['enabled'] == false || ((resume || (orderedRead && enabledCommand != null)) && next['enabled'] == true));
+    final confirmsMute = next['error'] == null && ((orderedRead && muteCommand != null) || (resume ? muted <= now : muted > now));
     if (generation is num && previous is num && generation < previous) {
       // Native may coalesce the quiet and a later float resume into one event.
       // The older RPC still proves the owner's command ran before that event.
@@ -383,12 +390,43 @@ class CompanionScreenObserver {
       });
       // The local quiet also ends on time when the native call never answers.
       _scheduleMuteEnd();
-      unawaited(
-        _channel
-            .invokeMethod<Object?>('companionScreenState', {'op': op})
-            .then((raw) => _acceptState(raw, enabledCommand: enabledCommand, muteCommand: muteCommand))
-            .catchError((Object error) {}),
-      );
+      unawaited(_sendQuiet(op, enabledCommand, muteCommand));
+    }
+  }
+
+  Future<void> _sendQuiet(String op, int? enabledCommand, int? muteCommand) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('companionScreenState', {'op': op});
+      _acceptState(raw, enabledCommand: enabledCommand, muteCommand: muteCommand);
+      if (raw is Map && raw['error'] == null) return;
+    } on Object {
+      // The native operation may already have changed its in-memory settings.
+    }
+    if (_disposed) return;
+    if (enabledCommand == _enabledCommand && _pendingPause) _failedPause = enabledCommand;
+    if (muteCommand == _muteCommand && _pendingMuteUntil != null) _failedMute = muteCommand;
+    await _readFailedQuiet();
+  }
+
+  Future<void> _readFailedQuiet() async {
+    final pause = _pendingPause && _failedPause == _enabledCommand ? _failedPause : null;
+    final mute = _pendingMuteUntil != null && _failedMute == _muteCommand ? _failedMute : null;
+    final commands = (pause: pause, mute: mute);
+    if (_disposed || (pause == null && mute == null) || _readingFailedQuiet == commands) return;
+    _readingFailedQuiet = commands;
+    try {
+      // Android handles these methods synchronously on the same channel. A
+      // get issued after the error can observe an applied or unapplied command.
+      final raw = await _channel.invokeMethod<Object?>('companionScreenState');
+      if (raw is! Map || raw['error'] != null || raw['generation'] is! num ||
+          raw['enabled'] is! bool || raw['muted_until_ms'] is! num) return;
+      _acceptState(raw, enabledCommand: pause, muteCommand: mute, orderedRead: true);
+      if (_failedPause == pause) _failedPause = null;
+      if (_failedMute == mute) _failedMute = null;
+    } on Object {
+      // A later native event retries this read without reissuing the command.
+    } finally {
+      if (_readingFailedQuiet == commands) _readingFailedQuiet = null;
     }
   }
 
