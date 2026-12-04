@@ -311,9 +311,7 @@ void main() {
     final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
     final parts = (batch.sources.single['quote_parts'] as List?)?.cast<String>();
     expect(parts, isNotNull);
-    expect(parts!.join(' '), allOf(contains('Before'), contains('I like tea with milk.'), contains('After.'),
-        isNot(contains('I like tea!')), isNot(contains('I like tea？'))));
-    expect(parts.every(raw.contains), isTrue);
+    expect(parts, ['Before?', '! I like tea with milk.', '？ After.']);
   });
 
   test('an exact and a punctuated coffee sentence are both excluded from one original', () {
@@ -335,8 +333,47 @@ void main() {
     say('titles', raw);
     store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
     final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
-    expect(batch.sources.single['text'], allOf(contains('前句'), contains('后句'),
-        isNot(contains('作品叫 Hello! 世界？')), contains('作品叫 Hello! 世界的续集明年发布。')));
+    expect(batch.sources.single['quote_parts'], ['前句？', '？后句。作品叫 Hello! 世界的续集明年发布。']);
+  });
+
+  test('punctuation inside a book title cannot bound an independent forgotten sentence', () {
+    final target = seed('我住上海。');
+    const title = '我的新书叫《你住哪里？我住上海！》。';
+    const raw = '${title}我住上海！另有新事实。';
+    say('title', raw);
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    expect(batch.sources.single['quote_parts'], [title, '！另有新事实。']);
+    expect(store.messages().single['text'], raw);
+  });
+
+  test('a changed final mark keeps commas literal inside a complete forgotten sentence', () {
+    final target = seed('I live in Paris, France.');
+    const raw = 'Before? I live in Paris, France! I live in Paris, France twice a year.';
+    say('address', raw);
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    expect(batch.sources.single['quote_parts'], ['Before?', '! I live in Paris, France twice a year.']);
+    expect(store.messages().single['text'], raw);
+  });
+
+  test('editing a fully excluded pending revision can supply independent evidence after reopening', () {
+    final target = seed('I like tea.');
+    say('retired', 'I like tea.');
+    say('mixed', 'I like tea. I swim.');
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    store.editMessage(id: 'mixed', expectedSourceRev: 1, text: 'I like tea!');
+    expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
+    reopen();
+    store.editMessage(id: 'mixed', expectedSourceRev: 2, text: 'I like tea?');
+    expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
+    reopen();
+    store.editMessage(id: 'retired', expectedSourceRev: 1, text: 'I like tea. I play chess.');
+    store.editMessage(id: 'mixed', expectedSourceRev: 3, text: 'I like tea. I play chess.');
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
+    expect(batch, isNotNull);
+    expect(batch!.sources.map((row) => row['id']), ['mixed']);
+    expect(batch.sources.single['quote_parts'], ['I play chess.']);
   });
 
   for (final tail in ['I still swim.', '']) {
