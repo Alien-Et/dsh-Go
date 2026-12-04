@@ -467,7 +467,8 @@ void main() {
     final projected = (extracting['sources'] as List<MemoryRow>)
         .singleWhere((source) => source['id'] == mixed['id']);
     expect(projected['text'], beforeReopen['text']);
-    expect(projected['quote_parts'], quotes);
+    expect(projected.containsKey('quote_parts'), isFalse,
+        reason: 'maintenance sends projected text once; contiguous proof quotes remain local');
     final restored = call(turn, 'restore-decimal', 'remember', {
       'text': cardText, 'source': mixed['id'],
     });
