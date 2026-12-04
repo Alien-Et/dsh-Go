@@ -52,13 +52,16 @@ class PartialAggregateConditionsTest {
     }
 
     @Test fun aCheckableRowObservesAnAbsorbedCheckboxLabelOnlyWhenItContributes() {
-        fun check(label: String) = UiNode(className = "CheckBox", checkable = true, text = label,
+        fun check(label: String, checked: Boolean = false) = UiNode(className = "CheckBox", checkable = true, text = label, checked = checked,
             bounds = first, subtreeReadComplete = true)
         val before = frame(check("Alpha"), checkable = true)
         val after = frame(check("Beta"), checkable = true)
         assertEquals("Alpha", before.formatted.elements.single().label)
         assertEquals("Beta", after.formatted.elements.single().label)
         assertEquals(ConditionCheck.Met, changed(before, after))
+        val checked = frame(check("Alpha", checked = true), checkable = true)
+        assertEquals(before.snapshot.text, checked.snapshot.text)
+        assertEquals(ConditionCheck.Pending, changed(before, checked))
         assertEquals(ConditionCheck.Pending, changed(frame(check("Alpha"), own = "Parent", checkable = true),
             frame(check("Beta"), own = "Parent", checkable = true)))
     }
