@@ -131,6 +131,12 @@ void main() {
     expect(CompanionScreenReading.parse({...value, 'quip': exact})!.quip, exact);
     final unbroken = CompanionScreenReading.parse({...value, 'quip': '$exact🐳'})!.quip;
     expect(unbroken, '${List.filled(44, '🐳').join()}…', reason: 'no sentence boundary still leaves a bounded, readable line');
+    final decimalAfterSentence = '好。${List.filled(41, '鲸').join()}1.5分';
+    expect(CompanionScreenReading.parse({...value, 'quip': decimalAfterSentence})!.quip, '好。',
+      reason: 'a decimal at the artificial cutoff must not replace the earlier complete sentence');
+    final decimalWithoutSentence = '${List.filled(43, '鲸').join()}1.5分';
+    expect(CompanionScreenReading.parse({...value, 'quip': decimalWithoutSentence})!.quip,
+      '${List.filled(43, '鲸').join()}1…', reason: 'a decimal point is not a complete sentence at the cutoff');
     final pace = CompanionScreenPace();
     expect(pace.quipIsNew(decoded.quip), isTrue);
     pace.shown(1000, decoded, quip: true);
