@@ -12,9 +12,9 @@ class PartialAggregateConditionsTest {
     private val second = Box(200, 20, 380, 70)
     private fun text(value: String, bounds: Box = first) = UiNode(className = "Text", text = value,
         bounds = bounds, subtreeReadComplete = SubtreeRead(0).complete)
-    private fun frame(vararg children: UiNode, own: String? = null): RuntimeFrame {
+    private fun frame(vararg children: UiNode, own: String? = null, checkable: Boolean = false): RuntimeFrame {
         val slots = SubtreeRead(children.size + 1).apply { children.forEach { child(it.subtreeReadComplete) } }
-        val copied = UiNode(className = "Row", clickable = true, text = own, bounds = row,
+        val copied = UiNode(className = "Row", clickable = true, checkable = checkable, text = own, bounds = row,
             rawChildCount = children.size + 1, children = children.toList(), subtreeReadComplete = slots.complete)
         val windows = listOf(UiWindow(7, WindowKind.APP, "example.app", null, screen, copied))
         val formatted = ScreenFormat.format(ScreenInput("s1", "Example", "example.app", 400, 800, false, windows))
@@ -49,6 +49,18 @@ class PartialAggregateConditionsTest {
         assertEquals("A", before.formatted.elements.single().label)
         assertEquals("C", after.formatted.elements.single().label)
         assertEquals(ConditionCheck.Met, changed(before, after))
+    }
+
+    @Test fun aCheckableRowObservesAnAbsorbedCheckboxLabelOnlyWhenItContributes() {
+        fun check(label: String) = UiNode(className = "CheckBox", checkable = true, text = label,
+            bounds = first, subtreeReadComplete = true)
+        val before = frame(check("Alpha"), checkable = true)
+        val after = frame(check("Beta"), checkable = true)
+        assertEquals("Alpha", before.formatted.elements.single().label)
+        assertEquals("Beta", after.formatted.elements.single().label)
+        assertEquals(ConditionCheck.Met, changed(before, after))
+        assertEquals(ConditionCheck.Pending, changed(frame(check("Alpha"), own = "Parent", checkable = true),
+            frame(check("Beta"), own = "Parent", checkable = true)))
     }
 
     @Test fun losingAnUnreadContributorDoesNotChangeTheValuesThatWereRead() {
