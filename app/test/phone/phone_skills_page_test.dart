@@ -72,6 +72,31 @@ void main() {
     expect(find.text('没有要确认的草稿'), findsOneWidget);
   });
 
+  testWidgets('discard keeps the draft hidden until native confirms its absence, even after a failed refresh', (tester) async {
+    final native = FakePhoneNative()..drafts['d1'] = _draft();
+    await pumpPhone(tester, const PhoneSkillsPage(drafts: true), native: native);
+    final container = containerOf(tester);
+    final reads = native.callsOf('skills.list').length;
+    await tester.tap(find.byKey(const ValueKey('phone-skill-draft-discard')));
+    await tester.pumpAndSettle();
+    expect(container.read(hiddenSkillDraftsProvider), {'d1'});
+    expect(native.callsOf('skills.discard'), isEmpty);
+    native.results['skills.list'] = {'error': 'io', 'detail': 'Cannot read drafts.'};
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(native.callsOf('skills.discard'), hasLength(1));
+    expect(native.drafts, isEmpty);
+    expect(native.callsOf('skills.list'), hasLength(reads + 1));
+    expect(container.read(hiddenSkillDraftsProvider), {'d1'});
+    expect(find.byType(PhoneSkillDraftCard), findsNothing);
+
+    native.results.remove('skills.list');
+    native.pushSkill({'type': 'skillDraft', 'draft': <String, Object?>{}});
+    await settlePhone(tester);
+    expect(native.callsOf('skills.list'), hasLength(reads + 2));
+    expect(container.read(hiddenSkillDraftsProvider), isEmpty);
+  });
+
   testWidgets('the chat shows only its own task\'s draft', (tester) async {
     final native = FakePhoneNative()..drafts['d1'] = _draft();
     await pumpPhone(
@@ -137,10 +162,13 @@ void main() {
       ),
       native: native,
     );
+    expect(containerOf(tester).read(hiddenSkillDraftsProvider), isEmpty);
+    expect(native.callsOf('skills.list'), isEmpty);
     await tester.tap(find.byKey(const ValueKey('open-skills')));
     await tester.pumpAndSettle();
     expect(find.text('没有要确认的草稿'), findsOneWidget);
     final reads = native.callsOf('skills.list').length;
+    expect(reads, 1);
     Navigator.of(tester.element(find.byType(PhoneSkillsPage))).pop();
     await tester.pumpAndSettle();
 

@@ -497,12 +497,30 @@ class _PhoneSkillDraftCardState extends ConsumerState<PhoneSkillDraftCard> {
 
 /// Drafts the person just discarded, hidden while 「撤销」 is still offered.
 class HiddenSkillDrafts extends Notifier<Set<String>> {
+  ProviderSubscription<AsyncValue<PhoneSkillListing>>? _listings;
+
   @override
-  Set<String> build() => const {};
+  Set<String> build() {
+    _listings = null;
+    return const {};
+  }
 
-  void hide(String id) => state = {...state, id};
+  void hide(String id) {
+    // Start observing only after a card from the native listing has been shown.
+    _listings ??= ref.listen(phoneSkillsProvider, (_, listing) {
+      if (state.isEmpty || listing.isLoading || listing.hasError) return;
+      final retained = {
+        for (final draft in listing.requireValue.drafts)
+          if (state.contains(draft.id)) draft.id,
+      };
+      if (retained.length != state.length) state = retained;
+    }, weak: true);
+    if (!state.contains(id)) state = {...state, id};
+  }
 
-  void show(String id) => state = {...state}..remove(id);
+  void show(String id) {
+    if (state.contains(id)) state = {...state}..remove(id);
+  }
 
   static HiddenSkillDrafts of(WidgetRef ref) => ref.read(hiddenSkillDraftsProvider.notifier);
 }
