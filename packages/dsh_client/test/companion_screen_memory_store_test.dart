@@ -138,6 +138,7 @@ void main() {
     (timing, '对白“这段用时1.5秒以上！”', true),
     ('字幕。', '字幕「欢迎！」', true),
     ('对白。', '“欢迎！”对白', true),
+    ('事实。', '"欢迎！"事实！"再见！"', true),
     ('事实。', '字幕“她说「事实！」。”', false),
   ]) {
     test('forgetting a quoted screen sentence after reopening the archive: $detail', () {
