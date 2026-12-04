@@ -111,7 +111,7 @@ class CompanionScreenPace {
 
   // Fold fullwidth digits and their numeric separators only for comparison.
   // A Chinese comma still separates observations, including adjacent counts.
-  static final _fullwidthNumberChar = RegExp(r'[０-９]|[＋－．：](?=[0-9０-９])');
+  static final _fullwidthNumberChar = RegExp(r'[０-９]|[＋－](?=[.．]?[0-9０-９])|[．：](?=[0-9０-９])');
 
   static String _withoutClockTimes(String text) {
     final narrow = text.replaceAllMapped(
