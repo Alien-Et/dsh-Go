@@ -1925,32 +1925,42 @@ class CompanionMemoryStore {
     final words = fact['text'] as String;
     final oldRanges = fact['v19_spans'] as List?;
     if (oldRanges != null) {
-      final old = previous['text'] as String;
-      final candidates = _extraV19Spans(text, words).toSet();
+      final raw = previous['text'] as String;
+      final old = normalizeMemoryText(raw), edited = normalizeMemoryText(text);
+      // The same normalized occurrence can have different UTF-16 offsets
+      // after a whitespace-only edit. Keep the new raw offsets on the event.
+      ({int start, int end}) normalizedSpan(String source, int start, int end) {
+        final stop = normalizeMemoryText(source.substring(0, end)).length;
+        return (start: stop - normalizeMemoryText(source.substring(start, end)).length, end: stop);
+      }
+      final candidates = {
+        for (final span in _extraV19Spans(text, words)) normalizedSpan(text, span.start, span.end): span,
+      };
       final kept = <List<int>>[];
       var prefix = 0, suffix = 0;
-      final length = math.min(old.length, text.length);
-      while (prefix < length && old.codeUnitAt(prefix) == text.codeUnitAt(prefix)) {
+      final length = math.min(old.length, edited.length);
+      while (prefix < length && old.codeUnitAt(prefix) == edited.codeUnitAt(prefix)) {
         prefix++;
       }
       while (suffix < length - prefix &&
-          old.codeUnitAt(old.length - suffix - 1) == text.codeUnitAt(text.length - suffix - 1)) {
+          old.codeUnitAt(old.length - suffix - 1) == edited.codeUnitAt(edited.length - suffix - 1)) {
         suffix++;
       }
       for (final range in oldRanges.cast<List>()) {
-        final start = range.first as int, end = range.last as int;
+        final span = normalizedSpan(raw, range.first as int, range.last as int);
+        final start = span.start, end = span.end;
         int? at;
         if (end <= prefix) {
           at = start;
         } else if (start >= old.length - suffix) {
-          at = text.length - old.length + start;
+          at = edited.length - old.length + start;
         } else {
           // Both sides changed. Locate a still-intact title, or the full old
           // source, before carrying any old mask into the replacement.
           int? locate(int from, int to) {
             final context = old.substring(from, to);
-            final index = text.indexOf(context);
-            return index >= 0 && text.indexOf(context, index + 1) < 0 ? index + start - from : null;
+            final index = edited.indexOf(context);
+            return index >= 0 && edited.indexOf(context, index + 1) < 0 ? index + start - from : null;
           }
           at = locate(0, old.length);
           if (at == null) {
@@ -1968,9 +1978,8 @@ class CompanionMemoryStore {
             }
           }
         }
-        if (at != null && candidates.contains((start: at, end: at + end - start))) {
-          kept.add([at, at + end - start]);
-        }
+        final restored = at == null ? null : candidates[(start: at, end: at + end - start)];
+        if (restored != null) kept.add([restored.start, restored.end]);
       }
       if (kept.isNotEmpty) return {...fact, 'v19_spans': kept};
       fact = Map.of(fact)..remove('v19_spans');
