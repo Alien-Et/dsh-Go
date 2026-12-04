@@ -112,7 +112,8 @@ class DispatchTargetMatchTest {
     private fun list(className: String = "android.widget.ListView", bounds: Box = original, ref: Int = 1) =
         UiNode(ref = ref, className = className, desc = "Results", viewId = "results", scrollable = true,
             scroll = Scroll.FORWARD, bounds = bounds, children = listOf(UiNode(ref = ref + 1000,
-                className = "android.widget.TextView", text = "Row", bounds = bounds)))
+                className = "android.widget.TextView", text = "Row",
+                bounds = Box(bounds.left + 2, bounds.top + 2, bounds.right - 2, bounds.bottom - 2))))
 
     @Test fun aDifferentNativeListClassCannotBorrowTheOldListIdentity() {
         val old = target(window(list()))
