@@ -127,6 +127,9 @@ Future<PhoneOperatorStepResult> _runOne(
         step.json['submit'] == true ||
         step.action == 'tap' && (outcome != PhoneOperatorOutcome.done || reply.targetSensitive != false);
     const effectNotice = '动作已执行，效果未核实，勿重试';
+    // A later SCREEN can supply a public frame, but cannot attest what the native observation checked.
+    final verifiedObservation = step.verificationOnly && actionConfirmed && reply.postScreenConfirmed &&
+        outcome == PhoneOperatorOutcome.done && after != null && !after.partial;
     if (reply.userInterjected || task.isCancelled) {
       final unconfirmedPost =
           !reply.postScreenConfirmed &&
@@ -234,16 +237,8 @@ Future<PhoneOperatorStepResult> _runOne(
         pendingReceipt ? PhoneOperatorOutcome.unknown : outcome,
         read.screen,
         detail: phoneOperatorUnverifiedWrite,
-        verifiesWriteEffect: (observed) {
-          // Only the original write's postcondition can confirm its effect on a later public read.
-          if (!absentAtDispatch || expected is! Map<String, Object?> || observed is! _Frame ||
-              before.partial || observed.partial || observed.id[0] != before.id[0]) return false;
-          try {
-            return _matches(expected, observed, before) && _newExpectedState(expected, observed, before);
-          } on _StepStop {
-            return false;
-          }
-        },
+        verifyBeforeWrite: true,
+        recoveryExpectation: absentAtDispatch && expected is Map<String, Object?> ? expected : null,
         warnings: warnings,
       );
     }
@@ -383,7 +378,8 @@ Future<PhoneOperatorStepResult> _runOne(
         return unknown();
       }
     }
-    return PhoneOperatorStepResult(outcome, screen, data: data, warnings: warnings);
+    return PhoneOperatorStepResult(outcome, screen, data: data, warnings: warnings,
+        verifiedObservation: verifiedObservation);
   } catch (_) {
     // No native receipt establishes permission to resume this invocation or read its source.
     return unknown();
