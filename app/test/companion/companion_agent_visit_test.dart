@@ -6209,17 +6209,20 @@ void main() {
           expect(await chat.resync(), isTrue);
         }
         historyAvailable = false;
+        final fresh = fixture.screen(3, _now, host: session);
+        fixture.screen(4, _now, host: 'another-session');
         await fixture.visit.attachment.submit('旧页还在加载。');
-        expect(fixture.writes, isEmpty, reason: 'an unavailable page cannot prove the old line is missing');
+        expect(fixture.writes.map((line) => line['id']), [fresh['id']],
+            reason: 'keep the first attempt for a new local line; the old receipt is still uncertain');
         expect(fixture.peer.prompts, hasLength(2));
 
         historyAvailable = true;
         await fixture.visit.attachment.submit('现在说说第二句。');
-        expect(fixture.writes.map((line) => line['id']), [lost['id']]);
-        expect(fixture.writes.single['text'], lost['text']);
-        expect(fixture.writes.single['saidAtUtc'], lost['said_at_utc']);
+        expect(fixture.writes.map((line) => line['id']), [fresh['id'], lost['id']]);
+        expect(fixture.writes.last['text'], lost['text']);
+        expect(fixture.writes.last['saidAtUtc'], lost['said_at_utc']);
         await fixture.visit.attachment.submit('然后呢？');
-        expect(fixture.writes, hasLength(1));
+        expect(fixture.writes, hasLength(2));
         expect(fixture.peer.prompts, hasLength(4));
         expect(fixture.visit.ui.failures, isEmpty);
       }, _Loopback()),
