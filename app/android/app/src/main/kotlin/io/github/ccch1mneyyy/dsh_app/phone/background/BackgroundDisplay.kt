@@ -248,9 +248,9 @@ class BackgroundDisplay internal constructor(
         // The IO lane does not inherit the invocation's ThreadLocal runtime scope.
         val detailedPostRead = runtimeWaits.current()?.request?.onLocalAction != null
         val deadlineElapsedMs = runtimeWaits.current()?.request?.deadlineElapsedMs
+        var launch: BackgroundNativeGrants.Launch? = null
         return try {
             if (allowed()) runtimeBeforeDispatch(Proto.OP_LAUNCH)?.let { return it }
-            lateinit var launch: BackgroundNativeGrants.Launch
             val response = resourceIo.call {
                 if (!allowed()) throw NotAdmitted()
                 resourceIo.commitObservation {
@@ -304,10 +304,11 @@ class BackgroundDisplay internal constructor(
                 response.get(Proto.OK), response.get(Proto.BACKGROUND_OPEN_EVIDENCE), response.get(Proto.DISPLAY_ID),
                 response.get(Proto.TARGET_IDENTITY_VERSION), response.get(Proto.PKG), response.get(Proto.TARGET_UID))
             val shown = currentNativeScreen?.takeIf { it.id == result.screen?.id }?.target
-            nativeGrants.finishLaunch(launch, (response.get(Proto.DISPLAY_ID) as? Int).takeIf { confirmed }, shown)
+            nativeGrants.finishLaunch(checkNotNull(launch), (response.get(Proto.DISPLAY_ID) as? Int).takeIf { confirmed }, shown)
             result.copy(backgroundOpenConfirmed = confirmed)
         } catch (error: Throwable) {
             clearSnapshot()
+            launch?.let { nativeGrants.finishLaunch(it, null, null) }
             if (resourceIo.peer() == null) resourceIo.seal()
             if (error is NotAdmitted) ActionResult(false, PhoneTasks.STOPPED_MESSAGE) else throw error
         }

@@ -59,6 +59,7 @@ class BackgroundNativeGrantsTest {
         val failed = grants.beginLaunch(app, grants::revoke)
         assertNull(grants.issue(app))
         grants.revoke()
+        assertNull(grants.issue(app))
         grants.finishLaunch(failed, 7, app)
         val unconfirmed = checkNotNull(grants.issue(app))
         val first = grants.beginLaunch(app, grants::revoke)
