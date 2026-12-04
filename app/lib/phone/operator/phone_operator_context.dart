@@ -70,8 +70,27 @@ class PhoneOperatorScreen {
 
   late final _quoted = const LineSplitter().convert(text).firstOrNull?.endsWith('（歧义原文加引号）') == true;
 
+  static bool _containsQuotedFragment(String token, String fragment) {
+    final end = token.length - 1;
+    for (var start = 1; start + fragment.length <= end;) {
+      if (token.startsWith(fragment, start)) return true;
+      if (token[start] == '\\') {
+        start += token[start + 1] == 'u' ? 6 : 2;
+      } else {
+        start++;
+      }
+    }
+    return false;
+  }
+
   bool _supportsQuote(String row, String? quote) {
-    final fields = PhoneOperatorElement.visibleFields(row, background: text.startsWith('屏幕 b'), quoted: _quoted);
+    final quotedFields = quote != null && quote.contains('\\') ? <(String, String)>[] : null;
+    final fields = PhoneOperatorElement.visibleFields(
+      row,
+      background: text.startsWith('屏幕 b'),
+      quoted: _quoted,
+      quotedFields: quotedFields,
+    );
     if (fields == null) return false;
     final source = row.trim();
     final region = PhoneOperatorElement.ocrRow.firstMatch(source);
@@ -79,14 +98,12 @@ class PhoneOperatorScreen {
     // OCR annotations describe the capture. Only the quoted app text carries a status.
     if ((ocr == null && _hasNegative(row)) || fields.any(_hasNegative)) return false;
     if (fields.any((field) => field.isNotEmpty && (quote == null || field.contains(quote)))) return true;
-    if (ocr == null || quote == null || !quote.contains('\\')) return false;
-    final token = ocr[region == null ? 1 : 2]!;
-    if (!token.substring(1, token.length - 1).contains(quote)) return false;
-    // The model can copy the escaped spelling from the displayed JSON string.
-    // It must also decode to actual text in that field.
+    if (quote == null || quotedFields == null || quotedFields.isEmpty) return false;
+    // A copied spelling must fit one actual JSON label or value from a character boundary.
     try {
       final decoded = jsonDecode('"$quote"') as String;
-      return decoded.isNotEmpty && fields.single.contains(decoded);
+      return decoded.isNotEmpty &&
+          quotedFields.any((field) => field.$2.contains(decoded) && _containsQuotedFragment(field.$1, quote));
     } on FormatException {
       return false;
     }
