@@ -2,6 +2,10 @@ package io.github.ccch1mneyyy.dsh_app.phone
 
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundCoordinateImage
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.ConditionCheck
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanCondition
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanSelector
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeConditions
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeFrame
 import java.time.ZoneId
 import org.junit.Assert.*
@@ -266,6 +270,34 @@ class PhoneOcrPublicationTest {
             assertFalse(f.candidateAccepted())
             f.physical.acceptVisualObservation(f.id)
             assertFalse(f.candidateAccepted())
+        }
+    }
+
+    @Test fun visualWithdrawalKeepsNativeTargetCompletenessAndReadOnlyConditionSemantics() {
+        Fixture(PhoneScreen.MAIN).use { f ->
+            val original = checkNotNull(f.physical.runtimeFrame(f.id)).copy(
+                complete = true, targetComplete = false, treeNodeVisits = 17,
+                observationMetadataKeys = setOf("windows"))
+            f.policy = f.policy.copy(denyPackages = listOf("blocked"))
+            val gate = SafetyGate({ f.policy }, f.tasks, { null })
+            val shown = gate.filterScreen(original.snapshot.copy(imageReadPackages = setOf("blocked")))
+            val withdrawn = original.withoutOcrTargets(shown)
+
+            assertNull(shown.image)
+            assertTrue(shown.text.contains("Continue"))
+            assertReadOnly(shown.text)
+            assertTrue(withdrawn.complete)
+            assertFalse(withdrawn.targetComplete)
+            assertEquals(original.treeNodeVisits, withdrawn.treeNodeVisits)
+            assertEquals(original.observationMetadataKeys, withdrawn.observationMetadataKeys)
+            assertEquals(original.observationKeys, withdrawn.observationKeys)
+            assertEquals(f.native.elements, withdrawn.formatted.elements)
+            assertTrue(withdrawn.formatted.readOnlyOcrTexts.contains("Continue"))
+            val selector = PlanSelector.Literal(text = "Continue")
+            for (condition in listOf(PlanCondition.Exists(selector),
+                PlanCondition.TextEquals(selector, "Continue"), PlanCondition.Gone(selector))) {
+                assertEquals(ConditionCheck.Pending, RuntimeConditions.check(condition, withdrawn, null))
+            }
         }
     }
 
