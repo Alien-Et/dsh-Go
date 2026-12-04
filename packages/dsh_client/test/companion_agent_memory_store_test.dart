@@ -347,6 +347,70 @@ void main() {
     expect(store.messages().single['text'], raw);
   });
 
+  group('pending withdrawals recorded by v19', () {
+    const title = '《前句。 I like tea。 后句》';
+    const original = '$title 开场。 I like tea。 I swim.';
+    const redacted = '《前句。\n。 后句》 开场。\n。 I swim.';
+
+    void withdraw({bool upgrade = true, String text = original}) {
+      final target = seed('I like tea.');
+      say('mixed', text);
+      store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+      // The outside clause records this exact exclusion under either matcher.
+      // A real v19 event stores only the fact and its cutoff, without positions.
+      if (upgrade) restoreOldMemorySchema(database, 19);
+      reopen();
+    }
+
+    String projected() => store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!
+        .sources.single['text']! as String;
+
+    test('the same source retains both old masks after upgrade and reopen', () {
+      withdraw();
+      reopen();
+      expect(projected(), redacted);
+      expect(store.messages().single['text'], original);
+    });
+
+    test('editing adjacent words carries the old mask without masking an added independent title', () {
+      withdraw();
+      const added = '《上集。 I like tea。 下集》';
+      store.editMessage(id: 'mixed', expectedSourceRev: 1, text: '今天。$original $added');
+      reopen();
+      expect(projected(), '今天。$redacted $added');
+    });
+
+    test('removing the old title releases its mask even if the outside exclusion survives', () {
+      withdraw();
+      store.editMessage(id: 'mixed', expectedSourceRev: 1, text: '开场。 I like tea。 I swim.');
+      reopen();
+      store.editMessage(id: 'mixed', expectedSourceRev: 2, text: '$title 开场。 I like tea。 I cycle.');
+      reopen();
+      expect(projected(), '$title 开场。\n。 I cycle.');
+    });
+
+    test('a later independent original may repeat a removed fact', () {
+      withdraw();
+      store.editMessage(id: 'mixed', expectedSourceRev: 1, text: 'I swim.');
+      say('later', 'I like tea.');
+      reopen();
+      final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+      expect({for (final source in batch.sources) source['id']: source['text']},
+          {'mixed': 'I swim.', 'later': 'I like tea.'});
+    });
+
+    test('new withdrawals keep independent titles in the same mixed source', () {
+      withdraw(upgrade: false);
+      expect(projected(), '$title 开场。\n。 I swim.');
+    });
+
+    test('an old withdrawal keeps unrelated title clauses and longer wording visible', () {
+      const untouched = '《提问？ I like tea！ 结束》 I like tea with milk。';
+      withdraw(text: '$original $untouched');
+      expect(projected(), '$redacted $untouched');
+    });
+  });
+
   test('a changed final mark keeps commas literal inside a complete forgotten sentence', () {
     final target = seed('I live in Paris, France.');
     const raw = 'Before? I live in Paris, France! I live in Paris, France twice a year.';
