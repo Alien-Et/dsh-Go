@@ -60,6 +60,7 @@ class PhoneOperatorStepResult {
     this.detail = '',
     this.expectationKey,
     this.replanAfterOpen = false,
+    this.openExpectationMet,
     this.data,
     this.withholdCollected = false,
     this.sourceReadDenied = false,
@@ -89,6 +90,9 @@ class PhoneOperatorStepResult {
 
   /// The model must see this post-open frame before choosing another action.
   final bool replanAfterOpen;
+
+  /// Verify a buffered OPEN condition against this same native launch receipt.
+  final bool Function(Map<String, Object?>, PhoneOperatorScreen requestScreen)? openExpectationMet;
 
   /// The native receipt confirmed this action before a stop took precedence.
   final bool actionConfirmed;
@@ -181,6 +185,8 @@ Future<PhoneOperatorResult> runPhoneOperator({
   }
 
   var verificationPending = false;
+  PhoneOperatorOpenRecovery? unverifiedOpen;
+  var reusedOpen = false;
   String? previousFailure;
   var consecutiveFailures = 0;
   String? openStopNotice;
@@ -226,6 +232,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
           }
           if (interrupted() case final reason?) return handoff(reason);
         }
+        final requestScreen = context.current;
         final stream = request(phoneOperatorRules, context.takeModelInput(openingApp: launch?.app.package), round);
         final plan = parsePhoneOperatorStream(
           stream,
@@ -235,7 +242,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
         commands = StreamIterator(
           launch == null
               ? plan
-              : launch.guard(plan, round, (result) {
+              : launch.guard(plan, round, requestScreen, (result) {
                   context.warnings.addAll(result.warnings);
                   // OPEN reuses the launch baseline if it could not observe a new screen.
                   final reusedBaseline = identical(result.screen, initialScreen) && !result.withholdCollected;
@@ -255,6 +262,9 @@ Future<PhoneOperatorResult> runPhoneOperator({
                     // A canvas OPEN and its required image capture form one post-open observation.
                     repeatedScreens = !seen.add(result.screen.identity) && !result.replanAfterOpen ? 1 : 0;
                   }
+                }, onUnverifiedOpen: (recovery) {
+                  unverifiedOpen = recovery;
+                  context.warnings.add(recovery.notice);
                 }),
         );
         plan:
@@ -271,12 +281,21 @@ Future<PhoneOperatorResult> runPhoneOperator({
             case PhoneOperatorHandoff(:final reason):
               return handoff(reason);
             case PhoneOperatorStep step:
-              // The launch guard forwards only the first command's matching OPEN.
-              if (launch != null && step.action == 'open') {
-                continue;
-              }
               if (verificationPending && step.action != 'read' && step.action != 'wait') {
                 return handoff(phoneOperatorUnverifiedWrite);
+              }
+              final recovery = unverifiedOpen;
+              if (recovery != null && step.action == 'open' && recovery.matchesApp(step.json['app'])) {
+                final condition = step.json['expect'] as Map<String, Object?>?;
+                if (reusedOpen ||
+                    !identical(context.current, recovery.screen) ||
+                    condition == null ||
+                    !recovery.verifies(condition)) {
+                  return handoff(recovery.notice);
+                }
+                // The recovery plan may use its own proven condition, without issuing another OPEN.
+                reusedOpen = true;
+                continue plan;
               }
               if (context.steps.length >= maxSteps) {
                 return handoff('步数预算已用完'); // l10n:keep
@@ -293,6 +312,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
               context.warnings.addAll(result.warnings);
               if (result.outcome == PhoneOperatorOutcome.done || result.actionConfirmed) {
                 context.confirmedActions.add(step.action);
+                if (step.action != 'read' && step.action != 'wait') unverifiedOpen = null;
               }
               final summary = _summary(step, result);
               context.record(

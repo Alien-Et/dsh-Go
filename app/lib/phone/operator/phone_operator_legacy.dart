@@ -179,8 +179,20 @@ class PhoneOperatorLegacy {
           if (frame.elements.isEmpty) {
             return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame, replanAfterOpen: true);
           }
-          // Native OPEN attests the package; partial public rows remain usable for planning.
-          return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame);
+          // The exact package receipt and its post-screen are the only observations for this OPEN.
+          return PhoneOperatorStepResult(
+            PhoneOperatorOutcome.done,
+            frame,
+            openExpectationMet: (condition, requestScreen) {
+              final baseline = requestScreen is _Frame ? requestScreen : _Frame.parse(requestScreen.text);
+              if (baseline == null || baseline.id.startsWith('b') != background) return false;
+              try {
+                return _matches(condition, frame, baseline, openedPackage: package);
+              } on _StepStop {
+                return false;
+              }
+            },
+          );
         }
       }
       final result = await _observe(output, task, before, fromRead: true, background: background, legacyNotice: false);
