@@ -11,6 +11,8 @@ final _delta = RegExp(r'^（(?:与 [sb]\d+ 相同，编号不变|(?:只列变化
 // LocalOcrVisual appends same-capture visual records after the counted native rows.
 const _numberedOcr = '本机文字区域（方括号编号可用于 tap，仍走原坐标确认；V 行只读，文字不证明页面完整或目标可点击）：';
 final _readOnlyOcr = RegExp(r'^本机文字区域（截图像素 \d+×\d+）：V 编号不是 tap 的原生 id；坐标仅供 tap_xy，仍须原有确认。文字不证明完整、安全或可点击。$');
+bool _ocrHeader(String line) => line == _numberedOcr || _readOnlyOcr.hasMatch(line);
+
 bool _ambiguousHeaders(List<String> lines) {
   final first = lines.indexWhere(_headerStart.hasMatch);
   return first >= 0 && lines.skip(first + 1).any(_header.hasMatch);
@@ -41,7 +43,7 @@ class _OcrAppendix {
   // LocalOcrVisual.numbered applies ScreenFormat.LABEL_CAP to each coordinate
   // label without marking the appendix truncated. V records keep their full text.
   bool couldBeClipped(String text) {
-    const cap = 60;
+    const cap = PhoneOperatorElement.nativeLabelCap;
     if (text.length <= cap) return false;
     final prefix = text.substring(0, cap - 1);
     if (coordinateLabels.contains('$prefix…')) return true;
@@ -79,14 +81,39 @@ class _OcrAppendix {
 }
 
 class _Frame extends PhoneOperatorScreen {
-  _Frame(super.text, this.id, this.elements, this.partial, this.structure, this.fromRead, this.ocr, this.quotedLabels);
+  _Frame(
+    super.text,
+    this.id,
+    this.elements,
+    this.incompleteCapture,
+    this.structure,
+    this.fromRead,
+    this.ocr,
+    this.quotedLabels,
+  );
   final String id, structure;
   final List<PhoneOperatorElement> elements;
-  final bool partial, fromRead, quotedLabels;
+  final bool incompleteCapture, fromRead, quotedLabels;
   final _OcrAppendix? ocr;
 
+  // Empty native trees still cannot establish a target or prove absence.
+  bool get partial => elements.isEmpty || incompleteCapture;
+
   @override
-  bool get canVerifyEvidence => !partial;
+  bool get canVerifyEvidence => !incompleteCapture && (elements.isNotEmpty || ocr?.truncated == false);
+
+  @override
+  Iterable<String> get evidenceRows sync* {
+    var visual = false;
+    for (final line in const LineSplitter().convert(text)) {
+      if (_ocrHeader(line)) {
+        if (ocr?.truncated != false) break;
+        visual = true;
+      } else if (visual || PhoneOperatorElement.row.hasMatch(line.trimLeft())) {
+        yield line;
+      }
+    }
+  }
 
   // Old main-screen rows can print a role-looking label without quoting it. BackgroundTree
   // always prints a role, but its unquoted labels, state and optional bounds can look identical.
@@ -131,7 +158,7 @@ class _Frame extends PhoneOperatorScreen {
     var backgroundStatuses = 0;
     var backgroundComplete = false;
     for (final line in body.skip(1)) {
-      if (line == _numberedOcr || _readOnlyOcr.hasMatch(line)) {
+      if (_ocrHeader(line)) {
         if (ocr != null || rows.length != count) return null;
         ocr = _OcrAppendix(line == _numberedOcr, rows.length + 1);
         continue;
@@ -157,8 +184,7 @@ class _Frame extends PhoneOperatorScreen {
       }
     }
     if (rows.length != count) return null;
-    final partial =
-        rows.isEmpty ||
+    final incompleteCapture =
         background &&
             (backgroundStatuses != 1 ||
                 !backgroundComplete ||
@@ -174,7 +200,7 @@ class _Frame extends PhoneOperatorScreen {
               line == '（控件树扫描未完整结束；未读取的节点数量未知）',
         );
     final frameText = rawBackground ?? body.join('\n') + (ocr != null && text.endsWith('\n') ? '\n' : '');
-    return _Frame(frameText, id, rows, partial, identity.join('\n'), fromRead, ocr, header[4] != null);
+    return _Frame(frameText, id, rows, incompleteCapture, identity.join('\n'), fromRead, ocr, header[4] != null);
   }
 }
 

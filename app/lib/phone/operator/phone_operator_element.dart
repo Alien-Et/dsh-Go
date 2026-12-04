@@ -27,6 +27,31 @@ class PhoneOperatorElement {
   };
   static const _states = {'空', '已聚焦', '已选', '已勾选', '不可用', '开', '关', '✓', '可上滑', '可下滑', '可上下滑', '可左滑', '可右滑', '可左右滑'};
 
+  static const _backgroundStates = {..._states, '可滚动', '未勾选', '密码·不可代填'};
+  // ScreenFormat.LABEL_CAP and BackgroundTree.LINE_CAP are both UTF-16 units.
+  static const nativeLabelCap = 60;
+  // l10n:keep BackgroundTree.redact masks a card or an ID after capping its label
+  static final _backgroundMask = RegExp(r'«(?:银行卡|身份证) \*{4}[0-9]{3}[0-9Xx]»');
+
+  static bool mayBeClipped(String field, {required bool background}) {
+    if (!field.endsWith('…')) return false;
+    // A cut before the low surrogate yields one fewer unit. BackgroundTree may
+    // subsequently replace a card number inside that prefix with a shorter mask.
+    return field.length == nativeLabelCap ||
+        field.length == nativeLabelCap - 1 ||
+        (background && _backgroundMask.hasMatch(field));
+  }
+
+  // In an unmarked main-screen row a role-like prefix and a following state can
+  // both be part of the app label. Check either reading at the actual cut point.
+  static bool _clippedLegacyLabel(String text) {
+    for (final length in [nativeLabelCap - 1, nativeLabelCap]) {
+      if (text.length == length && text.endsWith('…')) return true;
+      if (text.length > length && text.startsWith('… · ', length - 1)) return true;
+    }
+    return false;
+  }
+
   PhoneOperatorElement(this.id, this.role, this.label, this.value, this.focused, this.risky);
   final int id;
   final String role, label;
@@ -37,24 +62,42 @@ class PhoneOperatorElement {
 
   /// Only the label and input value are visible evidence. OCR coordinates and
   /// native row decorations stay in the source row we return to the caller.
-  static Iterable<String> visibleFields(String source, {required bool background, required bool quoted}) sync* {
+  static List<String>? visibleFields(String source, {required bool background, required bool quoted}) {
     final line = source.trim();
     final region = ocrRow.firstMatch(line);
     final ocr = region ?? visualLine.firstMatch(line);
     if (ocr != null) {
       try {
-        yield jsonDecode(ocr[region == null ? 1 : 2]!) as String;
+        final label = jsonDecode(ocr[region == null ? 1 : 2]!) as String;
+        if (region != null && mayBeClipped(label, background: false)) return null;
+        return [label];
       } on FormatException {
-        return;
+        return null;
       }
-      return;
     }
+    final fields = <String>[];
     for (final part in background ? [line] : line.split(joined)) {
-      final element = parse(quoted ? part : part.replaceFirst(_legacyCoordinates, ''), background, quoted: quoted);
+      final content = quoted ? part : part.replaceFirst(_legacyCoordinates, '');
+      final element = parse(content, background, quoted: quoted);
       if (element == null) continue;
-      if (element.label.isNotEmpty) yield element.label;
-      if (element.value case final value? when value.isNotEmpty) yield value;
+      var label = element.label;
+      if (mayBeClipped(label, background: background)) return null;
+      if (!background && !quoted) {
+        // Legacy ScreenFormat did not escape its label/state separator.
+        // The clipped label may precede a short, app-provided state description.
+        final rawLabel = row.firstMatch(content)?[5] ?? '';
+        if (_clippedLegacyLabel(label) || _clippedLegacyLabel(rawLabel)) return null;
+        if (label.startsWith('· ')) label = '';
+        final separator = label.indexOf(' · ');
+        if (separator >= 0) label = label.substring(0, separator);
+      }
+      if (label.isNotEmpty) fields.add(label);
+      if (element.value case final value? when value.isNotEmpty) {
+        if (mayBeClipped(value, background: background)) return null;
+        fields.add(value);
+      }
     }
+    return fields;
   }
 
   static PhoneOperatorElement? parse(String part, bool background, {bool quoted = false}) {
@@ -87,7 +130,7 @@ class PhoneOperatorElement {
     final states = <String>[];
     if (background) {
       final suffix = RegExp(r'（([^（）]*)）$').firstMatch(body);
-      if (suffix != null && suffix[1]!.split('，').every(_states.contains)) {
+      if (suffix != null && suffix[1]!.split('，').every(_backgroundStates.contains)) {
         states.addAll(suffix[1]!.split('，'));
         body = body.substring(0, suffix.start);
       }
