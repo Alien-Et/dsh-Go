@@ -141,7 +141,9 @@ sealed interface PhoneAction {
     /** Flash only: a point on a numbered screenshot ([screenId] is the observation it came from). Unknown targets and long/swipe remain individually confirmed. */
     data class TapXY(override val screenId: String, val x: Int, val y: Int,
         val gesture: CoordinateGesture = CoordinateGesture.TAP,
-        val x2: Int? = null, val y2: Int? = null, val durationMs: Long = 400) : PhoneAction
+        val x2: Int? = null, val y2: Int? = null, val durationMs: Long = 400,
+        /** This call's ordinary native target scope, obtained before waiting for confirmation. */
+        internal val originalMainScope: VisualScope.Main? = null) : PhoneAction
 
     enum class CoordinateGesture { TAP, LONG, SWIPE }
 
