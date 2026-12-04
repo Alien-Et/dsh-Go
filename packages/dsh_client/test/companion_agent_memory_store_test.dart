@@ -5027,7 +5027,7 @@ void main() {
     final before = store.archive;
     restoreOldMemorySchema(database, 14);
     reopen();
-    expect(database.select('PRAGMA user_version').single['user_version'], 20);
+    expect(database.select('PRAGMA user_version').single['user_version'], 21);
     expect(store.cards(), [card]);
     expect(store.archive, before);
     expect(database.select('SELECT * FROM memory_agent_turns'), isEmpty);
@@ -6686,6 +6686,11 @@ void main() {
       final original = database.select(
         'SELECT created_at_ms,local_day,state FROM memory_agent_maintenance_claims WHERE id=?', [first['id']],
       ).single;
+      if (correction == 'years') {
+        restoreOldMemorySchema(database, 20);
+        reopen();
+        expect(database.select('PRAGMA user_version').single['user_version'], 21);
+      }
       now = corrected - day;
       say('corrected-yesterday', '昨天一起练了吉他。');
       now = corrected;
@@ -7473,7 +7478,7 @@ void main() {
       expect(database.select('PRAGMA user_version').single['user_version'], 15);
       expect(database.select('PRAGMA foreign_key_check'), isEmpty);
       reopen();
-      expect(database.select('PRAGMA user_version').single['user_version'], 20);
+      expect(database.select('PRAGMA user_version').single['user_version'], 21);
       expect(database.select('PRAGMA foreign_key_check'), isEmpty);
       expect(store.archive, archive);
       expect(store.cards(), beforeCard);
