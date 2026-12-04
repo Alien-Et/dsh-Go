@@ -294,6 +294,11 @@ class SafetyGate(
         if (target?.ownControl == true) return Verdict.Refuse(OWN_APP, "own-app")
         if (pkg == ownPackage && !lifted.ownApp) return Verdict.Refuse(OWN_APP, "own-app")
         if (pkg != null && pkg in p.denyPackages) return Verdict.Refuse(denied(app), "deny-list")
+        // A known background window can veto a coordinate action even if the node's app is unknown.
+        val window = visual?.scope
+        if (kind == WriteKind.TAP_XY && window is VisualScope.Background) {
+            checkRead(p, window.packageName, null)?.let { return it }
+        }
         if (kind == WriteKind.SCROLL) return Verdict.Allow
         val permission = target?.runtimePermission
         if ((SafetyRules.isSystemPackage(pkg) || protectedPage) && !lifted.systemPages && permission == null) {

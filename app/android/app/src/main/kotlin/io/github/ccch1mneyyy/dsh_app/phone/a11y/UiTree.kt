@@ -102,6 +102,8 @@ class UiNode(
     /** Native ownership facts, separate from the window package and event-text fallback. */
     val packageName: String? = null,
     val notificationMarker: Boolean = false,
+    /** Actual enumeration result; default/legacy copies do not assert coverage. */
+    internal val subtreeReadComplete: Boolean = false,
 )
 
 enum class WindowKind { APP, SYSTEM }

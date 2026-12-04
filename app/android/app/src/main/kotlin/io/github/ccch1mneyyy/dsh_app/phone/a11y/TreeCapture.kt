@@ -330,6 +330,7 @@ internal object TreeCapture {
 
         val rawChildren = node.childCount
         val children = ArrayList<UiNode>(rawChildren)
+        val subtreeRead = SubtreeRead(rawChildren)
         if (depth < MAX_DEPTH) {
             for (i in 0 until rawChildren) {
                 if (st.count >= MAX_NODES || SystemClock.uptimeMillis() > st.deadline) { st.truncated = true; break }
@@ -337,9 +338,13 @@ internal object TreeCapture {
                 if (child == null) {
                     st.visualComplete = false
                     st.partial = true
+                    subtreeRead.child(false)
                     continue
                 }
-                convert(child, depth + 1, st)?.let(children::add)
+                val converted = convert(child, depth + 1, st)
+                // Null here is a known invisible node; failed/missing child slots took the branch above.
+                subtreeRead.child(converted?.subtreeReadComplete ?: true)
+                converted?.let(children::add)
             }
         } else if (rawChildren > 0) st.truncated = true
 
@@ -388,6 +393,7 @@ internal object TreeCapture {
             packageName = node.packageName?.toString(),
             notificationMarker = io.github.ccch1mneyyy.dsh_app.phone.PhoneNotificationMarker.present(nativeText) ||
                 io.github.ccch1mneyyy.dsh_app.phone.PhoneNotificationMarker.present(node.contentDescription),
+            subtreeReadComplete = subtreeRead.complete,
         )
     }
 }
