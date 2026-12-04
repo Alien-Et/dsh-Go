@@ -2776,15 +2776,20 @@ class PhoneCore(
                     (element.parentId ?: element.listId)?.let(frame.formatted::element)
                 }.any { it.id == clicked.id }
             }
+            fun remainsSeparate(editor: ScreenElement, frame: RuntimeFrame): Boolean {
+                if (editor.dispatchIdentityCount != 1) return false
+                val retained = (match(editor, frame, after) as? DispatchTargetMatch.Result.Found)?.target ?: return false
+                return retained.dispatchIdentityCount == 1 && retained.id != focus.id && !retained.focused
+            }
             fun accepts(frame: RuntimeFrame): Boolean = when (val previous = match(focus, after, frame)) {
                 DispatchTargetMatch.Result.Missing -> focus.dispatchIdentityCount == 1 && frame.formatted.elements.none {
                     // A renamed/reformatted old editor is not evidence of a newly focused field.
                     it.kind == ElementKind.INPUT && it.focused && it.packageName == focus.packageName &&
                         (it.dispatchIdentity == null || it.dispatchIdentity.windowId == focus.dispatchIdentity?.windowId &&
                             (it.viewId != null && it.viewId == focus.viewId || it.bounds == focus.bounds ||
-                                // An unlocated idless editor outside the tap may have changed both name and position.
-                                it.viewId == null && focus.viewId == null &&
-                                    match(it, frame, after) !is DispatchTargetMatch.Result.Found && !insideTap(frame, it)))
+                                // With an id missing in either frame, both name and position may have changed.
+                                (it.viewId == null || focus.viewId == null) &&
+                                    !remainsSeparate(it, frame) && !insideTap(frame, it)))
                 }
                 is DispatchTargetMatch.Result.Found -> if (!previous.target.focused) {
                     frame.formatted.elements.none { it.focused && it.packageName == focus.packageName &&
