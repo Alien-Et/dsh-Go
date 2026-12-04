@@ -35,6 +35,8 @@ final companionInitiativeProvider = Provider<CompanionInitiative>((ref) {
 
 /// Whether she may invite at all. Null until read: an unread switch permits nothing.
 class CompanionInitiativeEnabled extends Notifier<bool?> {
+  bool _readFailed = false;
+
   @override
   bool? build() {
     unawaited(_load());
@@ -46,8 +48,16 @@ class CompanionInitiativeEnabled extends Notifier<bool?> {
       final prefs = await SharedPreferences.getInstance();
       if (ref.mounted && state == null) state = prefs.getBool(_enabledKey) ?? true;
     } on Object {
+      _readFailed = true;
       // Stays null: no invitations from a setting nobody could read.
     }
+  }
+
+  void retryMenuRead() {
+    ref.read(companionInitiativePaceProvider.notifier)._retryRead();
+    if (!_readFailed || state != null) return;
+    _readFailed = false;
+    unawaited(_load());
   }
 
   Future<void> set(bool on) async {
@@ -64,6 +74,9 @@ final companionInitiativeEnabledProvider = NotifierProvider<CompanionInitiativeE
 /// How often she speaks up when she may (「她多主动」). Unread or unknown is
 /// the original pace: two a day, six hours apart.
 class CompanionInitiativePaceSetting extends Notifier<CompanionInitiativePace> {
+  bool _readFailed = false;
+  bool _chosenHere = false;
+
   @override
   CompanionInitiativePace build() {
     unawaited(_load());
@@ -74,13 +87,21 @@ class CompanionInitiativePaceSetting extends Notifier<CompanionInitiativePace> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = CompanionInitiativePace.byName(prefs.getString(_paceKey));
-      if (ref.mounted && saved != null) state = saved;
+      if (ref.mounted && !_chosenHere && saved != null) state = saved;
     } on Object {
-      // The original pace, then.
+      _readFailed = true;
+      // Keep the original pace until the next explicit settings visit.
     }
   }
 
+  void _retryRead() {
+    if (!_readFailed || _chosenHere) return;
+    _readFailed = false;
+    unawaited(_load());
+  }
+
   Future<void> set(CompanionInitiativePace pace) async {
+    _chosenHere = true;
     state = pace;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_paceKey, pace.name);

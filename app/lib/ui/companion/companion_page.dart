@@ -3271,6 +3271,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       (ref.watch(companionInitiativeEnabledProvider) ?? false) ? ref.watch(companionInitiativePaceProvider) : null;
 
   void _choosePace() {
+    ref.read(companionInitiativeEnabledProvider.notifier).retryMenuRead();
     unawaited(
       showAppSheet<void>(
         context,
