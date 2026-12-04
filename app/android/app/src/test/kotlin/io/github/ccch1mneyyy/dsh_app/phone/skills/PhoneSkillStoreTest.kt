@@ -54,6 +54,28 @@ class PhoneSkillStoreTest {
         assertEquals("[]", File(privateDir, "drafts.json").readText())
     }
 
+    @Test fun staleDiscardLeavesTheReplacementPendingAndStillPrunesExpiredDrafts() {
+        val s = store()
+        val file = File(privateDir, "drafts.json")
+        s.discard("missing")
+        assertFalse(file.exists())
+
+        val old = s.putDraft(document, from)
+        val replacement = s.putDraft(document.copy(display = "Revised"), from, old.targetSnapshot())
+        assertTrue(file.setLastModified(1000L))
+        val unchanged = file.lastModified()
+        s.discard(old.id)
+        assertEquals(unchanged, file.lastModified())
+        assertEquals(replacement.id, store().list().drafts.single().id)
+
+        now += 30L * 24 * 60 * 60 * 1000
+        s.discard(old.id)
+        assertEquals("[]", file.readText())
+        val live = s.putDraft(document, from)
+        s.discard(live.id)
+        assertEquals("[]", file.readText())
+    }
+
     @Test fun readAndEveryWriteUseManagedTextAndAnUnrelatedSkillIsNeverAdopted() {
         val s = store { d ->
             if (d.sections.values.any { "blocked" in it }) throw PhoneSkillProblem("sensitive", "Section")
