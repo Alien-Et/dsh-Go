@@ -85,10 +85,7 @@ internal class CompanionScreenSampler(private val service: PhoneA11yService, ove
                 method = "tree"
             }
             // Local recall uses the same masked, budgeted text without row grammar.
-            val elementTexts = if (method == "tree") formatted.elements.flatMap { element ->
-                listOfNotNull(element.label,
-                    element.value?.let { ScreenFormat.clip(it, ScreenFormat.COMPANION_LABEL_CAP) })
-            }.filter { it.isNotBlank() } else null
+            val elementTexts = if (method == "tree") formatted.companionElementTexts else null
             val geometry = shot.geometry
             val imageBytes = companionScreenImage(shot.bytes?.takeIf { imageQualified && it.isNotEmpty() &&
                 it.size <= 512 * 512 * 4 && shot.mime == "image/jpeg" &&
