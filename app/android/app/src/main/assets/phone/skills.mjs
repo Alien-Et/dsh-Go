@@ -182,8 +182,6 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
       state.turn = { number, route: undefined, mixed: false, signalMismatch: false, ready: [], pending: undefined,
         controller: new AbortController(), ending: false, observationComplete: true,
         goalCandidates: new Map(), goals: new Map(), readReceipts: new Set() };
-      state.loaded.clear();
-      state.proofs.clear();
     }
     return state.turn;
   }
@@ -304,20 +302,30 @@ export function attachPhoneSkills(ctx, bridge, renderSkillContent, guestNames = 
       run.adapterRevision ??= adapterRevision;
       if (run.route && (run.route.provider !== route.provider || run.route.model !== route.model)) run.mixed = true;
       run.route = route;
-      const reads = new Map();
+      const reads = new Map(), loaded = new Map(), proofs = new Map();
       for (const message of options.messages) {
         if (message.role === 'user' && message.source?.kind === 'user' &&
           run.goalCandidates.get(message.id) === plainText(message))
           run.goals.set(message.id, plainText(message));
-        if (message.role === 'tool' && !message.isError) {
+        if (message.role === 'tool') {
           const proof = state.proofs.get(message.toolCallId);
-          if (proof && plainText(message) === proof.rendered) reads.set(proof.name, proof);
+          if (proof) {
+            proofs.set(message.toolCallId, proof);
+            if (!message.isError && plainText(message) === proof.rendered) reads.set(proof.name, proof);
+          }
         } else if (message.role === 'user' && message.source?.kind === 'skill-invocation' &&
           message.source.form === 'instructions') {
           const proof = state.loaded.get(message.source.name);
-          if (proof && plainText(message) === proof.rendered) reads.set(proof.name, proof);
+          if (proof) {
+            loaded.set(message.source.name, proof);
+            if (plainText(message) === proof.rendered) reads.set(proof.name, proof);
+          }
         }
       }
+      // Keep witnesses only while their message identities remain in actual model input.
+      // A content projection may later restore the exact body without another skill read.
+      state.loaded = loaded;
+      state.proofs = proofs;
       run.pending = { ...route, step: run.step,
         reads: [...reads.values()].map(({ name, fingerprint }) => ({ name, fingerprint })) };
     }
