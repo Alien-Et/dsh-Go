@@ -933,7 +933,7 @@ class CompanionMemoryStore {
           if (_editedSourceExclusion(previous, text, fact) case final kept?) kept,
       ];
       final fullyExcluded = excluded.isNotEmpty &&
-          _remainingSourceQuotes(text, excluded).isEmpty;
+          _remainingSourceQuotes(text, excluded, expectedSourceRev + 1).isEmpty;
       // Keep the pending origin of an empty edit, without reopening a source
       // that was already retired when the user made the edit.
       _db.execute("UPDATE memory_events SET state='superseded', reason=? WHERE seq=?", [
@@ -1769,7 +1769,10 @@ class CompanionMemoryStore {
           ...previousExclusions,
           for (final card in matched)
             card['text'] as String: {
-              if (previousExclusions[card['text']]?['v19_spans'] case final spans?) 'v19_spans': spans,
+              if (previousExclusions[card['text']]?['v19_rev'] == source['source_rev']) ...{
+                'v19_rev': source['source_rev'],
+                'v19_spans': previousExclusions[card['text']]!['v19_spans'],
+              },
               'text': card['text'], 'after_seq': afterSeq,
             },
         };
@@ -1784,7 +1787,7 @@ class CompanionMemoryStore {
                 WHERE card_id=? AND message_id=? AND direct_source_rev=? LIMIT 1
               ''', [card['id'], source['id'], source['source_rev']]).isNotEmpty));
         if (source['state'] == 'pending' &&
-            !unmappedRoot && _remainingSourceQuotes(source['text'] as String, excluded.values).isNotEmpty) {
+            !unmappedRoot && _remainingSourceQuotes(source['text'] as String, excluded.values, source['source_rev'] as int).isNotEmpty) {
           sources.remove(source['id']);
           _db.execute('UPDATE memory_events SET batch_id=NULL WHERE seq=?', [source['event_seq']]);
         }
@@ -1906,7 +1909,7 @@ class CompanionMemoryStore {
 
   void _preserveV19Exclusions() {
     for (final source in _db.select('''
-      SELECT m.text,e.seq,e.excluded_facts FROM memory_events e JOIN memory_messages m ON m.event_seq=e.seq
+      SELECT m.text,m.source_rev,e.seq,e.excluded_facts FROM memory_events e JOIN memory_messages m ON m.event_seq=e.seq
       WHERE e.excluded_facts!='[]'
     ''')) {
       final facts = (jsonDecode(source['excluded_facts'] as String) as List).cast<MemoryRow>();
@@ -1914,6 +1917,7 @@ class CompanionMemoryStore {
       for (final fact in facts) {
         final spans = _extraV19Spans(source['text'] as String, fact['text'] as String);
         if (spans.isEmpty) continue;
+        fact['v19_rev'] = source['source_rev'];
         fact['v19_spans'] = [for (final span in spans) [span.start, span.end]];
         changed = true;
       }
@@ -1923,8 +1927,8 @@ class CompanionMemoryStore {
 
   MemoryRow? _editedSourceExclusion(MemoryRow previous, String text, MemoryRow fact) {
     final words = fact['text'] as String;
-    final oldRanges = fact['v19_spans'] as List?;
-    if (oldRanges != null) {
+    final oldRanges = _v19Spans(fact, previous['source_rev'] as int);
+    if (oldRanges.isNotEmpty) {
       final raw = previous['text'] as String;
       final old = normalizeMemoryText(raw), edited = normalizeMemoryText(text);
       // The same normalized occurrence can have different UTF-16 offsets
@@ -1946,7 +1950,7 @@ class CompanionMemoryStore {
           old.codeUnitAt(old.length - suffix - 1) == edited.codeUnitAt(edited.length - suffix - 1)) {
         suffix++;
       }
-      for (final range in oldRanges.cast<List>()) {
+      for (final range in oldRanges) {
         final span = normalizedSpan(raw, range.first as int, range.last as int);
         final start = span.start, end = span.end;
         int? at;
@@ -1981,19 +1985,24 @@ class CompanionMemoryStore {
         final restored = at == null ? null : candidates[(start: at, end: at + end - start)];
         if (restored != null) kept.add([restored.start, restored.end]);
       }
-      if (kept.isNotEmpty) return {...fact, 'v19_spans': kept};
-      fact = Map.of(fact)..remove('v19_spans');
+      if (kept.isNotEmpty) return {...fact, 'v19_rev': (previous['source_rev'] as int) + 1, 'v19_spans': kept};
     }
+    if (fact.containsKey('v19_spans')) fact = Map.of(fact)..remove('v19_rev')..remove('v19_spans');
     return _excludedFactSpans(text, words).isNotEmpty || _screenDetailContainsFact(previous, fact) ? fact : null;
   }
 
+  // An older writer can copy the whole entry into a new source revision.
+  // Its inherited offsets still describe the earlier original.
+  List<List> _v19Spans(MemoryRow fact, int sourceRev) =>
+      fact['v19_rev'] == sourceRev ? (fact['v19_spans'] as List).cast<List>() : const [];
+
   // The retained pieces are contiguous original quotes; their display join is not itself proof.
-  List<String> _remainingSourceQuotes(String text, Iterable<MemoryRow> excluded) {
+  List<String> _remainingSourceQuotes(String text, Iterable<MemoryRow> excluded, int sourceRev) {
     if (excluded.isEmpty) return [text];
     final spans = [
       for (final fact in excluded) ...[
         ..._excludedFactSpans(text, fact['text'] as String),
-        for (final range in (fact['v19_spans'] as List? ?? const []).cast<List>())
+        for (final range in _v19Spans(fact, sourceRev))
           (start: range.first as int, end: range.last as int),
       ],
     ]
@@ -2018,7 +2027,7 @@ class CompanionMemoryStore {
     final raw = _db.select('SELECT text FROM memory_messages WHERE id=? AND source_rev=?', [
       source['id'], source['source_rev'],
     ]).single['text'] as String;
-    final quotes = _remainingSourceQuotes(raw, excluded);
+    final quotes = _remainingSourceQuotes(raw, excluded, source['source_rev'] as int);
     final view = {...source, 'text': quotes.join('\n'), 'quote_parts': quotes};
     for (final key in ['screen_saw', 'screen_app_label']) {
       final detail = source[key];
