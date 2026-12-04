@@ -152,7 +152,9 @@ void main() {
       ]);
       expect(tester.takeException(), isNull);
     } finally {
-      for (final reply in [write, reload, detail]) _release(reply);
+      for (final reply in [write, reload, detail]) {
+        _release(reply);
+      }
       await settlePhone(tester);
     }
   });
