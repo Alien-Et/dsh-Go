@@ -602,11 +602,16 @@ void main() {
     final page = after.replaceFirst('共 1 项', '共 1 项（歧义原文加引号）');
     for (final (app, condition, refresh, twice, release) in <(String, Map<String, Object?>?, bool, bool, bool)>[
       ('Maps', unsupported, false, false, false),
+      (' maps ', unsupported, false, false, false),
+      (' M a p s ', unsupported, false, false, false),
+      ('Map', unsupported, false, false, false),
+      ('My Maps app', unsupported, false, false, false),
       (package, null, false, false, false),
       ('Maps', visible, false, false, true),
       (package, visible, true, false, false),
       ('Maps', visible, false, true, false),
       ('org.dsh.settings', null, false, false, true),
+      ('Maps Pro', null, false, false, true),
     ]) {
       final initial = PhoneOperatorScreen(before);
       final task = PhoneOperatorCancellation();
@@ -623,10 +628,13 @@ void main() {
           return nativePlan('open', done);
         },
       );
-      final launch = PhoneOperatorPrelaunch((
-        label: 'Maps',
-        package: package,
-      ), () => adapter.openForPlan(package, initial, task, background: false));
+      final listing = '共 2 个应用（名称 · 包名）：\nMaps · $package\n${app == 'Maps Pro' ? 'Maps Pro' : 'Settings'} · org.dsh.settings';
+      final selection = phoneLaunchSelection('Open Maps', listing)!;
+      final launch = PhoneOperatorPrelaunch(
+        selection.app,
+        () => adapter.openForPlan(package, initial, task, background: false),
+        installedApps: selection.installed,
+      );
       final result = await runPhoneOperator(
         goal: '打开地图并核对搜索页',
         initialScreen: initial,
@@ -649,13 +657,66 @@ void main() {
           yield '$retry\n${twice ? '$retry\n' : ''}{"handoff":"新计划继续"}\n';
         },
       );
-      final different = app == 'org.dsh.settings';
+      final different = app == 'org.dsh.settings' || app == 'Maps Pro';
       expect(requests, hasLength(2));
       expect((requests.last['warnings'] as List).single, contains('预期未核实'));
-      expect(calls, ['openPackage', if (different) 'run org.dsh.settings']);
+      expect(calls, ['openPackage', if (different) 'run $app']);
       expect(result.confirmedActions, ['open', if (different) 'open']);
       expect(result.steps, hasLength(different ? 2 : 1));
       expect(result.reason, release ? '新计划继续' : contains('不要重复打开'));
+    }
+  });
+
+  test('an attested canvas cannot be reopened by an alias on the recovery request', () async {
+    const canvas = '屏幕 s2 · 地图 · 竖屏 · 键盘收起 · 共 0 项\n（没有可读的元素）';
+    const package = 'org.dsh.maps';
+    final selection = phoneLaunchSelection('Open Maps', listing)!;
+    for (final sameApp in [true, false]) {
+      final initial = PhoneOperatorScreen(before);
+      final task = PhoneOperatorCancellation();
+      final requests = <Map>[], calls = <String>[];
+      final adapter = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (tool, arguments) async {
+          calls.add(tool);
+          if (tool == 'openPackage') return const PhoneOperatorToolOutput(canvas, openedPackage: package);
+          final step = (arguments['steps'] as List).single;
+          expect(step['app'], '微信');
+          return nativePlan('open', done);
+        },
+      );
+      final launch = PhoneOperatorPrelaunch(
+        selection.app,
+        () => adapter.openForPlan(package, initial, task, background: false),
+        installedApps: selection.installed,
+      );
+      final result = await runPhoneOperator(
+        goal: '打开地图并核对地图画布',
+        initialScreen: initial,
+        maxSteps: 4,
+        timeBudget: const Duration(seconds: 5),
+        cancellation: task,
+        prelaunch: launch,
+        observeForRequest: (current, _) async => current.text == canvas
+            ? PhoneOperatorStepResult(PhoneOperatorOutcome.done, PhoneOperatorScreen(after))
+            : null,
+        execute: adapter.execute,
+        request: (_, input, _) async* {
+          requests.add(jsonDecode(input) as Map);
+          if (requests.length == 1) {
+            launch.modelSent();
+            yield '{"do":"open","app":"Maps","expect":{"exists":{"text":"Next"}}}\n{"handoff":"旧尾部"}\n';
+          } else {
+            yield '${jsonEncode({'do': 'open', 'app': sameApp ? ' M a p ' : '微信'})}\n{"handoff":"新计划继续"}\n';
+          }
+        },
+      );
+      expect(requests, hasLength(2));
+      expect((requests.last['screens'] as List).last, after);
+      expect((requests.last['warnings'] as List).single, contains('没有可读元素'));
+      expect(calls, ['openPackage', if (!sameApp) 'run']);
+      expect(result.confirmedActions, ['open', if (!sameApp) 'open']);
+      expect(result.reason, sameApp ? contains('不要重复打开') : '新计划继续');
     }
   });
 

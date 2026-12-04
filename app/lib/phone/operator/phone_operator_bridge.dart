@@ -172,11 +172,13 @@ class PhoneOperatorBridge {
           return {'text': '目标：$goal\n停在：$reason\n最后确认的屏幕：\n$observation', 'isError': false}; // l10n:keep
         }
         if (task.isCancelled) return stoppedHandoff();
-        final app = phoneLaunchApp(goal, apps.text);
-        if (app != null) {
+        final selection = phoneLaunchSelection(goal, apps.text);
+        if (selection != null) {
+          final app = selection.app;
           launch = PhoneOperatorPrelaunch(
             app,
             () => trackStep('open', () => legacy.openForPlan(app.package, start.screen, task, background: background)),
+            installedApps: selection.installed,
           );
         }
       }

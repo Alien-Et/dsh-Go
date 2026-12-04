@@ -187,7 +187,6 @@ Future<PhoneOperatorResult> runPhoneOperator({
   var verificationPending = false;
   PhoneOperatorOpenRecovery? unverifiedOpen;
   var reusedOpen = false;
-  const openConditionUnverified = '目标应用已打开，但打开步骤的预期未核实。请核对当前屏幕，不要重复打开。'; // l10n:keep
   String? previousFailure;
   var consecutiveFailures = 0;
   String? openStopNotice;
@@ -265,7 +264,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
                   }
                 }, onUnverifiedOpen: (recovery) {
                   unverifiedOpen = recovery;
-                  context.warnings.add(openConditionUnverified);
+                  context.warnings.add(recovery.notice);
                 }),
         );
         plan:
@@ -286,15 +285,13 @@ Future<PhoneOperatorResult> runPhoneOperator({
                 return handoff(phoneOperatorUnverifiedWrite);
               }
               final recovery = unverifiedOpen;
-              if (recovery != null &&
-                  step.action == 'open' &&
-                  (step.json['app'] == recovery.app.package || step.json['app'] == recovery.app.label)) {
+              if (recovery != null && step.action == 'open' && recovery.matchesApp(step.json['app'])) {
                 final condition = step.json['expect'] as Map<String, Object?>?;
                 if (reusedOpen ||
                     !identical(context.current, recovery.screen) ||
                     condition == null ||
                     !recovery.verifies(condition)) {
-                  return handoff(openConditionUnverified);
+                  return handoff(recovery.notice);
                 }
                 // The recovery plan may use its own proven condition, without issuing another OPEN.
                 reusedOpen = true;
