@@ -145,15 +145,16 @@ class PhoneOperatorPrelaunch {
       var first = true;
       while (ready && !round.isCancelled) {
         final command = commands.current;
-        if (command is PhoneOperatorStep) {
+        if (command is PhoneOperatorStep && _numbered(command.json)) return;
+        if (command is PhoneOperatorStep && command.action == 'open') {
           final json = command.json;
-          if (command.action == 'open') {
-            if (!first || json['app'] != app.package && json['app'] != app.label) return;
-          } else if (_numbered(json)) {
-            return; // Replan genuine numbered steps from the observed post-open screen.
-          }
+          if (!first || json['app'] != app.package && json['app'] != app.label) return;
+          final condition = json['expect'] as Map<String, Object?>?;
+          if (condition != null && result.openExpectationMet?.call(condition) != true) return;
+          // The attested native open already ran. Only its verified tail is eligible for dispatch.
+        } else {
+          yield command;
         }
-        yield command;
         first = false;
         ready = await Future.any([commands.moveNext(), stopped]);
       }

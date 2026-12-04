@@ -427,40 +427,212 @@ void main() {
     }
   });
 
-  test('the first matching open is ignored together with its optional flag and old expectations', () async {
-    for (final duplicate in [
-      {'do': 'open', 'app': 'com.tencent.mm', 'optional': true},
-      {
-        'do': 'open',
-        'app': '微信',
-        'expect': {
-          'exists': {'text': '预启动没有出现的旧预期'},
+  test('only a proven expected page releases the buffered tail after the one attested open', () async {
+    const package = 'com.tencent.mm';
+    final page = after.replaceFirst('共 1 项', '共 1 项（歧义原文加引号）');
+    final partial = '$page\n提示：页面元素太多';
+    const exists = {
+      'exists': {'text': 'Next', 'role': 'button'},
+    };
+    const missing = {
+      'exists': {'text': 'Search'},
+    };
+    const oldNumber = {
+      'exists': {'screen': 's1', 'id': 1},
+    };
+    for (final (screen, condition, release) in <(String, Map<String, Object?>?, bool)>[
+      (page, null, true),
+      (page, exists, true),
+      (page, missing, false), // Both the intended page and the unrelated resumed page can have a Next button.
+      (page, oldNumber, false),
+      (
+        page,
+        {
+          'any': [exists, oldNumber],
         },
-      },
-      {
-        'do': 'open',
-        'app': 'com.tencent.mm',
-        'expect': {
-          'exists': {'screen': 's1', 'id': 1},
+        false,
+      ),
+      (page, {'app': package}, true),
+      (page, {'app': '微信'}, false),
+      (
+        page,
+        {
+          'all': [
+            {'app': package},
+            exists,
+          ],
         },
-      },
+        true,
+      ),
+      (
+        page,
+        {
+          'all': [exists, missing],
+        },
+        false,
+      ),
+      (
+        page,
+        {
+          'exists': {'view_id': 'org.example:id/search'},
+        },
+        false,
+      ),
+      (page, {'changed': true}, false), // The receipt contains no native pre-dispatch baseline.
+      (partial, exists, true),
+      (
+        partial,
+        {
+          'gone': {'text': 'Search'},
+        },
+        false,
+      ),
+      (
+        partial,
+        {
+          'exists': {'text': 'Next', 'index': 0},
+        },
+        false,
+      ),
+      (
+        page,
+        {
+          'gone': {'text': 'Search'},
+        },
+        true,
+      ),
+      (
+        page,
+        {
+          'text_equals': {
+            'on': {'role': 'button'},
+            'text': 'Next',
+          },
+        },
+        true,
+      ),
+      (
+        page,
+        {
+          'text_equals': {
+            'on': {'role': 'button'},
+            'text': 'Search',
+          },
+        },
+        false,
+      ),
     ]) {
-      final f = Fixture();
+      final f = Fixture(targetSensitive: false);
       final work = f.run();
       await f.opening.future;
+      final open = {'do': 'open', 'app': '微信', 'optional': true, 'expect': ?condition};
       f.server.add(
-        '${jsonEncode(duplicate)}\n'
+        '${jsonEncode(open)}\n'
         '{"do":"tap","on":{"text":"Next","role":"button"},"expect":{"exists":{"text":"已到达"}}}\n'
         '{"done":true,"evidence":["[1] 文本 已到达"]}\n',
       );
-      f.release.complete(const PhoneOperatorToolOutput(after, openedPackage: 'com.tencent.mm'));
+      f.release.complete(PhoneOperatorToolOutput(screen, openedPackage: package));
       await f.server.close();
       final result = await work;
-      expect(result.completed, isTrue, reason: jsonEncode(duplicate));
-      expect(f.calls, ['openPackage', 'run']);
-      expect(f.inputs, hasLength(1));
-      expect(result.steps, hasLength(2));
-      expect(result.confirmedActions, ['open', 'tap']);
+      final scenario = '$screen / $condition';
+      expect(result.completed, release, reason: scenario);
+      expect(f.calls, ['openPackage', if (release) 'run'], reason: scenario);
+      expect(f.inputs, hasLength(release ? 1 : 2), reason: scenario);
+      expect(result.confirmedActions, ['open', if (release) 'tap'], reason: scenario);
+      expect(result.steps, hasLength(release ? 2 : 1), reason: scenario);
+      if (!release) {
+        expect(result.reason, '按新屏重新规划');
+        expect(result.screen.text, screen);
+        expect(f.inputs.last['screens'], contains(screen));
+      }
+    }
+  });
+
+  test('only reliable background rows can prove the page reached by a background open', () async {
+    const package = 'org.dsh.maps';
+    const header = '屏幕 b2 · 后台屏 · Maps · 竖屏 · 键盘收起 · 共 1 项';
+    const status = '（树扫描完整；已读元素全列出）';
+    for (final (row, condition, release) in <(String, Map<String, Object?>, bool)>[
+      (
+        '按钮 Next',
+        {
+          'exists': {'text': 'Next'},
+        },
+        true,
+      ),
+      (
+        '按钮 Next',
+        {
+          'gone': {'text': 'Search'},
+        },
+        true,
+      ),
+      (
+        '按钮 Next',
+        {
+          'exists': {'text': 'Search'},
+        },
+        false,
+      ),
+      (
+        '按钮 Next @[0,0,100,50]',
+        {
+          'gone': {'text': 'Next'},
+        },
+        false,
+      ),
+      (
+        '按钮 Next @[0,0,100,50]',
+        {
+          'exists': {'text': 'Next @[0,0,100,50]'},
+        },
+        false,
+      ),
+      (
+        '按钮 Next（已选）',
+        {
+          'exists': {'text': 'Next'},
+        },
+        false,
+      ),
+    ]) {
+      final task = PhoneOperatorCancellation();
+      final calls = <String>[], requests = <Map>[];
+      final initial = PhoneOperatorScreen(before.replaceFirst('s1', 'b1'));
+      final screen = '$header\n顶部\n  [1] $row\n$status';
+      final adapter = PhoneOperatorLegacy(
+        call: (tool, _) async {
+          calls.add(tool);
+          return PhoneOperatorToolOutput(screen, openedPackage: package);
+        },
+      );
+      final launch = PhoneOperatorPrelaunch((
+        label: 'Maps',
+        package: package,
+      ), () => adapter.openForPlan(package, initial, task, background: true));
+      final result = await runPhoneOperator(
+        goal: '打开后台地图',
+        initialScreen: initial,
+        maxSteps: 3,
+        timeBudget: const Duration(seconds: 5),
+        cancellation: task,
+        prelaunch: launch,
+        execute: (_, _, _) => fail('neither round dispatches another action'),
+        request: (_, input, _) async* {
+          requests.add(jsonDecode(input) as Map);
+          if (requests.length == 1) {
+            launch.modelSent();
+            yield '${jsonEncode({'do': 'open', 'app': package, 'expect': condition})}\n{"handoff":"已核对"}\n';
+          } else {
+            yield '{"handoff":"按新屏重新规划"}\n';
+          }
+        },
+      );
+      expect(result.reason, release ? '已核对' : '按新屏重新规划', reason: '$row / $condition');
+      expect(requests, hasLength(release ? 1 : 2));
+      expect(calls, ['openPackage']);
+      expect(result.confirmedActions, ['open']);
+      if (!release) expect(requests.last['screens'], contains(screen));
     }
   });
 

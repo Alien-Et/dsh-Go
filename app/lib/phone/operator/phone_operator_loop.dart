@@ -60,6 +60,7 @@ class PhoneOperatorStepResult {
     this.detail = '',
     this.expectationKey,
     this.replanAfterOpen = false,
+    this.openExpectationMet,
     this.data,
     this.withholdCollected = false,
     this.sourceReadDenied = false,
@@ -89,6 +90,9 @@ class PhoneOperatorStepResult {
 
   /// The model must see this post-open frame before choosing another action.
   final bool replanAfterOpen;
+
+  /// Verify a buffered OPEN condition against this same native launch receipt.
+  final bool Function(Map<String, Object?>)? openExpectationMet;
 
   /// The native receipt confirmed this action before a stop took precedence.
   final bool actionConfirmed;
@@ -271,10 +275,6 @@ Future<PhoneOperatorResult> runPhoneOperator({
             case PhoneOperatorHandoff(:final reason):
               return handoff(reason);
             case PhoneOperatorStep step:
-              // The launch guard forwards only the first command's matching OPEN.
-              if (launch != null && step.action == 'open') {
-                continue;
-              }
               if (verificationPending && step.action != 'read' && step.action != 'wait') {
                 return handoff(phoneOperatorUnverifiedWrite);
               }

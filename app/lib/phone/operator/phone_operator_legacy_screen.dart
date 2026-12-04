@@ -88,6 +88,23 @@ class _Frame extends PhoneOperatorScreen {
   @override
   bool get canVerifyEvidence => !partial;
 
+  // Old main-screen rows can print a role-looking label without quoting it. BackgroundTree
+  // always prints a role, but its unquoted labels, state and optional bounds can look identical.
+  late final bool openLiteralRowsReliable =
+      quotedLabels && id.startsWith('s') ||
+      id.startsWith('b') &&
+          text
+              .split('\n')
+              .takeWhile((line) => line != _numberedOcr && !_readOnlyOcr.hasMatch(line))
+              .map((line) => PhoneOperatorElement.row.firstMatch(line.trimLeft()))
+              .nonNulls
+              .every((row) {
+                final element = elements[int.parse(row[4]!) - 1];
+                return element.role.isNotEmpty &&
+                    row[5] == '${element.role} ${element.label}' &&
+                    !RegExp(r'（| @\[|…$|["\r\n]').hasMatch(element.label);
+              });
+
   static _Frame? parse(String text, {bool fromRead = false}) {
     final lines = const LineSplitter().convert(text);
     if (_ambiguousHeaders(lines)) return null;
@@ -263,15 +280,35 @@ bool _nativeGoneIndex(Map<String, Object?> selector, _Frame frame, _Frame before
       index < before.elements.where((element) => element.label == selector['text']).length;
 }
 
-bool _matches(Map<String, Object?> condition, _Frame frame, _Frame before, {bool allowIndexedNativeGone = false}) {
+bool _matches(
+  Map<String, Object?> condition,
+  _Frame frame,
+  _Frame before, {
+  bool allowIndexedNativeGone = false,
+  String? openedPackage,
+}) {
   final entry = condition.entries.single;
   switch (entry.key) {
+    case 'app':
+      if (openedPackage == null) throw _unsupported;
+      return entry.value == openedPackage;
     case 'changed':
+      if (openedPackage != null) throw _unsupported; // OPEN has no attested pre-dispatch comparison.
       return !before.partial && !frame.partial && before.structure != frame.structure;
     case 'exists':
     case 'gone':
       final selector = entry.value as Map<String, Object?>;
       final text = selector['text'];
+      if (openedPackage != null) {
+        if (!frame.openLiteralRowsReliable || frame.partial && selector.containsKey('index')) throw _unsupported;
+        // BackgroundRuntime also accepts the original wire name. The public row trims and caps it.
+        if (entry.key == 'gone' &&
+            frame.id.startsWith('b') &&
+            text is String &&
+            (text != text.trim() || text.contains(RegExp(r'[\r\n]')) || text.length > 60)) {
+          throw _unsupported;
+        }
+      }
       // A later native-only read cannot disprove a visual match from the earlier capture.
       if (entry.key == 'gone' &&
           selector['role'] == null &&
@@ -286,6 +323,7 @@ bool _matches(Map<String, Object?> condition, _Frame frame, _Frame before, {bool
       return entry.key == 'exists' ? present : !present;
     case 'text_equals':
       final args = entry.value as Map<String, Object?>;
+      if (openedPackage != null && !frame.openLiteralRowsReliable) throw _unsupported;
       final element = _conditionTarget(args['on'] as Map<String, Object?>, frame, before);
       if (element == null) return false;
       final text = element.role == '输入框' ? element.value : element.label;
@@ -297,7 +335,7 @@ bool _matches(Map<String, Object?> condition, _Frame frame, _Frame before, {bool
       _StepStop? undecided;
       for (final child in entry.value as List) {
         try {
-          if (_matches(child as Map<String, Object?>, frame, before) == any) {
+          if (_matches(child as Map<String, Object?>, frame, before, openedPackage: openedPackage) == any) {
             return any;
           }
         } on _StepStop catch (error) {
