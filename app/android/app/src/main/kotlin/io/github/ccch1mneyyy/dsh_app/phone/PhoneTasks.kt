@@ -20,6 +20,16 @@ internal class OperatorWriteRetry(
             "发送", "提交", "send", "submit" -> "submit" // l10n:keep native target classification
             "付款", "支付", "pay", "payment" -> "pay" // l10n:keep native target classification
             "删除", "delete" -> "delete" // l10n:keep native target classification
+            "发布", "publish", "post" -> "publish" // l10n:keep native target classification
+            "购买", "purchase", "buy" -> "buy" // l10n:keep native target classification
+            "下单", "place order" -> "place order" // l10n:keep native target classification
+            "转账", "transfer" -> "transfer" // l10n:keep native target classification
+            "清空", "clear all" -> "clear all" // l10n:keep native target classification
+            "卸载", "uninstall" -> "uninstall" // l10n:keep native target classification
+            "注销", "unregister" -> "unregister" // l10n:keep native target classification
+            "退出登录", "logout", "signout", "log out", "sign out" -> "logout" // l10n:keep native target classification
+            "授权", "authorize" -> "authorize" // l10n:keep native target classification
+            "拨打", "dial", "call" -> "dial" // l10n:keep native target classification
             else -> word
         }
         selected = kind?.let { pkg to it }
@@ -303,7 +313,7 @@ class PhoneTasks(
         Owner(taskId, lifecycle, false)
     }
 
-    internal fun operatorRetry(owner: Owner): OperatorWriteRetry {
+    internal fun operatorRetry(owner: Owner, existingOnly: Boolean = false): OperatorWriteRetry {
         val token = Any()
         val observed = mutableMapOf<Pair<String?, String>, Any>()
         return OperatorWriteRetry(
@@ -314,7 +324,10 @@ class PhoneTasks(
                 } == true
             } },
             reserve = { target -> synchronized(lock) {
-                if (currentLocked(owner)) uncertainOperatorWrites[target] = token
+                // Direct calls can renew only the exact outstanding write they observed.
+                if (currentLocked(owner) && (!existingOnly || observed[target]?.let { it === uncertainOperatorWrites[target] } == true)) {
+                    uncertainOperatorWrites[target] = token
+                }
             } },
             settle = { target -> synchronized(lock) {
                 val latest = uncertainOperatorWrites[target]

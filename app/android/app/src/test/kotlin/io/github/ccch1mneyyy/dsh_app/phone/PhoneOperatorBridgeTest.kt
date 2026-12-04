@@ -1715,6 +1715,60 @@ class PhoneOperatorBridgeTest {
         reply.get(3, TimeUnit.SECONDS)
     }
 
+    @Test fun ordinaryNativeActionsHonorOnlyAnOutstandingOperatorConsent() {
+        policies = PhonePolicies(confirmMode = ConfirmMode.ALWAYS)
+        val driver = drivers.getValue(PhoneScreen.MAIN)
+        driver.tapLabel = "发送"
+        val box = Box(0, 0, 400, 800)
+        val form = ScreenFormat.format(ScreenInput("s1", "Example", "example.app", 400, 800, false,
+            listOf(UiWindow(1, WindowKind.APP, "example.app", null, box, UiNode(bounds = box, children = listOf(
+                UiNode(ref = 1, className = "android.widget.Button", text = "发送", clickable = true, bounds = Box(0, 0, 200, 60)),
+                UiNode(ref = 2, className = "android.widget.EditText", hint = "Note", editable = true, bounds = Box(0, 100, 200, 160)),
+            ))))))
+        val before = ScreenSnapshot("s1", form.text, "Example", "example.app")
+        driver.collectFrame = RuntimeFrame(before, form, form.elements.map { it.observationKey }, true)
+        driver.observation = before
+        fun direct(name: String, args: Map<String, Any?>) = sessions.run(sessions.admit(caller), name, args)
+        assertFalse(direct("screen", emptyMap()).isError)
+        val task = sessions.all().single { it.sessionId == caller.sessionId }.tasks
+        val owner = checkNotNull(task.activeOwner())
+        fun pending() = task.operatorRetry(owner).needsConfirmation("example.app", "发送")
+        val numbered = mapOf("screen" to "s1", "id" to 1)
+        val literal = mapOf("text" to "发送")
+
+        // A direct action is never the source of a new operator reservation.
+        actionResult = ActionResult(false, "fixture timeout", deadlineReached = true)
+        assertTrue(direct("tap", literal).isError)
+        assertFalse(pending())
+        assertEquals(1, actions.get())
+        assertEquals(0, confirms.get())
+
+        // Seed only the in-memory fact that an operator write is already outstanding.
+        task.operatorRetry(owner).apply {
+            needsConfirmation("example.app", "发送")
+            enterDriver()
+            conclude(verified = false, uncertain = true)
+        }
+        actionResult = null
+        val text = mapOf("screen" to "s1", "id" to 2, "text" to "fixture", "submit" to true)
+        for ((name, args) in listOf("tap" to numbered, "tap" to literal, "type" to text)) {
+            assertTrue(direct(name, args).isError)
+            assertTrue(pending())
+        }
+        assertEquals(1, actions.get())
+        assertEquals(3, confirms.get())
+        decision = Decision.ALLOW_ONCE
+        driver.reportPostFrame = true
+        assertFalse(direct("tap", literal).isError)
+        assertFalse(pending())
+        assertEquals(2, actions.get())
+        assertEquals(4, confirms.get())
+        decision = Decision.DENY
+        assertFalse(direct("tap", literal).isError)
+        assertEquals(3, actions.get())
+        assertEquals(4, confirms.get())
+    }
+
     @Test fun aCompletedStoppedWriteFromAnOlderDriverMayAlreadyHaveHadAnEffect() = stoppedWriteEvidence(false)
     @Test fun aDriverCertifiedDisabledControlDoesNotCreateANewRetryConfirmation() = stoppedWriteEvidence(true)
 
