@@ -656,6 +656,7 @@ class _RoomUi implements CompanionAgentRoomUi, CompanionInitiativeRoom, Companio
 
 class _FollowupUi extends _RoomUi {
   bool visible = false;
+  bool accepts = true;
   Completer<CompanionInitiativeDisplay> presented = Completer();
   final displays = <CompanionInitiativeDisplay>[];
   final lines = <String>[];
@@ -675,7 +676,7 @@ class _FollowupUi extends _RoomUi {
 
   @override
   bool presentFollowup(CompanionInitiativeDisplay display, String line) {
-    if (!mounted || !visible) return false;
+    if (!mounted || !visible || !accepts) return false;
     displays.add(display);
     lines.add(line);
     presented.complete(display);
@@ -4921,6 +4922,64 @@ void main() {
     expect(visit.memory.store.nextMemoryInitiative(nowMs: wall + 3600000, offsetMinutes: 0, characterId: role), isNull,
         reason: 'the same stored revision is consumed, beyond the current UI opportunity as well');
   });
+
+  for (final outcome in ['shown', 'declined', 'corrected']) {
+    test('answer to a screen story followup carries her exact displayed wording: $outcome', () async {
+      SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': true});
+      const wording = '刚才想到个暗号，我们把那段叫作蓝门牌邮局怎么样？';
+      const answer = '你说的那个是什么意思？';
+      var wall = _now, mono = 0;
+      var configured = false;
+      final room = _FollowupUi()..accepts = outcome != 'declined';
+      final drafts = <Map>[];
+      final transport = CompanionLightMemoryTransport(
+        apiKey: () => configured ? 'controlled-test-key' : '',
+        client: () => MockClient((request) async {
+          drafts.add(jsonDecode(request.body) as Map);
+          return _message(words: jsonEncode({'action': 'line', 'text': wording}));
+        }),
+      );
+      final visit = await _Visit.open(
+        [_message(words: '我们接着说。')],
+        roomUi: room,
+        clock: () => CompanionInitiativeClock(wallMs: wall, monoMs: mono),
+        memoryTransport: () => transport,
+      );
+      visit.attachment.updateCharacter(const CompanionCharacter(name: '伙伴'), const CompanionMoves(),
+          sourceKey: companionBundledCharacterKey);
+      final story = _rememberScreenStory(visit, visit.attachment.characterId!, 1,
+          '昨天一起看了灯塔开门的画面。', ['灯塔'], at: wall - 86400000);
+      visit.memory.changed();
+      await pumpEventQueue();
+      configured = true;
+      room.visible = true;
+      visit.attachment.observe(room.initiativeView);
+      await pumpEventQueue();
+      wall += 46000;
+      mono += 46000;
+      visit.attachment.observe(room.initiativeView);
+      await _until(() => drafts.length == 1 && !visit.memory.working);
+      await pumpEventQueue();
+      configured = false;
+      expect(jsonEncode(drafts.single), isNot(contains(wording)), reason: 'the exact sentence first exists in the draft');
+      expect(room.lines, outcome == 'declined' ? isEmpty : [wording]);
+      final spend = visit.database.select('SELECT state FROM memory_initiative_spends').single;
+      expect(spend['state'], outcome == 'declined' ? 'released' : 'shown');
+      if (outcome == 'corrected') {
+        visit.memory.store.saveManual(CompanionMemory(id: story['id']! as String,
+          text: '昨天一起看的是白帆。', kind: 'episode', keywords: const []),
+          expectedRowRev: story['row_rev']! as int, currentValueChange: true, realityKnown: true);
+        visit.memory.changed();
+      }
+      await visit.attachment.submit(answer);
+      expect(visit.attachment.error, isNull);
+      final request = jsonEncode(visit.requests.single);
+      expect(request, contains(answer));
+      expect(request, outcome == 'shown' ? contains(wording) : isNot(contains(wording)));
+      expect(visit.memory.store.messages().where((row) => row['role'] == 'user').map((row) => row['text']),
+          isNot(contains(wording)), reason: 'her own words cannot become a user source');
+    });
+  }
 
   for (final silent in [false, true]) {
     test('public shared memory initiative uses the existing quiet and display ledger: silent=$silent', () async {
