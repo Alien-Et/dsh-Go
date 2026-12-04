@@ -206,13 +206,14 @@ extension CompanionMemoryScopeStore on CompanionMemoryStore {
     // Only the source timestamp used by the stored card can supply its offset.
     // An edit records its instant, but no new offset. Old cards without matching
     // evidence and simultaneous sources with different offsets keep the caller's clock.
+    // Keep each lookup indexed by the preceding card or source, even after ANALYZE.
     final matches = _db.select('''
       WITH RECURSIVE proofs(id) AS (
-        VALUES(?) UNION SELECT r.parent_card_id FROM memory_card_references r JOIN proofs p ON p.id=r.card_id
+        VALUES(?) UNION SELECT r.parent_card_id FROM proofs p CROSS JOIN memory_card_references r ON r.card_id=p.id
       )
       SELECT DISTINCT CASE WHEN m.said_at_utc=? THEN m.offset_minutes END AS source_offset
-      FROM proofs p JOIN memory_card_sources s ON s.card_id=p.id
-      JOIN memory_messages m ON m.id=s.message_id AND m.source_rev=s.source_rev
+      FROM proofs p CROSS JOIN memory_card_sources s ON s.card_id=p.id
+      CROSS JOIN memory_messages m ON m.id=s.message_id AND m.source_rev=s.source_rev
       WHERE COALESCE(m.edited_at_utc,m.said_at_utc)=?
     ''', [card['id'], at, at]);
     final offset = matches.length == 1 ? matches.single['source_offset'] as int? : null;
