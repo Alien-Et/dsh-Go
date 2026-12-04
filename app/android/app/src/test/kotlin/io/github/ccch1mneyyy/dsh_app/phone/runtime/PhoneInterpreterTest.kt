@@ -1124,9 +1124,7 @@ class PhoneInterpreterTest {
                         else -> f
                     }
                 }
-                val host = Host(frame("s2")).apply {
-                    if (sourceKind != "expired") references["s1"] = source
-                }
+                val host = Host(if (sourceKind == "expired") frame("s2") else source)
                 val id = PlanSelector.Id("s1", 99)
                 val selector = if (scoped) PlanSelector.Literal(text = "next", within = id) else id
                 val result = execute(host, PlanStep(PlanAction.Tap(selector), optional = true),
