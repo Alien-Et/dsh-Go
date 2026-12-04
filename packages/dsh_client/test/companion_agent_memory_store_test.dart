@@ -6530,6 +6530,63 @@ void main() {
     });
   }
 
+  test('a future physical organization receipt preserves its cost and gives just one later day to two owners', () {
+    const day = 86400000;
+    final corrected = DateTime.utc(2026, 12, 4, 12).millisecondsSinceEpoch;
+    final ahead = DateTime.utc(2030, 4, 1, 12).millisecondsSinceEpoch;
+    MemoryRow? claim(CompanionMemoryStore owner) => owner.nextAgentMaintenance(
+      kind: 'organize', offsetMinutes: 0, estimateTokens: (text) => text.length,
+    );
+    String? reserve(String turn) => store.reserveAgentMaintenanceRequest(
+      turnId: turn, provider: 'deepseek', model: 'deepseek-flash', inputTokens: 100, outputTokens: 20,
+    );
+    now = corrected - 4 * day;
+    say('early-source', '昨天一起整理了书架。');
+    now += day;
+    final original = claim(store)!;
+    final turn = store.beginAgentMaintenance(kind: 'organize', claimId: original['id']! as String)['id']! as String;
+    now = ahead;
+    observed(reserve(turn)!);
+    store.finishAgentMaintenance(turnId: turn, complete: true);
+    final oldReceipt = store.requests().single;
+
+    now = corrected - day;
+    say('first-day', '昨天读了新书。');
+    now = corrected;
+    reopen();
+    final early = claim(store);
+    if (early != null) {
+      final pending = store.beginAgentMaintenance(kind: 'organize', claimId: early['id']! as String)['id']! as String;
+      expect(reserve(pending), isNull);
+      store.finishAgentMaintenance(turnId: pending, complete: false);
+    }
+    say('second-day', '今天给小树浇了水。');
+    now += day;
+    reopen();
+    final peer = CompanionMemoryStore(
+      sqlite3.open('${directory.path}/memory.sqlite'), nowMilliseconds: () => now, createId: id,
+    );
+    try {
+      final daily = claim(store)!;
+      expect(claim(peer)?['id'], daily['id']);
+      final active = store.beginAgentMaintenance(kind: 'organize', claimId: daily['id']! as String)['id']! as String;
+      store.setRequestBudget(const CompanionMemoryBudget(dailyInputTokens: 150));
+      expect(reserve(active), isNull, reason: 'the old input tokens still count against the ordinary budget');
+      store.setRequestBudget(const CompanionMemoryBudget());
+      final current = reserve(active);
+      expect(current, isNotNull, reason: 'the old physical receipt must stop blocking the corrected daily opportunity');
+      observed(current!);
+      store.finishAgentMaintenance(turnId: active, complete: true);
+      expect(claim(peer), isNull);
+      expect(store.requests().singleWhere((row) => row['id'] == oldReceipt['id']), oldReceipt);
+      expect(database.select(
+        "SELECT id FROM memory_agent_maintenance_claims WHERE local_day=? AND state!='not_sent'", [daily['local_day']],
+      ), hasLength(1));
+    } finally {
+      peer.close();
+    }
+  });
+
   test('a genuinely unsent maintenance claim closes without consuming a daily permit or reopening its turn', () {
     now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
     say('unsent-day-source', '今天读完了一章书。');
