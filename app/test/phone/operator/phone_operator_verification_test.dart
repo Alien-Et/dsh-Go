@@ -32,160 +32,106 @@ PhoneOperatorToolOutput receipt(
     'screen': screen,
     'candidates': <Object?>[],
     'steps': [
-      {
-        'step': 1,
-        'do': action,
-        'resolved': null,
-        'skipped': false,
-        'completed': ?completed,
-      },
+      {'step': 1, 'do': action, 'resolved': null, 'skipped': false, 'completed': ?completed},
     ],
   },
 );
 
-PhoneOperatorStep tap([Map<String, Object?>? condition]) =>
-    PhoneOperatorCommand.parse({
-      'do': 'tap',
-      'on': {'text': 'Send'},
-      'expect': ?condition,
-    }, background: null) as PhoneOperatorStep;
+PhoneOperatorStep tap([Map<String, Object?>? condition]) => PhoneOperatorCommand.parse({
+  'do': 'tap',
+  'on': {'text': 'Send'},
+  'expect': ?condition,
+}, background: null) as PhoneOperatorStep;
 
 void main() {
   for (final background in [false, true]) {
-    test(
-      'native confirmed ${background ? 'background' : 'main'} tap owns its expectation check',
-      () async {
-        for (final (condition, fact, afterRow)
-            in <(Map<String, Object?>?, bool?, String)>[
-              (null, null, '  [1] 文本 Saved'),
-              ({'changed': true}, false, '  [1] 文本 Saved'),
-              (
-                {
-                  'exists': {'view_id': 'app:id/saved'},
-                },
-                false,
-                '  [1] 文本 Saved',
-              ),
-              (
-                {
-                  'exists': {'text': 'Send'},
-                },
-                true,
-                '  ⚠[1] 按钮 Send',
-              ),
-            ]) {
-          var calls = 0;
-          final after = frame(background, 2, afterRow);
-          final native = PhoneOperatorLegacy(
-            supportsRun: true,
-            call: (name, _) async {
-              calls++;
-              expect(name, 'run');
-              return receipt(after, expectMetAtDispatch: fact);
-            },
-          );
-          final result = await native.execute(
-            tap(condition),
-            PhoneOperatorScreen(frame(background, 1, '  ⚠[1] 按钮 Send')),
-            PhoneOperatorCancellation(),
-          );
-          expect(
-            result.outcome,
-            PhoneOperatorOutcome.done,
-            reason: '$condition',
-          );
-          expect(result.effectUnverified, isFalse);
-          expect(result.screen.text, after);
-          expect(calls, 1);
-        }
-      },
-    );
-
-    test(
-      'native confirmed partial ${background ? 'background' : 'main'} step cannot finish the task',
-      () async {
+    test('native confirmed ${background ? 'background' : 'main'} tap owns its expectation check', () async {
+      for (final (condition, fact, afterRow) in <(Map<String, Object?>?, bool?, String)>[
+        (null, null, '  [1] 文本 Saved'),
+        ({'changed': true}, false, '  [1] 文本 Saved'),
+        (
+          {
+            'exists': {'view_id': 'app:id/saved'},
+          },
+          false,
+          '  [1] 文本 Saved',
+        ),
+        (
+          {
+            'exists': {'text': 'Send'},
+          },
+          true,
+          '  ⚠[1] 按钮 Send',
+        ),
+      ]) {
         var calls = 0;
-        var requests = 0;
-        late PhoneOperatorStepResult action;
+        final after = frame(background, 2, afterRow);
         final native = PhoneOperatorLegacy(
           supportsRun: true,
           call: (name, _) async {
             calls++;
             expect(name, 'run');
-            return receipt(
-              frame(background, 2, '  [1] 文本 Saved', partial: true),
-            );
-          },
-        );
-        final result = await runPhoneOperator(
-          goal: 'Send once',
-          initialScreen: PhoneOperatorScreen(
-            frame(background, 1, '  ⚠[1] 按钮 Send'),
-          ),
-          cancellation: PhoneOperatorCancellation(),
-          maxSteps: 3,
-          timeBudget: const Duration(seconds: 2),
-          request: (_, _, _) {
-            requests++;
-            return Stream.value(
-              '${jsonEncode(tap().json)}\n{"done":true,"evidence":["[1] 文本 Saved"]}\n',
-            );
-          },
-          execute: (step, screen, task) async =>
-              action = await native.execute(step, screen, task),
-        );
-        expect(action.outcome, PhoneOperatorOutcome.done);
-        expect(result.completed, isFalse);
-        expect(result.confirmedActions, ['tap']);
-        expect(result.evidence, isEmpty);
-        expect(calls, 1);
-        expect(requests, 1);
-      },
-    );
-  }
-
-  test(
-    'a full frame cannot supply a missing or failed native acknowledgement',
-    () async {
-      for (final output in [
-        receipt(frame(false, 2, '  [1] 文本 Saved'), completed: false),
-        receipt(frame(false, 2, '  [1] 文本 Saved'), action: 'key'),
-        receipt(frame(false, 2, '  [1] 文本 Saved'), outcome: 'expect_failed'),
-        receipt(frame(true, 2, '  [1] 文本 Saved')),
-      ]) {
-        var calls = 0;
-        final native = PhoneOperatorLegacy(
-          supportsRun: true,
-          call: (_, _) async {
-            calls++;
-            return output;
+            return receipt(after, expectMetAtDispatch: fact);
           },
         );
         final result = await native.execute(
-          tap({'changed': true}),
-          PhoneOperatorScreen(frame(false, 1, '  ⚠[1] 按钮 Send')),
+          tap(condition),
+          PhoneOperatorScreen(frame(background, 1, '  ⚠[1] 按钮 Send')),
           PhoneOperatorCancellation(),
         );
-        expect(result.outcome, isNot(PhoneOperatorOutcome.done));
+        expect(result.outcome, PhoneOperatorOutcome.done, reason: '$condition');
+        expect(result.effectUnverified, isFalse);
+        expect(result.screen.text, after);
         expect(calls, 1);
       }
-    },
-  );
+    });
 
-  test(
-    'a passive read cannot manufacture the native tap verification',
-    () async {
-      final calls = <String>[];
+    test('native confirmed partial ${background ? 'background' : 'main'} step cannot finish the task', () async {
+      var calls = 0;
+      var requests = 0;
+      late PhoneOperatorStepResult action;
       final native = PhoneOperatorLegacy(
         supportsRun: true,
         call: (name, _) async {
-          calls.add(name);
-          return name == 'run'
-              ? receipt(
-                  frame(false, 2, '  [1] 文本 Saved'),
-                  postScreenConfirmed: false,
-                )
-              : PhoneOperatorToolOutput(frame(false, 3, '  [1] 文本 Saved'));
+          calls++;
+          expect(name, 'run');
+          return receipt(frame(background, 2, '  [1] 文本 Saved', partial: true));
+        },
+      );
+      final result = await runPhoneOperator(
+        goal: 'Send once',
+        initialScreen: PhoneOperatorScreen(frame(background, 1, '  ⚠[1] 按钮 Send')),
+        cancellation: PhoneOperatorCancellation(),
+        maxSteps: 3,
+        timeBudget: const Duration(seconds: 2),
+        request: (_, _, _) {
+          requests++;
+          return Stream.value('${jsonEncode(tap().json)}\n{"done":true,"evidence":["[1] 文本 Saved"]}\n');
+        },
+        execute: (step, screen, task) async => action = await native.execute(step, screen, task),
+      );
+      expect(action.outcome, PhoneOperatorOutcome.done);
+      expect(result.completed, isFalse);
+      expect(result.confirmedActions, ['tap']);
+      expect(result.evidence, isEmpty);
+      expect(calls, 1);
+      expect(requests, 1);
+    });
+  }
+
+  test('a full frame cannot supply a missing or failed native acknowledgement', () async {
+    for (final output in [
+      receipt(frame(false, 2, '  [1] 文本 Saved'), completed: false),
+      receipt(frame(false, 2, '  [1] 文本 Saved'), action: 'key'),
+      receipt(frame(false, 2, '  [1] 文本 Saved'), outcome: 'expect_failed'),
+      receipt(frame(true, 2, '  [1] 文本 Saved')),
+    ]) {
+      var calls = 0;
+      final native = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (_, _) async {
+          calls++;
+          return output;
         },
       );
       final result = await native.execute(
@@ -193,10 +139,30 @@ void main() {
         PhoneOperatorScreen(frame(false, 1, '  ⚠[1] 按钮 Send')),
         PhoneOperatorCancellation(),
       );
-      expect(result.outcome, PhoneOperatorOutcome.unknown);
-      expect(result.actionConfirmed, isTrue);
-      expect(result.effectUnverified, isTrue);
-      expect(calls, ['run', 'screen']);
-    },
-  );
+      expect(result.outcome, isNot(PhoneOperatorOutcome.done));
+      expect(calls, 1);
+    }
+  });
+
+  test('a passive read cannot manufacture the native tap verification', () async {
+    final calls = <String>[];
+    final native = PhoneOperatorLegacy(
+      supportsRun: true,
+      call: (name, _) async {
+        calls.add(name);
+        return name == 'run'
+            ? receipt(frame(false, 2, '  [1] 文本 Saved'), postScreenConfirmed: false)
+            : PhoneOperatorToolOutput(frame(false, 3, '  [1] 文本 Saved'));
+      },
+    );
+    final result = await native.execute(
+      tap({'changed': true}),
+      PhoneOperatorScreen(frame(false, 1, '  ⚠[1] 按钮 Send')),
+      PhoneOperatorCancellation(),
+    );
+    expect(result.outcome, PhoneOperatorOutcome.unknown);
+    expect(result.actionConfirmed, isTrue);
+    expect(result.effectUnverified, isTrue);
+    expect(calls, ['run', 'screen']);
+  });
 }
