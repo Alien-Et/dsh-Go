@@ -1597,8 +1597,10 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 ?: return ActionResult(false, "滑动终点不在截图内。") // l10n:keep
         } else null
         val beforeImage: ImageObservation
-        val dispatchObservation: ScreenObservation
+        var dispatchObservation: ScreenObservation
         var protected: Boolean
+        var nativeSecretPath: Boolean
+        var contentRevision = clock.contentRevision
         // Events after this read trigger one fresh local check on main, outside the Tasks lock.
         var transitions = visual.transitions()
         val cap = capture()
@@ -1613,9 +1615,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (protected && !lifted.systemPages)
                 return ActionResult(false, "这是系统权限 / 安全相关页面，DSH 不在这里点击。需要的话请用 handoff 交给用户。") // l10n:keep agent result
             val current = observation(cap)
-            if (!coordinatePageAllowed(cap) || !current.reusableCoordinates(snap.observation, point, end)) {
-                val reason = if (current.hasSecretFields || snap.observation.hasSecretFields)
-                    "当前或上次观察含密码 / 验证码 / 支付框，不执行坐标手势。请 handoff 交给用户。" // l10n:keep agent safety result
+            nativeSecretPath = current.secretFieldsOnPath(snap.observation, point.first, point.second,
+                end?.first ?: point.first, end?.second ?: point.second)
+            if (!coordinatePageAllowed(cap) || !current.reusableCoordinates(snap.observation, point, end, lifted.secretFields)) {
+                val reason = if (nativeSecretPath && !lifted.secretFields)
+                    "坐标手势经过密码 / 验证码 / 支付框，或秘密框范围不明，不代操作。请 handoff 交给用户。" // l10n:keep agent safety result
                 else "截图目标附近或当前应用已变化，没有点击。请重新看屏幕。" // l10n:keep agent screen result
                 return ActionResult(false, reason, toSnapshot(publish(cap, false)))
             }
@@ -1643,7 +1647,10 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val revalidate = {
             if (abortGen != gen || !published() || !availability().ok || !image.isFresh(SystemClock.uptimeMillis())) false
             else {
-                val checked = visual.revalidateCoordinates(transitions, image.readableTree) {
+                val revision = clock.contentRevision
+                var rechecked = false
+                val recheck = {
+                    rechecked = true
                     val left = actionDeadline - SystemClock.uptimeMillis()
                     if (left <= 0 || deadline.permits() == false) false
                     else {
@@ -1651,22 +1658,40 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         try {
                             // The worker's invocation scope is captured before posting; main has no thread-local scope.
                             waitScope?.recordNodes(fresh.visitedNodes.toLong())
-                            sources = fresh.windows.mapNotNull { it.packageName }.toSet()
+                            val current = observation(fresh)
+                            nativeSecretPath = current.secretFieldsOnPath(snap.observation, point.first, point.second,
+                                end?.first ?: point.first, end?.second ?: point.second)
+                            val currentSources = fresh.windows.mapNotNull { it.packageName }.toSet()
                             protected = snap.protectedPage || protectedPage(fresh)
-                            !ownNotification(fresh, point.first, point.second, end?.first ?: point.first, end?.second ?: point.second) &&
-                                coordinatePageAllowed(fresh) &&
-                                observation(fresh).reusableCoordinates(snap.observation, point, end)
+                            if (ownNotification(fresh, point.first, point.second, end?.first ?: point.first, end?.second ?: point.second) ||
+                                !coordinatePageAllowed(fresh) ||
+                                !current.reusableCoordinates(snap.observation, point, end, lifted.secretFields) ||
+                                !actionSourcesAllowed(currentSources)) false
+                            else {
+                                dispatchObservation = beforeRuntimeDispatch(fresh, current, observeDispatch = true,
+                                    wait = waitScope?.request)
+                                sources = currentSources
+                                contentRevision = revision
+                                clock.contentRevision == revision
+                            }
                         } finally { fresh.recycle() }
                     }
                 }
+                val checked = visual.revalidateCoordinates(transitions, image.readableTree, recheck)
                 if (checked == null) false
-                else { dispatchScope = visual.currentScope(); transitions = checked; true }
+                else if (!rechecked && revision != contentRevision && !recheck()) false
+                else {
+                    dispatchScope = visual.currentScope()
+                    transitions = checked
+                    clock.contentRevision == contentRevision
+                }
             }
         }
         var gestureAttempted = false
         val start: (() -> Boolean) -> Boolean = { send ->
             actuator.coordinateStart({ published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
-                image.isFresh(SystemClock.uptimeMillis()) && (!secretPath || lifted.secretFields) &&
+                image.isFresh(SystemClock.uptimeMillis()) && clock.contentRevision == contentRevision &&
+                (!(secretPath || nativeSecretPath) || lifted.secretFields) &&
                 (!protected || lifted.systemPages) &&
                 visual.isCurrent(dispatchScope, transitions) && actionSourcesAllowed(sources) }, admission, deadline, revalidate) {
                 gestureAttempted = true
@@ -1897,8 +1922,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     }
 
     private fun beforeRuntimeDispatch(cap: Capture, observed: ScreenObservation = observation(cap),
-                                      observeDispatch: Boolean = false): ScreenObservation {
-        val wait = runtimeWaits.current()?.request
+                                      observeDispatch: Boolean = false,
+                                      wait: RuntimeWait? = runtimeWaits.current()?.request): ScreenObservation {
         val baseline = wait?.onBeforeDispatch
         val passive = if (observeDispatch) wait?.onDispatchObservation else null
         val captured = wait?.onExistingDispatchCapture
