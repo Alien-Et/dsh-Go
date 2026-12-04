@@ -4019,6 +4019,39 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun collectionBeforeAProvenOptionalSkipAppearsOnceOnAPartialFinalPage() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            fun entries(label: String) = UiNode(ref = 5, className = "android.widget.ListView",
+                viewId = "entries", scrollable = true, bounds = bounds, rawChildCount = 1,
+                subtreeReadComplete = true, children = listOf(
+                    UiNode(ref = 6, className = "android.widget.Button", text = label, clickable = true,
+                        bounds = Box(20, 20, 300, 65), rawChildCount = 0, subtreeReadComplete = true)))
+            driver.nodes = listOf(entries("Temporary"))
+            driver.beforeCollectScreen = {
+                driver.nodes = listOf(entries("Permanent"))
+                driver.completeRead = false
+            }
+            f.runOn(screen, mapOf("do" to "collect", "on" to mapOf("role" to "list")),
+                mapOf("do" to "tap", "on" to mapOf("text" to "Temporary", "in" to mapOf("view_id" to "entries")), "optional" to true))
+            val output = checkNotNull(f.lastOutput)
+            val result = checkNotNull(output.nativePlanResult)
+            val body = checkNotNull(result.steps.first().output)
+            val message = (Json.parseStrict(mcpText(output)) as Map<*, *>)["message"] as String
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertEquals(2, result.steps.size)
+            assertEquals(2, result.stoppedAt)
+            assertFalse(result.steps.first().skipped)
+            assertTrue(result.steps.last().skipped)
+            assertTrue(message.contains("尚不能确认计划完成"))
+            assertEquals(message, 1, message.windowed(body.length).count { it == body })
+            assertFalse(checkNotNull(result.message).contains(body))
+            assertEquals(1, driver.collectRequests.size)
+            assertEquals(2, driver.reads)
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
     @Test fun earlierCollectionSurvivesAnUnresolvedOrFailedSecondCollection() {
         for (secondHasTarget in listOf(false, true)) Fixture().use { f ->
             f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
