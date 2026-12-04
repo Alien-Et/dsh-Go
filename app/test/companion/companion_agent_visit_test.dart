@@ -2260,6 +2260,50 @@ void main() {
     expect(visit.requests, isEmpty);
   });
 
+  for (final control in ['forget', 'restart', 'keep']) {
+    test('a pending screen event follows its actual conversation after $control', () async {
+      const detail = '青铜灯上的船锚', spoken = '我看到那个细节啦。';
+      final visit = await _Visit.open([_message(words: '我听到了。')]);
+      final resident = _screenStoryResident(visit, _AmbientUi());
+      await resident.openMemory();
+      final store = visit.memory.store;
+      final source = store.submitMessage(id: 'user::older-detail', sessionId: store.lightSessionId,
+          text: detail, saidAtUtc: _now, offsetMinutes: 480, characterId: resident.characterId);
+      final turn = store.beginAgentTurn(messageId: source['id']! as String,
+          expectedSourceRev: 1, shownCardRevisions: const {});
+      final card = store.applyAgentMemoryTool(turnId: turn['id']! as String, callId: 'save',
+          toolName: 'remember', input: {'collection': 'our_story', 'kind': 'episode', 'text': detail});
+      expect(card.applied, isTrue);
+      store.closeAgentTurn(turn['id']! as String);
+      expect(await visit.agent.presentScreenQuip(text: spoken, emotion: 'calm', observedAtMs: _now,
+          source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'), saw: detail), isTrue);
+      if (control == 'forget') {
+        final row = store.cards().singleWhere((r) => r['id'] == card.targetId);
+        store.deleteCard(id: card.targetId!, expectedRowRev: row['row_rev']! as int);
+        visit.memory.changed();
+      } else if (control == 'restart') {
+        await visit.attachment.restart();
+      }
+      // The note is timestamped when the room displays it. Sample after that
+      // instant so the future-event filter cannot hide a stale note by chance.
+      visit.clockAt = DateTime.now().millisecondsSinceEpoch + 1;
+      await visit.attachment.submit('刚刚你说了什么？');
+      expect(visit.attachment.error, isNull);
+      final request = visit.requests.single;
+      final context = _context(request);
+      final events = (context['events'] as List? ?? const []).cast<Map>();
+      final pending = events.where((event) => event['kind'] == 'screen');
+      if (control == 'keep') {
+        expect(pending.single['detail'], contains(detail));
+        expect((context['screenLines']! as List).single, containsPair('saw', detail));
+      } else {
+        expect(pending, isEmpty);
+        expect(context.containsKey('screenLines'), isFalse);
+        if (control == 'forget') expect(jsonEncode(request), isNot(contains(detail)));
+      }
+    });
+  }
+
   test('a displayed quip keeps detail in selected request context after reopening without decorating original words', () async {
     const said = '第八集的灯塔又亮了。';
     final rawSaw = '第八集<灯塔>${List.filled(16, '🐳').join()}';
@@ -7140,7 +7184,6 @@ void main() {
               if (event['kind'] == 'screen') event['detail'],
           ],
           [
-            '你看着对方的屏幕（纸舟阅读）主动说了：「第二句观察。」',
             '你看着对方的屏幕（纸舟阅读）主动说了：「书里的想法可以慢慢看。」',
           ],
         );
