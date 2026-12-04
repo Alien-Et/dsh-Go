@@ -639,6 +639,90 @@ void main() {
     expect(posts, hasLength(1));
   });
 
+  const forgottenScreenDetail = '灯塔又亮了';
+  for (final fixture in [
+    (name: 'observation detail', saw: forgottenScreenDetail, app: '星河视频', edit: false,
+      expectedSaw: null, expectedApp: '星河视频'),
+    (name: 'application label', saw: '长笛演奏', app: forgottenScreenDetail, edit: false,
+      expectedSaw: '长笛演奏', expectedApp: null),
+    (name: 'observation detail after an unrelated speech edit', saw: forgottenScreenDetail,
+      app: '星河视频', edit: true, expectedSaw: null, expectedApp: '星河视频'),
+    (name: 'independent observation', saw: '长笛演奏', app: '星河视频', edit: false,
+      expectedSaw: '长笛演奏', expectedApp: '星河视频'),
+  ]) {
+    test('maintenance keeps forgotten screen metadata out and independent details intact: ${fixture.name}', () async {
+      final phone = _Phone();
+      final role = phone.store.ensureCompanionCharacter(sourceKey: 'local:screen-detail-forget')['id']! as String;
+      final original = phone.store.submitMessage(
+        id: 'user:host:original-detail', sessionId: 'light:screen', text: '$forgottenScreenDetail。',
+        saidAtUtc: phone.now, offsetMinutes: 480, characterId: role,
+      );
+      final turn = phone.store.beginAgentTurn(
+        messageId: original['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+      );
+      final remembered = phone.store.applyAgentMemoryTool(
+        turnId: turn['id']! as String, callId: 'remember-original', toolName: 'remember',
+        input: {'collection': 'our_story', 'kind': 'episode', 'text': forgottenScreenDetail},
+      );
+      expect(remembered.applied, isTrue, reason: remembered.code);
+      phone.store.closeAgentTurn(turn['id']! as String);
+      final card = phone.store.cards().single;
+
+      phone.now += 1000;
+      const spoken = '这个画面真熟悉。';
+      final screen = phone.store.submitMessage(
+        id: 'screen:host:unlinked-detail', sessionId: 'light:screen', role: 'assistant', text: spoken,
+        saidAtUtc: phone.now, offsetMinutes: 480, characterId: role,
+        screenSaw: fixture.saw, screenAppLabel: fixture.app,
+      );
+      // This later line was never evidence for the old card. Its spoken words
+      // contain none of the forgotten detail; only the observation may repeat it.
+      phone.store.deleteCard(id: card['id']! as String, expectedRowRev: card['row_rev']! as int);
+      expect(phone.store.cards(), isEmpty);
+      expect(phone.store.messages().singleWhere((row) => row['id'] == original['id'])['extraction_state'], 'skipped');
+      expect(phone.store.messages().singleWhere((row) => row['id'] == screen['id'])['extraction_state'], 'pending');
+      expect(phone.store.archive['history_after_seq'], greaterThanOrEqualTo(screen['first_seq']! as int));
+
+      const editedSpoken = '这个画面我仍然记得很清楚。';
+      if (fixture.edit) {
+        phone.now += 1000;
+        phone.store.editMessage(id: screen['id']! as String, expectedSourceRev: 1, text: editedSpoken);
+      }
+      final posts = <http.Request>[];
+      final worker = phone.withHttp((request) async {
+        posts.add(request);
+        return _reply('没有需要新增的回忆。');
+      });
+      expect(await worker.extract(forceTail: true, offsetMinutes: 480), CompanionMemoryWork.committed);
+      expect(posts, hasLength(1));
+      final context = _input(posts.single);
+      final sources = (context['sources'] as List).cast<Map>();
+      expect(sources, hasLength(1));
+      final source = sources.single;
+      expect(source['id'], screen['id']);
+      expect(source['source_kind'], 'screen_utterance');
+      expect(source['text'], fixture.edit ? editedSpoken : spoken);
+      expect(source['source_rev'], fixture.edit ? 2 : 1);
+      // Inspect the actual first HTTP input outside the provider callback.
+      // Keeping the speech while leaking the same fact through saw/app_label
+      // is not forgetting; dropping the whole independent source is not a fix.
+      expect(jsonEncode(context), isNot(contains(forgottenScreenDetail)));
+      expect(source['saw'], fixture.expectedSaw);
+      expect(source['app_label'], fixture.expectedApp);
+
+      final saved = phone.store.messages().singleWhere((row) => row['id'] == screen['id']);
+      expect(saved['extraction_state'], 'done');
+      expect(saved['text'], fixture.edit ? editedSpoken : spoken);
+      expect(saved['source_rev'], fixture.edit ? 2 : 1);
+      expect(saved['first_seq'], screen['first_seq']);
+      expect(saved['said_at_utc'], screen['said_at_utc']);
+      expect(saved['screen_saw'], fixture.saw, reason: 'model forgetting does not rewrite the local observation');
+      expect(saved['screen_app_label'], fixture.app);
+      expect(phone.store.cards(), isEmpty);
+      expect(phone.store.requests().single['state'], 'finished');
+    });
+  }
+
   test('screen opt-out sends no episode background while an ordinary user fact still saves', () async {
     final phone = _Phone();
     final role = phone.store.ensureCompanionCharacter(sourceKey: 'local:screen-disabled')['id']! as String;
