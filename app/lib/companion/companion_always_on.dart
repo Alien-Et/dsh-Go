@@ -575,8 +575,13 @@ class _ResidentUi
   @override
   bool get presentationAvailable => owner.active && owner.ref.read(petOverlayProvider).showing;
   @override
-  Future<bool> presentLine({required String id, required String text, required String emotion, required bool speak}) =>
-      owner._presentLine(id: id, text: text, emotion: emotion, speak: speak, ambient: true);
+  Future<bool> presentLine({required String id, required String text, required String emotion, required bool speak}) {
+    // Android gives screen bubbles a shorter minimum reading time than replies.
+    final bubble = id.startsWith('screen-quip:') || id.startsWith('screen-aside:')
+        ? id.replaceFirst('screen-', 'screen:')
+        : id;
+    return owner._presentLine(id: bubble, text: text, emotion: emotion, speak: speak, ambient: true);
+  }
   @override
   void stopSpeech() => owner._hush();
   @override
