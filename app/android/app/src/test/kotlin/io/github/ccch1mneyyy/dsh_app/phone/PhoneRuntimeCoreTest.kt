@@ -2716,6 +2716,24 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun aDuplicateAtTheNewFocusPositionMustBeUnfocusedInBothEarlierCaptures() {
+        for (screen in PhoneScreen.entries) for (oldFocus in listOf(false, true))
+            for (dispatchFocus in listOf(false, true)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                fun peers(focused: Boolean) = listOf(button("搜索"), input(hint = "备注", focused = focused),
+                    input(hint = "备注", offset = 1, focused = false))
+                driver.nodes = peers(oldFocus)
+                driver.beforeAction = { action, _ -> if (action is PhoneAction.Tap) driver.nodes = peers(dispatchFocus) }
+                driver.dispatchCapture = { driver.runtimeBaseline() }
+                f.afterAction = { action ->
+                    if (action is PhoneAction.Tap) driver.nodes = listOf(button("搜索"), input(hint = "备注", offset = 1))
+                }
+                f.runOn(screen, mapOf("do" to "type", "on" to mapOf("text" to "搜索"), "text" to "replacement"))
+                assertEquals(oldFocus || dispatchFocus, f.lastOutput!!.isError)
+                assertEquals(if (oldFocus || dispatchFocus) 0 else 1, f.actions.count { it is PhoneAction.Type })
+            }
+    }
+
     @Test fun inputPreparationDoesNotWaitForTheFinalExpectationOrRestartItsBudget() {
         for (timeout in listOf(10L, null)) Fixture().use { f ->
             val limits = mutableListOf<Long>()
