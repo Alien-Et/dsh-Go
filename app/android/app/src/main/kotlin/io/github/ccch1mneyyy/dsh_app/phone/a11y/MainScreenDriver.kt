@@ -1363,8 +1363,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         } catch (_: Throwable) { true }
         if (!covered) return true
         val fresh = capture()
-        try { return !ProtectedPages.ownNotificationIn(fresh.windows, ownPackage, area) }
-        finally { fresh.recycle() }
+        try {
+            if (ProtectedPages.ownNotificationIn(fresh.windows, ownPackage, area)) return false
+            // Notifications live in System UI. An incomplete read there may have missed one;
+            // an app's own truncated tree cannot hide a DSH notification.
+            return fresh.targetComplete || fresh.windows.none { it.packageName == ProtectedPages.SYSTEM_UI }
+        } finally { fresh.recycle() }
     }
 
     private fun notificationTargetCurrent(r: Resolved): Boolean {
