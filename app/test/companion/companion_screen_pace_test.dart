@@ -748,6 +748,7 @@ void main() {
       var captures = 0;
       var app = 'test.first';
       String? nextApp;
+      var packageKnown = true;
       var visionAttempts = 0;
       final permits = <String>[];
       messenger.setMockMethodCallHandler(states, (_) async => null);
@@ -774,7 +775,7 @@ void main() {
           }
           return {
             'status': status,
-            if (status != 'observed' && status != 'phone_busy') 'package_name': capturedApp,
+            if (packageKnown && status != 'observed' && status != 'phone_busy') 'package_name': capturedApp,
             if (status == 'observed') ...{
               'sample_id': 'readable', 'text': '阅读页', 'package_name': 'reader',
               'capture_method': 'tree', 'observed_at_ms': 1000,
@@ -848,10 +849,25 @@ void main() {
         expect(captures, stopped + 2, reason: 'a switch during the failed capture leaves the new app eligible');
         await advance(2);
         expect(captures, stopped + 2, reason: 'the new app backs off only after its own failed capture');
+        if (blocked == 'protected') {
+          // The unreadable front window has no package. A probe sees a window behind it.
+          status = 'protected';
+          packageKnown = false;
+          generation++;
+          await observer.refresh();
+          final beforeUnknown = captures;
+          await advance(2);
+          expect(captures, beforeUnknown + 1);
+          await advance(2);
+          expect(captures, beforeUnknown + 1, reason: 'the probed window cannot identify the blocked capture');
+          await advance(2);
+          expect(captures, beforeUnknown + 2, reason: 'an unidentified window still gets its timed retry');
+        }
+        final beforeDispose = captures;
         observer.dispose();
         await tester.pump();
         await advance(60);
-        expect(captures, stopped + 2);
+        expect(captures, beforeDispose);
       } finally {
         observer.dispose();
         await tester.pump();
