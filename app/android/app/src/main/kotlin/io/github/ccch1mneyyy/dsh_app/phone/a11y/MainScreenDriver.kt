@@ -1006,7 +1006,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val direction = if (el.horizontal) PhoneAction.Direction.RIGHT else PhoneAction.Direction.DOWN
             var lastBounds = el.bounds
             var pending: Capture? = null
-            var baselineCaptured = false
+            val request = callScope?.request
+            var needsBaseline = request?.onBeforeDispatch != null || request?.onExistingDispatchCapture != null
             try { while (true) {
                 if (cancelled(gen) || !allowed()) { stop = "本任务已暂停或停止"; break } // l10n:keep agent result
                 val waitScope = runtimeWaits.current()
@@ -1019,7 +1020,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         return CollectResult(items.list(), read, it.message, it.screen, readPackages.toSet(),
                             rejection = CollectRejection.READ_REFUSED)
                     }
-                    if (!baselineCaptured) { beforeRuntimeDispatch(cap); baselineCaptured = true }
+                    if (needsBaseline) { beforeRuntimeDispatch(cap); needsBaseline = false }
                     // Nothing readable in front: this says "cannot read" instead of blaming the list.
                     if (unavailable(cap)) {
                         // l10n:keep agent screen result
