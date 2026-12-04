@@ -385,6 +385,18 @@ class PhoneCore(
 
     private data class WorkerCheckpoint(val progress: RuntimeProgress, val inputReceipt: String? = null)
 
+    private data class InputReceipt(val step: Int, val prepared: Boolean = false,
+                                    val textApplied: Boolean = false, val completed: Boolean = false) {
+        fun message(includeApplied: Boolean = true) = listOfNotNull(
+            "输入前的点击已获系统确认。".takeIf { prepared }, // l10n:keep
+            when {
+                completed -> "输入操作已获系统确认。" // l10n:keep
+                textApplied && includeApplied -> "文字输入阶段已获系统确认。" // l10n:keep
+                else -> null
+            },
+        ).joinToString("\n")
+    }
+
     private fun runCall(name: String, args: Args, callOwner: AtomicReference<PhoneTasks.Owner?>, prepared: PreparedCall? = null,
                         executionWorker: SerialWorker = worker, remainingMs: () -> Long = { MAX_TOTAL_MS },
                         deadlineReached: () -> Boolean? = { null }, deadlineElapsedMs: Long? = null): ToolOutput {
@@ -776,12 +788,8 @@ class PhoneCore(
         var lastOut: Out? = null
         var latestShown: ScreenSnapshot? = null
         var latestProgress: RuntimeProgress? = null
-        var inputReceipt: Pair<Int, String>? = null
-        fun rememberInputReceipt(step: Int, message: String) {
-            val prior = inputReceipt?.takeIf { it.first == step }?.second
-            val receipt = listOfNotNull(prior, message).joinToString("\n")
-            inputReceipt = step to receipt
-        }
+        var inputReceipt: InputReceipt? = null
+        fun receiptFor(step: Int) = inputReceipt?.takeIf { it.step == step } ?: InputReceipt(step)
         val localHistory = mutableMapOf<Int, List<LocalActionResult>>()
         val localReceipts = mutableMapOf<Int, PlanStepResult>()
         fun localSteps(steps: List<PlanStepResult>) = steps.map { step ->
@@ -790,7 +798,7 @@ class PhoneCore(
         }
         fun updateProgress(state: RuntimeProgress) {
             latestProgress = state
-            val receipt = inputReceipt?.takeIf { it.first == state.currentStep }?.second
+            val receipt = inputReceipt?.takeIf { it.step == state.currentStep }?.message()
             // The caller can return while the worker is still alive. Publish acknowledgement and
             // completed-row status together, and retire this receipt when the interpreter advances.
             progress?.invoke(WorkerCheckpoint(state.copy(steps = localSteps(state.steps)), receipt))
@@ -803,7 +811,7 @@ class PhoneCore(
                 state.steps.lastOrNull { it.step == state.currentStep && !it.completed }?.let { step ->
                     // The primary action returned DONE before the auxiliary dismissal starts.
                     if (step.action == PhoneToolCatalog.TYPE)
-                        rememberInputReceipt(step.step, "输入操作已获系统确认。") // l10n:keep
+                        inputReceipt = receiptFor(step.step).copy(completed = true)
                     val recordable = step.targetRecordable && receipt.targetRecordable
                     localReceipts[state.currentStep] = step.copy(completed = true, output = receipt.output,
                         targetSensitive = receipt.targetSensitive, inputLabel = receipt.inputLabel,
@@ -1231,7 +1239,12 @@ class PhoneCore(
                 fun type(args: Args): Out {
                     fun send(args: Args, requiresPreparedFocus: Boolean = false) = act(PhoneToolCatalog.TYPE, args, scope, owner,
                         deadline = deadline, selectedDriver = { driver }, requiresPreparedFocus = requiresPreparedFocus,
-                        dispatchTargetAdmission = { targetAdmission = it }, dispatchTargetAuthorization = { targetAuthorization = it },
+                        onPendingInputApplied = {
+                            latestProgress?.let { state ->
+                                inputReceipt = receiptFor(state.currentStep).copy(textApplied = true)
+                                updateProgress(state)
+                            }
+                        }, dispatchTargetAdmission = { targetAdmission = it }, dispatchTargetAuthorization = { targetAuthorization = it },
                         dispatchTargetObserved = { targetObserved = it })
                     val sid = args.str("screen") ?: return send(args)
                     val id = args.int("id") ?: return send(args)
@@ -1267,7 +1280,7 @@ class PhoneCore(
                         return stopped("输入前的点击未完成，没有继续输入；请核对新屏幕。") // l10n:keep
                     // Preserve a confirmed preparation if the following input loses its receipt.
                     val state = checkNotNull(latestProgress)
-                    rememberInputReceipt(state.currentStep, "输入前的点击已获系统确认。") // l10n:keep
+                    inputReceipt = receiptFor(state.currentStep).copy(prepared = true)
                     updateProgress(state)
                     var fresh = outFrame(tapped.value)
                         ?: return stopped("点击后没有取得可定位的新屏幕，没有输入；请先看新屏幕。") // l10n:keep
@@ -1480,11 +1493,26 @@ class PhoneCore(
                 latestShown != null -> it.copy(screen = latestShown!!.text)
                 else -> it
             }
-            val interruptedInput = inputReceipt?.takeIf { (number, _) ->
-                raw.stoppedAt == number && raw.steps.lastOrNull { it.step == number }?.completed == false
-            }
+            val interruptedInput = inputReceipt?.takeIf { receipt ->
+                raw.stoppedAt == receipt.step && raw.steps.lastOrNull { it.step == receipt.step }?.completed == false
+            }?.message(includeApplied = final.outcome == PlanOutcome.STOPPED || final.outcome == PlanOutcome.TIMEOUT)
+                ?.takeIf { it.isNotEmpty() }
             if (interruptedInput == null) final else final.copy(
-                message = joinReceipts(listOfNotNull(final.message, interruptedInput.second).distinct()))
+                message = joinReceipts(listOfNotNull(final.message, interruptedInput).distinct()))
+        }
+        if (call.name != PhoneToolCatalog.RUN && !current(owner) && (!legacy || inputReceipt?.textApplied == true)) {
+            val stopped = stoppedOut(call.name)
+            val receipt = inputReceipt?.takeIf { call.name == PhoneToolCatalog.TYPE && it.step == result.stoppedAt }
+                ?: return stopped
+            val row = result.steps.singleOrNull()?.takeIf { it.step == receipt.step && it.action == PhoneToolCatalog.TYPE }
+                ?: return stopped
+            // A worker can return normally with its interrupt flag set. Only publish the operation
+            // acknowledgements here, even if the owner retired after the final policy check.
+            val message = "${stopped.text}\n${receipt.message()}"
+            val safe = PhonePlanResult(PlanOutcome.STOPPED, stoppedAt = row.step, message = message,
+                steps = listOf(PlanStepResult(row.step, row.action, completed = row.completed,
+                    actMs = null, waitMs = null, targetRecordable = false)), sourceReadDenied = result.sourceReadDenied)
+            return stopped.copy(text = message, planResult = safe)
         }
         if (legacy) {
             val out = lastOut ?: stoppedOut(call.name)
@@ -1493,20 +1521,6 @@ class PhoneCore(
                 screen = latestShown, decision = "refused:${finalSourceRefusal!!.rule}", planResult = result)
         }
         if (call.name != PhoneToolCatalog.RUN) {
-            if (!current(owner)) {
-                val stopped = stoppedOut(call.name)
-                val receipt = inputReceipt?.takeIf { call.name == PhoneToolCatalog.TYPE && it.first == result.stoppedAt }
-                    ?: return stopped
-                val row = result.steps.singleOrNull()?.takeIf { it.step == receipt.first && it.action == PhoneToolCatalog.TYPE }
-                    ?: return stopped
-                // A worker can return normally with its interrupt flag set. Only publish the operation
-                // acknowledgements here, even if the owner retired after the final policy check.
-                val message = "${stopped.text}\n${receipt.second}"
-                val safe = PhonePlanResult(PlanOutcome.STOPPED, stoppedAt = row.step, message = message,
-                    steps = listOf(PlanStepResult(row.step, row.action, completed = row.completed,
-                        actMs = null, waitMs = null, targetRecordable = false)), sourceReadDenied = result.sourceReadDenied)
-                return stopped.copy(text = message, planResult = safe)
-            }
             lastOut?.let { if (runtimeOutcome(it) == result.outcome) return it.copy(screen = it.screen?.let { shown -> latestShown ?: shown }, planResult = result) }
             val reason = result.message?.takeIf { it.isNotEmpty() } ?: when (result.outcome) {
                 PlanOutcome.NOT_FOUND -> "没有找到匹配的目标，请核对当前屏幕。" // l10n:keep
@@ -2288,7 +2302,7 @@ class PhoneCore(
                     dispatchTargetAdmission: (((TargetInfo) -> DispatchTargetAdmission) -> Unit)? = null,
                     dispatchTargetAuthorization: ((() -> DispatchTargetAuthorization?) -> Unit)? = null,
                     dispatchTargetObserved: (((TargetInfo) -> Unit) -> Unit)? = null,
-                    requiresPreparedFocus: Boolean = false): Out {
+                    requiresPreparedFocus: Boolean = false, onPendingInputApplied: (() -> Unit)? = null): Out {
         if (!current(owner)) return stoppedOut(name)
         if (localDismiss && !env.policies().autoDismissEnabled)
             return Out("本机自动关闭已停用，没有继续点击。", error = true, decision = "refused:auto-dismiss-disabled") // l10n:keep
@@ -2553,8 +2567,10 @@ class PhoneCore(
                 // trace and deadline while the existing user-wait path asks about this exact input.
                 try {
                     val actual = pending.target.copy(isSearchField = false)
-                    result = if (action !is PhoneAction.Type || !action.submit || actual.screenId != action.screenId ||
-                        actual.elementId != action.elementId || actual.packageName != pkg || !actual.isEditable) {
+                    val sameInput = action is PhoneAction.Type && action.submit && actual.screenId == action.screenId &&
+                        actual.elementId == action.elementId && actual.packageName == pkg && actual.isEditable
+                    if (sameInput && pending.inputApplied) onPendingInputApplied?.invoke()
+                    result = if (!sameInput) {
                         ActionResult(false, "原输入目标无法核实，没有继续提交；请核对当前屏幕，不要自动重试。") // l10n:keep agent input receipt
                     } else if (!dispatchAllowed()) {
                         ActionResult(false, "本次操作已停止，没有继续提交；已输入的文字请在原输入框核对。", // l10n:keep agent input receipt
