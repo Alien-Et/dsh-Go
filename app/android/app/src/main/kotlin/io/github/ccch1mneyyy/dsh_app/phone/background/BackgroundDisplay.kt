@@ -1343,6 +1343,7 @@ class BackgroundDisplay internal constructor(
                     nativeChecked = native?.get(i)?.checked,
                     nativeLabelHash = native?.get(i)?.labelHash,
                     nativeIdentityCount = native?.get(i)?.identityCount,
+                    nativeClassName = native?.get(i)?.className,
                     nativeCaptureComplete = native?.get(i)?.complete == true,
                 ),
             )

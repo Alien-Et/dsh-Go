@@ -1273,6 +1273,7 @@ class PrivilegedDisplayCore internal constructor(
         val viewIds = arrayOfNulls<String>(n)
         val inputLabels = arrayOfNulls<String>(n)
         val labelHashes = arrayOfNulls<String>(n)
+        val classNames = arrayOfNulls<String>(n)
         val states = arrayOfNulls<String>(n); val flags = IntArray(n)
         val region = IntArray(n); val indent = IntArray(n)
         val bounds = if (detail) IntArray(n * 4) else null
@@ -1285,6 +1286,7 @@ class PrivilegedDisplayCore internal constructor(
             viewIds[i] = e.viewId
             inputLabels[i] = e.inputLabel
             labelHashes[i] = e.labelHash
+            classNames[i] = e.className
             flags[i] = if (dismissalContext) e.flags else e.flags and Proto.FLAG_DISMISS_DESCRIPTION_SAFE.inv()
             region[i] = e.region; indent[i] = e.indent
             windows[i] = e.windowId
@@ -1299,6 +1301,7 @@ class PrivilegedDisplayCore internal constructor(
         response.putStringArray(Proto.A_ROLE, role)
         response.putStringArray(Proto.A_LABEL, label)
         response.putStringArray(Proto.A_LABEL_HASH, labelHashes)
+        response.putStringArray(Proto.A_CLASS_NAME, classNames)
         response.putIntArray(Proto.A_MATCH_COUNT, BackgroundTargetMatch.identityCounts(
             elements.mapIndexed { index, node -> targetElement(index + 1, node) }).copyOf(n))
         response.putStringArray(Proto.A_INPUT_LABEL, inputLabels)
@@ -1308,7 +1311,7 @@ class PrivilegedDisplayCore internal constructor(
         response.putIntArray(Proto.A_REGION, region)
         response.putIntArray(Proto.A_INDENT, indent)
         if (bounds != null) response.putIntArray(Proto.A_BOUNDS, bounds)
-        response.putInt(Proto.ELEMENT_MATCH_VERSION, 1)
+        response.putInt(Proto.ELEMENT_MATCH_VERSION, BackgroundTargetMatch.VERSION)
         response.putIntArray(Proto.A_WINDOW_ID, windows)
         response.putIntArray(Proto.A_NATIVE_BOUNDS, nativeBounds)
         response.putIntArray(Proto.A_CHECKED, checked)
@@ -1814,7 +1817,7 @@ class PrivilegedDisplayCore internal constructor(
             label.endsWith("…") && it.length > ScreenFormat.LABEL_CAP }
         return BgNode(role, label, states, flags, indent, rect, node.packageName?.toString(), viewId, inputLabel, labelSource,
             windowId, if (node.isCheckable) node.isChecked else null,
-            BackgroundTree.labelHash(text, description.ifBlank { hint }, filled, password, secret))
+            BackgroundTree.labelHash(text, description.ifBlank { hint }, filled, password, secret), cls)
     }
 
     private fun role(node: AccessibilityNodeInfo, cls: String): String = when {
@@ -1910,7 +1913,7 @@ class PrivilegedDisplayCore internal constructor(
         viewId = node.viewId, isScrollable = node.flags and Proto.FLAG_SCROLLABLE != 0, inputLabel = node.inputLabel,
         bounds = ElementBounds(node.bounds.left, node.bounds.top, node.bounds.right, node.bounds.bottom),
         nativeWindowId = node.windowId, nativeBounds = ElementBounds(node.bounds.left, node.bounds.top, node.bounds.right, node.bounds.bottom),
-        nativeChecked = node.checked, nativeLabelHash = node.labelHash)
+        nativeChecked = node.checked, nativeLabelHash = node.labelHash, nativeClassName = node.className)
 
     private fun selectElement(pkg: String, request: Bundle, tree: TreeRead): Int {
         val elements = tree.elements.mapIndexed { index, node -> targetElement(index + 1, node) }
@@ -2581,6 +2584,7 @@ class BgNode(
     val windowId: Int,
     val checked: Boolean?,
     val labelHash: String,
+    val className: String = "",
 ) {
     var region: Int = 1
 }
