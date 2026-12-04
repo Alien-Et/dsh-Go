@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dsh_client/companion.dart';
+import 'package:dsh_client/dsh_client.dart' show DshRemoteException;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
@@ -111,6 +112,44 @@ void main() {
         expect(evidence, containsPair('source_rev', 1));
         expect(card['character_id'], character);
       }
+    });
+  }
+
+  for (final shape in ['one to list', 'list to one', 'defaults', 'alternate source order']) {
+    test('retry identifies the same prepared screen creation across $shape', () {
+      final source = show('screen::one', character);
+      final another = shape == 'alternate source order' ? show('screen::two', character) : null;
+      final first = start(character);
+      final base = {'collection': 'our_story', 'text': firstFact};
+      final before = {
+        ...base,
+        if (shape == 'list to one') 'sources': [source]
+        else if (another != null) 'sources': [source, another]
+        else 'source': source,
+      };
+      final after = {
+        ...base,
+        if (shape == 'one to list') 'sources': [source]
+        else if (another != null) 'sources': [another, source, another]
+        else 'source': source,
+        if (shape == 'defaults') ...{'kind': 'fact', 'keywords': [firstFact], 'references': <String>[]},
+      };
+      CompanionAgentMemoryResult apply(String turn, String id, MemoryRow input) =>
+          store.applyAgentMemoryTool(turnId: turn, callId: id, toolName: 'remember', input: input);
+      final original = apply(first, 'original', before);
+      expect(original.applied, isTrue, reason: original.code);
+      expect(() => apply(first, 'original', after), throwsA(isA<DshRemoteException>()));
+      reopen();
+      final retry = start(character);
+      final response = apply(retry, 'retry', after);
+      expect(response.applied, isTrue, reason: response.code);
+      expect(response.changedCardIds, isEmpty);
+      expect(store.cards().single['id'], original.targetId);
+      // A changed kind or explicit keyword list changes the persisted creation.
+      final distinct = apply(retry, 'changed-create', {...after, 'kind': 'preference', 'keywords': ['纸船']});
+      expect(distinct.changedCardIds, hasLength(1));
+      expect(distinct.targetId, isNot(original.targetId));
+      store.finishAgentMaintenance(turnId: retry, complete: true);
     });
   }
 
