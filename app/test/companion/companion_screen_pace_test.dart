@@ -433,7 +433,6 @@ void main() {
         const states = MethodChannel('dsh/companion_screen/state');
         final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         final outstanding = <Completer<Map<String, Object?>>>[];
-        final commandIds = <Object?>[];
         final get = Completer<Map<String, Object?>>();
         var generation = 1;
         var captures = 0;
@@ -455,7 +454,6 @@ void main() {
           if (command == 'mute' || command == 'pause') {
             final pending = Completer<Map<String, Object?>>();
             outstanding.add(pending);
-            commandIds.add(args?['command_id']);
             return pending.future;
           }
           if (command == 'configure' || command == 'unmute') generation++;
@@ -493,12 +491,10 @@ void main() {
           expect(captures, 0);
 
           generation++;
-          final receiptKey = op == 'pause' ? 'last_pause_command' : 'last_mute_command';
           if (external) {
             // Other settings can advance the generation without serving this command.
-            await messenger.handlePlatformMessage(states.name, const StandardMethodCodec().encodeSuccessEnvelope({
-              ...snapshot(cost: 4.5), receiptKey: commandIds.first,
-            }), (_) {});
+            await messenger.handlePlatformMessage(states.name,
+                const StandardMethodCodec().encodeSuccessEnvelope(snapshot(cost: 4.5)), (_) {});
             await tester.pump();
             expect(quiet(), isTrue);
             expect(observer.state.value['today_estimated_cny'], 4.5);
@@ -509,13 +505,10 @@ void main() {
             // Native applied quiet, then the owner chose to watch again in the
             // float. Both events may deliver the latest snapshot before the RPC reply.
             generation++;
-            await messenger.handlePlatformMessage(states.name, const StandardMethodCodec().encodeSuccessEnvelope({
-              ...snapshot(cost: 5.5), receiptKey: commandIds.last,
-            }), (_) {});
+            await messenger.handlePlatformMessage(states.name,
+                const StandardMethodCodec().encodeSuccessEnvelope(snapshot(cost: 5.5)), (_) {});
             await tester.pump();
-            expect(quiet(), isFalse);
-            expect(commandIds.last, isNotNull);
-            expect(commandIds.last, isNot(commandIds.first));
+            expect(quiet(), isTrue, reason: 'the later generation alone cannot confirm which command ran');
           } else if (op == 'pause') {
             await observer.configure(enabled: true);
           } else {
@@ -526,6 +519,7 @@ void main() {
           expect(observer.state.value['enabled'], isTrue);
           expect(observer.state.value['muted_until_ms'], 0);
           expect(captures, 1);
+          if (external) expect(observer.state.value['today_estimated_cny'], 5.5);
         } finally {
           if (!get.isCompleted) get.complete(snapshot());
           for (final reply in outstanding) {
