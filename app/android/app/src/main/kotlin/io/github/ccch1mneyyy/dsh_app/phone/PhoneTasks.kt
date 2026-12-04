@@ -313,7 +313,7 @@ class PhoneTasks(
         Owner(taskId, lifecycle, false)
     }
 
-    internal fun operatorRetry(owner: Owner): OperatorWriteRetry {
+    internal fun operatorRetry(owner: Owner, existingOnly: Boolean = false): OperatorWriteRetry {
         val token = Any()
         val observed = mutableMapOf<Pair<String?, String>, Any>()
         return OperatorWriteRetry(
@@ -324,7 +324,10 @@ class PhoneTasks(
                 } == true
             } },
             reserve = { target -> synchronized(lock) {
-                if (currentLocked(owner)) uncertainOperatorWrites[target] = token
+                // Direct calls can renew only the exact outstanding write they observed.
+                if (currentLocked(owner) && (!existingOnly || observed[target]?.let { it === uncertainOperatorWrites[target] } == true)) {
+                    uncertainOperatorWrites[target] = token
+                }
             } },
             settle = { target -> synchronized(lock) {
                 val latest = uncertainOperatorWrites[target]
