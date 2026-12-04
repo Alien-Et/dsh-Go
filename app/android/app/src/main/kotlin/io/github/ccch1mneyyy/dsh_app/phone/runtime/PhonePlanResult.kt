@@ -43,6 +43,8 @@ data class PlanStepResult(
     internal val waitEventCount: Long? = null,
     internal val treeNodeVisits: Long? = null,
     internal val packageAfter: String? = null,
+    /** True only on the operator's passive observation after its eligible conditions had native attribution. */
+    internal val verifiedRecoveryRows: Boolean = false,
     internal val satisfiedExpect: PlanCondition? = null,
     /** Existing secret/sensitive-word classification of the acknowledged dispatch target. */
     internal val targetSensitive: Boolean? = null,

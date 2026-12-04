@@ -584,7 +584,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
                     }
                     if (tool == VERIFICATION_OBSERVATION && !value.isError && !plan.sourceReadDenied &&
                         plan.confirmedPostScreen() != null && (step?.action == "read" || step?.action == "wait")) {
-                        step.packageAfter?.let { put("verificationPackage", it) }
+                        step.packageAfter?.takeIf { step.verifiedRecoveryRows }?.let { put("verificationPackage", it) }
                     }
                     if (plan.outcome == PlanOutcome.DONE && step?.action == "tap" && step.completed && !step.skipped) {
                         step.targetSensitive?.let { put("targetSensitive", it) }

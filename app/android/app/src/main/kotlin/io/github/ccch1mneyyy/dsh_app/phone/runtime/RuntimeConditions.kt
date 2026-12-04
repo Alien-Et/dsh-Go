@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ElementKind
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
 
 /** Conditions have already had their numbered selectors bound to literals. */
 internal object RuntimeConditions {
@@ -50,6 +51,36 @@ internal object RuntimeConditions {
             val results = condition.conditions.map { check(it, current, before, selectorFrames, knownOcrSelectors, nativeOrigins, allowPartial) }
             results.filterIsInstance<ConditionCheck.Ambiguous>().firstOrNull()
                 ?: met(results.all { it == ConditionCheck.Met })
+        }
+    }
+
+    /** Only direct exists/gone expectations are eligible for passive recovery. The ordinary
+     * condition check establishes absence. Any observed presence must have an app-owned native row. */
+    fun recoveryPackage(condition: PlanCondition, frame: RuntimeFrame, met: Boolean): String? {
+        val pkg = frame.snapshot.packageName?.takeIf { it.isNotBlank() } ?: return null
+        val read = frame.formatted.nativeRead
+        fun owned(element: ScreenElement): Boolean {
+            if (element.coordinate != null) return false
+            val owner = element.packageName ?: read?.elements?.get(element.id)?.let { read.nodes[it].key.packageName }
+            return owner == pkg
+        }
+        val selector = when (condition) {
+            is PlanCondition.Exists -> condition.selector.takeIf { met }
+            is PlanCondition.Gone -> condition.selector.takeUnless { met }
+            else -> return null
+        }
+        // Absence in a complete observation says nothing about an app that had no visible window.
+        if (selector == null) return pkg.takeIf {
+            read?.nodes?.any { it.parent < 0 && it.key.packageName == pkg } == true || frame.formatted.elements.any(::owned)
+        }
+        return pkg.takeIf {
+            when (val match = resolve(selector, frame)) {
+                is SelectorResolution.Found -> owned(match.element)
+                is SelectorResolution.Ambiguous -> !match.scope && match.candidates.any { candidate ->
+                    frame.formatted.element(candidate.id)?.let(::owned) == true
+                }
+                SelectorResolution.NotFound -> false
+            }
         }
     }
 

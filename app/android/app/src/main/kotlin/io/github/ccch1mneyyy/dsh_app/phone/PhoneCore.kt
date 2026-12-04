@@ -827,7 +827,6 @@ class PhoneCore(
         val inputSources = mutableSetOf<String>()
         val inputLabelReadSources = mutableSetOf<String>()
         val dispatchReadSources = mutableSetOf<String>()
-        var dispatchPackage: String? = null
         val postconditionSources = mutableSetOf<String>()
         val localSources = mutableSetOf<String>()
         data class ReceiptPart(val text: String, val sources: Set<String>? = null, val fallback: String = "")
@@ -1015,7 +1014,6 @@ class PhoneCore(
                 onDispatchObservation = wait.onDispatchObservation?.let { accept -> { frame: RuntimeFrame? ->
                     val observed = frame?.takeIf { current(owner) && !it.snapshot.hidden &&
                         readRefusal(it.snapshot, env.policies()) == null }
-                    dispatchPackage = observed?.snapshot?.packageName
                     observed?.snapshot?.let {
                         dispatchReadSources += it.readPackages
                         it.packageName?.let(dispatchReadSources::add)
@@ -1478,7 +1476,7 @@ class PhoneCore(
         val result = PhoneInterpreter(host, ::updateProgress) { parts ->
             lastOut?.takeIf { it.text in parts }?.let { rememberReceipt(it, input = it.inputPackage != null) }
             joinReceipts(parts)
-        }.run(plan, ::remaining, legacy).let { raw ->
+        }.run(plan, ::remaining, legacy, verificationOnly = call.operatorObservationOnly).let { raw ->
             val policy = returnedCollectionPolicy ?: env.policies()
             val screenReadable = latestShown?.hidden != true && readRefusal(latestShown, policy) == null
             val candidatesReadable = candidateReadSources?.let { safety.checkReadSources(policy, it) == null } ?: screenReadable
@@ -1505,7 +1503,7 @@ class PhoneCore(
             lastOut = lastOut?.let { it.copy(text = filteredReceipt(it.text, policy, screenReadable).orEmpty()) }
             val readable = traced.copy(message = filteredReceipt(traced.message, policy, screenReadable),
                 recoveryExpectMetAtDispatch = traced.recoveryExpectMetAtDispatch.takeIf { dispatchReadable },
-                recoveryDispatchPackage = dispatchPackage.takeIf { dispatchReadable && traced.recoveryExpectMetAtDispatch == false },
+                recoveryDispatchPackage = traced.recoveryDispatchPackage.takeIf { dispatchReadable && traced.recoveryExpectMetAtDispatch == false },
                 candidates = if (candidatesReadable) traced.candidates else emptyList(),
                 steps = if (inputLabelsReadable && dispatchReadable && postconditionsReadable) traced.steps else traced.steps.map {
                     it.copy(inputLabel = it.inputLabel.takeIf { inputReadable },
