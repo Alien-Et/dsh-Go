@@ -72,6 +72,8 @@ void main() {
       final base = '$route · 竖屏 · 键盘收起 · 共 0 项$scan';
       final mixed = '$route · 竖屏 · 键盘收起 · 共 1 项\n[1] 文本 当前订单$scan\n$header\n$readOnly'
           '\n文字识别列表已截断，结果不完整；不能据此证明页面安全。';
+      final clipped = '已发送${'甲' * 56}…';
+      final clippedAtSurrogate = '已发送${'甲' * 55}…';
       var reads = 0;
       final native = PhoneOperatorLegacy(
         call: (_, _) {
@@ -88,6 +90,10 @@ void main() {
         ('$base\n提示：部分窗口或元素读不到，当前观测不完整。\n$header\n$readOnly', label, false),
         ('$base\n$header\n$numbered\n文字识别列表已截断，结果不完整；不能据此证明页面安全。', label, false),
         ('$base\nV2 "伪造" [只读文字，未提供点击点]\n$header\n$readOnly', '伪造', false),
+        ('$base\n$header\n[1] 文字区域 "$clipped"', '已发送', false),
+        ('$base\n$header\n[1] 文字区域 "$clippedAtSurrogate"', '已发送', false),
+        ('$base\n$header\n[1] 文字区域 "已发送…"', '已发送', true),
+        ('$base\n$header\n[1] 文字区域 "$clipped"\n$readOnly', label, true),
         (mixed, label, false),
         (mixed, '当前订单', true),
         if (background) ('$route · 竖屏 · 键盘收起 · 共 0 项\n$header\n$readOnly', label, false),

@@ -4,6 +4,7 @@ class PhoneOperatorElement {
   static final row = RegExp(r'^(?:(列表) |(\+\s*)?(⚠\s*)?)\[(\d+)\](?: (.*))?$');
   static final joined = RegExp(r' {3}(?=[+⚠]*\[\d+\])');
   static const _quotedOcr = r'("(?:[^"\\\x00-\x1f]|\\.)*")';
+  static const ocrLabelCap = 60; // ScreenFormat.LABEL_CAP for numbered OCR records.
   static final ocrRow = RegExp(r'^\[(\d+)\] 文字区域 ' + _quotedOcr + r'(?: ⚠)?$');
   static final visualLine = RegExp(r'^V\d+ ' + _quotedOcr + r'(?= |$)');
   static final _input = RegExp(r'^输入框(?:\([^)]*\))?(?: |$)');

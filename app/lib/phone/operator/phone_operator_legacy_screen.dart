@@ -43,7 +43,7 @@ class _OcrAppendix {
   // LocalOcrVisual.numbered applies ScreenFormat.LABEL_CAP to each coordinate
   // label without marking the appendix truncated. V records keep their full text.
   bool couldBeClipped(String text) {
-    const cap = 60;
+    const cap = PhoneOperatorElement.ocrLabelCap;
     if (text.length <= cap) return false;
     final prefix = text.substring(0, cap - 1);
     if (coordinateLabels.contains('$prefix…')) return true;

@@ -69,9 +69,14 @@ class PhoneOperatorScreen {
       background: text.startsWith('屏幕 b'),
       quoted: _quoted,
     ).toList();
-    // OCR annotations describe recognition geometry, not text displayed by the app.
-    final ocr =
-        PhoneOperatorElement.ocrRow.hasMatch(row.trim()) || PhoneOperatorElement.visualLine.hasMatch(row.trim());
+    // Numbered OCR labels can hide the end of a status. The native formatter
+    // backs up one UTF-16 code unit if the cut would split a surrogate pair.
+    final numbered = PhoneOperatorElement.ocrRow.hasMatch(row.trim());
+    if (numbered && fields.any((s) => s.endsWith('…') && s.length >= PhoneOperatorElement.ocrLabelCap - 1)) {
+      return false;
+    }
+    // OCR annotations describe capture geometry; only the quoted app text counts.
+    final ocr = numbered || PhoneOperatorElement.visualLine.hasMatch(row.trim());
     return (ocr || !_negative.hasMatch(row)) &&
         !fields.any(_negative.hasMatch) &&
         fields.any((field) => field.isNotEmpty && (quote == null || field.contains(quote)));
