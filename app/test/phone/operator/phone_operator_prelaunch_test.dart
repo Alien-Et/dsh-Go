@@ -442,6 +442,22 @@ void main() {
     };
     for (final (screen, condition, release) in <(String, Map<String, Object?>?, bool)>[
       (page, null, true),
+      for (final (label, release) in [
+        ('${'A' * 59}…', false),
+        ('${'A' * 58}…', false),
+        ('Short…', true),
+        ('A' * 60, true),
+      ])
+        (
+          '${page.replaceFirst('共 1 项', '共 2 项')}\n  [2] 输入框 $label = "ready"',
+          {
+            'text_equals': {
+              'on': {'text': label, 'role': 'input'},
+              'text': 'ready',
+            },
+          },
+          release,
+        ),
       (page, exists, true),
       (page, missing, false), // Both the intended page and the unrelated resumed page can have a Next button.
       (page, oldNumber, false),
