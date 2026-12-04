@@ -414,18 +414,26 @@ class CompanionScreenObserver {
     final mute = _pendingMuteUntil != null && _failedMute == _muteCommand ? _failedMute : null;
     final failed = pause != null || mute != null;
     if (_disposed || (onlyFailed && !failed)) return;
-    final pending = _readingFailedQuiet;
-    final read = pending != null && pending.pause == pause && pending.mute == mute
-        ? pending.result
-        : _readNativeSnapshot(pause, mute);
-    if (failed) _readingFailedQuiet = (pause: pause, mute: mute, result: read);
-    try {
-      await read;
-    } on Object {
-      if (!onlyFailed) rethrow;
-      // A later event or settings refresh retries the read without reissuing the command.
-    } finally {
-      if (identical(_readingFailedQuiet?.result, read)) _readingFailedQuiet = null;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final pending = _readingFailedQuiet;
+      final shared = pending != null && pending.pause == pause && pending.mute == mute ? pending.result : null;
+      final read = shared ?? _readNativeSnapshot(pause, mute);
+      if (failed) _readingFailedQuiet = (pause: pause, mute: mute, result: read);
+      try {
+        await read;
+        return;
+      } on Object {
+        // A later event or settings refresh joined this read. Give that
+        // trigger one fresh attempt if its command still needs a result.
+        final stillPending = (pause != null && pause == _enabledCommand && _pendingPause) ||
+            (mute != null && mute == _muteCommand && _pendingMuteUntil != null);
+        if (shared == null || attempt == 1 || _disposed || !stillPending) {
+          if (!onlyFailed) rethrow;
+          return;
+        }
+      } finally {
+        if (identical(_readingFailedQuiet?.result, read)) _readingFailedQuiet = null;
+      }
     }
   }
 
