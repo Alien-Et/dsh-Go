@@ -2118,7 +2118,7 @@ class PhoneCore(
                     CollectRejection.TARGET_NOT_FOUND -> "stale"
                     CollectRejection.TARGET_AMBIGUOUS -> "ambiguous"
                     else -> "refused:collect"
-                }, readPolicy = readPolicy)
+                }, readSources = sources.filterNotNull().toSet(), readPolicy = readPolicy)
         }
         val finalScreen = collectedScreen?.let(::publish)
         val timedOut = r.deadlineReached || deadline?.reached?.get() == true

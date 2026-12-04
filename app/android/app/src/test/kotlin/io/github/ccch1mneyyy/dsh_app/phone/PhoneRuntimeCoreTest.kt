@@ -3198,6 +3198,41 @@ class PhoneRuntimeCoreTest {
                 }
     }
 
+    @Test fun collectMatchingDiagnosticsRecheckTheirSourcesAtFinalDelivery() {
+        val matchLabel = "PRIVATE_FINAL_MATCH_LABEL"
+        for (screen in PhoneScreen.entries)
+            for (rejection in listOf(CollectRejection.TARGET_NOT_FOUND, CollectRejection.TARGET_AMBIGUOUS))
+                for (denied in listOf<String?>(null, "sample.app", "earlier.app")) Fixture().use { f ->
+                    val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                    driver.nodes = listOf(UiNode(ref = 5, desc = "Items", scrollable = true,
+                        bounds = bounds, children = listOf(button("row"))))
+                    driver.collectRejection = rejection
+                    driver.collectReason = "原位置现在是「$matchLabel」，没有收集。"
+                    driver.collectSources = setOf("sample.app", "earlier.app")
+                    if (denied != null) driver.afterCollect = {
+                        // The batch and dispatch policies permit the diagnostic; final settlement revokes its source.
+                        f.policyReadDeniedPackages = listOf(denied)
+                        f.policyReadCountdown = 3
+                    }
+                    val out = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to screen.name.lowercase(),
+                        "steps" to listOf(mapOf("do" to "collect", "on" to mapOf("role" to "list"),
+                            "max_pages" to 1), mapOf("do" to "key", "key" to "back"))))
+                    val result = checkNotNull(out.nativePlanResult)
+                    assertEquals(if (rejection == CollectRejection.TARGET_AMBIGUOUS)
+                        PlanOutcome.AMBIGUOUS else PlanOutcome.NOT_FOUND, result.outcome)
+                    assertEquals(denied != null, result.sourceReadDenied)
+                    assertEquals(1, result.stoppedAt)
+                    assertNull(result.steps.single().output)
+                    if (denied != null) assertEquals(listOf(denied), f.policies.denyPackages)
+                    for (text in listOf(out.text, Json.write(result.toJson()), mcpText(out)))
+                        assertEquals("$screen/$rejection/$denied", denied == null, text.contains(matchLabel))
+                    assertEquals(1, driver.collectRequests.size)
+                    assertEquals(2, driver.reads)
+                    assertTrue(f.actions.isEmpty())
+                    assertTrue(f.prompts.isEmpty())
+                }
+    }
+
     @Test fun timeoutCollectionKeepsAuthorizedRowsAndStopsBeforeTheNextAction() {
         for (screen in PhoneScreen.entries) for (withScreen in listOf(false, true)) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
