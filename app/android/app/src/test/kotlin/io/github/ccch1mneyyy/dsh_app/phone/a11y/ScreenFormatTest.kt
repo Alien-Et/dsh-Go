@@ -27,12 +27,6 @@ class ScreenFormatTest {
             else method.invoke(ScreenFormat, input) as FormattedScreen
     }
 
-    // The original tree sampler projects each numbered element to its label and input value.
-    private val FormattedScreen.companionElementTexts: List<String>
-        get() = elements.flatMap { element ->
-            listOfNotNull(element.label, element.value?.let { ScreenFormat.clip(it, ScreenFormat.COMPANION_LABEL_CAP) })
-        }.filter { it.isNotBlank() }
-
     @Test fun companionRecallsIndividualChildrenOfOneClickableRow() {
         val bounds = Box(0, 100, 300, 150)
         val title = "灯塔 · 第八集"
