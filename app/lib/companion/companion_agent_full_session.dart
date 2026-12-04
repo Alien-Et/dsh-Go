@@ -442,11 +442,9 @@ class _CompanionFullSession {
           final bindings = visit.ref.read(companionSessionsProvider.notifier);
           final archive = run.memory.store.archive['id'] as String;
           bindings.screenOrigins.prune(run.memory.store);
-          final allowed = bindings.screenOrigins.select(
-            archive: archive, role: run.source['character_id'] as String?, session: id,
-            host: companionHostKey(visit.boundHost),
-            possibleHosts: bindings.screenRoomHosts(visit.boundHost, visit.characterSourceKey, archive, id),
-            rows: lines,
+          final allowed = bindings.screenSourcesForRoom(
+            host: visit.boundHost, sourceKey: visit.characterSourceKey, archive: archive,
+            role: run.source['character_id'] as String?, session: id, rows: lines,
           );
           await visit._appendScreenLines(
             allowed, client, visit.boundHost, id, current,

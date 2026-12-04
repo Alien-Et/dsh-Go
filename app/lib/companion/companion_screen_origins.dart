@@ -119,14 +119,14 @@ class CompanionScreenOrigins {
   bool _unbound(String id) => id.startsWith('screen::') && id.length > 8 && id.lastIndexOf(':') == 7;
 
   List<MemoryRow> select({required String archive, required String? role, required String session,
-      required String host, required Set<String> possibleHosts, required List<MemoryRow> rows}) {
+      required String host, required Set<String> possibleHosts, bool hadSharedRoom = false, required List<MemoryRow> rows}) {
     if (rows.every((row) => _unbound(row['id'] as String))) return rows;
     final room = (archive: archive, role: role, session: session);
     final data = _read(room);
     final before = data.hosts.length;
     data.hosts.addAll(possibleHosts);
     if (data.hosts.length != before || _failed.contains(room)) _save(room, data);
-    final legacy = loaded && !data.uncertain && data.hosts.length == 1 && data.hosts.contains(host);
+    final legacy = loaded && !hadSharedRoom && !data.uncertain && data.hosts.length == 1 && data.hosts.contains(host);
     final prefix = 'screen:$session:';
     return [
       for (final row in rows)
@@ -141,11 +141,14 @@ class CompanionScreenOrigins {
   void prune(CompanionMemoryStore store) {
     if (!loaded) return;
     final lastDeletion = store.latestMessageDeletion;
-    if (identical(_prunedStore, store) && _lastDeletion == lastDeletion) return;
+    if (identical(_prunedStore, store) && _lastDeletion == lastDeletion && _failed.isEmpty) return;
     _prunedStore = store;
     _lastDeletion = lastDeletion;
     final archive = store.archive['id'] as String;
-    final rooms = {..._rooms.keys.where((room) => room.archive == archive)};
+    final rooms = {
+      ..._rooms.keys.where((room) => room.archive == archive),
+      ..._failed.where((room) => room.archive == archive),
+    };
     final prefix = '$_prefix[${jsonEncode(archive)},';
     for (final key in _preferences?.getKeys() ?? const <String>{}) {
       if (!key.startsWith(prefix)) continue;

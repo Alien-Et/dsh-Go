@@ -2789,9 +2789,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       hostSessionId: session, phoneSessionId: phone, characterId: role, phoneAfterSeq: afterSeq,
     );
     final lines = [
-      for (final row in routes.select(
-        archive: archiveId, role: role, session: session, host: companionHostKey(host),
-        possibleHosts: bindings.screenRoomHosts(host, _characterSourceKey, archiveId, session), rows: rows,
+      for (final row in bindings.screenSourcesForRoom(
+        host: host, sourceKey: _characterSourceKey, archive: archiveId, role: role, session: session, rows: rows,
       ))
         (
           id: row['id']! as String,
