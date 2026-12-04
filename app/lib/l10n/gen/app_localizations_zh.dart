@@ -7442,7 +7442,7 @@ class L10nZh extends L10n {
   String get companionScreenVision => '也看画面';
 
   @override
-  String get companionScreenVisionHint => '不只读文字，也把画面发给能看图的模型。发出前先在本机做隐私检查，图片不保存。';
+  String get companionScreenVisionHint => '不只读文字，也把画面连同最近几句聊天发给能看图的模型，好让她接得上话。发出前先在本机做隐私检查，图片不保存。';
 
   @override
   String get companionScreenVisionTextOnly => '当前方式只能读文字；要看图得开无障碍截图和本机 OCR。';
@@ -7714,6 +7714,9 @@ class L10nZh extends L10n {
 
   @override
   String get companionFloatFailed => '这一轮没说完，去小屋看看到哪了';
+
+  @override
+  String get companionScreenVisionFailed => '最近几次看图没成功：没成功的那次先改看文字，之后还会再试图片';
 
   @override
   String get automaticDiagnosticsRecover => '恢复本地记录';

@@ -13851,7 +13851,7 @@ abstract class L10n {
   /// No description provided for @companionScreenVisionHint.
   ///
   /// In zh, this message translates to:
-  /// **'不只读文字，也把画面发给能看图的模型。发出前先在本机做隐私检查，图片不保存。'**
+  /// **'不只读文字，也把画面连同最近几句聊天发给能看图的模型，好让她接得上话。发出前先在本机做隐私检查，图片不保存。'**
   String get companionScreenVisionHint;
 
   /// No description provided for @companionScreenVisionTextOnly.
@@ -14351,6 +14351,12 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'这一轮没说完，去小屋看看到哪了'**
   String get companionFloatFailed;
+
+  /// No description provided for @companionScreenVisionFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近几次看图没成功：没成功的那次先改看文字，之后还会再试图片'**
+  String get companionScreenVisionFailed;
 
   /// No description provided for @automaticDiagnosticsRecover.
   ///
