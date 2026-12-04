@@ -137,7 +137,11 @@ extension CompanionAgentAmbient on CompanionAgent {
         _run?.running != true;
     if (!baseCurrent()) return false;
     final selected = await owner.selectForAgent(
-      [if (context['app_label'] case final String app) app, if (context['text'] case final String text) text].join('\n'),
+      [
+        if (context['app_label'] case final String app) app,
+        if (context['window_title'] case final String title) title,
+        if (context['text'] case final String text) text,
+      ].join('\n'),
       characterId: role,
       offsetMinutes: visit.clock().offsetMinutes,
       isCurrent: baseCurrent,
