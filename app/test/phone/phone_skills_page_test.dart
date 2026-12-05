@@ -200,6 +200,50 @@ void main() {
     expect(find.text('在微信里给某人发语音消息'), findsOneWidget);
   });
 
+  for (final (presses, undo) in [(1, false), (1, true), (2, false), (2, true)]) {
+    testWidgets('one discard decision per displayed draft (presses=$presses, undo=$undo)', (tester) async {
+      final native = FakePhoneNative()
+        ..drafts['d1'] = _draft()
+        ..drafts['d2'] = {..._draft(session: 'session-B'), 'id': 'd2', 'name': 'phone-read-calendar', 'display': '另一份草稿'};
+      final session = ValueNotifier('session-A');
+      addTearDown(session.dispose);
+      await pumpPhone(
+        tester,
+        Scaffold(body: ValueListenableBuilder<String>(
+          valueListenable: session,
+          builder: (_, value, _) => PhoneSkillBanner(sessionId: value),
+        )),
+        native: native,
+      );
+      final discard = find.byKey(const ValueKey('phone-skill-draft-discard'));
+      for (var i = 0; i < presses; i++) {
+        // The same enabled row can receive another pointer event before its next frame.
+        await tester.tap(discard);
+      }
+      await tester.pumpAndSettle();
+      expect(native.callsOf('skills.discard'), isEmpty);
+      session.value = 'session-B';
+      await settlePhone(tester);
+      expect(find.text('另一份草稿'), findsOneWidget);
+      if (undo) {
+        await tester.tap(find.text('撤销'));
+        await tester.pumpAndSettle();
+      }
+      // Drive both potential windows, including their enter and exit animations.
+      for (var i = 0; i < 2; i++) {
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+      }
+      expect([for (final call in native.callsOf('skills.discard')) call.arguments], undo ? [] : [{'draftId': 'd1'}]);
+      expect(native.drafts.keys, unorderedEquals(undo ? ['d1', 'd2'] : ['d2']));
+      expect(find.text('另一份草稿'), findsOneWidget);
+      session.value = 'session-A';
+      await settlePhone(tester);
+      expect(find.byType(PhoneSkillDraftCard), undo ? findsOneWidget : findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('a malformed skill event refreshes the listing and later outcomes still reach the banner', (tester) async {
     final native = FakePhoneNative();
     await pumpPhone(
