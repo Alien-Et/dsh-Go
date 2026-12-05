@@ -1343,6 +1343,30 @@ class PhoneTaskSessionsTest {
         assertFalse(record.tasks.isStopped())
     }
 
+    @Test fun joiningAnOpenHandoffFencesOldRequestsWithoutInterruptingItsCard() {
+        assertFalse(screen("A", background = true).isError)
+        val record = task("A")
+        val owner = checkNotNull(record.tasks.activeOwner())
+        val before = admit("A")
+        val asked = CountDownLatch(1)
+        val selected = CountDownLatch(1)
+        handoff = { asked.countDown(); assertTrue(selected.await(5, TimeUnit.SECONDS)); HandoffResult.CONTINUE }
+        val original = pool.submit<ToolOutput> {
+            sessions.run(admit("A"), PhoneToolCatalog.HANDOFF, mapOf("reason" to "Review"))
+        }
+        try {
+            assertTrue(asked.await(5, TimeUnit.SECONDS))
+            assertTrue(record.core.duringHandoff(owner) { sessions.joinTakeover(record, owner) })
+            assertTrue(sessions.takeoverPending(record))
+            assertTrue(screen("A").isError)
+        } finally { selected.countDown() }
+        assertFalse(original.get(5, TimeUnit.SECONDS).isError)
+        assertTrue(sessions.run(before, PhoneToolCatalog.SCREEN, emptyMap()).isError)
+        assertFalse(sessions.takeoverPending(record))
+        assertEquals(2L, reads.get())
+        assertTrue(record.tasks.isCurrent(owner))
+    }
+
     @Test fun userStopBetweenTakeoverAndDispatchNeverMovesOrOpensACard() {
         assertFalse(screen("A", background = true).isError)
         val record = task("A")

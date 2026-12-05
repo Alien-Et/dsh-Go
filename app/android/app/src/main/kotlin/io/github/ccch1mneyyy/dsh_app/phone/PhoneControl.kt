@@ -763,7 +763,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         val replied = java.util.concurrent.atomic.AtomicBoolean()
         fun answer(state: String, pkg: String? = null, reason: String? = null) {
             if (replied.compareAndSet(false, true))
-                reply(mapOf("taskId" to taskId, "state" to state, "packageName" to pkg, "reason" to reason))
+                reply(mapOf("taskId" to taskId, "state" to state, "packageName" to pkg, "foregroundConfirmed" to (state == "moved" && pkg != null), "reason" to reason))
         }
         if (record == null || owner == null || !background.ownsTask(owner)) {
             answer("notMoved", reason = "displayUnavailable")
@@ -784,11 +784,18 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             return "已把 ${label(pkg) ?: pkg} 搬到主屏。操作完点「继续」，将先重新读取主屏。" // l10n:keep agent handoff result
         }
         if (record.core.duringHandoff(owner) {
-            try { move() } catch (_: IllegalStateException) { answer("unconfirmed", reason = "handoffUnavailable") }
+            if (!sessions.joinTakeover(record, owner)) {
+                answer("notMoved", reason = "taskUnavailable")
+                false
+            } else {
+                try { move() } catch (_: IllegalStateException) { answer("unconfirmed", reason = "handoffUnavailable") }
+                true
+            }
         }) return
         val admission = sessions.admitTakeover(record, owner, ::move)
         if (admission == null) {
-            answer("notMoved", reason = "taskBusy")
+            if (sessions.takeoverPending(record)) answer("pending", reason = "takeoverPending")
+            else answer("notMoved", reason = "taskUnavailable")
             return
         }
         handoffIo.execute {

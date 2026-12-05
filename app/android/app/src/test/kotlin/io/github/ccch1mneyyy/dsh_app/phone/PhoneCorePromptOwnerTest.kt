@@ -739,6 +739,7 @@ class PhoneCorePromptOwnerTest {
                     moves++
                     transferEntered.countDown()
                     assertTrue(transferReturned.await(5, TimeUnit.SECONDS))
+                    true
                 }
             }
             assertTrue(transferEntered.await(5, TimeUnit.SECONDS))
@@ -747,7 +748,7 @@ class PhoneCorePromptOwnerTest {
             transferReturned.countDown()
             assertTrue(move.get(5, TimeUnit.SECONDS))
             assertFalse(call.get(5, TimeUnit.SECONDS).isError)
-            assertFalse(core.duringHandoff(owner) { moves++ })
+            assertFalse(core.duringHandoff(owner) { moves++; true })
             assertEquals(1, moves)
             assertEquals(1, asked)
             assertEquals(1, main.reads)
@@ -756,6 +757,20 @@ class PhoneCorePromptOwnerTest {
             personContinues.countDown()
             pool.shutdownNow()
         }
+    }
+
+    @Test fun joiningAnExistingCardRequiresAReadableMainAfterContinue() {
+        handoff = {
+            val owner = checkNotNull(tasks.activeOwner())
+            assertTrue(core.duringHandoff(owner) { true })
+            boundMain = object : PhoneDriver by main { override fun availability() = Availability(false) }
+            HandoffResult.CONTINUE
+        }
+        val result = handoffCall()
+        assertTrue(result.text, result.isError)
+        assertTrue(tasks.isPaused)
+        assertFalse(tasks.isStopped())
+        assertEquals("unconfirmed", core.log.last()?.decision)
     }
 
     @Test fun currentHandoffContinuesAndReadsTheCurrentScreen() {

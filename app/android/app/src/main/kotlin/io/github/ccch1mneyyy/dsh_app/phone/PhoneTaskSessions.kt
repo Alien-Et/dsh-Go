@@ -87,7 +87,7 @@ class PhoneTaskSessions(
     class Admission internal constructor(internal val task: Task?, internal val epoch: Long, internal val refusal: String? = null,
         internal val scopeEpoch: Long? = task?.tasks?.admissionEpoch(), internal val startedAt: Long,
         internal val caller: PhoneCaller? = null, internal val parentDeadlineMs: Long? = null) {
-        internal val takeoverGeneration = task?.takeoverGeneration
+        internal var takeoverGeneration = task?.takeoverGeneration
         internal var takeoverOwner: PhoneTasks.Owner? = null
         internal var moveForUser: (() -> String)? = null
         @Volatile internal var expired = false
@@ -285,6 +285,20 @@ class PhoneTaskSessions(
         recoverableStoppedSessions -= sessionId
         return true
     }
+
+    /** Join the card's existing admission; queued calls may not resume after the user takes over. */
+    internal fun joinTakeover(task: Task, owner: PhoneTasks.Owner): Boolean = synchronized(lock) {
+        val running = task.runningAdmission ?: return false
+        if (!registered(task) || blocked(task) || task.closing || mainHolder !== task ||
+            task !in backgroundHolders || !task.tasks.isCurrent(owner)) return false
+        if (task.takeover != null) return task.takeover === running
+        task.takeover = running
+        running.takeoverGeneration = ++task.takeoverGeneration
+        lock.notifyAll()
+        true
+    }
+
+    internal fun takeoverPending(task: Task): Boolean = synchronized(lock) { task.takeover != null }
 
     /** Local user control only. Invalidate already queued work; the ordinary registry lane
      * drains any committed action before acquiring MAIN and the existing background lease. */
