@@ -1933,8 +1933,10 @@ void main() {
     });
   }
 
-  for (final (confirmed, throughDrain) in [(false, false), (true, false), (true, true)]) {
-    test('Full screen keeps the Host dispatch boundary during a phone write lock (confirmed=$confirmed, through drain=$throughDrain)', () async {
+  for (final (confirmed, throughDrain, throughClose) in [
+    (false, false, false), (true, false, false), (true, true, false), (true, true, true), (false, false, true),
+  ]) {
+    test('Full screen keeps the Host dispatch boundary during a phone write lock (confirmed=$confirmed, through drain=$throughDrain, through close=$throughClose)', () async {
       final directory = await Directory.systemTemp.createTemp('screen-host-dispatch-');
       addTearDown(() => directory.delete(recursive: true));
       final path = '${directory.path}/memory.sqlite';
@@ -1943,6 +1945,7 @@ void main() {
       final peer = await NotesPeer.open();
       addTearDown(peer.close);
       late _Visit visit;
+      var observedAt = _now;
       var posts = 0, modelPosts = 0, busyWrites = 0;
       var locked = false, finishedOnHost = false;
       void unlock() {
@@ -1969,6 +1972,7 @@ void main() {
           final frames = await scripted.answer(request.method, body).body.toList();
           finishedOnHost = frames.any((frame) => (jsonDecode(utf8.decode(frame)) as Map)['type'] == 'finish');
           expect(visit.memory.store.requests().single['uncertain_at_ms'], isNotNull);
+          observedAt += 1700;
           writer.execute('BEGIN IMMEDIATE');
           locked = true;
           visit.database.trace = SqliteTraceCallback((event) {
@@ -1991,7 +1995,8 @@ void main() {
         'companion_mode': 'full', 'companion_initiative_enabled': false,
         'companion_sessions': jsonEncode({'local:local': {'id': 'dispatch-room', 'full': true}}),
       });
-      visit = await _Visit.open([], apiKey: '', memoryPath: path, connection: HostConnection(client: peer.client, isLocal: true));
+      visit = await _Visit.open([], apiKey: '', memoryPath: path, connection: HostConnection(client: peer.client, isLocal: true),
+          clock: () => CompanionInitiativeClock(wallMs: observedAt, monoMs: 0, offsetMinutes: 480));
       addTearDown(unlock);
       visit.database.execute('PRAGMA busy_timeout=0');
       final resident = _screenStoryResident(visit, _AmbientUi());
@@ -2004,14 +2009,18 @@ void main() {
       expect(modelPosts, confirmed ? 1 : 0);
       expect(finishedOnHost, confirmed);
       final id = visit.memory.store.requests().single['id'];
-      unlock();
+      if (!throughClose) unlock();
       await visit.close();
-      final row = writer.select('SELECT * FROM memory_requests WHERE id=?', [id]).single;
+      unlock();
+      final reopened = await _Visit.open([], memoryPath: path);
+      final row = reopened.memory.store.requests().single;
+      expect(row['id'], id);
+      expect(reopened.requests, isEmpty);
       expect(row['uncertain_at_ms'], isNotNull);
       if (confirmed) {
         expect(busyWrites, greaterThanOrEqualTo(1));
         expect(result?.reading['scene'], 'reading');
-        expect(row['sent_at_ms'], isNotNull);
+        expect(row['sent_at_ms'], observedAt);
         expect([row['state'], row['terminal'], row['input_uncached'], row['output_tokens']], ['finished', 'complete', 12, 8]);
       } else {
         expect(result, isNull);
