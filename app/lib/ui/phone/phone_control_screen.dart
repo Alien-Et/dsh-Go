@@ -314,8 +314,9 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
   }
 
   Future<void> _retryTaskCleanup(int taskId) async {
+    if (!mounted) return;
     final ok = await _phone.retryTaskCleanup(taskId);
-    if (!ok && mounted) _toast(context.l10n.phoneCleanupRetryFailed);
+    if (ok == false && mounted) _toast(context.l10n.phoneCleanupRetryFailed);
   }
 
   Future<void> _taskInterruptionAction(String? batchToken) async {
@@ -488,7 +489,7 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
                 trailing: FixButton(
                   key: ValueKey('phone-resume-${stopped.id}'),
                   label: stopped.cleanupFailed ? l10n.phoneCleanupRetry : l10n.phoneResumeTask,
-                  onPressed: !ready
+                  onPressed: !ready || state.retryingCleanup.contains(stopped.id)
                       ? null
                       : stopped.cleanupFailed
                       ? stopped.draining || stopped.settling || stopped.pendingCalls > 0
