@@ -5,11 +5,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_app/companion/companion_context.dart';
+import 'package:dsh_app/companion/companion_host_memory_transport.dart';
 import 'package:dsh_app/companion/companion_light.dart';
 import 'package:dsh_app/companion/companion_local.dart';
 import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_app/companion/companion_memory_worker.dart';
 import 'package:dsh_client/companion.dart';
+import 'package:dsh_client/dsh_client.dart' show DshClient;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -17,6 +19,8 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+import '../support/companion_notes_peer.dart';
 
 const _at = 1795260000123;
 const _usage = <String, Object?>{
@@ -111,7 +115,8 @@ String? _budgetRequest(CompanionMemoryStore store) => store.reserveRequest(
 );
 
 class _ClosingStore extends CompanionMemoryStore {
-  _ClosingStore([Database? database]) : super(database ?? sqlite3.openInMemory(), nowMilliseconds: () => _at);
+  _ClosingStore([Database? database, int Function()? clock])
+      : super(database ?? sqlite3.openInMemory(), nowMilliseconds: clock ?? (() => _at));
   final closed = Completer<void>();
   List<MemoryRow> receiptsAtClose = [];
   @override
@@ -531,6 +536,62 @@ void main() {
     expect(original['terminal'], 'complete');
     expect(original['output_tokens'], 3);
     expect(receipts.every((row) => row['terminal'] != null), isTrue);
+  });
+
+  test('a confirmed Host dispatch keeps its observation time and final usage across a blocked write', () async {
+    final directory = Directory.systemTemp.createTempSync('companion-host-receipt-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final db = sqlite3.open(path);
+    var now = _at;
+    final store = _ClosingStore(db, () => now);
+    final owner = CompanionMemoryOwner(store, CompanionLocal.at(directory), nowMilliseconds: () => now);
+    final writer = sqlite3.open(path);
+    db.execute('PRAGMA busy_timeout=0');
+    final host = HostModelRoute();
+    final client = DshClient(hostModelConnection(host));
+    addTearDown(() async {
+      writer.close();
+      owner.dispose();
+      await store.closed.future;
+      await client.close();
+    });
+    const observed = _at + 1000;
+    var calls = 0;
+    host.model = () {
+      if (calls++ == 0) {
+        now = observed;
+        writer.execute('BEGIN IMMEDIATE');
+      }
+      return MockClient((_) async => http.Response.bytes(_frames([
+        {'type': 'message_start', 'message': {'usage': _usage['start_usage']}},
+        {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': '记下了。'}},
+        {'type': 'content_block_stop', 'index': 0},
+        {'type': 'message_delta', 'delta': {'stop_reason': 'end_turn'}, 'usage': _usage['final_usage']},
+        {'type': 'message_stop'},
+      ]), 200));
+    };
+    final route = CompanionHostMemoryTransport(
+      client: client,
+      capability: (await client.readCompanionAuxiliaryCapability('room'))!,
+    );
+    final room = Object();
+    _source(store);
+    owner.enter(room, transport: () => route, estimateTokens: estimateCompanionMemoryTokens);
+    try {
+      await expectLater(owner.extract(room, forceTail: true), throwsA(isA<SqliteException>()));
+    } finally {
+      writer.execute('ROLLBACK');
+    }
+    final id = store.requests().single['id'];
+    now = observed + const Duration(days: 1).inMilliseconds;
+    expect(await owner.extract(room, forceTail: true), CompanionMemoryWork.committed);
+    final original = store.requests().singleWhere((row) => row['id'] == id);
+    expect(original['sent_at_ms'], observed);
+    expect(original['terminal'], 'complete');
+    expect(original['output_tokens'], 3);
+    expect((original['raw_usage'] as Map)['host_dispatch_at_ms'], isA<int>());
+    expect(calls, 2);
   });
 
   test('changing rooms never starts a second worker until the first has settled', () async {
