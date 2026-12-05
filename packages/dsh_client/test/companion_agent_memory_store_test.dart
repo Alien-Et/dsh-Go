@@ -137,8 +137,9 @@ void main() {
       return store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
     }
 
-    for (final accepted in [true, false]) {
-      test('an extraction invitation retains only its own pending source after reopen (accepted: $accepted)', () {
+    for (final (accepted, oldReceipt) in [(true, false), (false, false), (true, true), (false, true)]) {
+      test('an extraction invitation retains only its own pending source after reopen '
+          '(accepted: $accepted, old receipt: $oldReceipt)', () {
         final fact = say('book', '我们一起装订了那本画册。');
         final first = extract();
         final card = call(first, 'save-book', 'remember', {'source': fact['id'], 'text': fact['text']}).targetId!;
@@ -153,6 +154,10 @@ void main() {
         });
         expect(result.applied, accepted);
         if (!accepted) expect(result.code, 'invalid_time');
+        if (oldReceipt) {
+          // Earlier v23 builds stored the opportunity and call receipt but missed the invitation event.
+          database.execute('UPDATE memory_events SET applied_extraction_turn=NULL WHERE message_id=?', [invitation['id']]);
+        }
 
         reopen();
         final retry = extract();
