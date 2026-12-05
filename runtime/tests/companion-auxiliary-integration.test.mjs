@@ -110,6 +110,7 @@ integration('full engine HTTP 401 is one sent request, preserves unknown usage, 
 
 integration('full engine permits a selected pi-ai route and returns unknown physical dispatch without raw-usage fabrication', async t => {
   const calls = [];
+  let terminal;
   const provider = 'AUXILIARY_PIAI', modelId = 'AUXILIARY_PIAI_MODEL';
   const f = await fixture(t, { async configureLlm({ ctx, engine }) {
     const { PiAiAdapter } = await engine.load('dsh-llm-pi-ai');
@@ -121,6 +122,15 @@ integration('full engine permits a selected pi-ai route and returns unknown phys
       streamSimple(actualModel, context, options) {
         calls.push({ model: actualModel, context, options });
         return (async function* () {
+          if (terminal) {
+            for (const choice of terminal.choices) {
+              await options.onProviderStreamEvent({ id: 'chat-blank', object: 'chat.completion.chunk',
+                model: modelId, choices: [{ index: 0, ...choice }] }, actualModel);
+            }
+            yield { type: 'done', message: { provider, model: modelId, api: model.api, content: [], ...terminal.message,
+              usage: { input: 0, output: 0, totalTokens: 0, cacheRead: 0, cacheWrite: 0 } } };
+            return;
+          }
           yield { type: 'text_delta', contentIndex: 0, delta: '{"items":[]}' };
           yield { type: 'done', message: { model: modelId, provider, api: model.api,
             content: [{ type: 'text', text: '{"items":[]}' }], stopReason: 'stop',
@@ -142,6 +152,34 @@ integration('full engine permits a selected pi-ai route and returns unknown phys
   assert.equal(finish.dispatched, null); assert.equal(finish.terminal, 'complete');
   assert.equal(finish.usage.start_usage, null); assert.equal(finish.usage.final_usage, null);
   assert.equal(finish.usage.runtime_normalized_usage[0].outputTokens, 2);
+
+  const { input, ...base } = f.body;
+  const role = { delta: { role: 'assistant' }, finish_reason: null };
+  const stop = { delta: {}, finish_reason: 'stop' };
+  const stopped = { stopReason: 'stop', rawStopReason: 'stop' };
+  for (const [name, choices, message, proved] of [
+    ['explicit stop', [role, stop], stopped, true],
+    ['refusal', [role, { delta: { refusal: 'Declined' }, finish_reason: null }, stop], stopped, false],
+    ['audio', [role, { delta: { audio: { data: 'AA==' } }, finish_reason: null }, stop], stopped, false],
+    ['inferred stop', [role], { stopReason: 'stop' }, false],
+    ['length', [role, { delta: {}, finish_reason: 'length' }], { stopReason: 'length', rawStopReason: 'length' }, false],
+  ]) {
+    await t.test(`empty Agent completion with ${name}`, async () => {
+      terminal = { choices, message };
+      const before = calls.length;
+      const result = await f.http('POST', { ...base, provider, model: modelId, kind: 'agent',
+        requestId: `pi-empty-${name.replace(' ', '-')}`, messages: [{ role: 'user', content: input }], tools: [] });
+      assert.equal(result.status, 200);
+      assert.equal(calls.length, before + 1);
+      const last = result.body.at(-1);
+      assert.equal(last.complete, false);
+      assert.equal(last.dispatched, null);
+      assert.equal(last.usage.final_usage, null);
+      assert.equal(last.terminal, name === 'length' ? 'max_tokens' : 'provider_error');
+      assert.equal(last.error?.code, name === 'length' ? undefined : 'EMPTY_RESPONSE');
+      assert.equal(last.emptyResponseCompleted, proved ? true : undefined);
+    });
+  }
 });
 
 integration('full engine distinguishes a completed empty SIWC Agent response from an uncertain stream', async t => {
