@@ -132,7 +132,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             } }
             f.ready()
             val result = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 1L }, fullResultScreen = true, preparingInput = preparing)) {
-                f.display.perform(PhoneAction.Tap("b7", 1))
+                f.display.perform(PhoneAction.Tap(f.screenId, 1))
             }.value
             assertTrue(result.message, result.ok)
             assertEquals(1, f.requests.count { it.getString(Proto.OP) == Proto.OP_TAP && it.get(Proto.RUNTIME_WAIT) == 1 })
