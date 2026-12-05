@@ -8,8 +8,6 @@ internal class BackgroundTaskSlot<D : Any, P : Any>(private val lock: Any) {
         val owner: PhoneTasks.Owner, val peer: P, val driver: D,
     ) {
         internal var sealed = false
-        // An uncertain transfer keeps this exact successor. Never invent another owner to retry it.
-        internal var successor: TaskResource<D, P>? = null
         internal fun matches(other: PhoneTasks.Owner) =
             owner.taskId == other.taskId && owner.lifecycle == other.lifecycle
     }
@@ -53,25 +51,6 @@ internal class BackgroundTaskSlot<D : Any, P : Any>(private val lock: Any) {
         resources = resources - gone.toSet()
         gone
     }
-
-    fun prepareResume(original: TaskResource<D, P>, owner: PhoneTasks.Owner, create: () -> D): TaskResource<D, P>? =
-        synchronized(lock) {
-            if (!original.sealed || resources.none { it === original } || !owner.active) return null
-            original.successor?.let { return it.takeIf { next -> next.matches(owner) } }
-            TaskResource(owner, original.peer, create()).also { original.successor = it }
-        }
-
-    fun finishResume(original: TaskResource<D, P>, next: TaskResource<D, P>, outcome: SessionDisplayResume): Boolean =
-        synchronized(lock) {
-            if (resources.none { it === original } || original.successor !== next) return false
-            when (outcome) {
-                SessionDisplayResume.RESUMED -> resources = resources.map { if (it === original) next else it }
-                SessionDisplayResume.UNCONFIRMED -> return false
-                SessionDisplayResume.NOT_RESUMED -> Unit
-            }
-            original.successor = null
-            outcome == SessionDisplayResume.RESUMED
-        }
 
     /** Only after this exact driver's strict release succeeds outside the monitor. */
     fun complete(expected: TaskResource<D, P>): Boolean = synchronized(lock) {

@@ -52,108 +52,11 @@ class BackgroundDisplay internal constructor(
     private val localOcrAllowed: (PhoneAppIdentity) -> Boolean = { false },
     private val installedPackage: String = SafetyRules.OWN_PACKAGE,
     private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime,
-    private val sessionOwned: Boolean = false,
 ) : PhoneDriver {
 
     private val resourceIo = BackgroundDisplayIo<PrivilegedChannel>()
     internal val ownerToken: String get() = resourceIo.owner
-    @Volatile private var sessionBinding: SessionDisplayBinding? = null
-    @Volatile private var sessionDisplayId = 0
     internal fun seal() { resourceIo.seal(); coordinateImage.invalidateScope() }
-    @Volatile private var parkedAtPeer = false
-    @Volatile private var parkedHandoffSent = false // Only used on this resource's ordered teardown lane.
-
-    /** The old business lane was sealed and drained by the turn. An uncertain PARK keeps the
-     * original peer, owner and slot; the same idempotent request can be checked again. */
-    internal fun confirmParkedSession(): Boolean {
-        val binding = sessionBinding ?: return false
-        val display = sessionDisplayId
-        if (display <= 0) return false
-        if (parkedAtPeer) return true
-        try {
-            resourceIo.release { peer ->
-                val ack = peer.execute(binding.park(ownerToken))
-                parkedAtPeer = binding.confirms(ack, ownerToken, display)
-                false // Parking never disposes the physical record.
-            }
-        } catch (_: Exception) { /* Original slot stays sealed. */ }
-        return parkedAtPeer
-    }
-
-    internal fun handoffParkedToMain(allowed: () -> Boolean): BackgroundTaskHandoff {
-        val binding = sessionBinding ?: return handoffToMain(allowed)
-        if (!allowed()) return BackgroundTaskHandoff(
-            if (parkedHandoffSent) HandoffMoveState.UNCONFIRMED else HandoffMoveState.NOT_MOVED, reason = "handoffCancelled")
-        if (!confirmParkedSession())
-            return BackgroundTaskHandoff(HandoffMoveState.UNCONFIRMED, reason = "parkUnconfirmed")
-        var receipt = BackgroundTaskHandoff(HandoffMoveState.UNCONFIRMED, reason = "handoffUnconfirmed")
-        try {
-            resourceIo.release { peer ->
-                if (!parkedHandoffSent) receipt = BackgroundTaskHandoff(HandoffMoveState.NOT_MOVED)
-                if (!allowed()) return@release false
-                val reply = peer.execute(binding.handoff(ownerToken)) {
-                    check(allowed())
-                    parkedHandoffSent = true
-                    receipt = BackgroundTaskHandoff(HandoffMoveState.UNCONFIRMED)
-                }
-                if (binding.confirms(reply, ownerToken, sessionDisplayId)) {
-                    val state = HandoffMoveState.entries.find { it.wire == reply.get(Proto.HANDOFF_STATE) }
-                    if (state != null) receipt = BackgroundTaskHandoff(state, (reply.get(Proto.FG_PKG) as? String)
-                        ?.takeIf { state == HandoffMoveState.MOVED && it.isNotBlank() })
-                }
-                false
-            }
-        } catch (_: Exception) { /* A sent request can have moved the surface. */ }
-        return receipt
-    }
-
-    /** Reconcile a single old/new owner pair on its original peer. No app is opened here. */
-    internal fun resumeSessionInto(next: BackgroundDisplay, authorizedApp: PhoneAppIdentity,
-                                   allowed: () -> Boolean): SessionDisplayResume {
-        val untouched = if (next.resourceIo.peer() == null) SessionDisplayResume.NOT_RESUMED else SessionDisplayResume.UNCONFIRMED
-        val binding = sessionBinding ?: return untouched
-        if (!allowed() || !confirmParkedSession()) return untouched
-        var outcome = untouched
-        try {
-            resourceIo.release { peer ->
-                outcome = next.receiveSession(this, peer, binding, sessionDisplayId, authorizedApp, allowed)
-                outcome == SessionDisplayResume.RESUMED // Retire old IO only on this pair's positive receipt.
-            }
-        } catch (_: Exception) {
-            if (next.resourceIo.peer() != null) outcome = SessionDisplayResume.UNCONFIRMED
-        }
-        return outcome
-    }
-
-    private fun receiveSession(source: BackgroundDisplay, peer: PrivilegedChannel, binding: SessionDisplayBinding,
-                               display: Int, authorizedApp: PhoneAppIdentity, allowed: () -> Boolean): SessionDisplayResume {
-        if (resourceIo.peer()?.let { it !== peer } == true) return SessionDisplayResume.UNCONFIRMED
-        return resourceIo.call {
-            val request = binding.resume(source.ownerToken, ownerToken)
-            fun exchange(commit: () -> Unit): Bundle = peer.execute(request) {
-                check(admitUse {
-                    check(allowed() && mayUse())
-                    commit()
-                })
-            }
-            val reply = if (resourceIo.peer() == null)
-                resourceIo.startResource(peer, ::exchange) { null } // A lost or negative reply is not proof of absence.
-            else exchange(resourceIo::checkDispatch)
-            if (!binding.confirms(reply, ownerToken, display, source.ownerToken)) return@call SessionDisplayResume.UNCONFIRMED
-            sessionBinding = binding
-            sessionDisplayId = display
-            // Capabilities describe this exact peer. Read/write observations and grants start empty.
-            coordinateSupported = source.coordinateSupported
-            afterVisualSupported = source.afterVisualSupported
-            navigationSupported = source.navigationSupported
-            runtimeWaitSupported = source.runtimeWaitSupported
-            currentTarget = authorizedApp.takeIf {
-                reply.get(Proto.FG_PKG) == it.packageName && reply.get(Proto.TARGET_UID) == it.uid
-            }
-            SessionDisplayResume.RESUMED
-        }
-    }
-
     internal fun previewAvailable(peer: PrivilegedChannel): Boolean = resourceIo.previewAvailable(peer)
     internal fun previewClosed(): Boolean = resourceIo.previewClosed()
     internal fun tryPreview(request: Bundle): Bundle? = resourceIo.tryPreview { peer ->
@@ -301,7 +204,6 @@ class BackgroundDisplay internal constructor(
                 val response = if (resourceIo.peer() == null) {
                     // Optional features only: a missing field turns that feature off, never the screen.
                     val probe = active.execute(Bundle().apply { putString(Proto.OP, Proto.OP_PROBE) })
-                    if (sessionOwned) sessionBinding = SessionDisplayBinding.fromProbe(probe)?.also { it.bind(request) }
                     coordinateSupported = probe.get(Proto.BACKGROUND_COORDINATES) is Int &&
                         probe.getInt(Proto.BACKGROUND_COORDINATES) == 1
                     afterVisualSupported = BackgroundAfterVisual.supported(probe.get(Proto.AFTER_LOCAL_VISUAL))
@@ -320,9 +222,6 @@ class BackgroundDisplay internal constructor(
                         if (!allowed()) throw NotAdmitted()
                         resourceIo.checkDispatch()
                     }) { Reasons.of("deviceUnavailable") }
-                }
-                if (sessionBinding != null && sessionDisplayId == 0) {
-                    (response.get(Proto.DISPLAY_ID) as? Int)?.takeIf { it > 0 }?.let { sessionDisplayId = it }
                 }
                 onResourceReady(active)
                 response
