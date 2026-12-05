@@ -913,6 +913,13 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
 
     data class LiveTask(val id: Long, val line: String?, val app: String?, val paused: Boolean)
 
+    /** The live task whose app the handoff card may offer to move to the main screen. */
+    fun takeOverCandidate(): Long? {
+        val id = liveTask()?.id ?: return null
+        val owner = sessions.task(id)?.tasks?.activeOwner(id) ?: return null
+        return id.takeIf { background.ownsTask(owner) }
+    }
+
     fun foregroundLine(): String? = liveTask()?.let { foregroundLine(it) }
 
     fun foregroundLine(task: LiveTask): String =
