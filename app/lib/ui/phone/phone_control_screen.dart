@@ -357,6 +357,7 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
         ? 2
         : 1;
     for (final item in status.tasks) {
+      if (status.parkedCleanupTasks.containsKey(item.id)) continue;
       if (item.id == null || !(item.stopped || item.finishing || item.draining)) continue;
       if (item.sessionId == null && !item.finishing && !item.draining && !item.cleanupFailed) continue;
       final key = item.sessionId ?? #legacyPhoneTask;
@@ -473,7 +474,7 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
             ],
           ),
         ],
-        for (final stopped in stoppedSessions.values) ...[
+        for (final stopped in [...stoppedSessions.values, ...status.parkedCleanupTasks.values]) ...[
           const SizedBox(height: 12),
           ListPageCard(
             children: [
