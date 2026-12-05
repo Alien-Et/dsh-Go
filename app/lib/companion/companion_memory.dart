@@ -360,7 +360,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
     retryScreenReceipts();
   }
 
-  void retryScreenReceipts() {
+  void retryScreenReceipts({bool closing = false}) {
     for (final id in _drainedScreenReceipts.keys.toList()) {
       final settle = _drainedScreenReceipts.remove(id);
       if (settle == null) continue;
@@ -369,7 +369,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
       } on SqliteException catch (error) {
         if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
         _drainedScreenReceipts[id] = settle;
-        return;
+        // On close, later callbacks can still journal their usage while this archive is locked.
+        if (!closing) return;
       }
     }
     store.retryDeferredScreenUsage();
@@ -717,7 +718,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
     ];
     void closeStore() {
       try {
-        retryScreenReceipts();
+        retryScreenReceipts(closing: true);
       } finally {
         _drainedScreenReceipts.clear();
         store.close();

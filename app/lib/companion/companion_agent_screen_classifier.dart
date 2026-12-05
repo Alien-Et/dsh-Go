@@ -358,14 +358,16 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       } finally {
         try {
           owner.settleScreenReceipt(id, () {
-            recordHostDispatch();
             if (pendingUsage case final usage?) {
               preserveUsage(usage);
               settleUsage(usage);
-            } else if (request.notSentProven && !request.sent) {
-              owner.store.finishRequest(id, terminal: 'not_sent');
-            } else if (!request.finalized) {
-              owner.store.finishRequest(id, terminal: request.sent || request.uncertain ? 'cancelled' : 'not_sent');
+            } else {
+              recordHostDispatch();
+              if (request.notSentProven && !request.sent) {
+                owner.store.finishRequest(id, terminal: 'not_sent');
+              } else if (!request.finalized) {
+                owner.store.finishRequest(id, terminal: request.sent || request.uncertain ? 'cancelled' : 'not_sent');
+              }
             }
             recordScreenObservationCost(owner.store, id);
           });
