@@ -1814,7 +1814,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         } else null
         val beforeImage: ImageObservation
         var dispatchObservation: ScreenObservation
-        var nativeSecretPath: Boolean
+        var dispatchSecretPath: Boolean? = null
         var coordinateRevision = clock.coordinateRevision
         var verificationShot: Shot? = null
         var renewalSources: Set<String>? = null
@@ -1829,7 +1829,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (ProtectedPages.ownNotificationAt(cap.windows, ownPackage, point.first, point.second,
                     end?.first ?: point.first, end?.second ?: point.second)) return ActionResult(false, OWN_NOTIFICATION)
             val current = observation(cap)
-            nativeSecretPath = current.secretFieldsOnPath(snap.observation, point.first, point.second,
+            val nativeSecretPath = current.secretFieldsOnPath(snap.observation, point.first, point.second,
                 end?.first ?: point.first, end?.second ?: point.second)
             if (!coordinatePageAllowed(cap) || !current.reusableCoordinates(snap.observation, point, end, lifted.secretFields)) {
                 val reason = if (nativeSecretPath && !lifted.secretFields)
@@ -1876,20 +1876,20 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 !image.isFresh(now) && !renewedImageCurrent(now)) false
             else {
                 val revision = clock.coordinateRevision
-                var rechecked = false
-                val recheck = {
-                    rechecked = true
+                val verifySecrets = !lifted.secretFields
+                val checkNow = verifySecrets || revision != coordinateRevision || ProtectedPages.SYSTEM_UI in sources
+                val checked = visual.revalidateCoordinates(transitions, image.readableTree, checkNow) {
                     val left = actionDeadline - SystemClock.uptimeMillis()
                     if (left <= 0 || deadline.permits() == false) false
                     else {
                         val freshEvents = clock.count
-                        val fresh = capture(minOf(CAPTURE_MS, left))
+                        val fresh = capture(minOf(CAPTURE_MS, left), refreshContent = verifySecrets)
                         try {
                             // The worker's invocation scope is captured before posting; main has no thread-local scope.
                             waitScope?.recordNodes(fresh.visitedNodes.toLong())
                             val current = observation(fresh)
-                            nativeSecretPath = current.secretFieldsOnPath(snap.observation, point.first, point.second,
-                                end?.first ?: point.first, end?.second ?: point.second)
+                            if (verifySecrets) dispatchSecretPath = current.secretFieldsOnPath(snap.observation,
+                                point.first, point.second, end?.first ?: point.first, end?.second ?: point.second)
                             val currentSources = fresh.windows.mapNotNull { it.packageName }.toSet()
                             renewalSources?.let { packages ->
                                 val currentPackages = verificationShot?.let { ImageReadSources.knownPackages(fresh, it, ownPackage) }
@@ -1913,10 +1913,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         } finally { fresh.recycle() }
                     }
                 }
-                val checked = visual.revalidateCoordinates(transitions, image.readableTree, recheck)
-                    ?.takeIf { rechecked || ProtectedPages.SYSTEM_UI !in sources || recheck() }
                 if (checked == null) false
-                else if (!rechecked && revision != coordinateRevision && !recheck()) false
                 else {
                     dispatchScope = visual.currentScope()
                     transitions = checked
@@ -1932,7 +1929,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
                     (originalFresh || renewedImageCurrent(now) && renewalEvents == clock.count) &&
                     clock.coordinateRevision == coordinateRevision &&
-                    (!(secretPath || nativeSecretPath) || lifted.secretFields) &&
+                    (lifted.secretFields || !secretPath && dispatchSecretPath == false) &&
                     visual.isCurrent(dispatchScope, transitions) &&
                     actionSourcesAllowed(if (originalFresh) sources else sources + renewalSources.orEmpty())
             }, admission, deadline, revalidate) {
@@ -2315,7 +2312,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         published() && it == visual.transitions() && cap.typedEvents == clock.count
     } == true
 
-    private fun capture(timeoutMs: Long = CAPTURE_MS, typed: Boolean = false, onCacheStatus: ((Boolean) -> Unit)? = null): Capture {
+    private fun capture(timeoutMs: Long = CAPTURE_MS, typed: Boolean = false, refreshContent: Boolean = false,
+                        onCacheStatus: ((Boolean) -> Unit)? = null): Capture {
         val generation = abortGen
         val imageTransitions = visual.transitions()
         val transitions = imageTransitions.takeIf { typed }
@@ -2324,7 +2322,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val fresh = Build.VERSION.SDK_INT in 34..37 && runCatching { service.clearCache() }.getOrDefault(false)
         onCacheStatus?.invoke(fresh)
         try {
-            return TreeCapture.capture(service, screenBox(), ownPackage, timeoutMs, transitions.takeIf { fresh }, events.takeIf { fresh }, imageTransitions, generation).also { cap ->
+            return TreeCapture.capture(service, screenBox(), ownPackage, timeoutMs, transitions.takeIf { fresh }, events.takeIf { fresh },
+                imageTransitions, driverGeneration = generation, refreshContent = refreshContent && !fresh).also { cap ->
                 runtimeWaits.current()?.recordNodes(cap.visitedNodes.toLong())
                 val window = cap.windows.singleOrNull()
                 val titles = cap.windows.mapNotNull { it.title } + ProtectedPages.titleTexts(window?.root, cap.screen.height)
