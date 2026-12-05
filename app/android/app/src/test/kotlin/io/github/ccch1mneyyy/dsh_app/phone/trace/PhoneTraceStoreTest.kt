@@ -11,6 +11,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhoneTraceStoreTest {
+    @Test fun listingAnActiveTaskSkipsItsDetailWithoutChangingLaterReads() {
+        val time = AtomicLong(100)
+        val store = PhoneTraceStore({ null }, { true })
+        val trace = PhoneTrace(time::get, { assertTrue(store.append(it)) })
+        val tasks = PhoneTasks(clock = time::get).also { task -> task.addListener { trace.state(task, it) } }
+        trace.call(tasks, null, "screen", time.get()) {
+            trace.bind((tasks.begin() as PhoneTasks.Begin.Go).owner)
+            trace.wait(tasks, "handoff") { time.addAndGet(7) }
+            ToolOutput("Shelf")
+        }
+
+        val before = store.recordsWithCurrent(trace).single()
+        val detailFields = setOf("calls", "user_waits", "user_wait_ms")
+        assertEquals(1, (before["calls"] as List<*>).size)
+        assertEquals(1, (before["user_waits"] as List<*>).size)
+        assertEquals(7L, before["user_wait_ms"])
+        val summary = store.recordsWithCurrent(trace, summaryOnly = true).single()
+        assertEquals(before["trace_id"], summary["trace_id"])
+        assertEquals(1L, summary["call_count"])
+        assertEquals(false, summary["completed"])
+        assertTrue(detailFields.none(summary::containsKey))
+        assertEquals(before, store.recordsWithCurrent(trace).single())
+
+        tasks.endTask()
+        val saved = store.all().single()
+        for (field in detailFields) assertEquals(before[field], saved[field])
+    }
+
     @Test fun storesTheMostRecentFiftyTasksAcrossReloads() {
         var disk: String? = null
         val store = PhoneTraceStore({ disk }, { disk = it; true })
