@@ -328,25 +328,23 @@ object ScreenFormat {
     internal class ListFollower(first: IndexedElement, index: List<IndexedElement>, complete: Boolean) {
         private var previous = first
         private var lastComplete = complete
-        private var lastCount = identityCount(index, first)
+        private var lastCount = index.count { it.element.packageName == first.element.packageName &&
+            it.element.dispatchIdentity == first.element.dispatchIdentity }
 
         fun follow(index: List<IndexedElement>, complete: Boolean): IndexedElement? {
             val source = previous.element.packageName?.takeIf { it.isNotBlank() } ?: return null
             val identity = previous.element.dispatchIdentity ?: return null
-            val lists = index.filter { it.kind == ElementKind.LIST && it.windowId == previous.windowId && it.element.packageName == source }
+            // A distinct list may occupy the old bounds as the single original container moves.
+            val lists = index.filter { it.element.packageName == source && it.element.dispatchIdentity == identity }
             val result = DispatchTargetMatch.resolve(identity, previous.bounds, lists, lastCount, lastComplete, complete,
                 identity = { it.element.dispatchIdentity }, bounds = { it.bounds },
-                exact = { it.element.dispatchIdentity == identity && it.fingerprint == previous.fingerprint })
+                exact = { it.fingerprint == previous.fingerprint })
             val found = (result as? DispatchTargetMatch.Result.Found)?.target ?: return null
             if (found.bounds != previous.bounds && found.bounds.intersect(previous.bounds).area <= 0) return null
             previous = found
-            lastCount = identityCount(lists, found)
+            lastCount = lists.size
             lastComplete = complete
             return found
-        }
-
-        private fun identityCount(index: List<IndexedElement>, list: IndexedElement) = index.count {
-            it.element.packageName == list.element.packageName && it.element.dispatchIdentity == list.element.dispatchIdentity
         }
     }
 

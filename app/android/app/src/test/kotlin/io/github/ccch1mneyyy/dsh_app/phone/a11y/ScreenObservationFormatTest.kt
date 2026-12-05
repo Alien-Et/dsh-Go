@@ -201,9 +201,10 @@ class ScreenObservationFormatTest {
         assertEquals(movedBounds, followed.bounds)
     }
 
-    private fun listWindows(vararg tops: Int, packageName: String? = "example.app"): List<UiWindow> {
+    private fun listWindows(vararg tops: Int, packageName: String? = "example.app",
+                            descriptions: List<String> = emptyList()): List<UiWindow> {
         val nodes = tops.mapIndexed { index, top ->
-            UiNode(ref = index + 1, className = "android.widget.ScrollView", desc = "Results",
+            UiNode(ref = index + 1, className = "android.widget.ScrollView", desc = descriptions.getOrElse(index) { "Results" },
                 viewId = "results", scrollable = true, bounds = Box(0, top, 400, top + 300),
                 children = listOf(UiNode(text = "Row $index", bounds = Box(0, top + 10, 100, top + 40))))
         }
@@ -223,6 +224,8 @@ class ScreenObservationFormatTest {
         }
         val initial = listWindows(20)
         assertEquals(1, match(initial, listWindows(80))?.ref)
+        assertEquals(2, match(initial, listWindows(20, 80, descriptions = listOf("Promotions", "Results")))?.ref)
+        assertNull(match(initial, listWindows(20, 420, descriptions = listOf("Promotions", "Results"))))
         assertNull(match(initial, listWindows(80, 120)))
         assertNull(match(initial, listWindows(80, 500)))
         assertNull(match(listWindows(20, 500), listWindows(80)))
