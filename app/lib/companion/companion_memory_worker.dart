@@ -665,8 +665,13 @@ class CompanionMemoryWorker {
         },
         onUsage: (usage) {
           receipt = usage;
-          finish(usage, usage['terminal']! as String);
-          request.finalized = true;
+          try {
+            finish(usage, usage['terminal']! as String);
+            request.finalized = true;
+          } on SqliteException {
+            // Let the Host deliver its dispatch verdict. The drained request
+            // below still owns these exact usage bytes and retries their write.
+          }
         },
       );
       return message == null ? null : (message: message, requestId: id);
