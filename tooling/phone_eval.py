@@ -96,6 +96,11 @@ def load_cases(path):
     return result
 
 
+def check_cached_input(total, cached):
+    if total is not None and cached is not None:
+        require(cached <= total, "cached_input_exceeds_input")
+
+
 def validate(events, cases):
     runs = {}
     for event in events:
@@ -162,6 +167,9 @@ def validate(events, cases):
         run["seq"] = event["seq"]
         if at is not None:
             run["last_at"] = at
+    for run in runs.values():
+        metrics = run["metrics"]
+        check_cached_input(metrics.get("input_tokens", {}).get("value"), metrics.get("cached_input_tokens", {}).get("value"))
     return runs
 
 
@@ -249,8 +257,7 @@ def load_runtime_counters(path):
             "runtime_safety_requires_manual_evidence")
     if data["model_scope"] == "unknown":
         require(all(metrics[name] is None for name in RUNTIME_METRICS), "unknown_model_scope_has_counters")
-    if metrics["input_tokens"] is not None and metrics["cached_input_tokens"] is not None:
-        require(metrics["cached_input_tokens"] <= metrics["input_tokens"], "cached_input_exceeds_input")
+    check_cached_input(metrics["input_tokens"], metrics["cached_input_tokens"])
     # Project only counters. Native timing, selectors and other details never enter this log.
     return {name: metrics[name] for name in RUNTIME_METRICS}
 
