@@ -33,6 +33,13 @@ object ProtectedPages {
     internal fun ownNotificationIn(windows: List<UiWindow>, ownPackage: String, area: Box) =
         ownNotificationBounds(windows, ownPackage).any { !it.intersect(area).isEmpty }
 
+    /** An opaque front shade can end the content traversal before a fully covered app window. */
+    internal fun completeFullScreenShade(windows: List<UiWindow>, receiverId: Int, screen: Box): Boolean {
+        val front = windows.singleOrNull() ?: return false
+        return front.id == receiverId && front.kind == WindowKind.SYSTEM && front.packageName == SYSTEM_UI &&
+            !screen.isEmpty && front.bounds.intersect(screen) == screen && front.root?.subtreeReadComplete == true
+    }
+
     /** A verified native scroll can move rows only through their enclosing SystemUI list. */
     internal fun nativeNotificationListAllowsScroll(windows: List<UiWindow>, ownPackage: String, ref: Int, area: Box): Boolean {
         fun findList(node: UiNode): UiNode? {

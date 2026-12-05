@@ -39,6 +39,22 @@ class NativeNotificationScrollTest {
         assertFalse(allows(listOf(window(1, list(1, row(2, first, child), UiNode(bounds = second, packageName = own)))), 1))
     }
 
+    @Test fun onlyAFullyReadFullScreenShadeCanCoverAnOmittedWindow() {
+        val root = UiNode(bounds = area, subtreeReadComplete = true)
+        fun covers(bounds: Box = area, tree: UiNode? = root, kind: WindowKind = WindowKind.SYSTEM,
+                   pkg: String = system, receiverId: Int = 7): Boolean =
+            ProtectedPages.completeFullScreenShade(listOf(UiWindow(7, kind, pkg, null, bounds, tree)), receiverId, area)
+
+        assertTrue(covers())
+        assertFalse(covers(bounds = Box(0, 0, 400, 799)))
+        assertFalse(covers(tree = UiNode(bounds = area, subtreeReadComplete = false)))
+        assertFalse(covers(tree = null))
+        assertFalse(covers(receiverId = 8))
+        assertFalse(covers(kind = WindowKind.APP))
+        assertFalse(covers(pkg = own))
+        assertFalse(ProtectedPages.completeFullScreenShade(listOf(window(7, root), window(8, root)), 7, area))
+    }
+
     @Test fun onlyATrustedScrollableNotificationContainerCanMoveRows() {
         val r = row(2, first, UiNode(bounds = first, packageName = own))
         assertFalse(allows(listOf(window(1, list(1, r, pkg = "other.app"))), 1))
