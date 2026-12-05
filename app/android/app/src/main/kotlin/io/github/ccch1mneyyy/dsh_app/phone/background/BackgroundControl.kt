@@ -738,6 +738,10 @@ class BackgroundControl private constructor(context: Context) {
         if (changed) onPreviewChanged()
     }
 
+    internal fun parkSealedTask(taskId: Long): Boolean = synchronized(this) {
+        taskResource.cleanupCandidates().singleOrNull { it.owner.taskId == taskId }?.driver?.parkSealed() == true
+    }
+
     /** An outstanding receipt keeps the original sealed screen available for cleanup retry. */
     fun endTask(expectedTaskId: Long? = null) {
         check(releaseTaskScreens(expectedTaskId)) { "Task screen release is unconfirmed" }

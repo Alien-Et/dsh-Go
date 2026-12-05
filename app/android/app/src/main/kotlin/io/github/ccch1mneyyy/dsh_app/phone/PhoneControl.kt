@@ -234,8 +234,13 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         sessions.task(id)?.takeIf { it.sessionId == null || it.sessionId == session }?.tasks
     }
     private val sessions = PhoneTaskSessions(SystemClock::elapsedRealtime, taskIds::incrementAndGet, ::createSessionCore, tasks, core, ::emitStatus,
-        { task -> if (task.sessionId != null) onSessionTask(task.tasks, task.tasks.snapshot()) },
+        { task ->
+            if (task.sessionId != null) onSessionTask(task.tasks, task.tasks.snapshot())
+            refreshScreenOff()
+        },
         settleResources = { taskId -> background.endTask(taskId) },
+        parkScreen = { taskId -> background.parkSealedTask(taskId) },
+        parkedCleanupChanged = ::refreshScreenOff,
         dispatchCleanup = { action ->
             if (Looper.myLooper() == Looper.getMainLooper()) cleanupIo.execute(action) else action()
         },
@@ -668,7 +673,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
 
     /** Local Agent transport; the original managed admission/Core/Gate stay authoritative. */
     internal fun companionPhoneCall(caller: PhoneCaller, name: String, args: Map<String, Any?>,
-                                    expectedEpoch: Long, isCurrent: () -> Boolean,
+                                    expectedEpoch: Long, domain: PhoneTaskSessions.CompanionDomain, isCurrent: () -> Boolean,
                                     onStepReady: (String, () -> Unit) -> Unit): PhoneCallWork {
         val admission = synchronized(companionRunLock) {
             if (companionRunEpoch != expectedEpoch) return PhoneCallWork({
@@ -677,7 +682,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                 }))
             })
             companionAdmission.set(true)
-            try { sessions.admit(caller) } finally { companionAdmission.remove() }
+            try { sessions.admitFrom(caller, companionDomain = domain) } finally { companionAdmission.remove() }
         }
         val commit = PhoneReplyCommit()
         return PhoneCallWork(
@@ -716,8 +721,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     }
 
     /** Seal this exact run now; return its physical cleanup for the control lane. */
-    internal fun endCompanionPhoneRun(sessionId: String, runId: String, stopped: Boolean): () -> Unit {
-        val task = sessions.admitEnd(sessionId, runId, if (stopped) "other" else "unknown")
+    internal fun endCompanionPhoneRun(sessionId: String, runId: String, stopped: Boolean, domain: PhoneTaskSessions.CompanionDomain): () -> Unit {
+        val task = sessions.admitEndFrom(sessionId, runId, if (stopped) "other" else "unknown", domain)
         if (task != null && stopped) sessions.stop(task, "companion_stopped")
         return {
             if (task != null) {
@@ -730,6 +735,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     // ── Task ────────────────────────────────────────────────────────────────────────
 
     fun stopTask(reason: String, taskId: Long? = null): Boolean {
+        if (taskId != null && sessions.stopParked(taskId)) return true
         val record = if (taskId == null) sessions.all().firstOrNull { it.sessionId == null } ?: return false
             else sessions.task(taskId) ?: return false
         val state = record.tasks.snapshot()
@@ -748,6 +754,10 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         val record = sessions.task(owner.taskId)?.takeIf { it.tasks === task } ?: return false
         return sessions.stop(record, owner, reason)
     }
+    internal fun parkedDisplay(taskId: Long): Map<String, Any?>? = sessions.parkedDisplay(taskId)
+    internal fun localTurnStarted(launch: Long, session: String): Boolean = sessions.localTurnStarted(launch, session)
+    internal fun localSessionRemoved(launch: Long, session: String): Boolean = sessions.sessionRemoved(launch, session)
+    internal fun closeCompanionDisplays(domain: PhoneTaskSessions.CompanionDomain) = sessions.closeCompanionDisplays(domain)
     fun retryTaskCleanup(taskId: Long): Boolean = sessions.retryCleanup(taskId)
     fun resumeTask(taskId: Long): Boolean {
         val record = sessions.task(taskId) ?: return false
@@ -866,7 +876,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     private fun refreshScreenOff() {
         if (Looper.myLooper() != main.looper) { main.post { refreshScreenOff() }; return }
         // Her runs stop with the screen too, switch or not.
-        if ((bridge.listening && (isEnabled() || !companionSessions.isEmpty())) || selfCheck.needsReceiver || traceSelfCheck.needsReceiver) registerScreenOffNow()
+        if ((bridge.listening && (isEnabled() || !companionSessions.isEmpty())) || sessions.backgroundHeldSlots() > 0 ||
+            selfCheck.needsReceiver || traceSelfCheck.needsReceiver) registerScreenOffNow()
         else {
             screenReceiver?.let { runCatching { app.unregisterReceiver(it) } }
             screenReceiver = null
@@ -1057,6 +1068,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             "taskInterruption" to taskJournal.status(),
             "taskProtocol" to 1,
             "callerCapability" to sessions.callerCapability(),
+            "parkedBackgroundDisplays" to sessions.parkedDisplays(),
             "tasks" to sessions.snapshot(),
             "selectedTaskId" to (displaySelection.ticket()?.owner?.taskId ?: 0L),
             "parallelLimit" to 1,
@@ -1178,6 +1190,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     private fun tick() {
         try {
             sessions.all().forEach { it.tasks.expireIdle() }
+            sessions.expireParkedDisplays { cleanup -> cleanupIo.execute(cleanup) }
             A11yKeeper.check(app)
             pushIfChanged(force = false)
         } catch (_: Exception) {

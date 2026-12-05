@@ -78,6 +78,24 @@ class BackgroundPostActionInvalidationTest : AndroidTestCase() {
         fun finish() { check(io.release { true }) }
     }
 
+    fun testParkedDisplayDiscardsOldObservationAndNeverContactsPeerUntilCleanup() {
+        val f = Fixture()
+        try {
+            assertFalse(f.driver.parkSealed())
+            f.driver.seal()
+            assertTrue(f.driver.parkSealed())
+            assertNull(f.driver.foregroundPackage())
+            assertNull(f.driver.runtimeFrame("b-old"))
+            assertNull(f.driver.observe(false, false).packageName)
+            assertFalse(f.driver.perform(PhoneAction.Key("b-old", PhoneAction.GlobalKey.BACK)).ok)
+            f.driver.acceptVisualObservation("b-old")
+            assertNull(f.coordinates.take("b-old"))
+            assertEquals(0, f.sends.get())
+            assertTrue(f.driver.release())
+            assertEquals(1, f.sends.get())
+        } finally { f.finish() }
+    }
+
     fun testSuccessfulBackWithNoPostSnapshotRevokesTheOldAcceptedReceipt() {
         val f = Fixture()
         try {

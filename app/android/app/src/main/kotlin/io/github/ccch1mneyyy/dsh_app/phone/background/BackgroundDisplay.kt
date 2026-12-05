@@ -68,6 +68,14 @@ class BackgroundDisplay internal constructor(
         recordDisplay(OwnerScopeProtocol.execute(peer, ownerToken, request, beforeSend))
 
     internal fun seal() { resourceIo.seal(); coordinateImage.invalidateScope() }
+    /** Called after the original worker drained. Discard all local action/observation state. */
+    internal fun parkSealed(): Boolean {
+        if (!resourceIo.previewClosed() || resourceIo.peer() == null) return false
+        clearSnapshot()
+        currentTarget = null
+        openedTarget = null
+        return true
+    }
     internal fun previewAvailable(peer: PrivilegedChannel): Boolean = resourceIo.previewAvailable(peer)
     internal fun previewClosed(): Boolean = resourceIo.previewClosed()
     internal fun tryPreview(request: Bundle): Bundle? = resourceIo.tryPreview { peer ->
