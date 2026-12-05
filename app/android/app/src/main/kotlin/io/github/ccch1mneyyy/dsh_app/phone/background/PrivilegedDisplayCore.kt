@@ -402,7 +402,7 @@ class PrivilegedDisplayCore internal constructor(
         when (op) {
             Proto.OP_CREATE, Proto.OP_LAUNCH -> {
                 // A task keeps the screen it opened first; its driver always asks for the same viewport.
-                if (display == null) createDisplay(request, actionDeadline = actionDeadline)
+                if (display == null) createDisplay(request, BackgroundDisplayPurpose.TASK, actionDeadline)
                 response.putInt(Proto.DISPLAY_ID, displayId())
                 launchPackage(pkg, checkNotNull(launch), actionDeadline)
                 sleepChecked(300)
@@ -514,7 +514,7 @@ class PrivilegedDisplayCore internal constructor(
                 // Fixed ordinary-display flags, not B's Presentation path. Never launches here.
                 createDisplay(Bundle().apply {
                     putInt(Proto.SHORT_SIDE, 720); putInt(Proto.ASPECT_W, 9); putInt(Proto.ASPECT_H, 20)
-                })
+                }, BackgroundDisplayPurpose.TARGET_SELF_CHECK)
                 val actual = display?.display ?: throw Fault("displayMissing")
                 if (!actual.isValid || actual.displayId <= Display.DEFAULT_DISPLAY) throw Fault("displayUnsupported")
                 response.putInt(Proto.DISPLAY_ID, actual.displayId)
@@ -833,7 +833,7 @@ class PrivilegedDisplayCore internal constructor(
             putInt(Proto.SHORT_SIDE, 360)
             putInt(Proto.ASPECT_W, 9)
             putInt(Proto.ASPECT_H, 20)
-        }, probe = true)
+        }, BackgroundDisplayPurpose.INPUT_PROBE)
         val target = display?.display ?: throw Fault("displayMissing")
         if (target.displayId <= Display.DEFAULT_DISPLAY || !target.isValid) throw Fault("displayUnsupported")
         response.putBoolean(Proto.SELF_CHECK_DISPLAY_READY, true)
@@ -870,7 +870,7 @@ class PrivilegedDisplayCore internal constructor(
         return preset
     }
 
-    private fun createDisplay(request: Bundle, probe: Boolean = false, actionDeadline: ActionDeadline? = null) {
+    private fun createDisplay(request: Bundle, purpose: BackgroundDisplayPurpose, actionDeadline: ActionDeadline? = null) {
         val shortSide = request.getInt(Proto.SHORT_SIDE, 720).coerceIn(360, 1080)
         val aspectW = request.getInt(Proto.ASPECT_W, 9).coerceAtLeast(1)
         val aspectH = request.getInt(Proto.ASPECT_H, 20).coerceAtLeast(1)
@@ -887,17 +887,15 @@ class PrivilegedDisplayCore internal constructor(
             // Every flag must resolve; never silently make a focus-stealing display on an old ROM.
             // SECURE is deliberately not requested, so protected content stays protected.
             val flags = try {
-                FLAG_NAMES.fold(0) { bits, name ->
-                    bits or DisplayManager::class.java.getDeclaredField("VIRTUAL_DISPLAY_FLAG_$name").getInt(null)
+                purpose.flags { name ->
+                    DisplayManager::class.java.getDeclaredField("VIRTUAL_DISPLAY_FLAG_$name").getInt(null)
                 }
             } catch (_: ReflectiveOperationException) { throw Fault("displayUnsupported") }
-            // Presentation requires this flag for the gate's inert receiver. Actual tasks keep
-            // their existing display flags; this tests delivery, not every target app's policy.
             actionDeadline?.check()
             displayCreationAttempted = true
-            probeDisplay = probe
+            probeDisplay = purpose == BackgroundDisplayPurpose.INPUT_PROBE
             val vd = displays.createVirtualDisplay("dsh-background", w, h, 320, ir.surface,
-                flags or if (probe) DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION else 0)
+                flags)
             display = vd; reader = ir; pendingReader = null
             releasingDisplayId = vd.display.displayId
             if (vd.display.displayId <= Display.DEFAULT_DISPLAY) throw Fault("displayUnsupported")
@@ -2824,9 +2822,6 @@ class PrivilegedDisplayCore internal constructor(
 
     companion object {
         private val PACKAGE = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+")
-        private val FLAG_NAMES = listOf(
-            "PUBLIC", "OWN_CONTENT_ONLY", "SUPPORTS_TOUCH", "DESTROY_CONTENT_ON_REMOVAL",
-            "TRUSTED", "OWN_FOCUS", "STEAL_TOP_FOCUS_DISABLED")
         private val KEYS = mapOf(
             "back" to KeyEvent.KEYCODE_BACK, "home" to KeyEvent.KEYCODE_HOME,
             "enter" to KeyEvent.KEYCODE_ENTER, "delete" to KeyEvent.KEYCODE_DEL,
