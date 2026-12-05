@@ -249,6 +249,23 @@ class PhonePromptTest {
         assertEquals(PromptSurface.NONE, t.finalResult().presented)
     }
 
+    @Test fun failedAppFallbackUsesTheOriginalDeadlineOnlyForAPreviouslyShownTicket() {
+        for (wasShown in listOf(false, true)) for (offset in listOf(-1L, 0L, 1L)) {
+            val ticket = begin("request-$wasShown-$offset")
+            val notice = ticket.attempt(PromptSurface.NOTIFICATION)!!
+            if (wasShown) assertTrue(notice.markShown())
+            notice.retire()
+            val app = ticket.attempt(PromptSurface.APP)!!
+            now = ticket.deadline + offset
+            app.retire()
+            ticket.unavailable()
+            val presented = if (wasShown) PromptSurface.NOTIFICATION else PromptSurface.NONE
+            val expected = if (wasShown && offset >= 0) PromptResult(PromptOutcome.TIMEOUT, presented)
+                else PromptResult(PromptOutcome.UNAVAILABLE, presented, "unavailable")
+            assertEquals(expected, ticket.finalResult())
+        }
+    }
+
     @Test fun callbacksAndRemovalRunOnceDespiteMultipleRetirements() {
         val t = begin(); val p = shown(t); var count = 0; t.onFinished { count++ }
         t.stop(); t.unavailable(); p.dismiss(); now += 60_000; t.check()
