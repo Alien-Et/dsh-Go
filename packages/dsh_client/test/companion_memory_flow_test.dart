@@ -3002,6 +3002,17 @@ void main() {
       });
     }
 
+    test('an unreadable old receipt leaves saved chat accessible on cold open', () {
+      submit('saved-message', '上次看到这里。');
+      final request = reserve(category: 'chat')!;
+      store.markRequestSent(request);
+      database.execute("UPDATE memory_requests SET raw_usage=x'FF' WHERE id=?", [request]);
+      reopen();
+      expect(store.messages().single['text'], '上次看到这里。');
+      final receipt = database.select('SELECT state,terminal,hex(raw_usage) AS raw FROM memory_requests').single;
+      expect([receipt['state'], receipt['terminal'], receipt['raw']], ['interrupted', 'interrupted', 'FF']);
+    });
+
     test('unknown dispatch can gain observed-send evidence without inventing an earlier send time', () {
       final request = reserve()!;
       store.markRequestUncertain(request);
