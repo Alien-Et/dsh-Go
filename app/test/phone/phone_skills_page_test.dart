@@ -213,6 +213,76 @@ void main() {
     });
   }
 
+  for (final saved in [true, false]) {
+    testWidgets('an editor keeps later keyboard edits for an explicit save (saved=$saved)', (tester) async {
+      await pumpPhone(tester, Scaffold(body: Builder(builder: (context) => TextButton(
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => saved
+            ? PhoneSkillEditPage.skill(skill: PhoneSkill.fromMap(_skill()))
+            : PhoneSkillEditPage.draft(draft: PhoneSkillDraft.fromMap(_draft())))),
+        child: const Text('Open editor'),
+      ))));
+      await tester.tap(find.text('Open editor'));
+      await tester.pumpAndSettle();
+      final input = find.byType(TextField).at(saved ? 3 : 0);
+      if (saved) await tester.enterText(find.byType(TextField).first, '亲手改名');
+      await tester.enterText(input, '第');
+      tester.testTextInput.updateEditingValue(const TextEditingValue(
+        text: '第一次', selection: TextSelection.collapsed(offset: 3), composing: TextRange(start: 0, end: 3),
+      ));
+      await tester.pump();
+      final requests = <MethodCall>[];
+      final replies = List.generate(3, (_) => Completer<Map<String, Object?>>());
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(phoneMethods, (call) async {
+        if (call.method == 'skills.save' || call.method == 'skills.accept') {
+          requests.add(call);
+          return replies[requests.length - 1].future;
+        }
+        if (call.method == 'skills.list') {
+          return {'learn': true, 'skills': [_skill()], 'drafts': [], 'legacy': [], 'archived': []};
+        }
+        throw MissingPluginException(call.method);
+      });
+      final save = find.byKey(const ValueKey('phone-skill-save'));
+      await tester.tap(save);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      tester.testTextInput.updateEditingValue(const TextEditingValue(
+        text: '第二', selection: TextSelection.collapsed(offset: 2), composing: TextRange(start: 0, end: 2),
+      ));
+      await tester.pump();
+      expect(tester.widget<TextField>(input).controller!.value.composing, const TextRange(start: 0, end: 2));
+      // A completed IME edit may also deliberately return the text to the opening value.
+      tester.testTextInput.enterText(_sections['entry']!);
+      await tester.pump();
+      expect(requests.single.method, saved ? 'skills.save' : 'skills.accept');
+      expect((requests.single.arguments as Map)[saved ? 'sectionEdits' : 'edited']['entry'], '第一次');
+      if (saved) expect((requests.single.arguments as Map)['display'], '亲手改名');
+      replies[0].complete({..._skill(), 'display': '后来改的名称', 'description': '另一处改的说明'});
+      await settlePhone(tester);
+      await tester.pumpAndSettle();
+      expect(find.byType(PhoneSkillEditPage), findsOneWidget);
+      expect(tester.widget<TextField>(input).controller!.text, _sections['entry']);
+      expect(requests, hasLength(1));
+
+      await tester.tap(save);
+      await tester.pump();
+      expect(requests, hasLength(2));
+      expect(requests.last.method, 'skills.save');
+      expect(requests.last.arguments, {'name': _skill()['name'], 'sectionEdits': {'entry': _sections['entry']}});
+      replies[1].complete({'error': 'changed', 'detail': 'The skill changed.'});
+      await settlePhone(tester);
+      expect(find.byType(PhoneSkillEditPage), findsOneWidget);
+      await tester.enterText(input, '明确重试');
+      await tester.tap(save);
+      await tester.pump();
+      expect(requests.last.arguments, {'name': _skill()['name'], 'sectionEdits': {'entry': '明确重试'}});
+      replies[2].complete(_skill());
+      await tester.pumpAndSettle();
+      expect(find.text('Open editor'), findsOneWidget);
+      expect(find.byType(PhoneSkillEditPage), findsNothing);
+      expect(requests, hasLength(3));
+    });
+  }
+
   testWidgets('the page: 从做过的事里学 on by default, a learned skill with its state, turning learning off', (tester) async {
     final native = FakePhoneNative()..skills['phone-wechat-voice'] = _skill(state: 'active', uses: 12);
     await pumpPhone(tester, const PhoneSkillsPage(), native: native);
