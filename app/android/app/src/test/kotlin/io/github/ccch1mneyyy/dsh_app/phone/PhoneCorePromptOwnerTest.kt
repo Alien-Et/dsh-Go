@@ -1031,6 +1031,20 @@ class PhoneCorePromptOwnerTest {
         assertNull(startedPlan)
     }
 
+    @Test fun ordinarySettingsIgnoreAnAppHintButAppNotificationSettingsRequireItsSubject() {
+        var lookups = 0
+        lookup = { lookups++ }
+        val settings = mapOf("kind" to "settings", "app" to "not.installed")
+        assertFalse(core.call(PhoneToolCatalog.INTENT, settings + ("page" to "wifi")).isError)
+        assertEquals(IntentSpec.Settings("wifi", null), (startedPlan as TestSystemLaunch).spec)
+        assertEquals(0, lookups)
+        assertEquals(1, intents)
+
+        assertTrue(core.call(PhoneToolCatalog.INTENT, settings + ("page" to "app_notifications")).isError)
+        assertEquals(1, lookups)
+        assertEquals(1, intents)
+    }
+
     @Test fun settingsSubjectIsNotUsedAsTheHandlerAndChooserHasNoInventedApp() {
         policies = PhonePolicies(denyPackages = listOf("example.app"))
         preparedTarget = SystemTarget.Known(AppEntry("Settings handler", PhoneAppIdentity("vendor.settings", 1000)))

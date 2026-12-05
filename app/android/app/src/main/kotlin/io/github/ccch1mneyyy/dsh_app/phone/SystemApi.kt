@@ -190,9 +190,11 @@ sealed interface IntentSpec {
                         // l10n:keep agent tool validation
                         return Either.Left("没有这个设置页。可用：${PhoneToolCatalog.SETTINGS_PAGES.joinToString(" / ")}（无障碍、开发者选项、权限等页面不提供）")
                     }
-                    // l10n:keep agent tool validation
-                    if (page == "app_notifications" && a.str("app") == null) return Either.Left("app_notifications 需要 app（包名或应用名）")
-                    Either.Right(Settings(page, a.str("app")))
+                    val app = if (page == "app_notifications") {
+                        // l10n:keep agent tool validation
+                        a.str("app") ?: return Either.Left("app_notifications 需要 app（包名或应用名）")
+                    } else null
+                    Either.Right(Settings(page, app))
                 }
                 // l10n:keep agent tool validation
                 else -> Either.Left("不支持的 kind「$kind」，只能是 ${PhoneToolCatalog.INTENT_KINDS.joinToString(" / ")}")
