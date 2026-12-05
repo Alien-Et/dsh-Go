@@ -735,9 +735,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     LIMIT 1
   ''', [turnId, turnId]).isNotEmpty;
 
-  void _recordExtractionWrites(Row turn, String eventSequences, Set<String> cards) {
+  void _recordExtractionWrites(Row turn, String eventSequences, Set<String> cards, [MemoryRow? invitationSource]) {
     final events = _agentRevisions(eventSequences);
-    for (final source in _agentProofSources(cards)) {
+    for (final source in [..._agentProofSources(cards), ?invitationSource]) {
       if (source['character_id'] == turn['character_id'] && events[source['id']] == source['event_seq']) {
         _db.execute("UPDATE memory_events SET applied_extraction_turn=? WHERE seq=? AND state='pending'", [
           turn['id'], source['event_seq'],
@@ -1117,11 +1117,11 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       source['scope'] == 'real' &&
       _memoryLocalDay(source['said_at_utc'] as int, source['offset_minutes'] as int) == localDay;
 
-  void _advanceAgentMaintenanceCommit(Row turn, Set<String> changed) {
+  void _advanceAgentMaintenanceCommit(Row turn, Set<String> changed, MemoryRow? invitationSource) {
     if (turn['origin_kind'] == 'chat') return;
     final claim = _agentClaim(turn['claim_id'] as String);
     if (turn['origin_kind'] == 'extract' && changed.isNotEmpty) {
-      _recordExtractionWrites(turn, claim['event_sequences'] as String, changed);
+      _recordExtractionWrites(turn, claim['event_sequences'] as String, changed, invitationSource);
     }
     final ids = {..._agentIds(claim['changed_cards'] as String), ...changed};
     final revisions = _agentRevisions(claim['card_revisions'] as String);
