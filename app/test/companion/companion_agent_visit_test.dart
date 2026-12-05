@@ -2678,6 +2678,92 @@ void main() {
     });
   }
 
+  for (final boundary in ['user clock', 'new conversation', 'visit closed', 'old display', 'new client']) {
+    test('a confirmed quip keeps its original place across a write lock: $boundary', () async {
+      final directory = await Directory.systemTemp.createTemp('confirmed-quip-');
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final shownAt = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final connections = <HostRef, HostConnection>{};
+      if (boundary == 'new client') {
+        final original = DshClient.withCarrier(_RestartRpc());
+        addTearDown(original.close);
+        connections[HostRef.local] = HostConnection(client: original, isLocal: true);
+      }
+      final visit = await _Visit.open([_message(words: '我记得。')], memoryPath: path,
+        clock: () => CompanionInitiativeClock(wallMs: shownAt, monoMs: 0, offsetMinutes: 0),
+        connections: connections, sessions: boundary == 'new client' ? _ScreenSession() : null);
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      if (boundary == 'new client') {
+        await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+      }
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      final store = visit.memory.store;
+      final originalSession = store.lightSessionId;
+      const line = '船尾的红灯突然亮起来了。', ask = '接着说吧。';
+      expect(await visit.agent.presentScreenQuip(text: line, emotion: 'calm', observedAtMs: shownAt,
+        saw: '红灯', source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'),
+        onShown: (_) => writer.execute('BEGIN IMMEDIATE')), isTrue);
+      expect(ambient.presented.map((entry) => entry.text), [line]);
+      expect(store.messages(), isEmpty);
+      final returnedAt = DateTime.now().millisecondsSinceEpoch;
+      if (boundary == 'visit closed') {
+        resident.close();
+        visit.attachment.detach();
+        writer.execute('COMMIT');
+        await _until(() => store.messages().isNotEmpty);
+        expect(store.messages().map((row) => row['text']), [line]);
+        expect(visit.requests, isEmpty);
+        return;
+      }
+      if (boundary == 'new client') {
+        final replacement = DshClient.withCarrier(_RestartRpc());
+        addTearDown(replacement.close);
+        connections[HostRef.local] = HostConnection(client: replacement, isLocal: true);
+        visit.container.invalidate(activeConnectionProvider);
+        await pumpEventQueue();
+        writer.execute('COMMIT');
+        await resident.openMemory();
+        final row = store.messages().single;
+        expect(row['id'], startsWith('screen:bound-screen-session:'));
+        expect(visit.database.select('SELECT host_key FROM memory_message_hosts WHERE message_id=?', [row['id']])
+          .single['host_key'], companionHostKey(HostRef.local));
+        return;
+      }
+      if (boundary == 'user clock') {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_reminders,
+          (call) async {
+            if (call.method != 'clock') return null;
+            writer.execute('COMMIT');
+            return {'utcMs': shownAt + 1, 'zoneId': 'UTC', 'offsetSeconds': 0};
+          });
+      } else {
+        writer.execute('COMMIT');
+        if (boundary == 'new conversation') store.startLightConversation();
+        if (boundary == 'old display') await Future<void>.delayed(const Duration(milliseconds: 20));
+        visit.clockAt = boundary == 'old display' ? returnedAt + const Duration(minutes: 30).inMilliseconds + 1 : shownAt + 1;
+      }
+      await visit.attachment.submit(ask);
+      expect(visit.ui.failures, isEmpty);
+      final rows = store.messages();
+      expect(rows.map((row) => row['text']), [line, ask, '我记得。']);
+      expect(rows.first['session_id'], originalSession);
+      final request = visit.requests.single;
+      final context = _context(request);
+      final events = (context['events'] as List? ?? const []).where((e) => e['kind'] == 'screen');
+      if (boundary == 'user clock') {
+        expect((context['screenLines'] as List).single, containsPair('text', line));
+      } else {
+        expect(events, isEmpty);
+        if (boundary == 'new conversation') expect(jsonEncode(request), isNot(contains(line)));
+      }
+    });
+  }
+
   test('an invalid optional observation still keeps the line that was shown', () async {
     final visit = await _Visit.open(const []);
     final ambient = _AmbientUi();
