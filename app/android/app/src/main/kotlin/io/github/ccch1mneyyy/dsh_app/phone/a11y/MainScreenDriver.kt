@@ -1069,7 +1069,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     val list = if (follower == null) {
                         // The first required read also verifies the original native container.
                         // Area overlap is only useful for following that container after a scroll.
-                        val matched = selectTarget(cap, el, scrollToList = true, indexed = indexed)
+                        val matched = if (request?.dispatchSelector == null && !ScreenFormat.hasListSource(cap.windows, el))
+                            DispatchTargetMatch.Result.Missing
+                        else selectTarget(cap, el, scrollToList = true, indexed = indexed)
                         val chosen = (matched as? DispatchTargetMatch.Result.Found)?.target
                             ?.takeIf { it.element.kind == ElementKind.LIST }
                         if (chosen == null) {
