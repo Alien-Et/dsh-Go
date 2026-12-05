@@ -229,6 +229,24 @@ void main() {
       expect(phoneEngineAttempts(PhoneTrace.fromMap(split), _history()), isNull);
     });
 
+    test('unrelated engine tools can share the turn but cannot reuse a native call ID', () {
+      final trace = PhoneTrace.fromMap(_native());
+      final history = _history();
+      final extra = history[4];
+      void replaceExtra(String id, String name) {
+        history[4] = _replace(extra, type: 'tool/call', data: {'turn': 1, 'step': 1, 'callId': id, 'name': name});
+      }
+
+      replaceExtra('other-id', 'search');
+      expect(phoneEngineAttempts(trace, history), hasLength(3));
+      replaceExtra('call-1', 'search');
+      expect(phoneEngineAttempts(trace, history), isNull);
+      replaceExtra('call-1', 'mcp__phone__tap');
+      expect(phoneEngineAttempts(trace, history), isNull);
+      replaceExtra('other-id', 'mcp__phone__tap');
+      expect(phoneEngineAttempts(trace, history), isNull);
+    });
+
     test('absent reported fields remain unknown while explicit zeros count', () {
       final trace = PhoneTrace.fromMap(_native());
       final history = _history();
