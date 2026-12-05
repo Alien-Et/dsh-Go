@@ -3,6 +3,8 @@ package io.github.ccch1mneyyy.dsh_app.phone.background
 import android.os.Bundle
 import java.util.UUID
 
+internal enum class SessionDisplayResume { RESUMED, NOT_RESUMED, UNCONFIRMED }
+
 /** Private to a single physical display. Never included in task status, traces or model arguments. */
 internal class SessionDisplayBinding private constructor(private val peer: String, private val proof: String) {
     companion object {

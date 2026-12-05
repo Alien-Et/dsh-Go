@@ -696,7 +696,11 @@ class BackgroundControl private constructor(context: Context) {
 
     /** The lease already exists. The actual channel returned here becomes this driver's peer. */
     fun driverForTask(owner: PhoneTasks.Owner, currentOwner: () -> Boolean,
-                      admitOwner: ((() -> Unit) -> Boolean)): BackgroundDisplay? {
+                      admitOwner: ((() -> Unit) -> Boolean)): BackgroundDisplay? =
+        driverForTask(owner, false, currentOwner, admitOwner)
+
+    internal fun driverForTask(owner: PhoneTasks.Owner, sessionOwned: Boolean, currentOwner: () -> Boolean,
+                               admitOwner: ((() -> Unit) -> Boolean)): BackgroundDisplay? {
         fun current() = currentOwner() && !Thread.currentThread().isInterrupted
         if (mode == "off" || !androidOk()) return null
         val selection = synchronized(this) {
@@ -718,22 +722,49 @@ class BackgroundControl private constructor(context: Context) {
                     selectingResource || restoring?.isDone == false || selectionChange != null) return null
                 lateinit var record: BackgroundTaskSlot.TaskResource<BackgroundDisplay, PrivilegedChannel>
                 record = taskResource.acquire(owner, peer, peer.backgroundLimit, ::allowed) {
-                    BackgroundDisplay(
-                        channelProvider = { peer },
-                        installedPackage = app.packageName,
-                        mayUse = { currentOwner() && !interruptRequested },
-                        admitUse = { action -> admitOwner { check(!interruptRequested); action() } },
-                        viewport = viewport,
-                        localOcr = ocr,
-                        localOcrAllowed = { target -> localOcrAllowed(target) },
-                        onResourceReady = { publishPreviewTarget(record, it) },
-                    )
+                    taskDriver(peer, sessionOwned, currentOwner, admitOwner, ocr) { publishPreviewTarget(record, it) }
                 } ?: return null
                 record
             }
         }
         notifyChanged()
         return acquired.driver
+    }
+
+    private fun taskDriver(peer: PrivilegedChannel, sessionOwned: Boolean, currentOwner: () -> Boolean,
+                           admitOwner: ((() -> Unit) -> Boolean), ocr: MlKitLocalOcr,
+                           ready: (PrivilegedChannel) -> Unit) = BackgroundDisplay(
+        channelProvider = { peer }, installedPackage = app.packageName,
+        mayUse = { currentOwner() && !interruptRequested },
+        admitUse = { action -> admitOwner { check(!interruptRequested); action() } },
+        viewport = viewport, localOcr = ocr, localOcrAllowed = { localOcrAllowed(it) },
+        onResourceReady = ready, sessionOwned = sessionOwned,
+    )
+
+    /** Called at fresh per-app admission, with the old native ID selected only by the session registry. */
+    internal fun resumeParkedTask(taskId: Long, owner: PhoneTasks.Owner, authorizedApp: PhoneAppIdentity,
+                                  currentOwner: () -> Boolean, allowed: () -> Boolean,
+                                  admitOwner: ((() -> Unit) -> Boolean)): SessionDisplayResume {
+        val original = synchronized(this) { taskResource.cleanupCandidates().singleOrNull { it.owner.taskId == taskId } }
+            ?: return SessionDisplayResume.NOT_RESUMED
+        fun current() = currentOwner() && allowed() && !interruptRequested && channel === original.peer && mode != "off"
+        val ocr = MlKitLocalOcr.get(app)
+        lateinit var next: BackgroundTaskSlot.TaskResource<BackgroundDisplay, PrivilegedChannel>
+        synchronized(this) {
+            if (!current()) return if (original.successor != null) SessionDisplayResume.UNCONFIRMED else SessionDisplayResume.NOT_RESUMED
+            next = taskResource.prepareResume(original, owner) {
+                taskDriver(original.peer, true, currentOwner, admitOwner, ocr) {
+                    publishPreviewTarget(next, it)
+                }
+            } ?: return SessionDisplayResume.UNCONFIRMED
+        }
+        val outcome = original.driver.resumeSessionInto(next.driver, authorizedApp, ::current)
+        if (taskResource.finishResume(original, next, outcome)) {
+            if (currentOwner() && !interruptRequested) publishPreviewTarget(next, original.peer) else sealTask(owner.taskId)
+            notifyChanged()
+        } else if (outcome == SessionDisplayResume.RESUMED) return SessionDisplayResume.UNCONFIRMED
+        else if (outcome == SessionDisplayResume.NOT_RESUMED) next.driver.seal()
+        return outcome
     }
 
     /** Only the UI's parked-record arbitration calls this path. No new peer/driver is created. */

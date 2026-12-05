@@ -236,6 +236,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     private val sessions = PhoneTaskSessions(SystemClock::elapsedRealtime, taskIds::incrementAndGet, ::createSessionCore, tasks, core, ::emitStatus,
         { task -> if (task.sessionId != null) onSessionTask(task.tasks, task.tasks.snapshot()) },
         settleResources = { taskId -> background.endTask(taskId) },
+        parkScreen = { taskId -> background.parkSessionTask(taskId) },
         dispatchCleanup = { action ->
             if (Looper.myLooper() == Looper.getMainLooper()) cleanupIo.execute(action) else action()
         },
@@ -1228,7 +1229,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         }
         if (screen != PhoneScreen.BACKGROUND) return PhoneRegistry.mainDriver
         return runCatching {
-            background.driverForTask(owner, { task.isCurrent(owner) }) { commit ->
+            val sessionOwned = sessions.task(owner.taskId)?.let { it.tasks === task && it.sessionId != null } == true
+            background.driverForTask(owner, sessionOwned, { task.isCurrent(owner) }) { commit ->
                 task.runIfCurrent(owner, commit)
             }
         }.getOrNull()
