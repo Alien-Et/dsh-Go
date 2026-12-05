@@ -35,6 +35,7 @@ class PhoneCorePromptOwnerTest {
     private var deferStatus = false
     private val queuedStatuses = mutableListOf<() -> Unit>()
     private var lookup: () -> Unit = {}
+    private var notificationPackage: AppEntry? = null
     private var beforeResolve: () -> Unit = {}
     private var freshTarget: Either<String, SystemTarget> = Either.Right(SystemTarget.Known(AppEntry("Example", PhoneAppIdentity("example.app", 10123))))
     private var prepareSystem: () -> Unit = {}
@@ -81,6 +82,7 @@ class PhoneCorePromptOwnerTest {
         override fun system() = object : SystemApi {
             override fun apps(): List<AppEntry> { lookup(); return listOf(AppEntry("Example", PhoneAppIdentity("example.app", 10123))) }
             override fun isInstalled(pkg: String) = true
+            override fun notificationSettingsPackage(pkg: String) = notificationPackage?.takeIf { it.packageName == pkg }
             override fun prepareLaunch(app: AppEntry): Either<String, SystemLaunch> {
                 beforeResolve()
                 return when (val resolved = freshTarget) {
@@ -1122,6 +1124,16 @@ class PhoneCorePromptOwnerTest {
         assertFalse(openUrl().isError)
         assertEquals(2, asked)
         assertEquals(1, urls)
+    }
+
+    @Test fun notificationSettingsKeepTheExactPackageWhenAnotherLaunchableAppMatchesItsName() {
+        val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
+        fun prepare(query: String) = core.prepareCall(PhoneToolCatalog.INTENT,
+            mapOf("kind" to "settings", "page" to "app_notifications", "app" to query), owner)
+        notificationPackage = AppEntry("com.vendor.example", PhoneAppIdentity("com.vendor.example", 10234))
+        assertEquals(notificationPackage, (prepare("com.vendor.example") as Either.Right).value.requestedApp)
+        assertTrue(prepare("com.missing.example") is Either.Left)
+        assertEquals("example.app", (prepare("Exam") as Either.Right).value.requestedApp?.packageName)
     }
 
     @Test fun refreshedMainHandlerIsCheckedBeforeDispatch() {
