@@ -449,7 +449,7 @@ internal class PhoneInterpreter(
                 val satisfiedExpect = publishedCondition(step.expect)
                 results[results.lastIndex] = results.last().copy(
                     packageAfter = afterFrame?.snapshot?.packageName,
-                    pageFeaturesInPackage = PhoneSkillPageKnowledge.attributable(afterFrame, satisfiedExpect, postconditions),
+                    pageCandidateOwners = PhoneSkillPageKnowledge.candidateOwners(afterFrame, satisfiedExpect, postconditions),
                     verifiedRecoveryRows = verificationOnly && afterFrame != null &&
                         listOfNotNull(step.expect, (action as? PlanAction.Wait)?.until)
                             .filter { it is PlanCondition.Exists || it is PlanCondition.Gone }
