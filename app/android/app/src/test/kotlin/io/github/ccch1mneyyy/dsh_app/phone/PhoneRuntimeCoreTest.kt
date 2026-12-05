@@ -362,6 +362,11 @@ class PhoneRuntimeCoreTest {
                 return ActionResult(true, "opened", snapshot, backgroundOpenConfirmed = true)
             }
             override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?): CollectResult {
+                val supplied = waiting.current()?.request?.nativeReference
+                val reference = supplied as? NativeFixture
+                if (supplied != null && (reference == null || reference.issuer !== this || reference.screenId != screenId))
+                    return CollectResult(emptyList(), 0, "reference not issued for screen", null,
+                        rejection = CollectRejection.INVALID_TARGET)
                 collectRequests += Triple(listElementId, maxPages, until)
                 val items = collectItems
                 val deadlineReached = collectDeadlineReached
@@ -369,7 +374,6 @@ class PhoneRuntimeCoreTest {
                 collectPackage?.let { packageName = it }
                 beforeCollectScreen()
                 val snapshot = publish().copy(secure = secureCollect, hidden = hiddenCollect)
-                val reference = waiting.current()?.request?.nativeReference as? NativeFixture
                 if (reference != null) {
                     val original = reference.frame.formatted.element(listElementId)
                     val current = checkNotNull(nativeFrames[snapshot.id]).second
@@ -4245,6 +4249,34 @@ class PhoneRuntimeCoreTest {
                 assertEquals(kind, kind == "own", result.ok)
                 assertEquals(kind, if (kind == "own") 1 else 0, consumer.nativeSelections.size)
                 assertEquals(kind, if (kind == "own") 1 else 0, f.actions.size)
+            }
+        }
+    }
+
+    @Test fun collectionFixtureRequiresTheOriginalDriverAndScreen() {
+        for (kind in listOf("own", "wrong-id", "other-driver", "other-route", "unknown-reference")) Fixture().use { f ->
+            Fixture().use { other ->
+                val consumer = f.main
+                val issuer = when (kind) {
+                    "other-driver" -> other.main
+                    "other-route" -> f.background
+                    else -> consumer
+                }
+                consumer.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                    scrollable = true, bounds = bounds, children = listOf(button("Row"))))
+                issuer.nodes = consumer.nodes
+                val shown = consumer.observe(false, false)
+                val issued = if (issuer === consumer) shown else issuer.observe(false, false)
+                assertTrue(issuer.commitReturnedObservation(issued.id))
+                val reference = if (kind == "unknown-reference") object : NativeReference { override val screenId = shown.id }
+                    else checkNotNull(issuer.nativeReference(issued.id) { true })
+                val requested = if (kind == "wrong-id") consumer.observe(false, false).id else shown.id
+                val result = consumer.withRuntimeWait(RuntimeWait({ 100L }, nativeReference = reference)) {
+                    consumer.collect(requested, 1, 1, null)
+                }.value
+                assertEquals(kind, if (kind == "own") null else CollectRejection.INVALID_TARGET, result.rejection)
+                assertEquals(kind, if (kind == "own") 1 else 0, result.pages)
+                assertEquals(kind, kind == "own", result.items.isNotEmpty())
             }
         }
     }

@@ -122,11 +122,12 @@ class PhoneInterpreterTest {
                     }
                     else -> return RuntimeDispatch(PlanOutcome.NOT_FOUND, current)
                 }
-                val canonical = PhoneSelector.resolve(PlanSelector.Id(current.snapshot.id, actual.id),
-                    current.formatted, current.snapshot.id) as SelectorResolution.Found
+                val canonical = if (current.complete && current.targetComplete && current.formatted.hidden == 0)
+                    PhoneSelector.resolve(PlanSelector.Id(current.snapshot.id, actual.id),
+                        current.formatted, current.snapshot.id) as? SelectorResolution.Found else null
                 wait.onDispatchTargetObserved?.invoke(TargetInfo(frame!!.snapshot.id, actual.id, actual.role,
                     actual.label, actual.packageName, null, actual.password, actual.secret, actual.editable,
-                    selectorResolved = canonical.resolved, selectorResolvedRecordable = canonical.recordable,
+                    selectorResolved = canonical?.resolved, selectorResolvedRecordable = canonical?.recordable,
                     selectorReadPackages = setOfNotNull(current.snapshot.packageName)))
             }
             actions += action
@@ -929,6 +930,32 @@ class PhoneInterpreterTest {
         assertTrue(result.steps.all { it.completed })
         assertEquals("finish", result.steps.last().resolved!!.text)
         assertEquals(done.snapshot.text, result.screen)
+    }
+
+    @Test fun fixtureOnlyAttestsANativeSelectorFromACompleteVisibleFrame() {
+        val source = frame()
+        for (coverage in listOf("complete", "partial", "missing-window", "clipped")) {
+            val fresh = frame("s2")
+            val host = Host(source)
+            host.current = when (coverage) {
+                "partial" -> fresh.copy(complete = false)
+                "missing-window" -> fresh.copy(targetComplete = false)
+                "clipped" -> fresh.copy(formatted = fresh.formatted.let {
+                    FormattedScreen(it.text, it.elements, it.textNodes, it.poorTree, it.keys, hidden = 1)
+                })
+                else -> fresh
+            }
+            val row = source.formatted.elements.single()
+            val action = PlanAction.Tap(PlanSelector.Id(source.snapshot.id, row.id))
+            var reported: TargetInfo? = null
+            val wait = RuntimeWait({ 100L }, nativeReference = host.nativeReference(source.snapshot.id),
+                onDispatchTargetObserved = { reported = it })
+            host.dispatch(action, source, row, wait)
+            assertEquals(coverage, 1, host.actions.size)
+            val observed = checkNotNull(reported)
+            assertEquals(coverage, coverage == "complete", observed.selectorResolved != null)
+            if (coverage != "complete") assertNull(coverage, observed.selectorResolvedRecordable)
+        }
     }
 
     @Test fun anIncompleteReturnedFrameCannotShiftAnIndexedTargetToAnotherRow() {
