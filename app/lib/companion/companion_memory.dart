@@ -347,6 +347,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
     if (invalidated) changed();
   }
 
+  Future<void>? get cancelledWorkDrain => _worker?.cancellationDrain;
+
   void cancelWork() => _worker?.cancel();
 
   /// Chat usage and explicit task commands can finish after leaving the
