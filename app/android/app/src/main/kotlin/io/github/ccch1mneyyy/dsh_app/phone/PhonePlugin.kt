@@ -45,7 +45,10 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     private var previewSink: EventChannel.EventSink? = null
     private val previewLifecycle = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityPaused(host: Activity) {
-            if (activity?.activity === host) control.preview.removeConsumer(previewOwner)
+            if (activity?.activity === host) {
+                localHandoffs.invalidate()
+                control.preview.removeConsumer(previewOwner)
+            }
         }
         override fun onActivityResumed(host: Activity) {
             if (activity?.activity === host) attachPreviewConsumer()
@@ -67,6 +70,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-plugin").apply { isDaemon = true } }
     private val controlIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-control").apply { isDaemon = true } }
     @Volatile private var promptOwner = Any()
+    private val localHandoffs = PhoneUiHandoffs({ controlIo.execute(it) }, { main.post(it) })
     @Volatile private var attached = false
     @Volatile private var skillClient: PhoneSkillDrafts.Client? = null
     private class SkillInspection(val client: PhoneSkillDrafts.Client, val epoch: Long,
@@ -117,6 +121,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         control.stopSelfChecks(promptOwner)
         attached = false
+        localHandoffs.invalidate()
         control.operatorBridge.detach(operatorClient)
         operatorChannel.setMethodCallHandler(null)
         companion.detach()
@@ -154,6 +159,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = onAttachedToActivity(binding)
 
     override fun onDetachedFromActivity() {
+        localHandoffs.invalidate()
         control.traceSelfCheck.stop(promptOwner)
         control.preview.removeConsumer(previewOwner)
         activity?.removeOnNewIntentListener(this)
@@ -404,6 +410,16 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
             // l10n:keep agent stop reason
             "stopTask" -> result.success(if (call.hasArgument("taskId") && taskId(call) == null) false
                 else control.stopTask("用户在 App 里停止", taskId(call)))
+            "takeOverBackgroundTask" -> {
+                val owner = promptOwner
+                val host = activity?.activity
+                localHandoffs.request(taskId(call), {
+                    attached && promptOwner === owner && host != null &&
+                        activity?.activity === host && AppVisibility.isResumed(host)
+                }, control::localUserHandoff) { response ->
+                    response.fold({ result.success(it) }, { result.error("phone_failed", it.message, null) })
+                }
+            }
             "retryTaskCleanup" -> async(result) { taskId(call)?.let(control::retryTaskCleanup) == true }
             "resumeTask" -> result.success(taskId(call)?.let(control::resumeTask) == true)
             "pauseTask" -> result.success(taskId(call)?.let { control.pauseTask(it, call.argument<Boolean>("paused") == true) } == true)
