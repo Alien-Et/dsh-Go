@@ -2,8 +2,9 @@ package io.github.ccch1mneyyy.dsh_app.phone.background
 
 /** Select an existing task using only observations of the owned display. */
 internal sealed interface BackgroundOpenTasks {
-    data class Row(val id: Int, val display: Int, val basePackage: String?, val topPackage: String?, val uid: Int?)
-    data class Found(val id: Int, val inFront: Boolean) : BackgroundOpenTasks
+    data class Row(val id: Int, val display: Int, val basePackage: String?, val topPackage: String?, val uid: Int?,
+                   val focused: Boolean, val visible: Boolean, val token: Any?)
+    data class Found(val id: Int, val inFront: Boolean, val token: Any) : BackgroundOpenTasks
     data object Absent : BackgroundOpenTasks
     data object Unconfirmed : BackgroundOpenTasks
     data object IdentityChanged : BackgroundOpenTasks
@@ -21,7 +22,8 @@ internal sealed interface BackgroundOpenTasks {
                 if (row.basePackage != pkg && row.topPackage != pkg) continue
                 if (row.basePackage != pkg || row.topPackage != pkg || row.uid != uid)
                     return IdentityChanged
-                if (selected == null) selected = Found(row.id, i == 0)
+                if (row.token == null) return Unconfirmed
+                if (selected == null) selected = Found(row.id, i == 0 && row.focused && row.visible, row.token)
             }
             if (remaining.isNotEmpty()) return Unconfirmed
             return selected ?: Absent

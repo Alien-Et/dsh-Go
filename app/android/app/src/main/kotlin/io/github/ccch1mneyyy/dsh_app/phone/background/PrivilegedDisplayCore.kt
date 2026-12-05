@@ -852,6 +852,7 @@ class PrivilegedDisplayCore internal constructor(
         // Resolve the installation in the launch context's user, independently of the caller's saved UID.
         val uid = activity?.applicationInfo?.uid ?: runCatching { pm.getApplicationInfo(pkg, 0).uid }.getOrNull()
             ?: throw Fault(if (intent == null) "notLaunchable" else "launchUnconfirmed")
+        if (uid < 0) throw Fault("launchUnconfirmed")
         if (expected != null && !TargetIdentity.matches(expected, pkg, uid)) throw Fault("targetIdentityChanged")
         return OpenTarget(intent, uid)
     }
@@ -950,10 +951,14 @@ class PrivilegedDisplayCore internal constructor(
             if (rows.size != users.size) throw Fault("launchUnconfirmed")
             val displayField = taskDisplayIdField ?: throw Fault("launchUnconfirmed")
             val targetUser = android.os.UserHandle::class.java.getMethod("getUserId", integer).invoke(null, uid) as Int
+            val taskType = ActivityManager.RunningTaskInfo::class.java
+            val focused = taskType.getField("isFocused")
+            val visible = taskType.getField("isVisible")
+            val token = taskType.getField("token")
             val tasks = rows.map { value ->
                 val task = value as? ActivityManager.RunningTaskInfo ?: throw Fault("launchUnconfirmed")
                 BackgroundOpenTasks.Row(task.taskId, displayField.getInt(task), task.baseActivity?.packageName,
-                    task.topActivity?.packageName, taskUid(task))
+                    task.topActivity?.packageName, taskUid(task), focused.getBoolean(task), visible.getBoolean(task), token.get(task))
             }
             return when (val result = BackgroundOpenTasks.select(displayId, pkg, uid, targetUser, users, tasks)) {
                 is BackgroundOpenTasks.Found -> result
@@ -976,14 +981,22 @@ class PrivilegedDisplayCore internal constructor(
         val existing = existingOpenTask(id, pkg, target.uid)
         if (existing != null) {
             val current = existingOpenTask(id, pkg, target.uid)
-            if (current?.id != existing.id) throw Fault("targetIdentityChanged")
+            if (current?.id != existing.id || current.token != existing.token) throw Fault("targetIdentityChanged")
+            resolveLaunch(pkg, PhoneAppIdentity(pkg, target.uid))
             actionDeadline?.check()
             if (!current.inFront) {
                 actionDeadline?.beforeAction()
                 try { activities.moveTaskToFront(current.id, 0) }
                 catch (_: SecurityException) { throw Fault("launchDenied") }
-                val shown = existingOpenTask(id, pkg, target.uid)
-                if (shown?.id != current.id || !shown.inFront) throw Fault("launchUnconfirmed")
+                val until = SystemClock.uptimeMillis() + 4000
+                while (true) {
+                    actionDeadline?.check()
+                    val shown = existingOpenTask(id, pkg, target.uid)
+                    if (shown?.id != current.id || shown.token != current.token) throw Fault("launchUnconfirmed")
+                    if (shown.inFront) break
+                    if (SystemClock.uptimeMillis() >= until) throw Fault("launchUnconfirmed")
+                    sleepChecked(120)
+                }
             }
             return
         }
@@ -1000,6 +1013,7 @@ class PrivilegedDisplayCore internal constructor(
             )
             val launchOptions = options.toBundle()
             if (existingOpenTask(id, pkg, target.uid) != null) throw Fault("launchUnconfirmed")
+            resolveLaunch(pkg, PhoneAppIdentity(pkg, target.uid))
             actionDeadline?.beforeAction()
             pending.send(privileged, 0, null, null, null, null, launchOptions)
         } catch (_: SecurityException) { throw Fault("launchDenied") }
