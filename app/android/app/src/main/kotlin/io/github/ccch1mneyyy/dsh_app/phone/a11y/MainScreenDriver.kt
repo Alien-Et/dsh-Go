@@ -1040,11 +1040,10 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             var read = 0
             var misses = 0
             var direction = if (el.horizontal) PhoneAction.Direction.RIGHT else PhoneAction.Direction.DOWN
-            var lastBounds = el.bounds
             var pending: Capture? = null
             val request = callScope?.request
             var needsBaseline = request?.onBeforeDispatch != null || request?.onExistingDispatchCapture != null
-            var targetMatched = false
+            var follower: ScreenFormat.ListFollower? = null
             try { while (true) {
                 if (cancelled(gen) || !allowed()) { stop = "本任务已暂停或停止"; break } // l10n:keep agent result
                 val waitScope = runtimeWaits.current()
@@ -1065,10 +1064,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         break
                     }
                     var initialTarget: SelectedTarget? = null
-                    val list = if (!targetMatched) {
+                    val indexed = ScreenFormat.index(cap.windows)
+                    val complete = cap.targetComplete && runtimeComplete(cap)
+                    val list = if (follower == null) {
                         // The first required read also verifies the original native container.
                         // Area overlap is only useful for following that container after a scroll.
-                        val matched = selectTarget(cap, el, scrollToList = true)
+                        val matched = selectTarget(cap, el, scrollToList = true, indexed = indexed)
                         val chosen = (matched as? DispatchTargetMatch.Result.Found)?.target
                             ?.takeIf { it.element.kind == ElementKind.LIST }
                         if (chosen == null) {
@@ -1082,17 +1083,17 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         }
                         el = chosen.element
                         direction = if (el.horizontal) PhoneAction.Direction.RIGHT else PhoneAction.Direction.DOWN
-                        targetMatched = true
+                        follower = ScreenFormat.ListFollower(chosen.indexed, indexed, complete)
                         initialTarget = chosen
                         chosen.indexed
-                    } else ScreenFormat.followList(ScreenFormat.index(cap.windows), el.fingerprint, lastBounds)
+                    } else follower.follow(indexed, complete)
                     if (list == null) {
                         stop = if (cap.truncated || cap.partial) {
                             // l10n:keep agent screen result
                             "页面只读了一部分，无法确认列表是否到底"
                         } else {
                             // l10n:keep agent screen result
-                            "列表不见了（界面变了）"
+                            "无法确认仍是原列表（界面变了）"
                         }
                         break
                     }
@@ -1120,7 +1121,6 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         stop = "列表没有可读条目，无法确认是否到底"
                         break
                     }
-                    lastBounds = list.bounds
                     // l10n:keep agent screen result
                     if (page.found) { stop = "找到了「$wanted」"; break }
                     // l10n:keep agent screen result
@@ -1219,8 +1219,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     }
 
     /** Literal actions use the real selector grammar on this capture; numbered actions retain identity. */
-    private fun selectTarget(cap: Capture, previous: ScreenElement, scrollToList: Boolean = false): DispatchTargetMatch.Result<SelectedTarget> {
-        val indexed = ScreenFormat.index(cap.windows)
+    private fun selectTarget(cap: Capture, previous: ScreenElement, scrollToList: Boolean = false,
+                             indexed: List<IndexedElement> = ScreenFormat.index(cap.windows)): DispatchTargetMatch.Result<SelectedTarget> {
         val literal = runtimeWaits.current()?.request?.dispatchSelector
         if (literal != null) {
             val frame = runtimeCapture(cap, observation(cap))
