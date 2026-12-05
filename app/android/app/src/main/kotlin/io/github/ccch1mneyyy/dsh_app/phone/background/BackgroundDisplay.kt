@@ -314,7 +314,7 @@ class BackgroundDisplay internal constructor(
 
     private fun observeFrame(detail: Boolean, image: Boolean, requestLocalText: Boolean, automaticImage: Boolean = false,
                              referenceTarget: PhoneAppIdentity? = null, nativeRequest: Map<String, Any?>? = null,
-                             checkDeadline: Boolean = false): ScreenSnapshot {
+                             checkRead: ((PhoneAppIdentity) -> Unit)? = null): ScreenSnapshot {
         coordinateImage.clear()
         val started = SystemClock.uptimeMillis()
         val ocrEpoch = if (requestLocalText) localOcr?.enabledEpoch() else null
@@ -332,7 +332,7 @@ class BackgroundDisplay internal constructor(
             nativeRequest?.let { targetFields(this, it) }
         }
         val response = try {
-            if (checkDeadline) observeWithinBudget(request)
+            if (checkRead != null) observeWithinBudget(request) { checkRead(target) }
             else resourceIo.call { OwnerScopeProtocol.execute(channel(), ownerToken, request) }
         } catch (e: Exception) {
             clearSnapshot()
@@ -473,11 +473,7 @@ class BackgroundDisplay internal constructor(
         val previous = collecting.get()
         collecting.set(true)
         val result = try { collectPages(screenId, listElementId, maxPages, until, allowed, canRead) }
-        catch (error: ParentReadDeadline) {
-            if (!parentReadStopped()) throw error
-            return CollectResult(emptyList(), 0, Reasons.of("deadlineReached", null, actionAttempted = false),
-                null, deadlineReached = true)
-        } finally { if (previous == null) collecting.remove() else collecting.set(previous) }
+        finally { if (previous == null) collecting.remove() else collecting.set(previous) }
         val scope = runtimeWaits.current()
         if (previous == true || scope?.request?.condition == null || !allowed() ||
             result.stopReason !in setOf("listEnd", "pageLimit", "untilMatched")) return result
@@ -494,17 +490,28 @@ class BackgroundDisplay internal constructor(
         val reference = runtimeWaits.current()?.request?.nativeReference
         val activeAllowed = { allowed() && referenceAllowed(reference) }
         val scope = runtimeWaits.current()
+        val checkRead = scope?.request?.deadlineElapsedMs?.let {
+            { target: PhoneAppIdentity ->
+                if (!canRead(target.packageName)) throw BackgroundCollect.ReadStopped(
+                    "本页内容不允许读取", CollectRejection.READ_REFUSED) // l10n:keep agent collect result
+                if (!activeAllowed()) throw BackgroundCollect.ReadStopped(PhoneTasks.STOPPED_MESSAGE)
+            }
+        }
         var firstRead = true
         return BackgroundCollect.collect(original.target, original.elements, listElementId, maxPages, until,
             activeAllowed, canRead,
             observe = { fields ->
                 // A condition's pre-dispatch baseline used detail before; reuse that one read.
                 val first = firstRead
-                val detail = first && scope?.request?.onBeforeDispatch != null
+                val detail = first && (maxPages <= 1 || scope?.request?.onBeforeDispatch != null)
                 firstRead = false
-                val snapshot = observeFrame(detail, false, false,
-                    referenceTarget = original.target.takeIf { first }, nativeRequest = fields,
-                    checkDeadline = detail && scope?.request?.deadlineElapsedMs != null)
+                val snapshot = try {
+                    observeFrame(detail, false, false, referenceTarget = original.target.takeIf { first },
+                        nativeRequest = fields, checkRead = checkRead)
+                } catch (error: ParentReadDeadline) {
+                    if (!parentReadStopped(scope)) throw error
+                    throw BackgroundCollect.ReadStopped(Reasons.of("deadlineReached"), deadline = true)
+                }
                 val observed = checkNotNull(latest?.takeIf { it.id == snapshot.id })
                 BackgroundCollect.Page(snapshot, observed.elements, checkNotNull(observed.response)::get)
             },
@@ -1285,10 +1292,10 @@ class BackgroundDisplay internal constructor(
     }
 
     /** Freeze a parent deadline only at an existing budget check, never in a later catch. */
-    private fun runtimeRemaining(scope: RuntimeDriverWait.Scope, caller: Thread): Long {
+    private fun runtimeRemaining(scope: RuntimeDriverWait.Scope, caller: Thread, checkAbsolute: Boolean = false): Long {
         val remaining = scope.request.remainingMs()
         val deadline = scope.request.deadlineElapsedMs
-        if (remaining <= 0 && deadline != null && scope.stop == null && !caller.isInterrupted &&
+        if ((remaining <= 0 || checkAbsolute) && deadline != null && scope.stop == null && !caller.isInterrupted &&
             mayUse() && !resourceIo.previewClosed() && elapsedRealtime() >= deadline &&
             !caller.isInterrupted && mayUse() && !resourceIo.previewClosed()) scope.recordStop(parentReadDeadlineStop)
         return remaining
@@ -1314,12 +1321,12 @@ class BackgroundDisplay internal constructor(
         }
     }
 
-    private fun observeWithinBudget(request: Bundle): Bundle? {
+    private fun observeWithinBudget(request: Bundle, checkRead: (() -> Unit)? = null): Bundle? {
         val caller = Thread.currentThread()
         val scope = runtimeWaits.current()
         val requestScope = scope?.request
         var deniedActive: Boolean? = null
-        fun active() = !caller.isInterrupted && scope?.let { runtimeRemaining(it, caller) }?.let { it > 0 } != false &&
+        fun active() = !caller.isInterrupted && scope?.let { runtimeRemaining(it, caller, checkAbsolute = checkRead != null) }?.let { it > 0 } != false &&
             scope?.stop !== parentReadDeadlineStop
         fun allowed(): Boolean {
             val running = active()
@@ -1327,8 +1334,12 @@ class BackgroundDisplay internal constructor(
             if (!allowed && deniedActive == null) deniedActive = running
             return allowed
         }
-        val reply = dispatch(::allowed) { OwnerScopeProtocol.execute(channel(), ownerToken, request, it) }
-            ?: if (requestScope?.deadlineElapsedMs != null) {
+        val reply = dispatch(::allowed) { beforeSend ->
+            OwnerScopeProtocol.execute(channel(), ownerToken, request) {
+                if (checkRead != null && active()) checkRead()
+                beforeSend()
+            }
+        } ?: if (requestScope?.deadlineElapsedMs != null) {
                 // The failed admission already sampled its cause. Do not classify it using a later clock.
                 if (deniedActive == false) {
                     if (parentReadStopped(scope, caller)) return null

@@ -12,6 +12,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWait
 internal object BackgroundCollect {
     data class Page(val snapshot: ScreenSnapshot, val elements: List<Element>, val value: (String) -> Any?)
 
+    class ReadStopped(val reason: String, val rejection: CollectRejection? = null, val deadline: Boolean = false) : RuntimeException(reason)
+
     /** Following-page scrolls use their new screen; the caller retains the original allowed closure. */
     fun followingWait(wait: RuntimeWait): RuntimeWait = wait.copy(nativeReference = null, dispatchSelector = null,
         allowPrivateTargets = true,
@@ -50,7 +52,9 @@ internal object BackgroundCollect {
         while (pages < limit) {
             if (!allowed()) { stop = PhoneTasks.STOPPED_MESSAGE; break }
             // Even an unusable old descriptor reads once, then refuses with this new screen.
-            val page = observe(request.takeIf { pages == 0 })
+            val page = try { observe(request.takeIf { pages == 0 }) } catch (stop: ReadStopped) {
+                return CollectResult(seen.toList(), pages, stop.reason, last, readPackages, stop.rejection, stop.deadline)
+            }
             val snapshot = page.snapshot
             last = snapshot
             val sources = snapshot.readPackages + listOfNotNull(snapshot.packageName)
@@ -97,7 +101,14 @@ internal object BackgroundCollect {
             pages++
             if (until != null && seen.any { it.contains(until) }) { stop = "untilMatched"; break }
             if (limit > 1 && seen.size == before) { stop = "listEnd"; break }
-            if (pages >= limit) { stop = "pageLimit"; break }
+            if (pages >= limit) {
+                val openList = matched != null && matched.id + elements.size == page.elements.size
+                stop = if (limit == 1 && (page.value(Proto.TREE_COMPLETE) != true || openList &&
+                        (page.value(Proto.ELEMENT_OVERFLOW) != 0 || page.value(Proto.COUNT) != page.elements.size))) {
+                    "页面只读了一部分，无法确认列表是否到底" // l10n:keep agent collect result
+                } else "pageLimit"
+                break
+            }
             val action = scroll(snapshot)
             if (!action.ok) { stop = action.message; deadlineReached = action.deadlineReached; break }
         }
