@@ -577,7 +577,8 @@ class PrivilegedDisplayCore internal constructor(
                 if (match == null) null else {
                     val focused = runCatching { readGlobalFocus() }.getOrNull()
                     val pkg = (rootTaskInfoType.getField("topActivity").get(match) as? ComponentName)?.packageName
-                    val onTop = focused?.display == Display.DEFAULT_DISPLAY && focused.task == task.id &&
+                    val onTop = handoffRootIsLeaf(match, task.id, task.user) &&
+                        focused?.display == Display.DEFAULT_DISPLAY && focused.task == task.id &&
                         rootTaskInfoType.getField("isVisible").getBoolean(match) &&
                         rootTaskInfoType.getField("isFocused").getBoolean(match)
                     BackgroundTaskHandoff(HandoffMoveState.MOVED, pkg?.takeIf { onTop && it == task.packageName })
@@ -595,10 +596,18 @@ class PrivilegedDisplayCore internal constructor(
         val task = rootTaskInfoType.getField("taskId").getInt(row)
         val user = rootTaskInfoType.getField("userId").getInt(row)
         val pkg = (rootTaskInfoType.getField("topActivity").get(row) as? ComponentName)?.packageName
-        if (task < 0 || user < 0 || pkg == null || !PACKAGE.matches(pkg)) return null
+        if (task < 0 || user < 0 || pkg == null || !PACKAGE.matches(pkg) ||
+            !handoffRootIsLeaf(row, task, user)) return null
         // WindowContainerToken equality uses the actual Binder identity, including across queries.
         val token = rootTaskInfoType.getField("token").get(row) ?: return null
         return OwnedTaskHandoff.Root(task, user, pkg, token)
+    }
+
+    /** Moving a group root would take its other applications or profiles to the main display too. */
+    private fun handoffRootIsLeaf(row: Any, task: Int, user: Int): Boolean {
+        val ids = rootTaskInfoType.getField("childTaskIds").get(row) as? IntArray
+        val users = rootTaskInfoType.getField("childTaskUserIds").get(row) as? IntArray
+        return OwnedTaskHandoff.isSingleLeaf(task, user, ids, users)
     }
 
     private fun readMainVector(): List<SelfCheckMainSamples.Task>? {

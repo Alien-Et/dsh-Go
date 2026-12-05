@@ -11,6 +11,11 @@ internal data class BackgroundTaskHandoff(val state: HandoffMoveState, val packa
 /** One user handoff per owner, serialized by the existing privileged core lock. */
 internal class OwnedTaskHandoff {
     data class Root(val id: Int, val user: Int, val packageName: String, val token: Any)
+    companion object {
+        fun isSingleLeaf(task: Int, user: Int, childIds: IntArray?, childUsers: IntArray?): Boolean =
+            childIds?.singleOrNull() == task && childUsers?.singleOrNull() == user
+    }
+
     private var attempted: Root? = null
     private var refused = false
 

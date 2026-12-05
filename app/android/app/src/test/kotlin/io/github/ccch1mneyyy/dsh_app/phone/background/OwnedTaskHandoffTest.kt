@@ -7,6 +7,16 @@ class OwnedTaskHandoffTest {
     private val source = OwnedTaskHandoff.Root(7, 1, "owned.app", Any())
     private val complete = BackgroundTaskHandoff(HandoffMoveState.MOVED, source.packageName)
 
+    @Test fun onlyAHomogeneousSingleLeafRootCanBeTransferredAsAWhole() {
+        assertTrue(OwnedTaskHandoff.isSingleLeaf(7, 1, intArrayOf(7), intArrayOf(1)))
+        assertFalse(OwnedTaskHandoff.isSingleLeaf(7, 1, intArrayOf(7, 9), intArrayOf(1, 1)))
+        assertFalse(OwnedTaskHandoff.isSingleLeaf(7, 1, intArrayOf(7, 9), intArrayOf(1, 10)))
+        assertFalse(OwnedTaskHandoff.isSingleLeaf(7, 1, intArrayOf(9), intArrayOf(1)))
+        assertFalse(OwnedTaskHandoff.isSingleLeaf(7, 1, intArrayOf(7), intArrayOf(10)))
+        assertFalse(OwnedTaskHandoff.isSingleLeaf(7, 1, null, intArrayOf(1)))
+        assertFalse(OwnedTaskHandoff.isSingleLeaf(7, 1, intArrayOf(7), intArrayOf()))
+    }
+
     @Test fun onlyTheSameCurrentOwnerTaskCanMove() {
         for (changed in listOf(null, source.copy(id = 8), source.copy(user = 2),
             source.copy(packageName = "changed.app"), source.copy(token = Any()))) {
