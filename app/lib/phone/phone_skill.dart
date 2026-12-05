@@ -260,6 +260,7 @@ final class PhoneSkillOutcomeEvent extends PhoneSkillEvent {
 
 /// Domain failures are returned as {error, detail} by native. Transport failures use unavailable.
 class PhoneSkillException implements Exception {
-  const PhoneSkillException(this.code, this.detail);
+  const PhoneSkillException(this.code, this.detail, {this.acceptedFingerprint});
   final String code, detail;
+  final String? acceptedFingerprint;
 }

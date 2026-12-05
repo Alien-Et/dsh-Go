@@ -56,6 +56,37 @@ Map<String, Object?> _draft({String session = 'session-A'}) => {
 };
 
 void main() {
+  for (final confirmed in [false, true]) {
+    testWidgets('an explicit retry keeps the current draft edits (confirmed: $confirmed)', (tester) async {
+      await pumpPhone(tester, PhoneSkillEditPage.draft(draft: PhoneSkillDraft.fromMap(_draft())));
+      final requests = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(phoneMethods, (call) async {
+        if (call.method == 'skills.accept') {
+          requests.add(call);
+          return {'error': 'io', 'detail': 'Storage unavailable.', if (confirmed) 'acceptedFingerprint': 'version-a'};
+        }
+        throw MissingPluginException(call.method);
+      });
+      final field = find.byType(TextField).first;
+      final save = find.byKey(const ValueKey('phone-skill-save'));
+      await tester.enterText(field, 'Open the book');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect((requests.single.arguments as Map).containsKey('acceptedFingerprint'), isFalse);
+      await tester.enterText(field, 'Open the second chapter');
+      await tester.pump();
+      expect(requests, hasLength(1));
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(requests, hasLength(2));
+      final retry = requests.last.arguments as Map;
+      expect(retry['draftId'], 'd1');
+      expect(retry['edited']['entry'], 'Open the second chapter');
+      expect(retry.containsKey('acceptedFingerprint'), confirmed);
+      if (confirmed) expect(retry['acceptedFingerprint'], 'version-a');
+    });
+  }
+
   for (final field in [0, 4, -1]) {
     testWidgets('saved form sends only the edited field ($field)', (tester) async {
       final initial = _skill();
