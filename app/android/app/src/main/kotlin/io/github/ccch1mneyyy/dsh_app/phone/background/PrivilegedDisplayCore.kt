@@ -125,6 +125,7 @@ class PrivilegedDisplayCore internal constructor(
     private var releasingDisplayId: Int? = null
     private var displayCreationAttempted = false
     private var displayApiReleased = false
+    private var displayReleaseUnconfirmed = false
     private var releaseIdentityLost = false
     private var probeDisplay = false
     private var lastReleasedOwner: String? = null
@@ -301,6 +302,7 @@ class PrivilegedDisplayCore internal constructor(
         else e.javaClass.simpleName
 
     private fun dispatch(op: String?, request: Bundle, response: Bundle, actionDeadline: ActionDeadline?) {
+        if (displayReleaseUnconfirmed && op != Proto.OP_RELEASE) throw Fault("releaseUnconfirmed")
         // Only an admitted release may clear the live owner's input witness and observations.
         if (op != Proto.OP_RELEASE && (op != Proto.OP_TEXT || !request.containsKey(Proto.PENDING_SEARCH_SUBMIT)))
             clearPendingSearchSubmit()
@@ -846,9 +848,12 @@ class PrivilegedDisplayCore internal constructor(
         } catch (e: Throwable) {
             // Undo this attempt (nothing was launched on it) so it does not hold back the next
             // open. Only a handle that would not close stays, for the owner's release to settle.
-            if (runCatching { display?.release(); (reader ?: pendingReader)?.close() }.isSuccess) {
+            if (runCatching {
+                display?.let { releaseDisplayOnce(it::release) }
+                (reader ?: pendingReader)?.close()
+            }.isSuccess) {
                 display = null; reader = null; pendingReader = null
-                releasingDisplayId = null; displayCreationAttempted = false
+                releasingDisplayId = null; displayCreationAttempted = false; displayApiReleased = false
             }
             if (e is Fault || e is ActionDeadline.Reached) throw e else throw Fault("displayUnsupported")
         }
@@ -983,6 +988,15 @@ class PrivilegedDisplayCore internal constructor(
         if (readerAllocationUncertain) throw Fault("releaseUnconfirmed")
     }
 
+    private fun releaseDisplayOnce(release: () -> Unit) {
+        if (displayReleaseUnconfirmed) throw Fault("releaseUnconfirmed")
+        if (displayApiReleased) return
+        displayReleaseUnconfirmed = true
+        try { release() } catch (_: RuntimeException) { throw Fault("releaseUnconfirmed") }
+        displayApiReleased = true
+        displayReleaseUnconfirmed = false
+    }
+
     private fun releasePhysical(): Boolean {
         clearPendingSearchSubmit()
         coordinateObservation = null
@@ -997,6 +1011,8 @@ class PrivilegedDisplayCore internal constructor(
             selfCheckWindow = null
             runCatching { window.close() }
         }
+        // The platform can throw after sending the Binder request and still retain its token.
+        if (displayReleaseUnconfirmed) throw Fault("releaseUnconfirmed")
         val neverCreated = !displayCreationAttempted
         if (neverCreated && (display != null || releasingDisplayId != null || displayApiReleased))
             throw Fault("releaseUnconfirmed")
@@ -1016,8 +1032,7 @@ class PrivilegedDisplayCore internal constructor(
             val displayId = releasingDisplayId ?: throw Fault("releaseUnconfirmed")
             if (!displayApiReleased) {
                 val original = display ?: throw Fault("releaseUnconfirmed")
-                original.release()
-                displayApiReleased = true
+                releaseDisplayOnce(original::release)
             }
             closeReaders()
             val deadline = SystemClock.uptimeMillis() + 1_000
@@ -1476,6 +1491,7 @@ class PrivilegedDisplayCore internal constructor(
             if (!lock.tryLock()) return previewReply(request, busy = true)
         } else lock.lock()
         val reply = try {
+            if (enabled && displayReleaseUnconfirmed) throw Fault("releaseUnconfirmed")
             if (enabled) requireTreeReady()
             if (selfCheckOwner || targetSequence != null) throw Fault("identityChanged")
             val requestedOwner = request.getString(Proto.OWNER)

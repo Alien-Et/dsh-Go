@@ -62,4 +62,31 @@ class BackgroundReleaseIdentityTest : AndroidTestCase() {
         assertTrue(core.hasResources())
         assertFalse(preview.acceptsCandidate())
     }
+
+    fun testAnUncertainPlatformReleaseCannotBeSentAgainOrFreeTheOwner() {
+        val core = PrivilegedDisplayCore(context, PrivilegedTreeAccess(context), HostedScope("current"))
+        val send = PrivilegedDisplayCore::class.java.getDeclaredMethod("releaseDisplayOnce", Function0::class.java)
+        send.isAccessible = true
+        var calls = 0
+        val lost: () -> Unit = { calls++; throw IllegalStateException("no reply") }
+        val second: () -> Unit = { calls++ }
+        fun fails(action: () -> Unit) {
+            try {
+                send.invoke(core, action)
+                fail("expected an uncertain release")
+            } catch (_: java.lang.reflect.InvocationTargetException) {
+                // The public receipt and the number of platform calls are checked below.
+            }
+        }
+        fails(lost)
+        fails(second)
+        assertRefused(release(core, "previous", true))
+        repeat(2) {
+            val reply = release(core, "current", true)
+            assertRefused(reply)
+            assertEquals("releaseUnconfirmed", reply.getString(Proto.ERROR))
+        }
+        assertEquals(1, calls)
+        assertTrue(core.hasResources())
+    }
 }
