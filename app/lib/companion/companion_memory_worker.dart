@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:dsh_client/companion.dart';
 import 'package:dsh_client/dsh_client.dart' show DshClosedException;
 import 'package:http/http.dart' as http;
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'companion_agent_loop.dart';
 import 'companion_agent_tools.dart';
@@ -210,6 +211,7 @@ class CompanionMemoryWorker {
   Completer<void>? _cancelled;
   Completer<void>? _finished;
   CompanionAgentModelRequest? _request;
+  void Function()? _retryDrainedReceipt;
   String? _maintenanceTurn;
   int? _maintenanceControl;
 
@@ -454,6 +456,8 @@ class CompanionMemoryWorker {
     bool forceTail = false,
   }) async {
     if (busy) return CompanionMemoryWork.idle;
+    _retryDrainedReceipt?.call();
+    _retryDrainedReceipt = null;
     if (kind == 'organize' && store.mergeAgentExactDuplicates() > 0) {
       onLocalMerge?.call();
       return CompanionMemoryWork.committed;
@@ -665,10 +669,25 @@ class CompanionMemoryWorker {
         await request.drain();
       } finally {
         try {
-          if (request.notSentProven && !request.sent) {
-            store.finishRequest(id, terminal: 'not_sent');
-          } else if (!request.finalized) {
-            store.finishRequest(id, terminal: request.sent || request.uncertain ? 'cancelled' : 'not_sent');
+          final usage = request.finalized ? null : receipt;
+          final notSent = request.notSentProven && !request.sent;
+          if (!request.finalized || notSent) {
+            final terminal = notSent
+                ? 'not_sent'
+                : (usage?['terminal'] as String?) ?? (request.sent || request.uncertain ? 'cancelled' : 'not_sent');
+            void settle() {
+              if (usage != null) store.recordUsage(id, usage);
+              store.finishRequest(id, terminal: terminal);
+            }
+
+            try {
+              settle();
+            } on SqliteException {
+              // The stream has drained. A later opportunity can settle this exact
+              // receipt without interrupting a different worker on the same file.
+              _retryDrainedReceipt = settle;
+              rethrow;
+            }
           }
         } finally {
           if (identical(_request, request)) _request = null;
