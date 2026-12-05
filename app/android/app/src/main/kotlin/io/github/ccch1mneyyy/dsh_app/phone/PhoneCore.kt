@@ -1630,10 +1630,14 @@ class PhoneCore(
         return Out(text, summary = if (q == null) ui.get("phone_log_apps", "列出应用") else ui.get("phone_log_apps_filtered", "列出应用（筛选）")) // l10n:keep test default
     }
 
-    private fun resolveApp(query: String, exactPackage: Boolean = false): Either<String, AppEntry> {
-        val apps = env.system().apps()
-        val matched = if (exactPackage) apps.firstOrNull { it.packageName == query }?.let { AppMatch.Result.Found(it) }
-            ?: AppMatch.Result.NotFound else AppMatch.resolve(apps, query)
+    private fun resolveApp(query: String, exactPackage: Boolean = false, notificationSubject: Boolean = false): Either<String, AppEntry> {
+        val system = env.system()
+        val apps = system.apps()
+        val matched = when {
+            exactPackage -> apps.firstOrNull { it.packageName == query }?.let { AppMatch.Result.Found(it) } ?: AppMatch.Result.NotFound
+            notificationSubject -> AppMatch.notificationSubject(apps, query, system::notificationSettingsPackage)
+            else -> AppMatch.resolve(apps, query)
+        }
         return when (val r = matched) {
             is AppMatch.Result.Found -> Either.Right(r.app)
             is AppMatch.Result.Ambiguous -> Either.Left(
@@ -1721,7 +1725,8 @@ class PhoneCore(
                     else -> null
                 }
                 val selected = selectedApp ?: appQuery?.let { query ->
-                    when (val result = resolveApp(query)) {
+                    val notificationSubject = spec is IntentSpec.Settings && spec.page == "app_notifications"
+                    when (val result = resolveApp(query, notificationSubject = notificationSubject)) {
                         is Either.Left -> return Either.Left(Out(result.value, error = true))
                         is Either.Right -> result.value
                     }

@@ -42,6 +42,8 @@ class SysResult(val ok: Boolean, val message: String, val target: SystemTarget? 
 interface SystemApi {
     fun apps(): List<AppEntry>
     fun isInstalled(pkg: String): Boolean
+    /** A named package can have notification settings without a launcher activity. */
+    fun notificationSettingsPackage(pkg: String): AppEntry? = null
     fun prepareLaunch(app: AppEntry): Either<String, SystemLaunch>
     fun prepareUrl(url: String): Either<String, SystemLaunch>
     fun prepareIntent(spec: IntentSpec, selectedApp: AppEntry?): Either<String, SystemLaunch>
@@ -313,6 +315,17 @@ object AppMatch {
             1 -> Result.Found(partial[0])
             else -> Result.Ambiguous(partial.take(8))
         }
+    }
+
+    private val packageName = Regex("[A-Za-z][A-Za-z0-9_]*(?:[.][A-Za-z][A-Za-z0-9_]*)+|android")
+
+    internal fun notificationSubject(apps: List<AppEntry>, query: String, installed: (String) -> AppEntry?): Result {
+        val q = query.trim()
+        if (!packageName.matches(q)) return resolve(apps, q)
+        val entry = apps.firstOrNull { it.packageName == q } ?: installed(q)
+        if (entry != null) return Result.Found(entry)
+        val label = norm(q)
+        return resolve(apps.filter { norm(it.label) == label }, q)
     }
 
     fun filter(apps: List<AppEntry>, query: String?): List<AppEntry> {
