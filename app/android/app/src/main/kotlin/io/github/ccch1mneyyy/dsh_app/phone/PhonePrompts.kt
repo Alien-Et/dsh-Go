@@ -108,7 +108,8 @@ class PhonePrompts(
         if (Looper.myLooper() == Looper.getMainLooper()) return HandoffResult.UNAVAILABLE
         val taskOwner = owner ?: return HandoffResult.UNAVAILABLE
         if (!task.isCurrent(taskOwner)) return HandoffResult.UNAVAILABLE
-        val ticket = arbiter.begin(null, task, PromptContent(PromptKind.HANDOFF, labelled(sessionId, reason).take(4096), cause = cause, sessionId = sessionId),
+        val ticket = arbiter.begin(null, task, PromptContent(PromptKind.HANDOFF, labelled(sessionId, reason).take(4096), cause = cause, sessionId = sessionId,
+                takeOverTaskId = PhoneControl.peek()?.takeOverCandidate(taskOwner)),
             timeoutMs.coerceIn(1, 600_000), { enabled() && !locked() && task.isCurrent(taskOwner) }) ?: return HandoffResult.UNAVAILABLE
         schedule(ticket)
         val result = ticket.await()

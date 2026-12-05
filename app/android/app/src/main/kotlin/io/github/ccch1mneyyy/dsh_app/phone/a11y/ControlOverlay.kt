@@ -1482,7 +1482,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
             if (pendingHandoff !== pending) return
             when (reply?.get("state")) {
                 "moved" -> {
-                    val pkg = (reply["packageName"] as? String)?.takeIf { reply["foregroundConfirmed"] == true }
+                    val pkg = (reply?.get("packageName") as? String)?.takeIf { reply?.get("foregroundConfirmed") == true }
                     hint.text = if (pkg == null) AppStrings.get(service, R.string.overlay_took_over_unconfirmed)
                         else AppStrings.get(service, R.string.overlay_took_over, PhoneControl.peek()?.label(pkg) ?: pkg)
                     button.visibility = View.GONE

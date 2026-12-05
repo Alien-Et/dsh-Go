@@ -58,6 +58,8 @@ data class PromptContent(
     val host: String? = null,
     /** [PromptKind.HANDOFF] only: the hard rule behind it, named in the title. */
     val cause: HandoffCause? = null,
+    /** [PromptKind.HANDOFF] only: the task whose app is kept on the background screen and may be taken over. */
+    val takeOverTaskId: Long? = null,
 ) {
     /** Exact permitted actions. Neither engine kind can inherit native task/app waivers. */
     val choices: List<PromptChoice> get() = when (kind) {

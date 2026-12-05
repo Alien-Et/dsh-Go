@@ -917,8 +917,11 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     fun takeOverCandidate(): Long? {
         val id = liveTask()?.id ?: return null
         val owner = sessions.task(id)?.tasks?.activeOwner(id) ?: return null
-        return id.takeIf { background.ownsTask(owner) }
+        return takeOverCandidate(owner)
     }
+
+    /** [owner]'s task id while it still holds its background screen. */
+    fun takeOverCandidate(owner: PhoneTasks.Owner): Long? = owner.taskId.takeIf { background.ownsTask(owner) }
 
     fun foregroundLine(): String? = liveTask()?.let { foregroundLine(it) }
 

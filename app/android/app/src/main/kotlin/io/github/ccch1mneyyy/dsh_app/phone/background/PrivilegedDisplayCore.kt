@@ -1104,7 +1104,9 @@ class PrivilegedDisplayCore internal constructor(
         while (true) {
             val top = foregroundTask()
             if (top?.topActivity?.packageName == pkg) {
-                if (taskUid(top) != target.uid) throw Fault("targetIdentityChanged")
+                // As in requireShown, a uid that cannot be read is not compared.
+                val uid = taskUid(top)
+                if (uid != null && uid != target.uid) throw Fault("targetIdentityChanged")
                 return
             }
             if (SystemClock.uptimeMillis() >= deadline) {
