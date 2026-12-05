@@ -341,6 +341,43 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
         } finally { f.close() }
     }
 
+    fun testAQueuedSubmitRefusalKeepsOnlyTheOriginalAcceptedInputReceipt() {
+        for (inputApplied in listOf(false, true)) {
+            val f = Fixture()
+            try {
+                f.ready()
+                f.respond = { request -> f.ack(request).apply {
+                    putString(Proto.PENDING_SEARCH_SUBMIT, "original")
+                    putBoolean(Proto.SEARCH_SUBMIT_INPUT_APPLIED, inputApplied)
+                    putBoolean(Proto.ACCEPTED, inputApplied)
+                    putBundle(Proto.SEARCH_SUBMIT_TARGET, Bundle().apply {
+                        putInt(Proto.COUNT, 1)
+                        putStringArray(Proto.A_ROLE, arrayOf("输入框"))
+                        putStringArray(Proto.A_LABEL, arrayOf("field"))
+                        putIntArray(Proto.A_INDENT, intArrayOf(0))
+                        putIntArray(Proto.A_FLAGS, intArrayOf(Proto.FLAG_EDITABLE))
+                    })
+                } }
+                val result = f.display.perform(PhoneAction.Type(f.screenId, 1, "private-value", submit = true))
+                val pending = checkNotNull(result.pendingSearchSubmit)
+                var allowed = true
+                f.beforeSend = { allowed = false }
+                try {
+                    val stopped = pending.perform { allowed }
+                    assertFalse(stopped.ok)
+                    assertEquals(stopped.message, inputApplied, stopped.message.contains("已接受文字请求"))
+                    if (inputApplied) {
+                        assertFalse(stopped.stoppedBeforeWrite)
+                        assertTrue(stopped.message, stopped.message.contains("没有继续提交"))
+                    }
+                    assertFalse(stopped.message.contains("private-value"))
+                    assertFalse(pending.perform { true }.ok)
+                    assertEquals(listOf(Proto.OP_TEXT), f.operations())
+                } finally { f.beforeSend = {}; pending.close() }
+            } finally { f.close() }
+        }
+    }
+
     fun testADeadlineAfterAcceptedTextRetainsItsPartialEffectReceipt() {
         val f = Fixture()
         try {

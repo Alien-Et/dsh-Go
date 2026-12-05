@@ -972,7 +972,9 @@ class BackgroundDisplay internal constructor(
                     }
                 }
             } catch (error: Exception) { clearSnapshot(); throw error }
-                ?: return ActionResult(false, PhoneTasks.STOPPED_MESSAGE)
+                ?: return ActionResult(false, if (inputApplied)
+                    "输入框已接受文字请求，本次没有继续提交。请先核对，不要自动重复输入或提交。" // l10n:keep agent input receipt
+                    else PhoneTasks.STOPPED_MESSAGE)
             // A refusal from the second RPC cannot withdraw the first RPC's accepted text.
             if (inputApplied) reply.putBoolean(Proto.ACCEPTED, true)
             toResult(reply, app, "已在原输入框提交", textAction = true, after = after) // l10n:keep agent input receipt
