@@ -29,6 +29,71 @@ class OwnedTaskHandoffTest {
         }
     }
 
+    @Test fun retryAfterMovingTheFocusedRootCannotMoveTheRemainingRootOrCompleteItsScope() {
+        val lower = OwnedTaskHandoff.Root(111, 1, "example.lower", Any())
+        val selected = OwnedTaskHandoff.Root(222, 1, "example.selected", Any())
+        val mainApp = OwnedTaskHandoff.Root(333, 1, "example.main", Any())
+        for (hasLowerRoot in listOf(true, false)) for (loseReply in listOf(false, true)) {
+            val display = if (hasLowerRoot) mutableListOf(lower, selected) else mutableListOf(selected)
+            val main = mutableListOf(mainApp)
+            val moved = mutableListOf<OwnedTaskHandoff.Root>()
+            var selectionReads = 0
+            var readable = !loseReply
+            val scopes = OwnerScopes<OwnedTaskHandoff, String>()
+            val owner = "original"
+            fun enter(open: Boolean = false, release: Boolean = false, handoff: Boolean = false) =
+                scopes.enter(owner, open, false, release, handoff, ::OwnedTaskHandoff)
+            fun acquired(entry: OwnerScopes.Entry<OwnedTaskHandoff, String>) =
+                (entry as OwnerScopes.Entry.Acquired).record
+            scopes.leave(acquired(enter(open = true)))
+            fun handoff(): BackgroundTaskHandoff {
+                val record = acquired(enter(handoff = true))
+                return try {
+                    record.core.transfer({
+                        selectionReads++
+                        display.lastOrNull()
+                    }, { root ->
+                        check(display.remove(root))
+                        main += root
+                        moved += root
+                        if (loseReply) error("platform reply lost after move")
+                        true
+                    }, { original ->
+                        main.last().takeIf { readable && it == original }?.let {
+                            BackgroundTaskHandoff(HandoffMoveState.MOVED, it.packageName)
+                        }
+                    })
+                } finally {
+                    scopes.leave(record)
+                }
+            }
+            val first = handoff()
+            assertEquals(if (loseReply) HandoffMoveState.UNCONFIRMED else HandoffMoveState.MOVED, first.state)
+            assertEquals(if (loseReply) null else selected.packageName, first.packageName)
+            val readsBeforeRetry = selectionReads
+            readable = true
+            assertEquals(BackgroundTaskHandoff(HandoffMoveState.MOVED, selected.packageName), handoff())
+            assertEquals(readsBeforeRetry, selectionReads)
+            assertEquals(listOf(selected), moved)
+            assertEquals(listOf(mainApp, selected), main)
+            assertEquals(if (hasLowerRoot) listOf(lower) else emptyList(), display)
+            assertEquals("scopeBusy", scopes.enterGlobal()) // Moving the selected task left its scope owned.
+            val release = acquired(enter(release = true))
+            // Stand in for the platform's empty-display receipt, independent of the handoff receipt.
+            scopes.leave(release, if (display.isEmpty()) "released" else null)
+            if (hasLowerRoot) {
+                assertEquals("scopeBusy", scopes.enterGlobal())
+                val retry = acquired(enter(release = true))
+                assertSame(release, retry)
+                scopes.leave(retry)
+            } else {
+                assertTrue(enter(release = true) is OwnerScopes.Entry.Completed)
+                assertNull(scopes.enterGlobal())
+                scopes.leaveGlobal()
+            }
+        }
+    }
+
     @Test fun lostReplyCannotMoveTheNextTaskAndRecoveryOnlyReadsTheBoundIdentity() {
         val handoff = OwnedTaskHandoff()
         var moves = 0
