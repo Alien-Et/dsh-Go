@@ -71,14 +71,18 @@ List<PhoneEngineAttempt>? phoneEngineAttempts(PhoneTrace trace, Iterable<Session
     if (id == null || id.isEmpty || nativeCalls.containsKey(id)) return null;
     nativeCalls[id] = call;
   }
-  final engineCalls = run.whereType<ToolCallEvent>().where((event) => event.turn == turn).toList();
-  for (final entry in nativeCalls.entries) {
-    final matches = engineCalls.where((event) => event.callId == entry.key).toList();
-    if (matches.length != 1 || matches.single.name != 'mcp__phone__${entry.value.tool}') return null;
+  final matched = <String>{};
+  for (final event in run.whereType<ToolCallEvent>().where((event) => event.turn == turn)) {
+    final id = event.callId;
+    final call = nativeCalls[id];
+    if (call == null) {
+      // Another native task in this turn would share the same engine usage.
+      if (event.name.startsWith('mcp__phone__')) return null;
+    } else if (event.name != 'mcp__phone__${call.tool}' || !matched.add(id)) {
+      return null;
+    }
   }
-  // If this turn contains more phone calls than this native task, attributing
-  // the whole turn would double-count across separate native task records.
-  if (engineCalls.where((event) => event.name.startsWith('mcp__phone__')).length != nativeCalls.length) return null;
+  if (matched.length != nativeCalls.length) return null;
 
   final attempts = <PhoneEngineAttempt>[];
   final startsByStep = <int, DateTime>{};
