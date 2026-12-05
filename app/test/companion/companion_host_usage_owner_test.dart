@@ -282,6 +282,48 @@ void main() {
     expect(fixture.store.atClose.single['output_tokens'], 3);
   });
 
+  test('two sessions sharing a request ID keep independent polling deadlines', () async {
+    final fixture = _Fixture();
+    final first = fixture.delivery('shared');
+    final second = fixture.store.rememberHostChatDelivery(
+      hostKey: _host,
+      instanceId: first['instance_id']! as String,
+      sessionId: 'another-session',
+      requestId: 'shared',
+      archiveId: first['archive_id']! as String,
+      controlRevision: first['control_revision']! as int,
+      historyAfterSeq: first['history_after_seq']! as int,
+      observedAt: fixture.now,
+    );
+    var revision = 8;
+    fixture.answer = (q) async {
+      if (q['sessionId'] == second['session_id']) return _unknown(second);
+      return _snapshot(first, state: revision == 8 ? 'running' : 'settled', revision: revision);
+    };
+    await fixture.open();
+    await fixture.pull();
+    // A delayed settled reply at revision six cannot replace revision eight.
+    revision = 6;
+    fixture.now += 15000;
+    await fixture.pull();
+    expect(fixture.store.pendingHostChatDeliveries(_host).map((r) => r['state']), unorderedEquals(['running', 'unknown']));
+    fixture.now += 14999;
+    await fixture.pull();
+    expect(fixture.queries, hasLength(3));
+    revision = 9;
+    fixture.now++;
+    await fixture.pull();
+    expect(fixture.queries, hasLength(4));
+    expect(fixture.store.pendingHostChatDeliveries(_host).single['id'], second['id']);
+    fixture.now = _at + 299999;
+    await fixture.pull();
+    expect(fixture.queries, hasLength(4));
+    fixture.now++;
+    await fixture.pull();
+    expect(fixture.queries, hasLength(5));
+    expect(fixture.queries.last['sessionId'], second['session_id']);
+  });
+
   test('one opportunity visits every pending delivery', () async {
     final fixture = _Fixture();
     final rows = {for (var i = 0; i < 5; i++) 'request-$i': fixture.delivery('request-$i')};
