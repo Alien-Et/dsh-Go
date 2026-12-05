@@ -1056,7 +1056,42 @@ class BackgroundDisplay internal constructor(
 
     override fun foregroundPackage(): String? = currentTarget?.packageName
 
-    /** False: the screen may still exist on [peer]; the caller then disconnects that channel. */
+    @Volatile private var handoffPreviouslySent = false
+
+    /** Explicit human handoff. Only the originally pinned owner/peer may answer after sealing. */
+    internal fun handoffToMain(allowed: () -> Boolean): BackgroundTaskHandoff {
+        fun withoutNewWrite(reason: String) = BackgroundTaskHandoff(
+            if (handoffPreviouslySent) HandoffMoveState.UNCONFIRMED else HandoffMoveState.NOT_MOVED, reason = reason)
+        var result = withoutNewWrite("displayUnavailable")
+        try {
+            // Shares the ordered teardown lane after closing business admission. Returning false
+            // keeps the peer and capacity pinned until a separate physical RELEASE is confirmed.
+            resourceIo.release { peer ->
+                result = withoutNewWrite("handoffCancelled")
+                if (!allowed()) return@release false
+                val reply = OwnerScopeProtocol.execute(peer, ownerToken, Bundle().apply {
+                    putString(Proto.OP, Proto.OP_HANDOFF_TO_MAIN)
+                    putString(Proto.OWNER, ownerToken)
+                }) {
+                    check(allowed()) // The original caller may be stopped while waiting for transport admission.
+                    handoffPreviouslySent = true
+                    result = BackgroundTaskHandoff(HandoffMoveState.UNCONFIRMED, reason = "handoffUnconfirmed")
+                }
+                if (reply.get(Proto.OK) == true) {
+                    val state = HandoffMoveState.entries.find { it.wire == reply.get(Proto.HANDOFF_STATE) }
+                    if (state != null) {
+                        handoffPreviouslySent = state != HandoffMoveState.NOT_MOVED
+                        result = BackgroundTaskHandoff(state,
+                            reply.getString(Proto.FG_PKG)?.takeIf { state == HandoffMoveState.MOVED && it.isNotBlank() })
+                    }
+                }
+                false
+            }
+        } catch (_: Exception) { /* Preserve uncertainty after a transport write. */ }
+        return result
+    }
+
+    /** False means that this owner's screen has not been confirmed released. */
     fun release(): Boolean {
         val acknowledged = try {
             resourceIo.release { pinned -> OwnerScopeProtocol.release(pinned, ownerToken) }
