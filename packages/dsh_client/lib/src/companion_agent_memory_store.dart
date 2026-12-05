@@ -1104,6 +1104,8 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     if (event == null || event != source['event_seq']) return false;
     // Both claims must own this exact queued revision. Another pending member
     // of either claim cannot make completed context an interrupted creation.
+    // A failed continuation can close the parent as finished with this event
+    // still pending. A successful extraction would have marked it done.
     final receipts = _db.select('''
       SELECT c.input_sha256 FROM memory_agent_calls c
       JOIN memory_agent_turns t ON t.id=c.turn_id
@@ -1111,7 +1113,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       JOIN json_each(p.event_sequences) old ON old.key=? AND old.value=?
       JOIN memory_events e ON e.seq=old.value AND e.message_id=old.key
       WHERE t.origin_kind='extract' AND t.closed=1 AND t.character_id IS NULL
-        AND t.archive_id=? AND p.state='interrupted' AND e.state='pending' AND e.source_rev=?
+        AND t.archive_id=? AND p.state IN ('interrupted','finished') AND e.state='pending' AND e.source_rev=?
         AND c.tool_name='remember' AND c.state='applied' AND c.changed_cards!='[]' AND c.target_id IS NOT NULL
     ''', [id, event, turn['archive_id'], source['source_rev']]);
     if (receipts.isEmpty) return false;
