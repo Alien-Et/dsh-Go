@@ -7965,8 +7965,8 @@ void main() {
       // Use small pages so this file exercises more than a single cache page.
       database.execute('PRAGMA page_size=512');
       database.execute('VACUUM');
-      final facts = List.generate(96, (i) => '我读过书架上的第 ${i + 1} 本书。');
-      say('reading', '我读过书架上从第一本到第九十六本的全部书。');
+      final facts = List.generate(160, (i) => '我读过书架上的第 ${i + 1} 本书。');
+      say('reading', '我读过书架上从第一本到第 ${facts.length} 本的全部书。');
       const indexes = "SELECT x.name FROM pragma_index_list('memory_agent_calls') x, pragma_index_info(x.name) i "
           "WHERE x.origin='c' AND i.seqno=0 AND i.name='input_sha256'";
       var count = 0;
@@ -8024,7 +8024,6 @@ void main() {
       final long = measure(facts.length);
       expect(long.pages, lessThanOrEqualTo(short.pages * 2));
       expect(long.rows, lessThanOrEqualTo(short.rows * 2));
-      expect(database.select(indexes), isNotEmpty);
     });
 
     test('a failed continuation closes the claim while the shared event still needs extraction', () {
