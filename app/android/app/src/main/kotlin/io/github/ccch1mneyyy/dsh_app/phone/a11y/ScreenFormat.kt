@@ -324,22 +324,28 @@ object ScreenFormat {
         return out
     }
 
-    /**
-     * The list [fingerprint] names, in a newer capture. Scrolling a list can move it (a
-     * collapsing app bar above it shrinks or grows), so besides an exact match this takes the
-     * list with the same window and identity (class, id, description) that overlaps
-     * [lastBounds] the most.
-     */
-    fun followList(elements: List<IndexedElement>, fingerprint: String, lastBounds: Box): IndexedElement? {
-        elements.firstOrNull { it.fingerprint == fingerprint }?.let { return it }
-        val parts = fingerprint.split('|', limit = 3)
-        if (parts.size < 3) return null
-        return elements.asSequence()
-            .filter { it.kind == ElementKind.LIST }
-            .filter { val p = it.fingerprint.split('|', limit = 3); p.size == 3 && p[0] == parts[0] && p[2] == parts[2] }
-            .map { it to it.bounds.intersect(lastBounds).area }
-            .filter { it.second > 0 }
-            .maxByOrNull { it.second }?.first
+    /** Follow the last verified container across collection pages, including peers hidden by the text budget. */
+    internal class ListFollower(first: IndexedElement, index: List<IndexedElement>, complete: Boolean) {
+        private var previous = first
+        private var lastComplete = complete
+        private var lastCount = index.count { it.element.packageName == first.element.packageName &&
+            it.element.dispatchIdentity == first.element.dispatchIdentity }
+
+        fun follow(index: List<IndexedElement>, complete: Boolean): IndexedElement? {
+            val source = previous.element.packageName?.takeIf { it.isNotBlank() } ?: return null
+            val identity = previous.element.dispatchIdentity ?: return null
+            // A distinct list may occupy the old bounds as the single original container moves.
+            val lists = index.filter { it.element.packageName == source && it.element.dispatchIdentity == identity }
+            val result = DispatchTargetMatch.resolve(identity, previous.bounds, lists, lastCount, lastComplete, complete,
+                identity = { it.element.dispatchIdentity }, bounds = { it.bounds },
+                exact = { it.fingerprint == previous.fingerprint })
+            val found = (result as? DispatchTargetMatch.Result.Found)?.target ?: return null
+            if (found.bounds != previous.bounds && found.bounds.intersect(previous.bounds).area <= 0) return null
+            previous = found
+            lastCount = lists.size
+            lastComplete = complete
+            return found
+        }
     }
 
     // ---- flattening -------------------------------------------------------------------------
