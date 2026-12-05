@@ -1438,7 +1438,7 @@ class PhoneChannel {
       _skill('skills.setEnabled', PhoneSkill.fromMap, {'name': name, 'on': on});
 
   Future<PhoneSkill> restoreSkill(String name, {int? expectedVersion}) => _skill('skills.restore', PhoneSkill.fromMap, {
-    'name': name, if (expectedVersion != null) 'expectedVersion': expectedVersion,
+    'name': name, 'expectedVersion': ?expectedVersion,
   });
 
   Future<PhoneSkill> removeScript(String name) => _skill('skills.removeScript', PhoneSkill.fromMap, {'name': name});
