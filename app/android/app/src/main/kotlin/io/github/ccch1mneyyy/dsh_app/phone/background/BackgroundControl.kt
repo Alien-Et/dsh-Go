@@ -29,9 +29,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
  * Admission is only: a mode other than off, Android 14+, and the selected channel connected and
  * authorized ([BackgroundPolicy.capacity]), minus real momentary occupancy. Choosing a channel
  * connects it and nothing more; real display/input failures come back from the task's own
- * operation with their error codes. A release that is not confirmed disconnects that channel:
- * screens belong to the privileged process, and the system reclaims them when it exits. Nothing
- * waits on a cleanup receipt. Method names match the `dsh/phone` channel.
+ * operation with their error codes. An unconfirmed release remains bound to its original peer
+ * until release succeeds or the peer is known to have lost its displays.
  */
 class BackgroundControl private constructor(context: Context) {
     private val app = context.applicationContext
@@ -758,6 +757,8 @@ class BackgroundControl private constructor(context: Context) {
         taskResource.cleanupCandidates().singleOrNull { it.owner.taskId == taskId }?.driver?.parkSealed() == true
     }
 
+    internal fun deadPeerOwners(): List<PhoneTasks.Owner> = taskResource.deadPeerOwners { it.resourcesGone }
+
     /** An outstanding receipt keeps the original sealed screen available for cleanup retry. */
     fun endTask(expectedTaskId: Long? = null) {
         check(releaseTaskScreens(expectedTaskId)) { "Task screen release is unconfirmed" }
@@ -772,7 +773,7 @@ class BackgroundControl private constructor(context: Context) {
             }
         }
         if (previewChanged) onPreviewChanged()
-        val released = taskResource.releaseSealed(captured) { it.release() }
+        val released = taskResource.releaseSealed(captured, { it.resourcesGone }) { it.release() }
         if (captured.isNotEmpty()) notifyChanged()
         finishInterrupt()
         return released

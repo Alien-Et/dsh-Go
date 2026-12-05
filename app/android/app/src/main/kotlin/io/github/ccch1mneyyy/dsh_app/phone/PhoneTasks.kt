@@ -208,9 +208,9 @@ class PhoneTasks(
      * registry callers must release their admission lock before listeners/UI can run. */
     internal class Change internal constructor(val snapshot: Snapshot)
 
-    internal fun stopForOwner(owner: Owner, reason: String): Change? = synchronized(lock) {
+    internal fun stopForOwner(owner: Owner, reason: String, source: StopSource = StopSource.USER): Change? = synchronized(lock) {
         if (!currentLocked(owner)) return null
-        stopLocked(reason)
+        stopLocked(reason, source = source)
     }
 
     internal fun stopForSnapshot(expected: Snapshot, reason: String): Change? = synchronized(lock) {

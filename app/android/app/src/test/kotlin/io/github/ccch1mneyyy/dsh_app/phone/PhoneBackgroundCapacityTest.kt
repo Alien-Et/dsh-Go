@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.phone
 
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundTaskSlot
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -162,6 +163,57 @@ class PhoneBackgroundCapacityTest {
             assertEquals(listOf(owner.taskId, owner.taskId), releases)
             assertNull(f.sessions.parkedDisplay(owner.taskId))
             assertEquals(0, f.sessions.backgroundHeldSlots())
+        }
+    }
+
+    @Test fun aDeadOriginalPeerFreesTheParkedSessionAndDriverSlotsTogether() {
+        val slot = BackgroundTaskSlot<String, Any>(Any())
+        val peer = Any()
+        var gone = false
+        var sends = 0
+        Fixture(park = { id -> slot.seal(id).isNotEmpty() }).use { f ->
+            f.cleanup = { id ->
+                check(slot.releaseSealed(slot.seal(id), { it === peer && gone }) { sends++; false })
+            }
+            assertFalse(f.open("A").isError)
+            val owner = checkNotNull(f.task("A").tasks.activeOwner())
+            assertNotNull(slot.acquire(owner, peer, 1, { true }) { "original" })
+            f.end("A")
+            assertTrue(f.sessions.sessionRemoved(0, "A"))
+            assertEquals(true, f.sessions.parkedDisplay(owner.taskId)?.get("cleanupFailed"))
+            assertEquals(1, f.sessions.backgroundHeldSlots())
+            assertSame(peer, slot.boundPeer)
+            assertTrue(slot.deadPeerOwners { gone }.isEmpty())
+
+            gone = true
+            val owners = slot.deadPeerOwners { it === peer && gone }
+            assertEquals(listOf(owner), owners)
+            f.sessions.backgroundPeerDied(owners.single())
+            assertEquals(1, sends)
+            assertNull(slot.boundPeer)
+            assertNull(f.sessions.parkedDisplay(owner.taskId))
+            assertEquals(0, f.sessions.backgroundHeldSlots())
+            assertFalse(f.open("B").isError)
+        }
+    }
+
+    @Test fun aDeadPeerEndsOnlyItsMatchingActiveLifetimeAsAnEnvironmentStop() {
+        Fixture().use { f ->
+            f.capacity(2)
+            assertFalse(f.open("A").isError)
+            val a = f.task("A")
+            val lost = checkNotNull(a.tasks.activeOwner())
+            assertFalse(f.open("B", f.b).isError)
+            val b = f.task("B")
+            val other = checkNotNull(b.tasks.activeOwner())
+            f.sessions.backgroundPeerDied(lost)
+            assertNull(a.tasks.activeOwner())
+            assertEquals(PhoneTasks.StopSource.ENVIRONMENT, a.tasks.snapshot().stopSource)
+            assertTrue(b.tasks.isCurrent(other))
+            assertEquals(1, f.sessions.backgroundHeldSlots())
+            f.sessions.backgroundPeerDied(lost)
+            assertTrue(b.tasks.isCurrent(other))
+            assertEquals(1, f.sessions.backgroundHeldSlots())
         }
     }
 

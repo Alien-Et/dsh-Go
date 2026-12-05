@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.phone
 
+import io.github.ccch1mneyyy.dsh_app.phone.background.Reasons
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.name
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.planWarningText
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillReplaySelections
@@ -871,6 +872,15 @@ class PhoneTaskSessions(
         }
         completeSkillScope(skill.owner, skill.draftEpoch, completion)
         skill.settled = true
+    }
+
+    internal fun backgroundPeerDied(owner: PhoneTasks.Owner) {
+        if (stopParked(owner.taskId)) return
+        val record = task(owner.taskId)
+        if (record != null && stopCommitted(record) {
+                record.tasks.stopForOwner(owner, Reasons.of("deviceUnavailable"), PhoneTasks.StopSource.ENVIRONMENT)
+            }) return
+        retryCleanup(owner.taskId)
     }
 
     /** A user retry only repeats cleanup for the original physical task; it never resumes work. */

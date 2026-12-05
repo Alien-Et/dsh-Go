@@ -49,6 +49,28 @@ class BackgroundTaskSlotTest {
         assertSame(driver, slot.find(again)?.driver)
     }
 
+    @Test fun confirmedPeerLossClearsOnlyItsSealedRecordsWithoutAnotherRelease() {
+        val slot = BackgroundTaskSlot<String, Any>(Any())
+        val peer = Any(); val replacement = Any()
+        val a = begin(task(1)); val b = begin(task(2)); val c = begin(task(3))
+        checkNotNull(slot.acquire(a, peer, 2, { true }) { "a" })
+        val sibling = checkNotNull(slot.acquire(b, peer, 2, { true }) { "b" })
+        val old = slot.seal(a.taskId)
+        var sends = 0
+        assertFalse(slot.releaseSealed(old, { false }) { sends++; false })
+        assertSame(peer, slot.boundPeer)
+        assertTrue(slot.deadPeerOwners { false }.isEmpty())
+        assertEquals(listOf(a, b), slot.deadPeerOwners { it === peer })
+        assertTrue(slot.releaseSealed(old, { it === peer }) { error("dead peer") })
+        assertTrue(slot.current(sibling))
+        assertNull(slot.acquire(c, replacement, 2, { true }) { "c" })
+        assertTrue(slot.releaseSealed(slot.seal(b.taskId), { it === peer }) { error("dead sibling") })
+        val fresh = checkNotNull(slot.acquire(c, replacement, 2, { true }) { "c" })
+        assertTrue(slot.releaseSealed(old, { it === peer }) { error("stale cleanup") })
+        assertTrue(slot.current(fresh))
+        assertEquals(1, sends)
+    }
+
     @Test fun anotherTaskOrNewLifecycleCannotDisplaceAnOccupiedResource() {
         val tasks = task(50L); val other = task(4L); val peer = Any()
         val slot = BackgroundTaskSlot<Any, Any>(Any())
