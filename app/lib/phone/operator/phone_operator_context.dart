@@ -59,6 +59,7 @@ class PhoneOperatorScreen {
   // elsewhere in the same status must still invalidate the row.
   static final _statusWords = RegExp(
     r'\border\s+no\.(?=\s*[0-9])|(未|没|否|不|失败|取消|错误|拒|驳回|无效|过期|'
+    r"\b(?:ai|are|ca|could|did|does|do|had|has|have|is|might|must|need|ought|sha|should|was|were|wo|would)n['’]t\b|"
     r'\b(?:failed|not|no|error|unsent|unpaid|unsuccessful(?:ly)?|declined|rejected|denied|invalid|expired)\b)',
     caseSensitive: false,
   );
