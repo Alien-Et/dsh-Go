@@ -171,6 +171,7 @@ class PhoneTaskSessions(
 
     private class Parked(val launch: Long, val domain: CompanionDomain?, val session: String, val taskId: Long, var lastRun: String, var lastTurnAt: Long) {
         var releasing = false
+        var closeRequested = false
         var cleanupFailed = false
     }
     // The only physical identifier here is the retired task ID, used for cleanup. No driver or grant.
@@ -996,19 +997,30 @@ class PhoneTaskSessions(
 
     private fun releaseParked(screen: Parked, idleOnly: Boolean = false, dispatch: (() -> Unit) -> Unit = dispatchCleanup): Boolean {
         synchronized(lock) {
-            if (parked[screen.taskId] !== screen || screen.releasing ||
+            if (parked[screen.taskId] !== screen ||
                 idleOnly && (screen.cleanupFailed || clock() - screen.lastTurnAt < PARK_IDLE_MS)) return false
+            if (screen.releasing) {
+                if (!idleOnly) screen.closeRequested = true
+                return false
+            }
             screen.releasing = true
         }
         dispatch {
-            val confirmed = try { settleResources(screen.taskId); true } catch (_: Exception) { false }
-            synchronized(lock) {
-                if (parked[screen.taskId] === screen) {
-                    if (confirmed) parked.remove(screen.taskId) else screen.cleanupFailed = true
-                    screen.releasing = false
-                    lock.notifyAll()
+            var idleAttempt = idleOnly
+            do {
+                val confirmed = try { settleResources(screen.taskId); true } catch (_: Exception) { false }
+                val retry = synchronized(lock) {
+                    val requested = idleAttempt && !confirmed && screen.closeRequested
+                    screen.closeRequested = false
+                    if (!requested && parked[screen.taskId] === screen) {
+                        if (confirmed) parked.remove(screen.taskId) else screen.cleanupFailed = true
+                        screen.releasing = false
+                        lock.notifyAll()
+                    }
+                    requested
                 }
-            }
+                idleAttempt = false
+            } while (retry)
             parkedCleanupChanged()
             changed()
         }
