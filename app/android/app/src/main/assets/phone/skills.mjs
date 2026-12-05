@@ -42,15 +42,17 @@ export function nativeBridge() {
     child.stdin.on('error', connection.fail);
     child.stdout.setEncoding('utf8').on('data', data => {
       if (connection.closed) return;
-      connection.buffer += data;
-      for (;;) {
-        const end = connection.buffer.indexOf('\n');
-        if ((end < 0 ? connection.buffer.length : end + 1) > 2 * 1024 * 1024) { connection.fail(); return; }
-        if (end < 0) break;
+      let start = 0;
+      while (start < data.length) {
+        const end = data.indexOf('\n', start);
+        const size = connection.buffer.length + (end < 0 ? data.length : end + 1) - start;
+        if (size > 2 * 1024 * 1024) { connection.fail(); return; }
+        if (end < 0) { connection.buffer += data.slice(start); break; }
         let response;
-        try { response = JSON.parse(connection.buffer.slice(0, end)); }
+        try { response = JSON.parse(connection.buffer + data.slice(start, end)); }
         catch { connection.fail(); return; }
-        connection.buffer = connection.buffer.slice(end + 1);
+        connection.buffer = '';
+        start = end + 1;
         if (response?.method === 'dsh-go/phone-skills/catalog-part') {
           const part = response.params, request = connection.pending.get(part?.id);
           if (request === undefined) continue;
