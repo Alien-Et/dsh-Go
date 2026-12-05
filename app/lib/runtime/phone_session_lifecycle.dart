@@ -49,8 +49,9 @@ void Function() observePhoneSessionLifecycle(
         session.isEmpty ||
         disposed ||
         !identical(mux.generation, original) ||
-        !receipt.provenance.current)
+        !receipt.provenance.current) {
       return;
+    }
     await report(expected, session, removed);
   });
   sync();
