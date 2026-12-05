@@ -489,6 +489,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       if (id != null) owner.store.finishRequest(id, terminal: 'not_sent');
       return null;
     }
+    final archiveId = owner.store.archive['id']! as String;
     final request = CompanionAgentModelRequest(id);
     final abort = DshHttpAbort();
     if (aside) {
@@ -503,6 +504,20 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     owner.retainReceipt(request.settled.future);
     var terminal = 'not_sent';
     Map<String, Object?>? pendingUsage;
+    var journaled = false;
+    void preservePendingUsage() {
+      if (journaled) return;
+      if (pendingUsage case final raw?) {
+        journaled = owner.store.deferScreenUsage(
+          archiveId: archiveId,
+          requestId: id,
+          provider: vision.selection.provider,
+          model: vision.selection.model,
+          usage: raw,
+        );
+      }
+    }
+
     void writeUsage() {
       if (pendingUsage case final raw?) {
         owner.store.recordUsage(id, raw);
@@ -539,6 +554,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
           pendingUsage = raw;
           terminal = raw['terminal'] as String? ?? terminal;
           owner.settleScreenReceipt(id, writeUsage);
+          preservePendingUsage();
           final usage = _screenImageUsage(raw, vision.selection);
           if (!_disposed) {
             _onUsage?.call(usage);
@@ -558,6 +574,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       abort.abort();
       try {
         owner.settleScreenReceipt(id, () {
+          preservePendingUsage();
           writeUsage();
           owner.store.finishRequest(id, terminal: terminal);
           cost();
