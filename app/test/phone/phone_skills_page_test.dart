@@ -3,7 +3,9 @@
 import 'dart:async';
 
 import 'package:dsh_app/phone/phone_skill.dart';
+import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/phone_skills_state.dart';
+import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/widgets/phone_skill_banner.dart';
 import 'package:dsh_app/ui/phone/phone_skill_detail_page.dart';
 import 'package:dsh_app/ui/phone/phone_skills_page.dart';
@@ -118,6 +120,30 @@ void main() {
     expect(tester.widget<Switch>(toggle).value, isFalse);
     expect(find.text('手机技能暂时用不了，稍后再试。'), findsOneWidget);
   });
+
+  for (final (host, selected) in [
+    (HostRef.local, 'prior-session'),
+    (const HostRef.ssh('lab'), 'prior-session'),
+    (const HostRef.ssh('lab'), 'session-A'),
+    (const HostRef.relay('other-device'), 'prior-session'),
+  ]) {
+    testWidgets('a native draft opens its source chat on this phone from ${host.kind} with $selected', (tester) async {
+      final native = FakePhoneNative()..drafts['d1'] = _draft();
+      await pumpPhone(tester, Builder(builder: (context) => Scaffold(body: TextButton(
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PhoneSkillsPage(drafts: true))),
+        child: const Text('Review drafts'),
+      ))), native: native, host: host);
+      final container = containerOf(tester);
+      container.read(currentSessionProvider.notifier).select(selected);
+      await tester.tap(find.text('Review drafts'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('phone-skill-draft-source')));
+      await tester.pumpAndSettle();
+      expect(find.text('Review drafts'), findsOneWidget);
+      expect(container.read(activeHostProvider), HostRef.local);
+      expect(container.read(currentSessionProvider), 'session-A');
+    });
+  }
 
   testWidgets('待确认: 收下 accepts the draft natively', (tester) async {
     final native = FakePhoneNative()
