@@ -1475,7 +1475,7 @@ class PrivilegedDisplayCore internal constructor(
         return payload
     }
 
-    private fun emitElements(elements: List<BgNode>, response: Bundle, count: Int = 120, detail: Boolean = false,
+    private fun emitElements(elements: List<BgNode>, response: Bundle, count: Int = BackgroundTree.COMPACT_ELEMENT_LIMIT, detail: Boolean = false,
                              dismissalContext: Boolean = false) {
         val capped = elements.take(count)
         val n = capped.size
