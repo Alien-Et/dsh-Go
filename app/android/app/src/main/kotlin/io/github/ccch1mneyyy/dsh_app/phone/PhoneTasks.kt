@@ -695,7 +695,7 @@ class PhoneTasks(
 
         /** No confirmation surface is reachable, so this one action did not run. */
         // l10n:keep agent no-gate protocol
-        const val NO_CONFIRM_MESSAGE = "这一条需要你确认，但现在无法弹出确认界面，没有执行；本轮其他手机操作不受影响。请允许 DSH 发通知，或开启无障碍"
+        const val NO_CONFIRM_MESSAGE = "这一条需要你确认，但现在无法弹出确认界面，没有执行；本轮其他手机操作不受影响。如有待确认的卡片，请先处理。若一直没有看到确认卡，再检查 DSH 通知或无障碍服务是否可用"
 
         /** 本轮授权 key: the app plus the kind of action the person allowed for this turn. */
         fun grantKey(pkg: String?, kind: String): String = (pkg ?: "") + "\u0000" + kind
