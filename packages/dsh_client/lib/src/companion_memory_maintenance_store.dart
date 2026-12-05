@@ -693,6 +693,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     SELECT 1 FROM memory_agent_turns current
     JOIN memory_agent_maintenance_claims active ON active.id=current.claim_id
     JOIN json_each(active.event_sequences) event
+    JOIN memory_messages source ON source.id=event.key AND source.character_id IS current.character_id
     JOIN memory_agent_turns prior ON prior.origin_kind='extract' AND prior.archive_id=current.archive_id
       AND prior.character_id IS current.character_id
     JOIN memory_agent_maintenance_claims previous ON previous.id=prior.claim_id
