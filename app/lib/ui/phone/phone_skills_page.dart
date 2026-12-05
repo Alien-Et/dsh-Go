@@ -7,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../phone/phone_channel.dart';
-import '../../state/hosts_state.dart';
+import '../../state/sessions_state.dart';
 import '../../state/phone_skills_state.dart';
 import '../common/app_dialog.dart';
 import '../common/brief_notice.dart';
@@ -15,9 +15,9 @@ import '../common/list_page_row.dart';
 import '../common/segmented_pill.dart';
 import '../shell/page_frame.dart';
 import '../features/feature_kit.dart';
-import '../features/feature_widgets.dart' show openSessionInChat;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'phone_skill_chat.dart';
 import 'phone_skill_detail_page.dart';
 import 'phone_widgets.dart';
 
@@ -431,8 +431,10 @@ class _PhoneSkillDraftCardState extends ConsumerState<PhoneSkillDraftCard> {
                     key: const ValueKey('phone-skill-draft-source'),
                     style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant),
                     onPressed: () {
-                      ref.read(activeHostProvider.notifier).select(HostRef.local);
-                      openSessionInChat(context, ref, _draft.from.sessionId);
+                      final source = _draft.from.sessionId;
+                      openLocalPhoneSkillChat(context, (container) {
+                        container.read(currentSessionProvider.notifier).select(source);
+                      });
                     },
                     child: Text(l10n.phoneSkillOpenSource),
                   ),
