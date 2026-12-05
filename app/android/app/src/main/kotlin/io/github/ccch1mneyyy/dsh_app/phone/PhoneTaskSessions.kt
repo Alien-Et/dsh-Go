@@ -5,6 +5,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.planWarningText
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillReplaySelections
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillOutcomes
 import io.github.ccch1mneyyy.dsh_app.phone.trace.PhoneTrace
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -162,11 +163,15 @@ class PhoneTaskSessions(
     private val backgroundHolders = linkedSetOf<Task>()
 
     private class Parked(val launch: Long, val domain: CompanionDomain?, val session: String, val taskId: Long, var lastRun: String, var lastTurnAt: Long) {
+        var lastAcceptedAdmission = 0L
+        var lastActivityOrder = 0L
         var releasing = false
         var cleanupFailed = false
     }
     // The only physical identifier here is the retired task ID, used for cleanup. No driver or grant.
     private val parked = linkedMapOf<Long, Parked>()
+    // Orders publication and turn starts even when elapsedRealtime returns the same millisecond.
+    private val parkEventOrder = AtomicLong()
     // Only session IDs already occupying this launch's bounded run registry are retained here.
     private val removedHostSessions = hashSetOf<String>()
     private fun heldSlotCount() = backgroundHolders.size + parked.size
@@ -249,10 +254,12 @@ class PhoneTaskSessions(
     fun admit(attribution: PhoneCaller?, parentDeadlineMs: Long? = null) = admitFrom(attribution, parentDeadlineMs, null)
 
     internal fun admitFrom(attribution: PhoneCaller?, parentDeadlineMs: Long? = null, companionDomain: CompanionDomain?): Admission {
+        val caller = attribution?.takeIf { it.runLifecycle == 1 }
+        val admissionOrder = if (caller == null) 0L else parkEventOrder.incrementAndGet()
         val startedAt = clock()
         // Platform state reads may use Binder; bind their result to the current stop epoch.
         val readinessEpoch = synchronized(lock) { epoch }
-        val ambientReady = attribution?.runLifecycle == 1 && recoveryReady()
+        val ambientReady = caller != null && recoveryReady()
         return synchronized(lock) {
             if (attribution?.runLifecycle == 1) modernCallerSeen = true
             // l10n:keep agent resource admission
@@ -261,7 +268,6 @@ class PhoneTaskSessions(
             if (resetting || retiring.any { it.cancelling })
                 return Admission(null, epoch, "手机操控正在重置，这一条没有执行；稍后再试。", startedAt = startedAt, caller = attribution, parentDeadlineMs = parentDeadlineMs) // l10n:keep agent reset result
             // B1 attribution alone does not prove the client can deliver an exact run end.
-            val caller = attribution?.takeIf { it.runLifecycle == 1 }
             val key = Key(caller?.sessionId, caller?.runId)
             if (caller != null) {
                 if (companionDomain?.closed == true || companionDomain == null && caller.sessionId in removedHostSessions)
@@ -282,11 +288,16 @@ class PhoneTaskSessions(
                 lastAdmitted[task.sessionId] = task
                 if (caller != null) parked.values.firstOrNull {
                     it.launch == callerLaunch && it.domain === companionDomain && it.session == caller.sessionId &&
-                        !it.releasing && !it.cleanupFailed && startedAt - it.lastTurnAt < PARK_IDLE_MS
+                        !it.releasing && !it.cleanupFailed && admissionOrder > it.lastAcceptedAdmission &&
+                        clock() - it.lastTurnAt < PARK_IDLE_MS
                 }?.let { screen ->
+                    screen.lastAcceptedAdmission = admissionOrder
                     if (screen.lastRun != caller.runId) {
                         screen.lastRun = caller.runId
-                        screen.lastTurnAt = startedAt
+                        if (admissionOrder > screen.lastActivityOrder) {
+                            screen.lastActivityOrder = admissionOrder
+                            screen.lastTurnAt = maxOf(screen.lastTurnAt, startedAt)
+                        }
                     }
                 }
             }
@@ -819,7 +830,9 @@ class PhoneTaskSessions(
                 // A real delete, stop or retirement may have arrived while the original resource was sealing.
                 if (!eligible()) false else {
                     val last = lastAdmitted[session]?.takeIf { it.companionDomain === task.companionDomain }?.runId ?: run
-                    parked[taskId] = Parked(callerLaunch, task.companionDomain, session, taskId, last, clock())
+                    val screen = Parked(callerLaunch, task.companionDomain, session, taskId, last, clock())
+                    parked[taskId] = screen
+                    screen.lastAcceptedAdmission = parkEventOrder.incrementAndGet()
                     backgroundHolders.remove(task)
                     true
                 }
@@ -880,6 +893,7 @@ class PhoneTaskSessions(
         val now = clock()
         val screen = parked.values.firstOrNull { it.launch == launch && it.domain == null && it.session == session &&
             !it.releasing && !it.cleanupFailed && now - it.lastTurnAt < PARK_IDLE_MS } ?: return false
+        screen.lastActivityOrder = parkEventOrder.incrementAndGet()
         screen.lastTurnAt = now
         true
     }

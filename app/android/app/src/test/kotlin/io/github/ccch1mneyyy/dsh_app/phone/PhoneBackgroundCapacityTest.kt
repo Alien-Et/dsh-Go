@@ -21,6 +21,8 @@ class PhoneBackgroundCapacityTest {
         val c = PhoneAppIdentity("sample.c", 10125)
         val d = PhoneAppIdentity("sample.d", 10126)
         @Volatile var limit = 1
+        @Volatile var now: () -> Long = time::get
+        @Volatile var ready: () -> Boolean = { false }
         @Volatile var prepare: (PhoneTaskSessions.Task, PhoneTasks.Owner) -> String? = { _, _ -> null }
         @Volatile var onDriver: (PhoneScreen) -> Unit = {}
         @Volatile var read: (PhoneScreen) -> Unit = {}
@@ -66,10 +68,10 @@ class PhoneBackgroundCapacityTest {
             }, tasks, ActionLog(), worker)
         }
         private val legacy = PhoneTasks(clock = time::get, idSource = ids::incrementAndGet)
-        val sessions = PhoneTaskSessions(time::get, ids::incrementAndGet,
+        val sessions = PhoneTaskSessions({ now() }, ids::incrementAndGet,
             { tasks, _ -> core(tasks) }, legacy, core(legacy), { changed() }, settleResources = { cleanup(it) },
             createBackgroundWorker = { SerialWorker("capacity-background", time::get) { false }.also { backgroundWorkers += it } },
-            backgroundCapacity = { limit }, parkScreen = park, prepareBackground = { task, owner -> prepare(task, owner) })
+            backgroundCapacity = { limit }, recoveryReady = { ready() }, parkScreen = park, prepareBackground = { task, owner -> prepare(task, owner) })
         fun task(session: String) = sessions.all().single { it.sessionId == session }
         fun open(session: String, target: PhoneAppIdentity = a): ToolOutput = sessions.run(
             sessions.admit(PhoneCaller(session, "run", "call", runLifecycle = 1)), PhoneToolCatalog.OPEN,
@@ -97,6 +99,23 @@ class PhoneBackgroundCapacityTest {
                 }
             }
             return entered
+        }
+        fun admitDuringReadiness(caller: PhoneCaller, during: () -> Unit) {
+            val checking = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            ready = { checking.countDown(); check(resume.await(5, TimeUnit.SECONDS)); true }
+            val admission = pool.submit<PhoneTaskSessions.Admission> { sessions.admit(caller) }
+            try { assertTrue(checking.await(5, TimeUnit.SECONDS)); during() }
+            finally { resume.countDown() }
+            assertNull(admission.get(5, TimeUnit.SECONDS).refusal)
+            ready = { false }
+        }
+
+        fun rejectBusinessCalls() {
+            prepare = { _, _ -> error("unexpected background preparation") }
+            onDriver = { error("unexpected driver") }
+            read = { error("unexpected read") }
+            open = { error("unexpected open") }
         }
         fun end(session: String) { sessions.admitEnd(session, "run")?.let(sessions::settleEnd) }
         override fun close() { pool.shutdownNow(); worker.shutdown(); backgroundWorkers.toList().forEach { it.shutdown() } }
@@ -211,6 +230,141 @@ class PhoneBackgroundCapacityTest {
             due.single().invoke()
             assertEquals(listOf(id), releases)
             assertEquals(0, f.sessions.backgroundHeldSlots())
+        }
+    }
+
+    @Test fun olderAdmissionCannotShortenTheClockSetByANewerLocalTurn() {
+        Fixture(park = { true }).use { f ->
+            assertFalse(f.open("chat").isError)
+            val original = f.task("chat").tasks.snapshot().id
+            f.end("chat")
+            f.rejectBusinessCalls()
+            val start = f.time.addAndGet(10)
+            val later = start + 20
+            f.admitDuringReadiness(PhoneCaller("chat", "next", "call", 1)) {
+                f.time.set(later)
+                assertTrue(f.sessions.localTurnStarted(0, "chat"))
+            }
+            // The older run's next call is still the same run, even though a local event won the clock.
+            f.time.incrementAndGet()
+            assertNull(f.sessions.admit(PhoneCaller("chat", "next", "repeat", 1)).refusal)
+            val due = mutableListOf<() -> Unit>()
+            f.time.set(later + PhoneTaskSessions.PARK_IDLE_MS - 1)
+            f.sessions.expireParkedDisplays { due += it }
+            assertTrue("timer fired before latest local turn deadline", due.isEmpty())
+            f.time.incrementAndGet()
+            f.sessions.expireParkedDisplays { due += it }
+            assertEquals(1, due.size)
+            assertEquals(1, f.sessions.backgroundHeldSlots())
+            val releases = mutableListOf<Long>()
+            f.cleanup = { releases += it }
+            due.single().invoke()
+            assertEquals(listOf(original), releases)
+            assertEquals(0, f.sessions.backgroundHeldSlots())
+        }
+    }
+
+    @Test fun aLateResultCannotReplaceTheRunAlreadyCountedAtTheSameClockTick() {
+        Fixture(park = { true }).use { f ->
+            assertFalse(f.open("chat").isError)
+            val id = f.task("chat").tasks.snapshot().id
+            f.end("chat")
+            f.rejectBusinessCalls()
+            val later = PhoneCaller("chat", "later", "call", 1)
+            val tick = f.time.incrementAndGet()
+            f.admitDuringReadiness(PhoneCaller("chat", "older", "call", 1)) {
+                f.ready = { true }
+                assertNull(f.sessions.admit(later).refusal)
+            }
+            f.time.incrementAndGet()
+            assertNull(f.sessions.admit(later).refusal)
+            f.time.set(tick + PhoneTaskSessions.PARK_IDLE_MS)
+            val releases = mutableListOf<Long>()
+            f.cleanup = { releases += it }
+            f.sessions.expireParkedDisplays()
+            assertEquals("same-run duplicate changed the deadline", listOf(id), releases)
+        }
+    }
+
+    @Test fun aReadinessResultAtTheIdleBoundaryCannotReviveAnExpiredRecord() {
+        Fixture(park = { true }).use { f ->
+            assertFalse(f.open("chat").isError)
+            val original = f.task("chat").tasks.snapshot().id
+            f.end("chat")
+            f.rejectBusinessCalls()
+            val deadline = f.time.get() + PhoneTaskSessions.PARK_IDLE_MS
+            f.time.set(deadline - 1)
+            f.admitDuringReadiness(PhoneCaller("chat", "next", "call", 1)) { f.time.set(deadline) }
+            assertFalse("expired record was extended", f.sessions.localTurnStarted(0, "chat"))
+            val releases = mutableListOf<Long>()
+            f.cleanup = { releases += it; error("receipt unavailable") }
+            f.sessions.expireParkedDisplays()
+            f.sessions.expireParkedDisplays()
+            assertEquals(listOf(original), releases)
+            assertEquals(1, f.sessions.backgroundHeldSlots())
+            f.cleanup = { releases += it }
+            assertTrue(f.sessions.retryCleanup(original))
+            assertEquals(listOf(original, original), releases)
+            assertEquals(0, f.sessions.backgroundHeldSlots())
+        }
+    }
+
+    @Test fun anAdmissionStartedBeforeParkingCannotConsumeTheNewRecordsFirstTurn() {
+        // Same-tick placement distinguishes object identity even when both clock readings match.
+        for (parkDelay in listOf(0L, 10L)) Fixture(park = { true }).use { f ->
+            assertFalse(f.open("chat").isError)
+            val original = f.task("chat").tasks.snapshot().id
+            f.rejectBusinessCalls()
+            val caller = PhoneCaller("chat", "next", "call", 1)
+            f.admitDuringReadiness(caller) { f.time.addAndGet(parkDelay); f.end("chat") }
+            val parkedAt = f.time.get()
+            f.time.incrementAndGet()
+            assertNull(f.sessions.admit(caller).refusal)
+            val releases = mutableListOf<Long>()
+            f.cleanup = { releases += it }
+            f.time.set(parkedAt + PhoneTaskSessions.PARK_IDLE_MS)
+            f.sessions.expireParkedDisplays()
+            assertTrue("pre-park admission consumed first same-run touch (delay=$parkDelay)", releases.isEmpty())
+            assertEquals(1, f.sessions.backgroundHeldSlots())
+            f.time.incrementAndGet()
+            f.sessions.expireParkedDisplays()
+            assertEquals(listOf(original), releases)
+            assertEquals(0, f.sessions.backgroundHeldSlots())
+        }
+    }
+
+    @Test fun aParkPublishedAfterTheFirstClockReadIsIneligibleEvenAtTheSameMillisecond() {
+        Fixture(park = { true }).use { f ->
+            assertFalse(f.open("chat").isError)
+            val id = f.task("chat").tasks.snapshot().id
+            f.rejectBusinessCalls()
+            val caller = PhoneCaller("chat", "next", "call", 1)
+            val sampled = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            val admission = f.pool.submit<PhoneTaskSessions.Admission> {
+                val requestingThread = Thread.currentThread()
+                f.now = {
+                    val value = f.time.get()
+                    if (Thread.currentThread() === requestingThread) {
+                        sampled.countDown()
+                        check(resume.await(5, TimeUnit.SECONDS))
+                    }
+                    value
+                }
+                f.sessions.admit(caller)
+            }
+            try { assertTrue(sampled.await(5, TimeUnit.SECONDS)); f.end("chat") }
+            finally { resume.countDown() }
+            assertNull(admission.get(5, TimeUnit.SECONDS).refusal)
+            val parkedAt = f.time.get()
+            f.time.incrementAndGet()
+            assertNull(f.sessions.admit(caller).refusal)
+            f.time.set(parkedAt + PhoneTaskSessions.PARK_IDLE_MS)
+            f.sessions.expireParkedDisplays()
+            assertNotNull(f.sessions.parkedDisplay(id))
+            f.time.incrementAndGet()
+            f.sessions.expireParkedDisplays()
+            assertNull(f.sessions.parkedDisplay(id))
         }
     }
 
