@@ -77,6 +77,55 @@ void main() {
     });
   }
 
+  for (final leave in [false, true]) {
+    testWidgets('a deleted skill closes only its current detail page (leave=$leave)', (tester) async {
+      const name = 'phone-wechat-voice';
+      final native = FakePhoneNative()..skills[name] = _skill();
+      await pumpPhone(tester, Scaffold(body: Builder(builder: (context) => TextButton(
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PhoneSkillsPage())),
+        child: const Text('Open skills'),
+      ))), native: native);
+      await tester.tap(find.text('Open skills'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('微信发语音'));
+      await tester.pumpAndSettle();
+      final response = Completer<void>();
+      var deletes = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(phoneMethods, (call) async {
+        switch (call.method) {
+          case 'skills.delete':
+            expect(call.arguments, {'name': name});
+            deletes++;
+            await response.future;
+            native.skills.remove(name);
+            return <String, Object?>{};
+          case 'skills.list':
+            return {'learn': true, 'skills': native.skills.values.toList(), 'drafts': [], 'legacy': [], 'archived': []};
+          case 'skills.get':
+            return native.skills[name] ?? {'error': 'missing', 'detail': 'Skill not found.'};
+          case 'appInfo':
+            return <String, Object?>{};
+          default:
+            throw MissingPluginException(call.method);
+        }
+      });
+      await tester.tap(find.byKey(const ValueKey('phone-skill-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, '删除'));
+      await tester.pumpAndSettle();
+      expect(deletes, 1);
+      if (leave) {
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+      }
+      response.complete();
+      await tester.pumpAndSettle();
+      expect(native.skills, isEmpty);
+      expect(find.byType(PhoneSkillsPage), findsOneWidget);
+      expect(find.byType(PhoneSkillDetailPage), findsNothing);
+    });
+  }
+
   testWidgets('draft editing still submits all five sections when accepted', (tester) async {
     final native = FakePhoneNative()..results['skills.accept'] = _skill();
     await pumpPhone(tester, PhoneSkillEditPage.draft(draft: PhoneSkillDraft.fromMap(_draft())), native: native);

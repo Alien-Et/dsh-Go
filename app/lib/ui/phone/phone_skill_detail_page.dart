@@ -169,8 +169,11 @@ class _PhoneSkillDetailPageState extends ConsumerState<PhoneSkillDetailPage> {
               title: l10n.phoneSkillDelete,
               danger: true,
               onTap: () async {
+                final route = ModalRoute.of(context);
                 await confirmDeleteSkill(context, ref, skill.name, skill.display);
-                if (context.mounted && !_exists(ref, skill.name)) Navigator.of(context).pop();
+                if (context.mounted && route?.isCurrent == true && !_exists(ref, skill.name)) {
+                  Navigator.of(context).pop();
+                }
               },
             ),
           ],
