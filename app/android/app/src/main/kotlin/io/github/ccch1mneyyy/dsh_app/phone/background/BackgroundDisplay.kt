@@ -436,9 +436,9 @@ class BackgroundDisplay internal constructor(
             if (!canRead(shown)) { stop = "本页内容不允许读取"; break } // l10n:keep agent screen result
             shown?.let(readPackages::add)
             val before = seen.size
-            for (e in lastElements) if (e.label.isNotEmpty()) seen.add(e.label)
+            val matched = addBackgroundCollectPage(seen, lastElements, until)
             pages++
-            if (until != null && seen.any { it.contains(until) }) { stop = "untilMatched"; break }
+            if (matched) { stop = "untilMatched"; break }
             if (seen.size == before) { stop = "listEnd"; break }
             if (pages >= maxPages) { stop = "pageLimit"; break }
             // Preserve the legacy whole-page collect path; explicit list tracking is separate.
@@ -1431,4 +1431,15 @@ class BackgroundDisplay internal constructor(
         // l10n:keep agent coordinate protocol
         private const val COORDINATE_UNKNOWN = "后台坐标请求未获得可信回执，可能已产生作用。请用 screen(background:true) 核对后台屏，不要直接重试。"
     }
+}
+
+/** Earlier pages already failed the same stop text. Keep the entire page, including rows after a match. */
+internal fun addBackgroundCollectPage(seen: MutableSet<String>, elements: List<Element>, until: String?): Boolean {
+    var matched = false
+    for (element in elements) {
+        val label = element.label
+        if (label.isEmpty() || !seen.add(label)) continue
+        if (until != null && !matched && label.contains(until)) matched = true
+    }
+    return matched
 }
