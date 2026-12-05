@@ -214,6 +214,37 @@ class PhoneBackgroundCapacityTest {
         }
     }
 
+    @Test fun aHostDeleteAndAnOrdinaryStopEachReleaseAnEarlierParkedScreenOnce() {
+        for (deleteSession in listOf(true, false)) Fixture(park = { true }).use { f ->
+            assertFalse(f.open("chat").isError)
+            val parked = f.task("chat").tasks.snapshot().id
+            f.end("chat")
+            val next = f.sessions.admit(PhoneCaller("chat", "main", "call", 1))
+            assertFalse(f.sessions.run(next, PhoneToolCatalog.SCREEN, emptyMap()).isError)
+            val active = checkNotNull(next.task)
+            val owner = checkNotNull(active.tasks.activeOwner())
+            val attempts = mutableListOf<Long>()
+            f.cleanup = { id ->
+                if (id == parked) {
+                    attempts += id
+                    error("unconfirmed")
+                }
+            }
+
+            if (deleteSession) assertTrue(f.sessions.sessionRemoved(0, "chat"))
+            else assertTrue(f.sessions.stop(active, owner, "stop"))
+            assertFalse(active.tasks.isCurrent(owner))
+            assertEquals(listOf(parked), attempts)
+            assertEquals(true, f.sessions.parkedDisplay(parked)?.get("cleanupFailed"))
+            assertEquals(1, f.sessions.backgroundHeldSlots())
+
+            f.cleanup = { attempts += it }
+            assertTrue(f.sessions.retryCleanup(parked))
+            assertEquals(listOf(parked, parked), attempts)
+            assertEquals(0, f.sessions.backgroundHeldSlots())
+        }
+    }
+
     @Test fun parkedLocalAndCompanionScreensOnlyRespondToTheirOwnHostCloseOrGlobalStop() {
         Fixture(park = { true }).use { f ->
             f.capacity(3)

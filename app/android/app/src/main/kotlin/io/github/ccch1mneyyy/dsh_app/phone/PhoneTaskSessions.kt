@@ -939,7 +939,9 @@ class PhoneTaskSessions(
             current.forEach { it.sessionClosed = true }
             current to parked.values.filter { it.launch == launch && it.domain == null && it.session == session }
         }
-        tasks.forEach { task -> task.tasks.activeOwner()?.let { stop(task, it, PhoneTasks.STOPPED_MESSAGE) } }
+        for (task in tasks) task.tasks.activeOwner()?.let { owner ->
+            stopCommitted(task, releaseParkedScreens = false) { task.tasks.stopForOwner(owner, PhoneTasks.STOPPED_MESSAGE) }
+        }
         screens.forEach(::releaseParked)
         return true
     }
@@ -1034,13 +1036,17 @@ class PhoneTaskSessions(
 
     fun stop(task: Task, reason: String): Boolean = stop(task, task.tasks.snapshot(), reason)
 
-    private fun stopCommitted(task: Task, commit: () -> PhoneTasks.Change?): Boolean {
+    private fun stopCommitted(task: Task, releaseParkedScreens: Boolean = true, commit: () -> PhoneTasks.Change?): Boolean {
         val (change, oldScreens) = synchronized(lock) {
             if (!registered(task) || task.cancelling) return false
             val committed = commit() ?: return false
             task.parkEpoch = null
             claimCancellation(task, committed.snapshot)
-            committed to parked.values.filter { it.launch == callerLaunch && it.domain === task.companionDomain && it.session == task.sessionId }
+            // Host deletion releases its captured screens once after stopping the active runs.
+            val screens = if (!releaseParkedScreens) emptyList() else parked.values.filter {
+                it.launch == callerLaunch && it.domain === task.companionDomain && it.session == task.sessionId
+            }
+            committed to screens
         }
         try {
             cancelScope(task, change.snapshot)
