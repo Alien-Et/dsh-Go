@@ -718,6 +718,46 @@ class PhoneCorePromptOwnerTest {
         assertEquals(1, main.reads)
     }
 
+    @Test fun localTakeoverDuringAnOpenCardSharesTheWaitAndReadsMainAfterTransfer() {
+        val gateEntered = CountDownLatch(1)
+        val personContinues = CountDownLatch(1)
+        val transferEntered = CountDownLatch(1)
+        val transferReturned = CountDownLatch(1)
+        val pool = Executors.newCachedThreadPool()
+        var moves = 0
+        handoff = {
+            gateEntered.countDown()
+            assertTrue(personContinues.await(5, TimeUnit.SECONDS))
+            HandoffResult.CONTINUE
+        }
+        try {
+            val call = pool.submit<ToolOutput> { handoffCall() }
+            assertTrue(gateEntered.await(5, TimeUnit.SECONDS))
+            val owner = checkNotNull(tasks.activeOwner())
+            val move = pool.submit<Boolean> {
+                core.duringHandoff(owner) {
+                    moves++
+                    transferEntered.countDown()
+                    assertTrue(transferReturned.await(5, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(transferEntered.await(5, TimeUnit.SECONDS))
+            personContinues.countDown()
+            assertEquals(0, main.reads)
+            transferReturned.countDown()
+            assertTrue(move.get(5, TimeUnit.SECONDS))
+            assertFalse(call.get(5, TimeUnit.SECONDS).isError)
+            assertFalse(core.duringHandoff(owner) { moves++ })
+            assertEquals(1, moves)
+            assertEquals(1, asked)
+            assertEquals(1, main.reads)
+        } finally {
+            transferReturned.countDown()
+            personContinues.countDown()
+            pool.shutdownNow()
+        }
+    }
+
     @Test fun currentHandoffContinuesAndReadsTheCurrentScreen() {
         assertFalse(handoffCall().isError)
         assertEquals(1, asked)

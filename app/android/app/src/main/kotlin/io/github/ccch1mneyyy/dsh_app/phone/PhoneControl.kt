@@ -26,6 +26,7 @@ import io.github.ccch1mneyyy.dsh_app.notify.LiveActivity
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yKeeper
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.MlKitLocalOcr
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService
+import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundControl
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundPreview
 import io.github.ccch1mneyyy.dsh_app.phone.background.SecureSettingsGrant
@@ -72,6 +73,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     private val companionRunLock = Any()
     @Volatile private var companionRunEpoch = 0L
     private val companionSessions = CompanionEngineSessions()
+    private val handoffIo = Executors.newCachedThreadPool { r -> Thread(r, "dsh-phone-handoff").apply { isDaemon = true } }
     private val cleanupIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-cleanup").apply { isDaemon = true } }
     internal val traceIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-trace").apply { isDaemon = true } }
     private val traceStore = PhoneTraceStore(
@@ -753,6 +755,48 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         val owner = task.activeOwner(taskId) ?: return false
         return task.setPausedIfCurrent(owner, paused)
     }
+    /** Local Flutter control. The reply describes the move as soon as it can be checked.
+     * The existing handoff card may stay open waiting for the person after this reply. */
+    fun takeOverBackgroundTask(taskId: Long, reply: (Map<String, Any?>) -> Unit) {
+        val record = sessions.task(taskId)
+        val owner = record?.tasks?.activeOwner(taskId)
+        val replied = java.util.concurrent.atomic.AtomicBoolean()
+        fun answer(state: String, pkg: String? = null, reason: String? = null) {
+            if (replied.compareAndSet(false, true))
+                reply(mapOf("taskId" to taskId, "state" to state, "packageName" to pkg, "reason" to reason))
+        }
+        if (record == null || owner == null || !background.ownsTask(owner)) {
+            answer("notMoved", reason = "displayUnavailable")
+            return
+        }
+        fun move(): String {
+            if (!record.core.mayTakeOver(owner)) {
+                answer("notMoved", reason = "ownerUnavailable")
+                throw IllegalStateException("原任务已结束或手机已锁定。") // l10n:keep agent handoff result
+            }
+            val receipt = background.handoffToMain(owner) { record.core.mayTakeOver(owner) }
+            answer(receipt.state.wire, receipt.packageName, receipt.reason)
+            val pkg = receipt.packageName
+            if (receipt.state != HandoffMoveState.MOVED || pkg == null) {
+                record.tasks.setPausedIfCurrent(owner, true)
+                throw IllegalStateException("尚未确认原应用位于主屏前台，请核对当前页面。") // l10n:keep agent handoff result
+            }
+            return "已把 ${label(pkg) ?: pkg} 搬到主屏。操作完点「继续」，将先重新读取主屏。" // l10n:keep agent handoff result
+        }
+        if (record.core.duringHandoff(owner) {
+            try { move() } catch (_: IllegalStateException) { answer("unconfirmed", reason = "handoffUnavailable") }
+        }) return
+        val admission = sessions.admitTakeover(record, owner, ::move)
+        if (admission == null) {
+            answer("notMoved", reason = "taskBusy")
+            return
+        }
+        handoffIo.execute {
+            try { sessions.run(admission, PhoneToolCatalog.HANDOFF, mapOf("reason" to "请在主屏接手当前任务。")) } // l10n:keep agent handoff result
+            finally { answer("notMoved", reason = "handoffUnavailable") }
+        }
+    }
+
     fun taskState(taskId: Long): PhoneTasks? = sessions.task(taskId)?.tasks
     fun taskBusy(taskId: Long): Boolean = sessions.task(taskId)?.let(sessions::isBusy) == true
     fun taskSession(taskId: Long): String? = sessions.task(taskId)?.sessionId

@@ -404,6 +404,14 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
             // l10n:keep agent stop reason
             "stopTask" -> result.success(if (call.hasArgument("taskId") && taskId(call) == null) false
                 else control.stopTask("用户在 App 里停止", taskId(call)))
+            "takeOverBackgroundTask" -> {
+                val id = taskId(call)
+                if (id == null || id <= 0L) result.success(mapOf("state" to "notMoved", "reason" to "invalidTaskId"))
+                else controlIo.execute {
+                    try { control.takeOverBackgroundTask(id) { value -> complete(result, Result.success(value)) } }
+                    catch (e: Exception) { complete(result, Result.failure(e)) }
+                }
+            }
             "retryTaskCleanup" -> async(result) { taskId(call)?.let(control::retryTaskCleanup) == true }
             "resumeTask" -> result.success(taskId(call)?.let(control::resumeTask) == true)
             "pauseTask" -> result.success(taskId(call)?.let { control.pauseTask(it, call.argument<Boolean>("paused") == true) } == true)

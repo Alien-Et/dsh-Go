@@ -46,8 +46,11 @@ class PhoneTaskSessions(
         var settled = false
     }
     class Task internal constructor(val sessionId: String?, val runId: String?, val tasks: PhoneTasks, val core: PhoneCore) {
+        internal var takeoverGeneration = 0L
+        internal var takeover: Admission? = null
         internal var pending = 0
         internal var running = false
+        internal var runningAdmission: Admission? = null
         @Volatile internal var activeWorker: SerialWorker? = null
         internal var backgroundWorker: SerialWorker? = null
         internal var closing = false
@@ -84,6 +87,9 @@ class PhoneTaskSessions(
     class Admission internal constructor(internal val task: Task?, internal val epoch: Long, internal val refusal: String? = null,
         internal val scopeEpoch: Long? = task?.tasks?.admissionEpoch(), internal val startedAt: Long,
         internal val caller: PhoneCaller? = null, internal val parentDeadlineMs: Long? = null) {
+        internal val takeoverGeneration = task?.takeoverGeneration
+        internal var takeoverOwner: PhoneTasks.Owner? = null
+        internal var moveForUser: (() -> String)? = null
         @Volatile internal var expired = false
         // Capture the first expiry's clock fact before interrupting its runner.
         @Volatile internal var expiredAt: Long? = null
@@ -94,6 +100,7 @@ class PhoneTaskSessions(
         internal var operatorReceipt: AtomicReference<ToolOutput>? = null
         internal var operatorWriteRetry: OperatorWriteRetry? = null
         internal var operatorObservationOnly = false
+        internal var takeoverCancelled = false // Protected by this admission.
         internal var runner: Thread? = null // Protected by this Admission, including interrupt and detach.
     }
 
@@ -256,6 +263,8 @@ class PhoneTaskSessions(
                 val tasks = PhoneTasks(clock = clock, idleMs = Long.MAX_VALUE, idSource = idSource)
                 Task(caller!!.sessionId, caller.runId, tasks, create(tasks, caller.sessionId))
             }
+            if (task.takeover != null) return Admission(null, epoch, "用户正在接手，请等待交还结束。", // l10n:keep agent handoff result
+                startedAt = startedAt, caller = attribution, parentDeadlineMs = parentDeadlineMs)
             if (!blocked(task) && !task.closing) lastAdmitted[task.sessionId] = task
             task.pending++
             Admission(task, epoch, startedAt = startedAt, caller = attribution, parentDeadlineMs = parentDeadlineMs)
@@ -277,6 +286,26 @@ class PhoneTaskSessions(
         return true
     }
 
+    /** Local user control only. Invalidate already queued work; the ordinary registry lane
+     * drains any committed action before acquiring MAIN and the existing background lease. */
+    internal fun admitTakeover(task: Task, owner: PhoneTasks.Owner, transfer: () -> String): Admission? = synchronized(lock) {
+        if (!registered(task) || blocked(task) || task.closing || task.takeover != null ||
+            task !in backgroundHolders || !task.tasks.isCurrent(owner)) return null
+        task.takeoverGeneration++
+        val admission = Admission(task, epoch, startedAt = clock()).also {
+            it.takeoverOwner = owner
+            it.moveForUser = transfer
+        }
+        task.takeover = admission
+        task.pending++
+        task.runningAdmission?.let { old ->
+            synchronized(old) { old.takeoverCancelled = true; old.runner?.interrupt() }
+        }
+        task.activeWorker?.interruptCurrent(task.tasks)
+        lock.notifyAll()
+        admission
+    }
+
     internal fun runReplay(admission: Admission, selection: PhoneSkillReplaySelections.Selection,
         selections: PhoneSkillReplaySelections, outcomes: PhoneSkillOutcomes): ToolOutput =
         run(admission, PhoneCore.REPLAY, emptyMap(), selection, selections, outcomes)
@@ -296,7 +325,7 @@ class PhoneTaskSessions(
         } finally {
             synchronized(admission) {
                 admission.runner = null
-                if (admission.expired) Thread.interrupted()
+                if (admission.expired || admission.takeoverCancelled) Thread.interrupted()
             }
         }
     }
@@ -326,6 +355,7 @@ class PhoneTaskSessions(
                 if (remainingMs(admission) <= 0) return deadlineOutput()
                 if (!live(admission) || blocked(task) || task.closing) return stopped()
                 task.running = true
+                task.runningAdmission = admission
                 running = true
             }
             // Legacy can start another logical task in this same record. Clean the prior
@@ -337,7 +367,11 @@ class PhoneTaskSessions(
                 }
             }
             if (remainingMs(admission) <= 0) return deadlineOutput()
-            owner = when (val b = task.tasks.begin(admission.scopeEpoch)) {
+            val userOwner = admission.takeoverOwner
+            owner = if (userOwner != null) {
+                if (!task.tasks.isCurrent(userOwner)) return stopped()
+                userOwner
+            } else when (val b = task.tasks.begin(admission.scopeEpoch)) {
                 is PhoneTasks.Begin.Go -> {
                     trace?.bind(b.owner)
                     if (b.newTask) {
@@ -393,7 +427,7 @@ class PhoneTaskSessions(
                 }
             }
             if (remainingMs(admission) <= 0) return deadlineOutput()
-            if (task.tasks.isPaused) {
+            if (task.tasks.isPaused && userOwner == null) {
                 val resumed = task.tasks.awaitResumeForCall(minOf(PhoneCore.PAUSE_WAIT_MS, remainingMs(admission)))
                 synchronized(lock) {
                     val expiredAt = admission.expiredAt
@@ -403,7 +437,11 @@ class PhoneTaskSessions(
                 }
             }
             if (remainingMs(admission) <= 0) return deadlineOutput()
-            val preparation = if (replay == null)
+            val preparation = if (userOwner != null) {
+                check(name == PhoneToolCatalog.HANDOFF)
+                Either.Right(PhoneCore.PreparedCall(name, Args(args), owner, listOf(PhoneScreen.MAIN, PhoneScreen.BACKGROUND))
+                    .also { it.userTakeover = admission.moveForUser })
+            } else if (replay == null)
                 task.core.prepareCall(name, args, owner, exactOpenPackage = exactOpenPackage) { remainingMs(admission) }
                 else task.core.prepareReplayCall(replay, checkNotNull(selections), checkNotNull(outcomes), owner)
             val call = when (val result = preparation) {
@@ -422,7 +460,7 @@ class PhoneTaskSessions(
             if (remainingMs(admission) <= 0) return deadlineOutput(admission)
             // Replay already froze an existing ready driver before acquiring its leases.
             // The ordinary path may bootstrap; replay must never restore/connect/open here.
-            if (PhoneScreen.BACKGROUND in call.screens && replay == null) {
+            if (PhoneScreen.BACKGROUND in call.screens && replay == null && userOwner == null) {
                 prepareBackground(task, owner)?.let { return refusalOutput(it, admission) }
                 if (remainingMs(admission) <= 0) return deadlineOutput(admission)
             }
@@ -475,8 +513,10 @@ class PhoneTaskSessions(
                                 task.tasks.runIfCurrent(completedCall.owner) { mainHolder = null }
                             }
                             // Keep this execution slot until the exact original MAIN decision is committed.
+                            if (task.takeover === admission) task.takeover = null
                             task.activeWorker = null
                             task.running = false
+                            task.runningAdmission = null
                             clearWaiting(task)
                             lock.notifyAll()
                         }
@@ -486,7 +526,10 @@ class PhoneTaskSessions(
                     }
                 }
                 if (original == null) drained() else original.afterDrained(task.tasks, drained)
-            } else settled(task)
+            } else {
+                synchronized(lock) { if (task.takeover === admission) task.takeover = null }
+                settled(task)
+            }
             changed()
         }
     }
@@ -497,7 +540,7 @@ class PhoneTaskSessions(
         changed()
     }
 
-    private fun live(a: Admission) = a.epoch == epoch && a.task?.let { entries[Key(it.sessionId, it.runId)] === it } == true
+    private fun live(a: Admission) = a.epoch == epoch && a.task?.let { entries[Key(it.sessionId, it.runId)] === it && a.takeoverGeneration == it.takeoverGeneration } == true
     private fun blocked(task: Task) = task.journalFailed || task.cancelling || task.retired != null || task.cleanupFailed || task.endRequested || task.sessionId != null && (task.stopped || task.sessionId in stoppedSessions)
     private fun stopped(admission: Admission? = null) = refusalOutput(PhoneTasks.STOPPED_MESSAGE + "。", admission)
 

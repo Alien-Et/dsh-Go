@@ -21,6 +21,10 @@ internal class BackgroundTaskSlot<D : Any, P : Any>(private val lock: Any) {
         resources.firstOrNull { !it.sealed && it.matches(owner) }
     }
 
+    fun owned(owner: PhoneTasks.Owner): TaskResource<D, P>? = synchronized(lock) {
+        resources.firstOrNull { it.matches(owner) }
+    }
+
     /** create only constructs an unused driver; it must not connect or perform platform I/O. */
     fun acquire(owner: PhoneTasks.Owner, peer: P, hardLimit: Int,
                 current: () -> Boolean, create: () -> D): TaskResource<D, P>? = synchronized(lock) {

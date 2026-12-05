@@ -92,6 +92,28 @@ class PhoneCore(
 
     /** The screen of the last screen-based call, for `handoff`. */
     @Volatile private var lastScreen: PhoneScreen = PhoneScreen.MAIN
+    private val handoffLock = Any()
+    private var handoffOwner: PhoneTasks.Owner? = null
+
+    internal fun mayTakeOver(owner: PhoneTasks.Owner): Boolean =
+        current(owner) && env.enabled() && !env.isLocked()
+
+    /** A click while the card is open joins its existing MAIN lease. A concurrent Continue
+     * cannot take its main-screen observation until this transfer has returned. */
+    internal fun duringHandoff(owner: PhoneTasks.Owner, transfer: () -> Unit): Boolean = synchronized(handoffLock) {
+        val waiting = handoffOwner ?: return false
+        if (waiting.taskId != owner.taskId || waiting.lifecycle != owner.lifecycle || !tasks.isCurrent(owner)) return false
+        transfer()
+        true
+    }
+
+    private fun awaitHandoff(owner: PhoneTasks.Owner, ask: () -> HandoffResult): HandoffResult {
+        synchronized(handoffLock) { handoffOwner = owner }
+        return try { ask() } finally {
+            synchronized(handoffLock) { if (handoffOwner === owner) handoffOwner = null }
+        }
+    }
+
     private class SeenFrame(val owner: PhoneTasks.Owner, val driver: PhoneDriver, val frame: RuntimeFrame) {
         fun belongsTo(value: PhoneTasks.Owner) = owner.taskId == value.taskId && owner.lifecycle == value.lifecycle
     }
@@ -152,6 +174,8 @@ class PhoneCore(
         internal val planCompletion: PlanCallCompletion? = null,
     ) {
         // Only Sessions reads/writes acquisition under its registry lock; never a Core-wide grant.
+        // Set only by a local user takeover, after binding the exact active Tasks owner.
+        internal var userTakeover: (() -> String)? = null
         internal var borrowedMainForBackgroundOpen = false
         internal var operatorWriteRetry: OperatorWriteRetry? = null
         internal var operatorObservationOnly = false
@@ -629,7 +653,7 @@ class PhoneCore(
         val displayGuard = onExecution(owner) ?: return stoppedOut(name)
         executionStatus.set(displayGuard)
         try {
-            if (tasks.isPaused) {
+            if (tasks.isPaused && prepared?.userTakeover == null) {
                 if (admitted != null) return Out("用户已暂停本任务，没有执行。请等待用户恢复。", error = true, summary = name, decision = "paused") // l10n:keep agent pause result
                 val go = scope.userWait { tasks.awaitResumeForCall(PAUSE_WAIT_MS) }
                 tasks.pauseWaitRefusal(owner, go)?.let { (message, decision) ->
@@ -667,7 +691,7 @@ class PhoneCore(
                     if (call.runtimePlan != null) runPlan(call, scope, owner, deadline, deadlineElapsedMs, legacy = !a.provided(literalParameter(name)), progress = progress, systemReceipt = systemReceipt) else act(name, a, scope, owner, deadline = deadline, operatorWriteRetry = call.operatorWriteRetry)
                 PhoneToolCatalog.TAP_XY -> act(name, a, scope, owner, deadline = deadline)
                 PhoneToolCatalog.KEY -> if (call.runtimePlan != null) runPlan(call, scope, owner, deadline, deadlineElapsedMs, legacy = true, progress = progress) else key(a, owner, deadline = deadline)
-                PhoneToolCatalog.HANDOFF -> handoff(a, scope, owner)
+                PhoneToolCatalog.HANDOFF -> handoff(a, scope, owner, call.userTakeover)
                 // l10n:keep agent tool result
                 else -> Out("没有这个手机工具：$name", error = true)
             }
@@ -1845,7 +1869,7 @@ class PhoneCore(
                 if (!current(owner)) return stoppedAfterSystem(r, summary)
                 val reason = r.message + "\n" + (note?.let { "$it\n" } ?: "") + ui.get("phone_system_review_notice",
                     "请先核对原操作是否已完成；如未完成，请自行完成后点「继续」。DSH 不会再次发送原请求。") // l10n:keep test default
-                scope.userWait { gate.handoff(reason, HANDOFF_MS, null, owner) }
+                scope.userWait { awaitHandoff(owner) { gate.handoff(reason, HANDOFF_MS, null, owner) } }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return stoppedAfterSystem(r, summary)
@@ -2827,7 +2851,7 @@ class PhoneCore(
         } catch (e: Throwable) { skillTrace.fail(ticket); throw e }
     }
 
-    private fun handoff(a: Args, scope: SerialWorker.Scope, owner: PhoneTasks.Owner): Out {
+    private fun handoff(a: Args, scope: SerialWorker.Scope, owner: PhoneTasks.Owner, userTakeover: (() -> String)?): Out {
         if (!current(owner)) return stoppedOut("handoff")
         // l10n:keep agent tool result
         val reason = a.str("reason") ?: return Out("handoff 需要 reason：一句话告诉用户要做什么。", error = true)
@@ -2844,17 +2868,24 @@ class PhoneCore(
             refusal = null
         }) return stoppedOut("handoff")
         skillTrace.markIncomplete(owner)
-        val note = env.beforeHandoff(lastScreen, owner)
+        val note = if (userTakeover != null) userTakeover() else env.beforeHandoff(lastScreen, owner)
         if (!tasks.isCurrent(owner)) return stoppedOut("handoff")
         val prompt = note?.let { "$it\n$reason" } ?: reason
-        val result = scope.userWait { gate.handoff(prompt, HANDOFF_MS, cause, owner) }
+        val result = scope.userWait { awaitHandoff(owner) { gate.handoff(prompt, HANDOFF_MS, cause, owner) } }
         if (!tasks.isCurrent(owner) || Thread.currentThread().isInterrupted) return stoppedOut("handoff")
+        if (userTakeover != null && result != HandoffResult.CONTINUE && result != HandoffResult.STOP)
+            tasks.setPausedIfCurrent(owner, true)
         val prefix = note?.let { "$it\n" } ?: ""
         return when (result) {
             HandoffResult.CONTINUE -> {
                 lastScreen = PhoneScreen.MAIN
                 val screen = mainScreenAfter(owner)
                 if (!current(owner)) return stoppedOut("handoff")
+                if (screen == null && userTakeover != null) {
+                    tasks.setPausedIfCurrent(owner, true)
+                    return Out(prefix + "用户已点「继续」，主屏尚未读到，请先核对当前页面。", error = true,
+                        summary = "handoff", decision = "unconfirmed") // l10n:keep agent handoff result
+                }
                 Out(prefix + "用户点了「继续」。下面是现在的屏幕；接着做之前先确认状态。", screen = screen, summary = ui.get("phone_log_handoff", "交还用户"), decision = "continue") // l10n:keep test default
             }
             HandoffResult.STOP -> {
