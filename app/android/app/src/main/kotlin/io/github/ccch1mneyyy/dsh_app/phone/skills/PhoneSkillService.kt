@@ -72,14 +72,15 @@ internal class PhoneSkillService(
                 val docs = reads.map { value ->
                     val ref = value as? Map<*, *> ?: invalidSkill("reads")
                     val skill = store.get(ref.string("name"))
-                    if (skill.status.state == "suspended" || skill.readFingerprint != ref.string("fingerprint")) changedSkill()
+                    if (skill.readFingerprint != ref.string("fingerprint")) changedSkill()
                     skill
                 }
+                if (docs.isNotEmpty() && docs.all { it.status.state == "suspended" }) changedSkill()
                 runs.readSaved(key, docs, epoch)
                 emptyMap()
             }
             "finish" -> {
-                if (args["observationComplete"] != true) return skippedDraft("observationIncomplete")
+                if (args["observationComplete"] != true || drained?.incompleteRead == true) return skippedDraft("observationIncomplete")
                 val completed = drained ?: return skippedDraft("noRun")
                 // These actions belong to exact prepared scripts, including uncertain accounting.
                 // Keep their followed identity; clearing it would incorrectly create another draft.
