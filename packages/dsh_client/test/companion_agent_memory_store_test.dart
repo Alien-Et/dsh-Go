@@ -173,6 +173,26 @@ void main() {
       });
     }
 
+    test('retrying an applied person card leaves one creation while another fact is pending', () {
+      say('ticket', '小周替我订了车票，我把票放在蓝信封里。');
+      final person = {'source': 'ticket', 'text': '小周替我订了车票。', 'aliases': ['小周']};
+      final first = extract();
+      final created = call(first, 'person', 'person', person);
+      expect(created.targetId, isNotNull);
+      store.finishAgentMaintenance(turnId: first, complete: false, storageFullWrites: [
+        (tool: 'remember', input: {'source': 'ticket', 'text': '我把票放在蓝信封里。'}),
+      ]);
+      reopen();
+      final retry = extract();
+      final repeated = call(retry, 'person-again', 'person', person);
+      expect(repeated.applied, isTrue);
+      expect(store.cards().map((row) => row['id']), [created.targetId]);
+      final fact = call(retry, 'fact', 'remember', {'source': 'ticket', 'text': '我把票放在蓝信封里。'});
+      expect(fact.targetId, isNotNull);
+      store.finishAgentMaintenance(turnId: retry, complete: true);
+      expect(store.messages().single['extraction_state'], 'done');
+    });
+
     for (final sameWrite in [true, false]) {
       test('a full retry of a card compares its original tool input (same: $sameWrite)', () {
         const fact = '车票装在蓝信封里。', other = '先把车票放在桌上。';
