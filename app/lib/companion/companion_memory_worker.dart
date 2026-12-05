@@ -627,6 +627,16 @@ class CompanionMemoryWorker {
     if (id == null) throw const _MemoryRequestBudget();
     final request = _request = CompanionAgentModelRequest(id);
     Map<String, Object?>? receipt;
+    int? pendingHostSentAt;
+    void finish(Map<String, Object?>? usage, String terminal) {
+      if (pendingHostSentAt case final at?) {
+        store.markRequestSent(id, observedAtMs: at);
+        pendingHostSentAt = null;
+      }
+      if (usage != null) store.recordUsage(id, usage);
+      store.finishRequest(id, terminal: terminal);
+    }
+
     try {
       final message = await route.readAgent(
         request: request,
@@ -642,14 +652,20 @@ class CompanionMemoryWorker {
           request.uncertain = true;
         },
         onSent: () {
-          // A late Host observation still belongs to this physical request.
-          store.markRequestSent(id);
+          // Light calls before HTTP. The Host calls after observing dispatch
+          // and has already durably marked the request uncertain.
+          final at = request.uncertain ? nowMilliseconds() : null;
+          try {
+            store.markRequestSent(id, observedAtMs: at);
+          } on SqliteException {
+            if (at == null) rethrow;
+            pendingHostSentAt = at;
+          }
           request.sent = true;
         },
         onUsage: (usage) {
           receipt = usage;
-          store.recordUsage(id, usage);
-          store.finishRequest(id, terminal: usage['terminal']! as String);
+          finish(usage, usage['terminal']! as String);
           request.finalized = true;
         },
       );
@@ -675,10 +691,7 @@ class CompanionMemoryWorker {
             final terminal = notSent
                 ? 'not_sent'
                 : (usage?['terminal'] as String?) ?? (request.sent || request.uncertain ? 'cancelled' : 'not_sent');
-            void settle() {
-              if (usage != null) store.recordUsage(id, usage);
-              store.finishRequest(id, terminal: terminal);
-            }
+            void settle() => finish(usage, terminal);
 
             try {
               settle();
