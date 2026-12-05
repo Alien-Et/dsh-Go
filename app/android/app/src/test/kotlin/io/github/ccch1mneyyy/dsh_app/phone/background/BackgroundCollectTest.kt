@@ -287,6 +287,38 @@ class BackgroundCollectTest {
         }
     }
 
+    @Test fun aDifferentPrimaryAppOrKnownProfileCannotSupplyRowsOrReceiveTheNextScroll() {
+        for ((pkg, uid) in listOf("accounts.app" to 10_444, app.packageName to app.uid + 100_000)) {
+            val h = Harness(Capture(listOf(list(), row(2, "order-17"))),
+                Capture(listOf(list(), row(2, "login-help")), packageName = pkg, uid = uid))
+            val asked = mutableListOf<String?>()
+            val result = h.run(pages = 3, until = "login-help", canRead = { asked += it; true })
+            assertEquals(listOf("list", "order-17"), result.items)
+            assertEquals(1, result.pages)
+            assertEquals("无法确认仍是原列表（界面变了）", result.stopReason)
+            assertEquals(setOf(app.packageName), result.readPackages)
+            assertEquals(pkg, result.screen?.packageName)
+            assertTrue(pkg in asked)
+            assertEquals(2, h.requests.size)
+            assertEquals(listOf("b3"), h.scrolls)
+        }
+    }
+
+    @Test fun theOriginalAppCanStillCollectWholePagesWithAdditionalPermittedSources() {
+        val header = row(1, "header", 0)
+        val first = Capture(listOf(header, list(2), row(3, "order-17")), extra = setOf("calendar.overlay"))
+        val second = Capture(listOf(header, list(2), row(3, "order-18"),
+            row(4, "outside the list", 0)), uid = null, extra = setOf("calendar.overlay"))
+        val h = Harness(first, second)
+        val result = h.run(pages = 2)
+        assertEquals(2, result.pages)
+        assertEquals("pageLimit", result.stopReason)
+        assertEquals(listOf("header", "list", "order-17", "order-18", "outside the list"), result.items)
+        assertEquals(setOf(app.packageName, "calendar.overlay"), result.readPackages)
+        assertEquals(2, h.requests.size)
+        assertEquals(listOf("b3"), h.scrolls)
+    }
+
     @Test fun multiPageCollectionMatchesOnlyItsFirstReadAndScrollsTheNewScreen() {
         val h = Harness(Capture(listOf(list(), row(2, "first"))), Capture(listOf(list(), row(2, "second"))))
         val result = h.run(pages = 2)

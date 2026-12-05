@@ -66,6 +66,16 @@ internal object BackgroundCollect {
             }
             if (snapshot.hidden || !canRead(snapshot.packageName) || sources.any { !canRead(it) })
                 return refused("本页内容不允许读取", CollectRejection.READ_REFUSED) // l10n:keep agent collect result
+            // A read may legitimately show another app. Paging its screen would address the next
+            // scroll to that app, although the caller selected a list in the original one.
+            val shownPackage = snapshot.packageName
+            if (pages > 0 && shownPackage != null) {
+                val shownUid = (page.value(Proto.TARGET_UID) as? Int)?.takeIf { it >= 0 }
+                if (!TargetIdentity.sameApp(shownPackage, shownUid, target)) {
+                    stop = "无法确认仍是原列表（界面变了）" // l10n:keep agent collect result
+                    break
+                }
+            }
             readPackages += sources
             var matched: Element? = null
             if (pages == 0) {
