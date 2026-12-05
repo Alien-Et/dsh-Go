@@ -73,6 +73,14 @@ internal class Capture(
     val imagePackages: Set<String>? = if (imageWindows.any { it.packageName.isNullOrBlank() }) null
         else imageWindows.mapNotNull { it.packageName }.toSet() + windows.mapNotNull { it.packageName }
 
+    fun checkListSource(original: ScreenElement, complete: Boolean, onWindowGone: (() -> Unit)?): Boolean {
+        if (ScreenFormat.hasListSource(windows, original)) return true
+        // The whole enumeration still sees a window omitted from the content tree, e.g. a shrinking system shade.
+        if (onWindowGone != null && complete && original.dispatchCaptureComplete && !original.packageName.isNullOrBlank() &&
+            imageWindows.none { it.id == original.windowId }) onWindowGone()
+        return false
+    }
+
     fun native(ref: Int): AccessibilityNodeInfo? = natives.getOrNull(ref)
 
     fun windowBounds(id: Int): Box? = windows.firstOrNull { it.id == id }?.bounds
