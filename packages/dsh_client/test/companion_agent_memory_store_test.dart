@@ -8167,6 +8167,9 @@ void main() {
       ('explicit null kind', {'kind': null}, {'kind': null}),
       ('null kind to default', {'kind': null}, {'kind': 'fact'}),
       ('explicit keywords', {'keywords': ['笔记']}, {'keywords': ['笔记']}),
+      ('original default keyword list', {'keywords': [fact]}, {}),
+      ('resumed default keyword list', {}, {'keywords': [fact]}),
+      ('original null keywords', {'keywords': null}, {}),
     ]) {
       test('a resumed creation keeps its original card with $label', () {
         say('reading', message);
