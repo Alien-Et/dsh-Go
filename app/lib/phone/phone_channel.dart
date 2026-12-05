@@ -1448,7 +1448,10 @@ class PhoneChannel {
         'name': name, 'parameter': parameter, 'newName': newName, 'expectedTarget': ?expectedTarget,
       });
 
-  Future<void> deleteSkill(String name) => _skill<void>('skills.delete', (_) {}, {'name': name});
+  Future<void> deleteSkill(String name, {String? expectedInitialDraftId}) => _skill<void>('skills.delete', (_) {}, {
+    'name': name,
+    if (expectedInitialDraftId != null) 'expectedInitialDraftId': expectedInitialDraftId,
+  });
 
   Future<T> _skill<T>(String method, T Function(SkillWireMap) parse, [Map<String, Object?>? args]) async {
     try {

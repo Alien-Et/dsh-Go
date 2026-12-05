@@ -112,7 +112,10 @@ class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
   Future<PhoneSkill> renameScriptParameter(String name, String parameter, String newName, {SkillWireMap? expectedTarget}) =>
       _then(_channel.renameScriptParameter(name, parameter, newName, expectedTarget: expectedTarget));
 
-  Future<void> delete(String name) => _then(_channel.deleteSkill(name));
+  Future<void> delete(String name, {String? expectedInitialDraftId}) => _then(
+    _channel.deleteSkill(name, expectedInitialDraftId: expectedInitialDraftId),
+    reloadOnChanged: expectedInitialDraftId != null,
+  );
 
   Future<T> _then<T>(Future<T> action, {bool reloadOnChanged = false}) async {
     final owner = ref;

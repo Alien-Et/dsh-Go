@@ -44,15 +44,17 @@ internal class PhoneSkillStore(
         fun disk() = mapOf("at" to at, "body" to body, "script" to script)
     }
 
-    private data class Record(val name: String, val body: String?, val status: PhoneSkillStatus, val updated: Long,
+    private data class Record(val name: String, val initialDraftId: String?, val body: String?, val status: PhoneSkillStatus, val updated: Long,
         val versions: List<Version>, val script: Map<String, Any?>? = null, val previous: String? = null,
         val previousScript: String? = null, val statusOnly: Boolean = false, val legacyScoring: Boolean = false) {
         // Old misses have no stored source; keep mirror bytes until accounting or enablement writes a new status.
         fun currentStatus() = if (legacyScoring) status.copy(scored = emptyList()) else status
-        fun disk() = mapOf("body" to body,
+        fun disk() = mutableMapOf("body" to body,
             "status" to status.toMap().let { if (legacyScoring) it else it + ("scoringVersion" to 1L) }, "updated" to updated,
             "versions" to versions.map { it.disk() }, "script" to script, "previous" to previous,
-            "previousScript" to previousScript, "statusOnly" to statusOnly)
+            "previousScript" to previousScript, "statusOnly" to statusOnly).apply {
+                if (initialDraftId != null) put("initialDraftId", initialDraftId)
+            }
     }
 
     fun knowledge(packageName: String): Map<String, Any?> = readKnowledge().let {
@@ -128,6 +130,11 @@ internal class PhoneSkillStore(
 
     fun get(name: String): PhoneSkillSaved = saved(existing(name))
 
+    fun detail(name: String): Map<String, Any?> {
+        val record = existing(name)
+        return saved(record).toMap() + ("initialDraftId" to record.initialDraftId.orEmpty())
+    }
+
     fun putDraft(document: PhoneSkillDocument, from: PhoneSkillOrigin, target: PhoneSkillBase? = null,
         source: String = "learned", script: Map<String, Any?>? = null): PhoneSkillPending {
         val safe = checked(document)
@@ -180,7 +187,8 @@ internal class PhoneSkillStore(
         // An edited procedure no longer describes the compiled sequence that accompanied the card.
         val script = draft.script.takeIf { document.sections == draft.document.sections }
         val status = (if (original == null) PhoneSkillStatus() else old.status).copy(lastAccepted = id, needsRelearn = false)
-        val next = Record(document.name, document.render(status.state, draft.source, draft.from), status, now(),
+        val next = Record(document.name, if (original == null) id else old.initialDraftId,
+            document.render(status.state, draft.source, draft.from), status, now(),
             archive(old), script, legacyScoring = original != null && old.legacyScoring)
         val result = saved(commit(next, hash, scriptHash(old?.script)))
         writeDrafts(pending.filter { it.id != id })
@@ -295,7 +303,9 @@ internal class PhoneSkillStore(
             status = old.status.copy(needsRelearn = false)), hash, scriptHash(old.script), stateBeforeCommit = true))
     }
 
-    fun delete(name: String) {
+    fun delete(name: String) = delete(name, null)
+
+    fun delete(name: String, expectedInitialDraftId: String?) {
         if (PhoneSkillDocument.legacyName.matches(name)) {
             val dir = skillDir(name)
             if (!Files.exists(dir, NOFOLLOW_LINKS)) return
@@ -308,6 +318,7 @@ internal class PhoneSkillStore(
         }
         val old = load(name) ?: changedSkill()
         if (old.body == null) return
+        if (expectedInitialDraftId != null && expectedInitialDraftId != old.initialDraftId.orEmpty()) changedSkill()
         drafts() // Clear a completed accept receipt before deleting its published skill.
         commit(old.copy(body = null, script = null, updated = now(), versions = archive(old)), guestHash(name), scriptHash(old.script))
     }
@@ -439,7 +450,7 @@ internal class PhoneSkillStore(
             val item = it as Map<*, *>
             Version(item["at"] as Long, item["body"] as String, script(item["script"]))
         }
-        return Record(name, row["body"] as String?, status, row["updated"] as Long, versions,
+        return Record(name, row["initialDraftId"] as String?, row["body"] as String?, status, row["updated"] as Long, versions,
             script(row["script"]), row["previous"] as String?, row["previousScript"] as String?, row["statusOnly"] == true,
             legacyScoring = s["scoringVersion"] != 1L)
     }

@@ -235,7 +235,9 @@ String skillErrorText(BuildContext context, PhoneSkillException e) {
   };
 }
 
-Future<void> confirmDeleteSkill(BuildContext context, WidgetRef ref, String name, String display) async {
+Future<void> confirmDeleteSkill(BuildContext context, WidgetRef ref, String name, String display, {
+  String? initialDraftId,
+}) async {
   final l10n = context.l10n;
   final yes = await showAppDialog<bool>(
     context: context,
@@ -255,7 +257,7 @@ Future<void> confirmDeleteSkill(BuildContext context, WidgetRef ref, String name
   if (yes != true) return;
   Feel.thud();
   try {
-    await ref.read(phoneSkillsProvider.notifier).delete(name);
+    await ref.read(phoneSkillsProvider.notifier).delete(name, expectedInitialDraftId: initialDraftId);
   } on PhoneSkillException catch (e) {
     if (context.mounted) showBriefNotice(context, skillErrorText(context, e));
   }

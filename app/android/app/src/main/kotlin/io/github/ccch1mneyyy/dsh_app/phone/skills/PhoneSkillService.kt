@@ -18,7 +18,7 @@ internal class PhoneSkillService(
 ) {
     fun ui(method: String, args: Map<*, *>, store: PhoneSkillStore): Map<String, Any?> = when (method) {
         "skills.list" -> store.list().toMap(learn())
-        "skills.get" -> store.get(args.string("name")).toMap()
+        "skills.get" -> store.detail(args.string("name"))
         "skills.setLearn" -> {
             val on = args["on"] as? Boolean ?: invalidSkill("on")
             setLearn(on)
@@ -47,7 +47,10 @@ internal class PhoneSkillService(
             } else null
             store.restore(args.string("name"), expected).toMap()
         }
-        "skills.delete" -> { store.delete(args.string("name")); emptyMap() }
+        "skills.delete" -> {
+            store.delete(args.string("name"), args.optionalString("expectedInitialDraftId"))
+            emptyMap()
+        }
         else -> invalidSkill("Unknown skill method.")
     }
 

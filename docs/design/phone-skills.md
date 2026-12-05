@@ -155,7 +155,7 @@ learned-from: "session-example/7"
 | `skills.save` | `{name, display?, description?, whenToUse?, sections?}` | `Skill` 或 error 同上 |
 | `skills.setEnabled` | `{name, on}` | `Skill` |
 | `skills.restore` | `{name, expectedVersion?}` | `Skill`（恢复上一版）。详情页传所见 `history.first` 的毫秒值；该技能已删除或首个归档版本改变时返回 `changed`。只传名字时仍恢复当前上一版。 |
-| `skills.delete` | `{name}` | `{}` |
+| `skills.delete` | `{name, expectedInitialDraftId?}` | `{}`。受管详情传所见的初始草稿 ID。同名新建的技能返回 `changed`，已经归档时幂等成功。仅传名字时仍删除该名字当前的技能。 |
 
 ```
 Skill  = {name, display, description, whenToUse, apps: [pkg], source, state: trial|active|suspended,
@@ -169,7 +169,7 @@ Sections = {entry, steps, pitfalls, success, handoff}
 
 `Draft.from`、`Skill.learnedFrom` 与 `skillOutcome.from` 都使用对话 ID 和手机任务编号。App 在后台收到草稿时复用普通通知渠道，点击通知携带 `sessionId` 打开对应对话。前台由界面接收事件。「不要」的五秒撤销由界面延迟调用 `skills.discard` 实现。
 
-`skills.get` 和返回完整技能的方法另含 `body`（含 frontmatter）、`sections` 和 `history`（旧版毫秒时间戳）。列表中的技能是摘要。管理方法的业务错误使用 `{error, detail}`，包括 `changed`、`invalid`、`sensitive` 以及不可用或存储错误。`archived` 只列当前已删除且可从通道恢复的受管技能名。
+`skills.get` 和返回完整技能的方法另含 `body`（含 frontmatter）、`sections` 和 `history`（旧版毫秒时间戳）。列表中的技能是摘要。管理方法的业务错误使用 `{error, detail}`，包括 `changed`、`invalid`、`sensitive` 以及不可用或存储错误。`archived` 只列当前已删除且可从通道恢复的受管技能名。受管的 `skills.get` 还含 `initialDraftId`，无此历史字段的旧记录返回空串。编辑、启停、记分、收下更新及恢复归档均保留该 ID；删除后收下同名新草稿则使用新 ID。
 
 ## 8. 不在这一期
 

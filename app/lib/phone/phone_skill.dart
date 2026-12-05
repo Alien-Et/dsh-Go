@@ -145,6 +145,7 @@ class PhoneSkill {
       needsRelearn = map['needsRelearn'] as bool? ?? false,
       script = map['script'] == null ? null : PhoneSkillScript.fromMap(_field(map, 'script')),
       body = map['body'] as String?,
+      initialDraftId = map['initialDraftId'] as String?,
       sections = map['sections'] == null ? null : PhoneSkillSections.fromMap(_field(map, 'sections')),
       history = map['history'] == null ? const [] : _items(map, 'history', (v) => v as int);
 
@@ -162,6 +163,8 @@ class PhoneSkill {
   /// Present in the detail returned by skills.get and successful edits.
   final PhoneSkillScript? script;
   final String? body;
+  // Managed detail reads distinguish an older record ('') from an older channel (null).
+  final String? initialDraftId;
   final PhoneSkillSections? sections;
   final List<int> history;
 }
