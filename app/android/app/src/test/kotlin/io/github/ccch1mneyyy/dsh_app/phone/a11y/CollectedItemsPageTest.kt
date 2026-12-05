@@ -4,6 +4,42 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CollectedItemsPageTest {
+    private fun indexed(vararg labels: String): IndexedElement {
+        val frame = Box(0, 0, 400, 800)
+        val list = UiNode(bounds = frame, scrollable = true, children = labels.mapIndexed { i, label ->
+            UiNode(text = label, bounds = Box(0, i * 50, 400, i * 50 + 45))
+        })
+        return ScreenFormat.index(listOf(UiWindow(1, WindowKind.APP, "example.app", null, frame, list)))
+            .single { it.kind == ElementKind.LIST }
+    }
+
+    @Test fun partialPageCanEstablishTheStopTextAndKeepsFollowingRows() {
+        val list = indexed("First", "Row BETA", "Trailing row")
+        val items = CollectedItems()
+        val page = items.readPage(list.itemTexts, "beta", true, list.clippedItemRows)
+        assertTrue(page.found)
+        assertNull(page.stopReason)
+        assertEquals(listOf("First", "Row BETA", "Trailing row"), items.list())
+    }
+
+    @Test fun identicalRenderedRowsCanSupplyDifferentEvidenceForAnEllipsis() {
+        val prefix = "x".repeat(ScreenFormat.FULL_CAP - 1)
+        val clipped = indexed(prefix + "ab")
+        val literal = indexed(prefix + "…")
+        assertEquals(literal.itemTexts, clipped.itemTexts)
+        for (incomplete in listOf(false, true)) {
+            val items = CollectedItems()
+            val first = items.readPage(clipped.itemTexts, "x…", incomplete, clipped.clippedItemRows)
+            assertFalse(first.found)
+            assertEquals(incomplete, first.stopReason != null)
+            val second = items.readPage(literal.itemTexts, "x…", incomplete, literal.clippedItemRows)
+            assertTrue(second.found)
+            assertNull(second.stopReason)
+            assertEquals(0, second.added)
+            assertEquals(literal.itemTexts, items.list())
+        }
+    }
+
     @Test fun incompletePagePreservesReadableListRowsAndStops() {
         val frame = Box(0, 0, 400, 800)
         val list = UiNode(bounds = frame, scrollable = true, children = listOf(

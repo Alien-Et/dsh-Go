@@ -1126,7 +1126,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                                 selectorResolved = actual.resolved, selectorResolvedRecordable = actual.resolvedRecordable,
                                 selectorReadPackages = actual.readPackages))
                     }
-                    val page = items.readPage(list.itemTexts, wanted, cap.truncated || cap.partial)
+                    val page = items.readPage(list.itemTexts, wanted, cap.truncated || cap.partial, list.clippedItemRows)
                     if (list.itemTexts.isNotEmpty()) read++
                     if (page.stopReason != null) { stop = page.stopReason; break }
                     if (list.itemTexts.isEmpty()) {

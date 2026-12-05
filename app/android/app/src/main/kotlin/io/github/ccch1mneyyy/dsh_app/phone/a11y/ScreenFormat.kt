@@ -141,6 +141,8 @@ class IndexedElement(
     val itemTexts: List<String>,
     /** Same masked native facts before the display budget, without a published target id. */
     internal val element: ScreenElement,
+    /** Row indexes whose final ellipsis was added by the formatter. */
+    internal val clippedItemRows: Set<Int>,
 )
 
 object ScreenFormat {
@@ -301,11 +303,18 @@ object ScreenFormat {
         val out = mutableListOf<IndexedElement>()
         fun walk(items: List<Item>) {
             for (item in items) {
+                val clippedRows = if (item.kind == ElementKind.LIST) mutableSetOf<Int>() else null
+                val rows = if (clippedRows == null) emptyList() else buildList {
+                    for (child in item.subs) {
+                        val text = child.rowText()
+                        if (text.isBlank()) continue
+                        if (text.length > FULL_CAP) clippedRows.add(size)
+                        add(clip(text, FULL_CAP))
+                    }
+                }
                 out += IndexedElement(
                     item.fingerprint(), item.node.ref, item.window.id, item.kind, item.role, item.node.bounds,
-                    item.fullText(),
-                    if (item.kind == ElementKind.LIST) item.subs.map { it.fullText() }.filter { it.isNotBlank() } else emptyList(),
-                    item.toElement(0, null, null, item.key()),
+                    item.fullText(), rows, item.toElement(0, null, null, item.key()), clippedRows.orEmpty(),
                 )
                 walk(item.subs)
             }
@@ -404,7 +413,9 @@ object ScreenFormat {
 
         fun key(labelCap: Int = LABEL_CAP) = "$role|${clip(label, labelCap)}"
 
-        fun fullText(): String {
+        fun fullText() = clip(rowText(), FULL_CAP)
+
+        fun rowText(): String {
             val parts = mutableListOf<String>()
             if (label.isNotEmpty()) parts += label
             if (kind == ElementKind.INPUT && content != null) parts += "\"$content\""
@@ -413,7 +424,7 @@ object ScreenFormat {
                 // l10n:keep model screen format
                 else if (sub.role == "文本" || sub.role == "图片" || sub.role == "标题" || sub.role == "") { if (sub.label.isNotEmpty()) parts += sub.label }
             }
-            return clip(parts.distinct().joinToString(" · "), FULL_CAP)
+            return parts.distinct().joinToString(" · ")
         }
 
         fun dispatchIdentity() = DispatchTargetMatch.Identity(window.id, kind, role, node.viewId, label, checkedState,

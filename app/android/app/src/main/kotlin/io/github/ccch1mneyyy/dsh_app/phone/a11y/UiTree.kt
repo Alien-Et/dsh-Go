@@ -159,15 +159,19 @@ class CollectedItems {
     internal data class PageRead(val added: Int, val found: Boolean, val stopReason: String?)
 
     /** Keep the readable prefix even when this capture cannot justify another scroll. */
-    internal fun readPage(texts: List<String>, until: String?, incomplete: Boolean): PageRead {
+    internal fun readPage(texts: List<String>, until: String?, incomplete: Boolean,
+                          clippedRows: Set<Int> = emptySet()): PageRead {
         var added = 0
         var found = false
-        for (text in texts) if (add(text)) {
-            added++
-            if (until != null && text.contains(until, ignoreCase = true)) found = true
+        for ((index, text) in texts.withIndex()) {
+            if (add(text)) added++
+            if (until != null && !found) {
+                val start = text.indexOf(until, ignoreCase = true)
+                if (start >= 0 && (index !in clippedRows || start + until.length < text.length)) found = true
+            }
         }
         // l10n:keep agent screen result
-        val stop = if (incomplete) "页面只读了一部分，无法确认列表是否到底" else null
+        val stop = if (incomplete && !found) "页面只读了一部分，无法确认列表是否到底" else null
         return PageRead(added, found, stop)
     }
 
