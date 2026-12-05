@@ -385,7 +385,12 @@ bool _matches(
       final element = _conditionTarget(selector, frame, before);
       if (element == null) return false;
       final text = element.role == '输入框' ? element.value : element.label;
-      if (text == null || text.endsWith('…')) throw _unsupported;
+      if (text == null) throw _unsupported;
+      // ScreenFormat's shortest clipped main field has 59 UTF-16 units when a surrogate pair straddles the cut.
+      if (text.endsWith('…') &&
+          (!frame.quotedLabels || !frame.id.startsWith('s') || text.length >= PhoneOperatorElement.nativeLabelCap - 1)) {
+        throw _unsupported;
+      }
       return text == args['text'];
     case 'any':
     case 'all':

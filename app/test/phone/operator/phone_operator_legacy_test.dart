@@ -110,6 +110,37 @@ void main() {
     expect(h.calls.single.$2, {'screen': 's1', 'id': 2, 'text': text});
   });
 
+  test('a marked main input confirms a short literal ellipsis on the type receipt', () async {
+    final before = markedPage('s1', '[1] 输入框 Draft = "old" · 已聚焦', 1);
+    for (final (value, verified) in [
+      ('…', true), ('Draft 🌙…', true), ('${'a' * 57}…', true),
+      ('${'a' * 58}…', false), ('${'a' * 59}…', false),
+    ]) {
+      final frame = markedPage('s2', '[1] 输入框 Draft = "$value" · 已聚焦', 1);
+      final h = Harness([PhoneOperatorToolOutput(frame), PhoneOperatorToolOutput(frame)]);
+      final result = await h.run(jsonEncode({
+        'do': 'type', 'text': value,
+        'expect': {'text_equals': {'on': {'role': 'input'}, 'text': value}},
+      }), before);
+      expect(result.outcome, verified ? PhoneOperatorOutcome.done : PhoneOperatorOutcome.unknown);
+      expect(h.calls.map((c) => c.$1), ['type', if (!verified) 'screen']);
+    }
+  });
+
+  test('unmarked main and background rows keep their ellipsis uncertain', () async {
+    const condition = '{"do":"read","expect":{"text_equals":{"on":{"text":"More…","role":"button"},"text":"More…"}}}';
+    for (final frame in [
+      page('s2', '[1] 按钮 More…', 1),
+      backgroundPage('b2', completeBackgroundStatus, firstLabel: 'More…'),
+    ]) {
+      final h = Harness([PhoneOperatorToolOutput(frame)]);
+      final step = PhoneOperatorCommand.parse(jsonDecode(condition)) as PhoneOperatorStep;
+      final result = await h.legacy.execute(step, PhoneOperatorScreen(frame), h.cancel);
+      expect(result.outcome, PhoneOperatorOutcome.unknown);
+      expect(h.calls.map((c) => c.$1), ['screen']);
+    }
+  });
+
   test('an empty marked input name stays distinct from a name that contains quotes', () async {
     final unnamed = markedPage('s1', '[1] 输入框 "" = "alpha"', 1);
     final named = markedPage('s1', r'[1] 输入框 "\"alpha\""', 1);

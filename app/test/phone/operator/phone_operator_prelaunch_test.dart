@@ -773,6 +773,25 @@ void main() {
     }
   });
 
+  test('a confirmed OPEN with a short literal ellipsis verifies text_equals in its first model round', () async {
+    final f = Fixture(targetSensitive: false);
+    final work = f.run();
+    await f.opening.future;
+    f.server.add(
+      '{"do":"open","app":"微信","expect":{"text_equals":{"on":{"role":"text"},"text":"Loading…"}}}\n'
+      '{"do":"tap","on":{"text":"Next","role":"button"},"expect":{"exists":{"text":"已到达"}}}\n'
+      '{"done":true,"evidence":["已到达"]}\n',
+    );
+    const page = '屏幕 s2·微信·竖屏·键盘收起·共 2 项（歧义原文加引号）\n  [1] 文本 Loading…\n  [2] 按钮 Next';
+    f.release.complete(const PhoneOperatorToolOutput(page, openedPackage: 'com.tencent.mm'));
+    await f.server.close();
+    final result = await work;
+    expect(f.calls, ['openPackage', 'run']);
+    expect(f.inputs, hasLength(1));
+    expect(result.confirmedActions, ['open', 'tap']);
+    expect(result.completed, isTrue);
+  });
+
   test('an exact OPEN selector distinguishes a short ellipsis from a possible clipping mark', () async {
     final initial = PhoneOperatorScreen(before);
     for (final (label, genuine) in [('Short…', true), ('${'A' * 59}…', false), ('${'A' * 58}…', false)]) {
