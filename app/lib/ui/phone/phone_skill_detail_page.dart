@@ -8,6 +8,7 @@ import '../../l10n/l10n.dart';
 import '../../phone/phone_channel.dart';
 import '../../state/composer_insert.dart';
 import '../../state/phone_skills_state.dart';
+import '../../state/sessions_state.dart';
 import '../common/brief_notice.dart';
 import '../common/list_page_row.dart';
 import '../features/feature_kit.dart';
@@ -147,6 +148,11 @@ class PhoneSkillDetailPage extends ConsumerWidget {
               onTap: () {
                 Feel.tick();
                 openLocalPhoneSkillChat(context, (container) {
+                  final session = container.read(currentSessionProvider.notifier);
+                  // An untouched new chat can still restore its saved session after this click.
+                  if (session.selectionRevision == 0 && container.read(currentSessionProvider) == null) {
+                    session.select(null);
+                  }
                   container.read(composerInsertProvider.notifier).request(ComposerInsert.skill(skill.name, sessionId: null));
                 });
               },
