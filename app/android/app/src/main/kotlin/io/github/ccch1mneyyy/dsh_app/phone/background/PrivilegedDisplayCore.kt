@@ -987,6 +987,16 @@ class PrivilegedDisplayCore internal constructor(
         clearPendingSearchSubmit()
         coordinateObservation = null
         visualObservation = null
+        closeTreeConnection()
+        stopPreview()
+        preview.invalidate()
+        selfCheckWindow?.let { window ->
+            // A probe that has not detached within its own timeout must not turn a finished
+            // physical release into releasePending. Drop the handle first; the probe activity's
+            // 8s self-expiry / finishAndRemoveTask still tears its own task down.
+            selfCheckWindow = null
+            runCatching { window.close() }
+        }
         val neverCreated = !displayCreationAttempted
         if (neverCreated && (display != null || releasingDisplayId != null || displayApiReleased))
             throw Fault("releaseUnconfirmed")
@@ -999,16 +1009,6 @@ class PrivilegedDisplayCore internal constructor(
                 releaseIdentityLost = true
                 throw Fault("releaseUnconfirmed")
             }
-        }
-        closeTreeConnection()
-        stopPreview()
-        preview.invalidate()
-        selfCheckWindow?.let { window ->
-            // A probe that has not detached within its own timeout must not turn a finished
-            // physical release into releasePending. Drop the handle first; the probe activity's
-            // 8s self-expiry / finishAndRemoveTask still tears its own task down.
-            selfCheckWindow = null
-            runCatching { window.close() }
         }
         if (neverCreated) {
             closeReaders()

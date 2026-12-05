@@ -49,11 +49,17 @@ class BackgroundReleaseIdentityTest : AndroidTestCase() {
 
     fun testConflictingCreationFactsCannotBeReportedAsNeverCreated() {
         val core = PrivilegedDisplayCore(context, PrivilegedTreeAccess(context), HostedScope("current"))
+        val preview = PrivilegedDisplayCore::class.java.getDeclaredField("preview").run {
+            isAccessible = true
+            get(core) as BackgroundPreviewState
+        }
+        preview.configure(true)
         PrivilegedDisplayCore::class.java.getDeclaredField("displayApiReleased").apply {
             isAccessible = true
             setBoolean(core, true)
         }
         assertRefused(release(core, "current", true))
         assertTrue(core.hasResources())
+        assertFalse(preview.acceptsCandidate())
     }
 }
