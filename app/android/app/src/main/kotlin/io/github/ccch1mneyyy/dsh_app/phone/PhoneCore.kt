@@ -499,7 +499,7 @@ class PhoneCore(
     }
 
     private fun planCompletion(name: String): PlanCallCompletion? = if (name != PhoneToolCatalog.RUN) null else
-        PlanCallCompletion({ owner -> skillTrace.snapshot(owner)?.steps?.size }, env::recordPlanRun)
+        PlanCallCompletion(skillTrace::actionCount, env::recordPlanRun)
 
     private fun failedOut(name: String, error: Throwable) = Out(
         // l10n:keep agent tool result
