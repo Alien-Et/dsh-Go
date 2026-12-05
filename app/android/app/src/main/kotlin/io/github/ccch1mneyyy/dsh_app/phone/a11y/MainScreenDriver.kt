@@ -793,7 +793,13 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     override fun target(screenId: String, elementId: Int): TargetInfo? =
         (resolveTarget(screenId, elementId) as? Either.Right)?.value
 
-    override fun resolveTarget(screenId: String, elementId: Int): Either<ActionResult, TargetInfo> = synchronized(lock) {
+    override fun resolveTarget(screenId: String, elementId: Int): Either<ActionResult, TargetInfo> =
+        resolveNumberedTarget(screenId, elementId, null)
+
+    override fun resolveTarget(screenId: String, elementId: Int, direction: PhoneAction.Direction): Either<ActionResult, TargetInfo> =
+        resolveNumberedTarget(screenId, elementId, direction)
+
+    private fun resolveNumberedTarget(screenId: String, elementId: Int, direction: PhoneAction.Direction?): Either<ActionResult, TargetInfo> = synchronized(lock) {
         fun stale() = Either.Left(ActionResult(false, "", staleSnapshot = true))
         val snap = latest ?: return stale()
         if (snap.id != screenId) return stale()
@@ -808,10 +814,15 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         try {
             when (val matched = selectTarget(cap, el)) {
                 is DispatchTargetMatch.Result.Found -> {
-                    if (ownNotification(cap, matched.target.indexed.bounds))
+                    val hit = matched.target.indexed
+                    val element = matched.target.element
+                    val node = cap.native(hit.ref)
+                    val nativeListScroll = direction != null && runtimeWaits.current()?.request?.dispatchSelector == null &&
+                        el.kind == ElementKind.LIST && hit.kind == ElementKind.LIST && node != null &&
+                        actuator.hasNativeScroll(element.scroll, element.horizontal, direction)
+                    if (ProtectedPages.ownNotificationBlocksTarget(cap.windows, ownPackage, hit.ref, hit.bounds, nativeListScroll))
                         return Either.Left(ActionResult(false, OWN_NOTIFICATION).beforeWrite())
-                    val target = info(screenId, matched.target.element).copy(elementId = elementId)
-                    val node = cap.native(matched.target.indexed.ref)
+                    val target = info(screenId, element).copy(elementId = elementId)
                     Either.Right(if (target.isEditable && node != null)
                         target.copy(isSearchField = isSearchInput(node, target.packageName)) else target)
                 }

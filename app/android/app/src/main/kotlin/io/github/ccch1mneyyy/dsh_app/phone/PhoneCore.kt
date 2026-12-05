@@ -2444,10 +2444,15 @@ class PhoneCore(
         if (env.isLocked()) return locked(summary)
         lastScreen = which
         val elementTarget = if (id != null && requestedKind != WriteKind.TAP_XY) {
-            when (val resolved = initialTargetRefusal?.let { Either.Left(it.first) } ?: driver.resolveTarget(sid, id)) {
-                is Either.Right -> resolved.value
+            val resolution = when {
+                initialTargetRefusal != null -> Either.Left(initialTargetRefusal.first)
+                requestedAction is PhoneAction.Scroll -> driver.resolveTarget(sid, id, requestedAction.direction)
+                else -> driver.resolveTarget(sid, id)
+            }
+            when (resolution) {
+                is Either.Right -> resolution.value
                 is Either.Left -> {
-                    val refusal = resolved.value
+                    val refusal = resolution.value
                     val sources = initialTargetRefusal?.second.orEmpty()
                     if (refusal.staleSnapshot) return stale(driver, sid, summary, owner, refusal.message.takeIf { it.isNotBlank() }, sources)
                     return targetMatchRefusal(driver, refusal, summary, owner, sources)
