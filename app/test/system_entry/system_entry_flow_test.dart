@@ -178,7 +178,7 @@ void main() {
     native.install();
     natives(tester);
     Future<void> open([String? id]) =>
-        _entries.push({'kind': 'chat', 'sessionId': session, if (id != null) 'draftId': id});
+        _entries.push({'kind': 'chat', 'sessionId': session, 'draftId': ?id});
     await open(older); // Held by the native entry until the chat is ready.
     final scope = await _pump(tester, ChatHarness(states: {session: const ChatState(loading: false)}));
     final card = find.byType(PhoneSkillDraftCard);

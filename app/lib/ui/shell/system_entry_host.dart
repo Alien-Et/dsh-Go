@@ -200,6 +200,7 @@ class _SystemEntryHostState extends ConsumerState<SystemEntryHost> {
           final session = ref.read(currentSessionProvider.notifier)..select(null);
           selection = session.selectionRevision;
           await WidgetsBinding.instance.endOfFrame;
+          if (!mounted) return;
           if (!current() || ModalRoute.isCurrentOf(context) == false || ref.read(activeHostProvider) != previousHost) return;
         }
         ref.read(activeHostProvider.notifier).select(host);
