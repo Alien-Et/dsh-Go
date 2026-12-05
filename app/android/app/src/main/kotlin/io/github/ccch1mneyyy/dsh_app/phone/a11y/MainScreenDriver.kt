@@ -1355,7 +1355,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         Build.VERSION.SDK_INT in 34..37 && runCatching { service.clearCache() }.getOrDefault(false)
 
     private fun nativeNotificationListAllowsScroll(cap: Capture, native: AccessibilityNodeInfo?, area: Box): Boolean {
-        if (native == null || !cap.targetComplete || cap.partial || cap.truncated) return false
+        if (native == null || cap.partial || cap.truncated) return false
+        val covered = !cap.targetComplete
+        if (covered && !ProtectedPages.completeFullScreenShade(cap.windows, native.windowId, cap.screen)) return false
         val ref = cap.natives.indexOf(native)
         if (ref < 0 || cap.natives.lastIndexOf(native) != ref) return false
         if (!ProtectedPages.nativeNotificationListAllowsScroll(cap.windows, ownPackage, ref, area)) return false
@@ -1365,12 +1367,17 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val windows = service.windows
             val receiver = windows.singleOrNull { it.id == native.windowId && it.type == AccessibilityWindowInfo.TYPE_SYSTEM }
                 ?: return false
+            val bounds = Rect()
+            if (covered) {
+                receiver.getBoundsInScreen(bounds)
+                if (!bounds.contains(cap.screen.left, cap.screen.top, cap.screen.right, cap.screen.bottom)) return false
+            }
             val areaOnScreen = Rect()
             cap.natives[ref].getBoundsInScreen(areaOnScreen)
             if (areaOnScreen.isEmpty) return false
-            val bounds = Rect()
             windows.none { window ->
-                window.id != receiver.id && window.type == AccessibilityWindowInfo.TYPE_SYSTEM && window.layer >= receiver.layer &&
+                window.id != receiver.id && (covered || window.type == AccessibilityWindowInfo.TYPE_SYSTEM) &&
+                    window.layer >= receiver.layer &&
                     run {
                         window.getBoundsInScreen(bounds)
                         Rect.intersects(bounds, areaOnScreen) && cap.windows.none { it.id == window.id && it.packageName != null && it.root != null }
@@ -1403,7 +1410,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             // Notifications live in System UI. An incomplete read there may have missed one, also
             // when its root could not be read at all; an app's own truncated tree cannot hide one.
             return fresh.targetComplete ||
-                !systemOver && fresh.windows.none { it.packageName == ProtectedPages.SYSTEM_UI }
+                !systemOver && fresh.windows.none { it.packageName == ProtectedPages.SYSTEM_UI } ||
+                liveWindows && treeCacheCleared && nativeNotificationListAllowsScroll(fresh, native, area)
         } finally { fresh.recycle() }
     }
 
