@@ -288,6 +288,43 @@ class PhoneEvalTest(unittest.TestCase):
             ev.record_many(path, counters, self.cases)
             self.assertEqual(ev.read_events(path), [start] + counters)
 
+    def test_record_and_import_through_symlinks_share_the_target_and_its_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            target = folder / "history" / "runs.jsonl"
+            target.parent.mkdir()
+            active, latest = folder / "active.jsonl", folder / "latest.jsonl"
+            try:
+                active.symlink_to(target.relative_to(folder))
+            except OSError as error:
+                if getattr(error, "winerror", None) == 1314:
+                    self.skipTest("Creating symlinks requires Windows Developer Mode or permission")
+                raise
+            latest.symlink_to(active.name)
+            start = self.start(mode="device")
+            ev.record(active, start, self.cases)
+            self.assertEqual(ev.read_events(target), [start])
+            lock = target.with_name("runs.jsonl.lock")
+            lock.touch()
+            for alias in (active, latest):
+                with self.assertRaisesRegex(ev.Invalid, "writer_locked"):
+                    ev.record(alias, self.start(), self.cases)
+            lock.unlink()
+            export = folder / "runtime.json"
+            export.write_text(json.dumps(self.runtime_export()))
+            ev.import_runtime(latest, export, start["run_id"], self.cases)
+            self.assertEqual([event["name"] for event in ev.read_events(target)[1:]], list(ev.RUNTIME_METRICS))
+            for alias in (active, latest):
+                self.assertTrue(alias.is_symlink())
+                self.assertTrue(alias.samefile(target))
+            for directory_target in (folder.anchor, "missing/", "missing/."):
+                active.unlink()
+                active.symlink_to(directory_target, target_is_directory=True)
+                with self.assertRaises(OSError):
+                    ev.record(active, self.start(), self.cases)
+                self.assertTrue(active.is_symlink())
+                self.assertFalse((folder / "missing").exists())
+
     def runtime_export(self, **changes):
         data = dict(schema_version=1, source="runtime_counter", trace_id=str(uuid.uuid4()) + "-7",
                     task_id=7, completed=True, calls_truncated=False, waits_truncated=False, elapsed_scope="native_task",
