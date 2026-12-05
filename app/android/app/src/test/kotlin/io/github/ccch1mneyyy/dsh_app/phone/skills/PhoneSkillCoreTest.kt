@@ -43,6 +43,7 @@ class PhoneSkillCoreTest {
         var result = ActionResult(true, "PRIVATE_RESULT", ScreenSnapshot("b2", "PRIVATE_SCREEN", "PRIVATE_APP", "example.app"))
         var perform: () -> Unit = {}
         var failRead = false
+        var onCollect: (() -> CollectResult)? = null
         var writes = 0
         var opens = 0
         var mainDriver: PhoneDriver? = null
@@ -61,7 +62,7 @@ class PhoneSkillCoreTest {
             }
             override fun open(target: PhoneAppIdentity): ActionResult { opens++; return result }
             override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?) =
-                CollectResult(listOf("PRIVATE_CONTENT"), 1, "PRIVATE_REASON", result.screen)
+                onCollect?.invoke() ?: CollectResult(listOf("PRIVATE_CONTENT"), 1, "PRIVATE_REASON", result.screen)
         }
         val system = object : SystemApi {
             override fun apps() = listOf(AppEntry("PRIVATE_APP", PhoneAppIdentity("example.app", 10123)))
@@ -124,6 +125,29 @@ class PhoneSkillCoreTest {
             assertEquals(PhoneTaskTrace.Receipt.RETURNED_OK, snapshot.steps.single().receipt)
             assertTrue(snapshot.steps.single().postObservationAvailable)
             assertFalse(snapshot.canDraft)
+            f.core.skillTrace.complete(f.tasks.activeOwner()!!, true)
+            assertTrue(f.snapshot().confirmationUnresolved)
+            assertNull(f.snapshot().textDraftSkip)
+            assertFalse(f.snapshot().canLearn)
+        }
+    }
+
+    @Test fun nativeHandoffContinuesAfterAFailedLastActionWithoutRecordingManualSteps() {
+        Fixture().use { f ->
+            assertFalse(f.tap().isError)
+            f.result = f.result.copy(ok = false)
+            assertTrue(f.tap().isError)
+            assertFalse(f.core.call(PhoneToolCatalog.HANDOFF, mapOf("reason" to "PRIVATE_HANDOFF_REASON")).isError)
+            f.core.skillTrace.complete(f.tasks.activeOwner()!!, true)
+            val snapshot = f.snapshot()
+            assertEquals(PhoneTaskTrace.Handoff(2, continued = true), snapshot.handoff)
+            assertEquals(PhoneTaskTrace.Receipt.RETURNED_ERROR, snapshot.steps.last().receipt)
+            assertNull(snapshot.gap)
+            assertNull(snapshot.textDraftSkip)
+            assertFalse(snapshot.canDraft)
+            val prompt = PhoneSkillDrafter.prepare("Instructions", true, snapshot, emptyList())!!.prompt
+            assertFalse(prompt.contains("PRIVATE_"))
+            assertTrue(prompt.contains("\"handoff_after_observed_actions\":2"))
         }
     }
 
@@ -158,8 +182,6 @@ class PhoneSkillCoreTest {
             f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to true))
             f.core.call(PhoneToolCatalog.CLIPBOARD, mapOf("get" to true))
             f.tap(); assertNull(f.snapshot().gap)
-            f.core.call(PhoneToolCatalog.COLLECT, mapOf("screen" to "b1", "list" to 1))
-            assertEquals(PhoneTaskTrace.Gap.UNSUPPORTED_EFFECT, f.snapshot().gap)
         }
         for ((tool, args) in listOf(
             PhoneToolCatalog.NOTIFY to mapOf("title" to "PRIVATE_TITLE", "text" to "PRIVATE_BODY"),
@@ -168,6 +190,35 @@ class PhoneSkillCoreTest {
             f.core.call(tool, args)
             assertEquals(PhoneTaskTrace.Gap.UNSUPPORTED_EFFECT, f.snapshot().gap)
             assertFalse(f.snapshot().toString().contains("PRIVATE_"))
+        }
+    }
+
+    @Test fun listPagingAllowsLaterTextEvidenceWithoutCreatingAReplayableRoute() {
+        Fixture().use { f ->
+            f.core.call(PhoneToolCatalog.COLLECT, mapOf("screen" to "b1", "list" to 1))
+            assertEquals(PhoneTaskTrace.Gap.LIST_COLLECTION, f.snapshot().gap)
+            f.tap()
+            f.core.skillTrace.complete(f.tasks.activeOwner()!!, true)
+            val snapshot = f.snapshot()
+            assertEquals(1, snapshot.steps.size)
+            assertNull(snapshot.textDraftSkip)
+            assertFalse(snapshot.canDraft)
+            assertFalse(snapshot.canLearn)
+            assertFalse(snapshot.toString().contains("PRIVATE_CONTENT"))
+        }
+    }
+
+    @Test fun refusedOrUncertainPagingStillBlocksTextDrafts() {
+        for (result in listOf(
+            { CollectResult(emptyList(), 0, "denied", null, rejection = CollectRejection.READ_REFUSED) },
+            { CollectResult(emptyList(), 0, "timeout", null, deadlineReached = true) },
+            { throw IllegalStateException("unconfirmed paging") },
+        )) Fixture().use { f ->
+            f.tap()
+            f.onCollect = result
+            assertTrue(f.core.call(PhoneToolCatalog.COLLECT, mapOf("screen" to "b1", "list" to 1)).isError)
+            f.core.skillTrace.complete(f.tasks.activeOwner()!!, true)
+            assertNotNull(f.snapshot().textDraftSkip)
         }
     }
 
@@ -336,7 +387,7 @@ class PhoneSkillCoreTest {
                     assertTrue(drained.replayOnly)
                     assertFalse(drained.hasNaturalUse)
                     assertNull(runs.awaitFinish(key, epoch))
-                    // One type is below the learning threshold, independently of replay coverage.
+                    // One type is below the executable-route learning threshold.
                     assertFalse(drained.trace.canLearn)
                     val service = PhoneSkillService(runs, { true }, {}, { true }, { "Draft a procedure" }, {})
                     assertNull(service.engine(mapOf("op" to "finish", "draft" to true,
