@@ -952,11 +952,13 @@ class PrivilegedDisplayCore internal constructor(
             val displayField = taskDisplayIdField ?: throw Fault("launchUnconfirmed")
             val targetUser = android.os.UserHandle::class.java.getMethod("getUserId", integer).invoke(null, uid) as Int
             val taskType = ActivityManager.RunningTaskInfo::class.java
+            val userId = taskType.getField("userId")
             val focused = taskType.getField("isFocused")
             val visible = taskType.getField("isVisible")
             val token = taskType.getField("token")
             val tasks = rows.map { value ->
                 val task = value as? ActivityManager.RunningTaskInfo ?: throw Fault("launchUnconfirmed")
+                if (users[task.taskId] != userId.getInt(task)) throw Fault("launchUnconfirmed")
                 BackgroundOpenTasks.Row(task.taskId, displayField.getInt(task), task.baseActivity?.packageName,
                     task.topActivity?.packageName, taskUid(task), focused.getBoolean(task), visible.getBoolean(task), token.get(task))
             }
