@@ -7961,6 +7961,55 @@ void main() {
       });
     }
 
+    test('a failed continuation closes the claim while the shared event still needs extraction', () {
+      say('reading', message);
+      final first = extract();
+      final request = store.reserveAgentMaintenanceRequest(
+        turnId: first, provider: 'deepseek', model: 'deepseek-flash', inputTokens: 100, outputTokens: 10,
+      )!;
+      observed(request);
+      final input = {'sources': ['reading'], 'text': fact};
+      final created = call(first, 'first-save', 'remember', input);
+      expect(created.applied, isTrue);
+      final continuation = store.reserveAgentMaintenanceRequest(
+        turnId: first, provider: 'deepseek', model: 'deepseek-flash', inputTokens: 100, outputTokens: 10,
+      )!;
+      store.markRequestSent(continuation);
+      store.finishRequest(continuation, terminal: 'http_error');
+      store.finishAgentMaintenance(turnId: first, complete: false);
+      expect(database.select('SELECT state FROM memory_agent_maintenance_claims').single['state'], 'finished');
+      expect(store.messages().single['extraction_state'], 'pending');
+
+      final retry = extract();
+      final repeated = call(retry, 'new-save', 'remember', input);
+      expect(repeated.changedCardIds, isEmpty);
+      expect(repeated.targetId, isNull);
+      expect(store.cards().single['id'], created.targetId);
+      expect(call(retry, 'date-note', 'remember', {'source': 'reading', 'text': '笔记还会标上日期。'}).applied, isTrue);
+      store.finishAgentMaintenance(turnId: retry, complete: true);
+      expect(store.messages().single['extraction_state'], 'done');
+    });
+
+    test('a completed source may later be evidence in an independent daily review', () {
+      say('reading', message);
+      final first = extract();
+      final input = {'source': 'reading', 'text': fact};
+      final original = call(first, 'extract-save', 'remember', input);
+      expect(original.applied, isTrue);
+      store.finishAgentMaintenance(turnId: first, complete: true);
+      expect(store.messages().single['extraction_state'], 'done');
+      now += Duration.millisecondsPerDay;
+      final claim = store.nextAgentMaintenance(kind: 'organize', offsetMinutes: 0, estimateTokens: (text) => text.length)!;
+      final review = store.beginAgentMaintenance(kind: 'organize', claimId: claim['id']! as String);
+      final queued = database.select('SELECT event_sequences FROM memory_agent_maintenance_claims WHERE id=?', [claim['id']]);
+      expect(queued.single['event_sequences'], '{}');
+      expect((review['sources'] as List).single['id'], 'reading');
+      final next = call(review['id']! as String, 'review-save', 'remember', input);
+      expect(next.changedCardIds, hasLength(1));
+      expect(next.targetId, isNot(original.targetId));
+      store.finishAgentMaintenance(turnId: review['id']! as String, complete: true);
+    });
+
     test('an identical sentence from another original and a different kind retain their own writes', () {
       say('reading', message);
       final first = extract();
