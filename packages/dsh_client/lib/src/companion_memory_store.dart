@@ -3878,6 +3878,10 @@ class CompanionMemoryStore {
     return at;
   }
 
+  // A shown callback can arrive after the wall clock moved behind reservation.
+  // Keep both observed timestamps; a rolling debit uses the later boundary.
+  static const _initiativeSpendAt = 'MAX(reserved_at_ms,COALESCE(presented_at_ms,reserved_at_ms))';
+
   /// The App's existing strict v1/v2 reader owns legacy validation. A missing
   /// SQLite singleton is uninitialized, not permission to discard a bad key.
   MemoryRow? initiativeRecord() {
@@ -3887,8 +3891,8 @@ class CompanionMemoryStore {
     final at = _checkedNow();
     final spends = _db.select(
       '''
-      SELECT kind,COALESCE(presented_at_ms,reserved_at_ms) AS at FROM memory_initiative_spends
-      WHERE state!='released' AND COALESCE(presented_at_ms,reserved_at_ms)>? ORDER BY at,id
+      SELECT kind,$_initiativeSpendAt AS at FROM memory_initiative_spends
+      WHERE state!='released' AND $_initiativeSpendAt>? ORDER BY at,id
     ''',
       [at - 86400000],
     );
@@ -3981,8 +3985,8 @@ class CompanionMemoryStore {
       }
       final spent = _db.select(
         '''
-        SELECT *,COALESCE(presented_at_ms,reserved_at_ms) AS at FROM memory_initiative_spends
-        WHERE state!='released' AND COALESCE(presented_at_ms,reserved_at_ms)>? ORDER BY at,id
+        SELECT *,$_initiativeSpendAt AS at FROM memory_initiative_spends
+        WHERE state!='released' AND $_initiativeSpendAt>? ORDER BY at,id
       ''',
         [nowMs - 86400000],
       );
