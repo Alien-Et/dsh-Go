@@ -111,7 +111,7 @@ String? _budgetRequest(CompanionMemoryStore store) => store.reserveRequest(
 );
 
 class _ClosingStore extends CompanionMemoryStore {
-  _ClosingStore() : super(sqlite3.openInMemory(), nowMilliseconds: () => _at);
+  _ClosingStore([Database? database]) : super(database ?? sqlite3.openInMemory(), nowMilliseconds: () => _at);
   final closed = Completer<void>();
   List<MemoryRow> receiptsAtClose = [];
   @override
@@ -474,6 +474,63 @@ void main() {
     expect(raw['complete'], isFalse);
     expect(raw['final_usage'], isNull, reason: 'cancelled real SSE does not invent unseen final provider usage');
     expect(raw['output_tokens'], isNull);
+  });
+
+  test('a later extraction settles its own receipt after a competing writer releases the memory file', () async {
+    final directory = Directory.systemTemp.createTempSync('companion-memory-writer-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final db = sqlite3.open(path);
+    final store = _ClosingStore(db);
+    final owner = _owner(store);
+    final writer = sqlite3.open(path);
+    addTearDown(() async {
+      writer.close();
+      owner.dispose();
+      await store.closed.future;
+    });
+    db.execute('PRAGMA busy_timeout=0');
+    final role = store.ensureCompanionCharacter(sourceKey: 'local:reader')['id']! as String;
+    const screen = 'screen::lighthouse';
+    final reply = companionUserMessageId('room', 'lighthouse');
+    store.submitMessage(id: screen, sessionId: store.lightSessionId, role: 'assistant',
+        text: '灯塔又亮起来了。', saidAtUtc: _at, offsetMinutes: 480, characterId: role);
+    store.submitMessage(id: reply, sessionId: store.lightSessionId, role: 'user',
+        text: '下次我们一起看这盏灯。', saidAtUtc: _at + 1, offsetMinutes: 480, characterId: role);
+    final room = Object();
+    final first = _DelayedRoute(), second = _DelayedRoute();
+    var route = first;
+    owner.enter(room, transport: () => route.transport, estimateTokens: estimateCompanionMemoryTokens);
+    final initial = owner.extract(room, forceTail: true, offsetMinutes: 480).then<Object?>(
+        (work) => work, onError: (Object error) => error);
+    await first.started.future;
+    final sent = store.requests().single;
+    expect(sent['sent_at_ms'], isNotNull);
+    writer.execute('BEGIN IMMEDIATE');
+    try {
+      await first.finish();
+      final outcome = await initial;
+      expect(outcome, anyOf(isA<SqliteException>(), CompanionMemoryWork.waiting));
+      expect(store.messages().map((row) => row['extraction_state']), ['pending', 'pending']);
+    } finally {
+      writer.execute('ROLLBACK');
+    }
+    route = second;
+    final retry = owner.extract(room, forceTail: true, offsetMinutes: 480).then<Object?>(
+        (work) => work, onError: (Object error) => error);
+    await Future.any<void>([second.started.future, retry.then<void>((_) {})]);
+    if (second.started.isCompleted) await second.finish();
+    expect(await retry, CompanionMemoryWork.committed,
+        reason: 'the released file can finish the same two sources without a process restart');
+    expect((second.inputs.single['sources'] as List).map((row) => (row as Map)['id']), [screen, reply]);
+    expect(store.messages().map((row) => row['extraction_state']), ['done', 'done']);
+    final receipts = store.requests();
+    expect(receipts, hasLength(2));
+    final original = receipts.singleWhere((row) => row['id'] == sent['id']);
+    expect(original['sent_at_ms'], sent['sent_at_ms']);
+    expect(original['terminal'], 'complete');
+    expect(original['output_tokens'], 3);
+    expect(receipts.every((row) => row['terminal'] != null), isTrue);
   });
 
   test('changing rooms never starts a second worker until the first has settled', () async {
