@@ -440,7 +440,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       WHERE p.character_id=? AND m.character_id=? AND m.session_id=?
         AND m.scope='real' AND m.role='assistant' AND m.first_seq>? AND m.first_seq<?
         AND p.presented_at_ms<=? ORDER BY m.first_seq DESC LIMIT 1
-          ''',
+      ''',
       [
         user['character_id'],
         user['character_id'],
@@ -794,32 +794,39 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     }
   }
 
-  // A failed grouped edit can affect multiple originals. If the proof comes
-  // from a card, keep the whole scope available for the next extraction.
-  Set<String>? _fullWriteProofs(String tool, MemoryRow input, Set<String> scope) {
+  // A grouped edit can use several source messages and referenced cards.
+  // Resolve all of them before deciding which original can be released.
+  ({Set<String> sources, Set<String> references})? _fullWriteProofs(String tool, MemoryRow input, Set<String> scope) {
     if (tool == 'ask_later') {
       final id = input['source'];
-      return id is String && scope.contains(id) ? {id} : null;
+      return id is String && scope.contains(id) ? (sources: {id}, references: <String>{}) : null;
     }
     if (!const ['remember', 'person', 'impression', 'revise'].contains(tool)) return null;
     final changes = input['changes'];
     final writes = changes is List && (tool == 'revise' || input['card'] != null) ? changes : [input];
     if (writes.isEmpty) return null;
-    final proofs = <String>{};
+    final proofs = <String>{}, references = <String>{};
     for (final write in writes) {
       if (write is! Map || write['forget'] == true) return null;
       final refs = write['references'];
-      if (refs != null && (refs is! List || refs.isNotEmpty)) return null;
+      if (refs != null) {
+        if (refs is! List || refs.any((id) => id is! String)) return null;
+        references.addAll(refs.cast<String>());
+      }
+      if (refs is List && refs.isNotEmpty && write['source'] == null && write['sources'] == null) continue;
       final ids = write['sources'] ?? [write['source']];
       if (ids is! List || ids.isEmpty || !ids.every(scope.contains)) return null;
       proofs.addAll(ids.cast<String>());
     }
-    return proofs;
+    return (sources: proofs, references: references);
   }
 
   // Completed screen lines and presentation messages enter the claim through
   // a pending user reply. Only the queued originals can cause a future retry.
   Set<String> _fullWriteOwners(Set<String> proofs, Map<String, int> events, List<MemoryRow> sources) {
+    if (proofs.isEmpty) {
+      return {for (final source in sources) if (events.containsKey(source['id'])) source['id']! as String};
+    }
     final owners = proofs.where(events.containsKey).toSet();
     final context = proofs.difference(owners);
     if (context.isEmpty) return owners;
@@ -841,19 +848,29 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   // A previous claim must have seen the same revisions of *all* named proofs,
   // including optional context, while owning the same queued originals.
   bool _priorExtractionCall(Row turn, String tool, String digest, Map<String, int> revisions,
-      Set<String> proofs, Map<String, int> events, Set<String> owners) {
+      ({Set<String> sources, Set<String> references}) proofs, Map<String, int> events, Set<String> owners, {required bool sameTurn}) {
     if (owners.isEmpty) return false;
+    final shown = _agentRevisions(turn['shown_cards'] as String);
+    if (!proofs.references.every(shown.containsKey)) return false;
     final originals = jsonEncode({for (final id in owners) id: events[id]});
     return _db.select('''
       SELECT 1 FROM memory_agent_calls c JOIN memory_agent_turns t ON t.id=c.turn_id
       JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
-      WHERE c.state='applied' AND c.tool_name=? AND c.input_sha256=?
-        AND t.origin_kind='extract' AND t.closed=1 AND t.archive_id=? AND t.character_id IS ?
-        AND NOT EXISTS (SELECT key,value FROM json_each(?) EXCEPT SELECT key,value FROM json_each(p.source_revisions))
-        AND NOT EXISTS (SELECT key,value FROM json_each(?) EXCEPT SELECT key,value FROM json_each(p.event_sequences))
+      WHERE c.state='applied' AND c.tool_name=?1 AND c.input_sha256=?2
+        AND t.origin_kind='extract' AND (t.closed=1 OR t.id=?3) AND t.archive_id=?4 AND t.character_id IS ?5
+        AND NOT EXISTS (SELECT key,value FROM json_each(?6) EXCEPT SELECT key,value FROM json_each(p.source_revisions))
+        AND EXISTS (SELECT key,value FROM json_each(?7) INTERSECT SELECT key,value FROM json_each(p.event_sequences))
+        AND (?8=1 OR NOT EXISTS (SELECT key,value FROM json_each(?7) EXCEPT SELECT key,value FROM json_each(p.event_sequences)))
+        AND NOT EXISTS (SELECT key,value FROM json_each(?9) EXCEPT SELECT key,value FROM json_each(t.shown_cards))
+        AND NOT EXISTS (
+          SELECT key,value FROM json_each(?9) EXCEPT
+          SELECT r.parent_card_id,r.parent_row_rev FROM json_each(c.changed_cards) card
+          JOIN memory_card_references r ON r.card_id=card.value
+        )
       LIMIT 1
-    ''', [tool, digest, turn['archive_id'], turn['character_id'],
-      jsonEncode({for (final id in proofs) id: revisions[id]}), originals]).isNotEmpty;
+    ''', [tool, digest, sameTurn ? turn['id'] : null, turn['archive_id'], turn['character_id'],
+      jsonEncode({for (final id in proofs.sources) id: revisions[id]}), originals, proofs.sources.isEmpty ? 1 : 0,
+      jsonEncode({for (final id in proofs.references) id: shown[id]})]).isNotEmpty;
   }
 
   Set<String> _fullWriteSources(Row turn, Row claim, Map<String, int> events,
@@ -864,18 +881,18 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     final failed = <String>{};
     for (final call in failures) {
       final digest = sha256.convert(utf8.encode(_canonicalJson(call.input))).toString();
-      if (_db.select("SELECT 1 FROM memory_agent_calls WHERE turn_id=? AND tool_name=? AND input_sha256=? "
-          "AND state='applied' LIMIT 1", [turn['id'], call.tool, digest]).isNotEmpty) {
-        continue;
-      }
       final proofs = _fullWriteProofs(call.tool, call.input, scope);
-      if (proofs == null) return scope;
-      final owners = _fullWriteOwners(proofs, events, sources);
-      if (_priorExtractionCall(turn, call.tool, digest, revisions, proofs, events, owners)) continue;
+      if (proofs == null) {
+        if (_db.select("SELECT 1 FROM memory_agent_calls WHERE turn_id=? AND tool_name=? AND input_sha256=? "
+            "AND state='applied' LIMIT 1", [turn['id'], call.tool, digest]).isNotEmpty) continue;
+        return scope;
+      }
+      final owners = _fullWriteOwners(proofs.sources, events, sources);
+      if (_priorExtractionCall(turn, call.tool, digest, revisions, proofs, events, owners, sameTurn: true)) continue;
       if (call.tool == 'ask_later') {
         final id = call.input['source'];
         final card = call.input['card'], when = call.input['whenMs'];
-        if (id is String && proofs.contains(id) && card is String && when is int) {
+        if (id is String && proofs.sources.contains(id) && card is String && when is int) {
           final source = sources.firstWhere((row) => row['id'] == id);
           if (_appliedExtractionInvitation(turn, source, card, when) != null) continue;
         }
@@ -966,6 +983,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       claim['id'],
     ]);
     if ((notSent || !current || finished) && claim['kind'] == 'extract') _dropBatch(claim['id'] as String);
+    if (_lastFullAgentTurn == turnId) _lastFullAgentTurn = null;
     return successful && !waitingForSpace;
   });
 

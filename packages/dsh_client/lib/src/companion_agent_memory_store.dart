@@ -594,8 +594,10 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
   }) {
     _PendingRawErase? candidate;
     String? runtimeState;
-    final result = _transaction(() {
+    var extracting = false;
+    CompanionAgentMemoryResult apply() {
       final turn = _agentTurn(turnId);
+      extracting = turn['origin_kind'] == 'extract';
       if (toolName == 'forget' && input['deleteChat'] == true) {
         runtimeState = turn['origin_kind'] == 'chat' ? 'unavailable' : 'maintenance';
       }
@@ -757,7 +759,16 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         recalledControl: recalledControl,
         relatedCards: relatedCards,
       );
-    });
+    }
+    late final CompanionAgentMemoryResult result;
+    try {
+      result = _transaction(apply);
+    } on SqliteException catch (error) {
+      if (extracting && error.resultCode == SqlError.SQLITE_FULL && toolName != 'recall' && toolName != 'related') {
+        _lastFullAgentTurn = turnId;
+      }
+      rethrow;
+    }
     // A read-only rejection or rollback never replaces another valid pending.
     // Only a committed ordinary forget or fresh retry publishes a new confirmation.
     if (candidate != null) _pendingRawErase = candidate;
@@ -1038,16 +1049,17 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     final revisions = _agentRevisions(claim['source_revisions'] as String);
     final proofs = _fullWriteProofs(tool, input, revisions.keys.toSet());
     if (proofs == null) return false;
-    final allQueued = proofs.every(events.containsKey);
+    final allQueued = proofs.sources.isNotEmpty && proofs.sources.every(events.containsKey);
     final owners = allQueued
-        ? proofs
-        : _fullWriteOwners(proofs, events, _agentMaintenanceSources(claim, turn['character_id'] as String?));
+        ? proofs.sources
+        : _fullWriteOwners(proofs.sources, events, _agentMaintenanceSources(claim, turn['character_id'] as String?));
     // Most new user messages have no earlier extraction to look up.
-    if (allQueued && _db.select('''
+    if (allQueued && proofs.references.isEmpty && _db.select('''
       SELECT 1 FROM json_each(?) event JOIN memory_events e ON e.seq=event.value
       WHERE e.applied_extraction_turn IS NOT NULL LIMIT 1
     ''', [jsonEncode([for (final id in owners) events[id]])]).isEmpty) return false;
-    return _priorExtractionCall(turn, tool, call['input_sha256'] as String, revisions, proofs, events, owners);
+    return _priorExtractionCall(turn, tool, call['input_sha256'] as String, revisions, proofs, events, owners,
+        sameTurn: _lastFullAgentTurn == turn['id']);
   }
 
   bool _appliedScreenExtraction(Row turn, _AgentEntryWrite write, MemoryRow input, String inputDigest) {
