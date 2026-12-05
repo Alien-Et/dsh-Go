@@ -48,7 +48,8 @@ class BackgroundCollectTest {
                 requests += request
                 val captured = remaining.removeFirst()
                 val reply = linkedMapOf<String, Any?>(Proto.OK to true, Proto.TARGET_IDENTITY_VERSION to 1,
-                    Proto.PKG to captured.packageName, Proto.TARGET_UID to captured.uid, Proto.COUNT to captured.emitted)
+                    Proto.PKG to captured.packageName, Proto.TARGET_UID to captured.uid, Proto.COUNT to captured.emitted,
+                    Proto.ELEMENT_OVERFLOW to captured.native.size - captured.emitted, Proto.TREE_COMPLETE to captured.complete)
                 if (request != null) reply.putAll(BackgroundObserveTarget.encode(BackgroundObserveTarget.resolve(
                     request::get, captured.packageName, captured.uid as? Int, captured.native,
                     captured.complete, captured.emitted)))
@@ -266,6 +267,22 @@ class BackgroundCollectTest {
             assertSame(h.snapshots.single(), result.screen)
             assertEquals(0, result.pages)
             assertTrue(h.matched.isEmpty())
+            assertTrue(h.scrolls.isEmpty())
+        }
+    }
+
+    @Test fun singlePageReportsWhereTheBoundedOutputEnded() {
+        val head = listOf(list()) + (2..131).map { row(it, "item-$it") }
+        val closed = head + row(132, "outside", 0) + row(133, "unrelated", 0)
+        for ((capture, partial) in listOf(Capture(head) to false, Capture(head, emitted = 120) to true,
+            Capture(head, published = 120) to true, Capture(head, complete = false) to true,
+            Capture(closed, emitted = 132) to false)) {
+            val h = Harness(capture)
+            val result = h.run()
+            assertEquals(if (partial) "页面只读了一部分，无法确认列表是否到底" else "pageLimit", result.stopReason)
+            assertEquals(head.drop(1).take(capture.published - 1).map { it.label }, result.items)
+            assertEquals(1, result.pages)
+            assertEquals(1, h.requests.size)
             assertTrue(h.scrolls.isEmpty())
         }
     }

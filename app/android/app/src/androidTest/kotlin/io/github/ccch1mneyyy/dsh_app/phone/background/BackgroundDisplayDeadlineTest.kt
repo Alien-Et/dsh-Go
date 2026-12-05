@@ -230,7 +230,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
     }
 
     fun testCollectingKeepsItsRowsAndPagesWhenAnInternalScrollMeetsTheDeadline() {
-        val f = Fixture()
+        val f = Fixture(clock = { DEADLINE - 1000L })
         try {
             f.openList(label = "")
             f.respond = { request -> f.ack(request).apply {
@@ -445,6 +445,109 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             assertEquals(uid != null, f.display.visualScope(screen.id) != null)
             assertNull(f.display.coordinateTarget(PhoneAction.TapXY(screen.id, 10, 10)))
         } finally { f.close() }
+    }
+
+    fun testSinglePageCollectUsesOneDetailedReadPastTheCompactLimit() {
+        val f = Fixture()
+        try {
+            f.openList()
+            val listReply = f.respond
+            f.respond = { request -> listReply(request).apply {
+                val count = if (request.getBoolean(Proto.DETAIL)) 131 else 120
+                putInt(Proto.COUNT, count)
+                putInt(Proto.ELEMENT_OVERFLOW, 131 - count)
+                putStringArray(Proto.A_ROLE, Array(count) { if (it == 0) "列表" else "文本" })
+                val labels = Array(count) { if (it == 0) "rows" else "item-$it" }
+                putStringArray(Proto.A_LABEL, labels)
+                val bounds = IntArray(count * 4) { if (it % 4 < 2) 0 else 100 }
+                putIntArray(Proto.A_BOUNDS, bounds)
+                putIntArray(Proto.A_NATIVE_BOUNDS, bounds)
+                putIntArray(Proto.A_WINDOW_ID, IntArray(count) { 1 })
+                putIntArray(Proto.A_CHECKED, IntArray(count) { -1 })
+                putIntArray(Proto.A_MATCH_COUNT, IntArray(count) { 1 })
+                putStringArray(Proto.A_CLASS_NAME, Array(count) { if (it == 0) "android.widget.ListView" else "android.widget.TextView" })
+                putStringArray(Proto.A_LABEL_HASH, Array(count) { BackgroundTree.labelHash(labels[it], "", false, false, false) })
+                putIntArray(Proto.A_FLAGS, IntArray(count) { if (it == 0) Proto.FLAG_SCROLLABLE else 0 })
+                putIntArray(Proto.A_INDENT, IntArray(count) { if (it == 0) 0 else 1 })
+            } }
+            val id = f.display.observe(detail = true, image = false).id
+            assertTrue(f.display.commitReturnedObservation(id))
+            f.requests.clear()
+            val result = f.display.collect(id, 1, 1, null)
+            assertEquals((1..130).map { "item-$it" }, result.items)
+            assertEquals("pageLimit", result.stopReason)
+            assertEquals(listOf(Proto.OP_OBSERVE), f.operations())
+            assertTrue(f.requests.single().getBoolean(Proto.DETAIL))
+        } finally { f.close() }
+    }
+
+    fun testCollectionChecksPermissionWhenTheFirstReadLeavesTheChannelQueue() {
+        for (revokeSource in listOf(false, true)) {
+            val f = Fixture(clock = { 98L })
+            try {
+                val id = f.openList()
+                var allowed = true
+                f.beforeSend = { allowed = false }
+                val observed = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 2L }, deadlineElapsedMs = 100L)) {
+                    f.display.collect(id, 1, 2, null, { revokeSource || allowed }) { !revokeSource || allowed }
+                }
+                assertTrue(f.operations().isEmpty())
+                assertEquals(0, observed.value.pages)
+                assertTrue(observed.value.items.isEmpty())
+                assertFalse(observed.value.deadlineReached)
+                assertNull(observed.stop)
+                assertEquals(if (revokeSource) CollectRejection.READ_REFUSED else null, observed.value.rejection)
+            } finally { f.beforeSend = {}; f.close() }
+        }
+    }
+
+    fun testCollectionPermissionCheckCannotCarryTheSendPastItsDeadline() {
+        var now = 98L
+        val f = Fixture(clock = { now })
+        try {
+            val id = f.openList()
+            var queued = false
+            f.beforeSend = { queued = true }
+            val observed = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 100L - now }, deadlineElapsedMs = 100L)) {
+                f.display.collect(id, 1, 1, null, { true }) { if (queued) now = 100L; true }
+            }
+            assertEquals(PlanOutcome.TIMEOUT, observed.stop?.outcome)
+            assertTrue(observed.value.deadlineReached)
+            assertEquals(0, observed.value.pages)
+            assertTrue(f.operations().isEmpty())
+        } finally { f.beforeSend = {}; f.close() }
+    }
+
+    fun testFollowingPageAtTheAbsoluteDeadlineKeepsOnlyCompletedPages() {
+        for (expireAtSend in listOf(false, true)) {
+            var now = 98L
+            val f = Fixture(clock = { now })
+            try {
+                val id = f.openList("first")
+                val listReply = f.respond
+                f.beforeSend = {
+                    if (expireAtSend && f.operations().lastOrNull() == Proto.OP_SCROLL) now = 100L
+                }
+                f.respond = { request -> listReply(request).apply {
+                    if (request.getString(Proto.OP) == Proto.OP_OBSERVE && f.operations().count { it == Proto.OP_OBSERVE } == 2) {
+                        putStringArray(Proto.A_LABEL, arrayOf("late"))
+                        now = 100L
+                    }
+                } }
+                val observed = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 2L }, deadlineElapsedMs = 100L)) {
+                    f.display.collect(id, 1, 2, null)
+                }
+                assertEquals(PlanOutcome.TIMEOUT, observed.stop?.outcome)
+                assertTrue(observed.value.deadlineReached)
+                assertNull(observed.value.rejection)
+                assertEquals(Reasons.of("deadlineReached"), observed.value.stopReason)
+                assertEquals(1, observed.value.pages)
+                assertEquals(listOf("first"), observed.value.items)
+                assertEquals(setOf(f.target.packageName), observed.value.readPackages)
+                assertEquals(if (expireAtSend) listOf(Proto.OP_OBSERVE, Proto.OP_SCROLL)
+                    else listOf(Proto.OP_OBSERVE, Proto.OP_SCROLL, Proto.OP_OBSERVE), f.operations())
+            } finally { f.beforeSend = {}; f.close() }
+        }
     }
 
     fun testCollectionBaselineChecksItsDeadlineAtTheChannelSend() {
