@@ -1067,7 +1067,13 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         if (!input.containsKey('event_time')) [pair.last, pair.first],
       ]) {
         final spelling = {...input, 'sources': order};
-        digests.add(sha256.convert(utf8.encode(_canonicalJson(spelling))).toString());
+        for (final candidate in [
+          spelling,
+          if (!input.containsKey('kind')) {...spelling, 'kind': 'fact'}
+          else if (input['kind'] == 'fact') Map.of(spelling)..remove('kind'),
+        ]) {
+          digests.add(sha256.convert(utf8.encode(_canonicalJson(candidate))).toString());
+        }
       }
     }
     // A new extraction can legitimately receive an old, already completed
