@@ -84,7 +84,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     internal val trace = PhoneTrace(SystemClock::elapsedRealtime, { record -> traceIo.execute { traceStore.append(record) } })
 
     /** Developer-only read on the plugin IO lane. Failed persistence never changes a phone action. */
-    internal fun traceRecords(): List<Map<String, Any?>> = traceStore.recordsWithCurrent(trace)
+    internal fun traceRecords(summaryOnly: Boolean): List<Map<String, Any?>> = traceStore.recordsWithCurrent(trace, summaryOnly)
 
     private val taskJournal = PhoneTaskJournal(
         read = { app.getSharedPreferences("phone_task_journal", Context.MODE_PRIVATE).getString("records", null) },

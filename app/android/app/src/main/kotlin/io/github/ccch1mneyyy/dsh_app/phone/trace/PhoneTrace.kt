@@ -223,9 +223,11 @@ class PhoneTrace(
         }
     }
 
-    fun current(): List<Map<String, Any?>> = synchronized(lock) {
+    fun current(): List<Map<String, Any?>> = current(summaryOnly = false)
+
+    internal fun current(summaryOnly: Boolean): List<Map<String, Any?>> = synchronized(lock) {
         val now = clock()
-        recent.toList() + (active.values + draining).map { map(it, now, false) }
+        recent.toList() + (active.values + draining).map { map(it, now, false, summaryOnly) }
     }
 
     private fun addWait(waits: WaitState, now: Long, kind: String): Wait? {
@@ -272,19 +274,21 @@ class PhoneTrace(
         }
     }
 
-    private fun map(task: Task, now: Long, done: Boolean): Map<String, Any?> = linkedMapOf(
+    private fun map(task: Task, now: Long, done: Boolean, summaryOnly: Boolean = false): Map<String, Any?> = linkedMapOf<String, Any?>(
         "schema_version" to 1, "source" to "runtime_counter", "clock" to "android_elapsed_realtime",
         "trace_id" to task.traceId, "task_id" to task.taskId,
         "session_id" to task.session, "run_id" to task.run,
         "start_ms" to task.start, "end_ms" to if (done) now else null, "completed" to done,
         "call_count" to task.callCount, "calls_truncated" to (task.callCount > task.calls.size),
         "waits_truncated" to task.waits.truncated,
-        "user_wait_ms" to if (task.waits.truncated) null else overlap(task.waits.intervals, task.start, now),
-        "user_waits" to task.waits.intervals.map { linkedMapOf("start_ms" to it.start, "end_ms" to (it.end ?: now), "kind" to it.kind) },
-        "calls" to task.calls.sortedWith(compareBy({ it["start_ms"] as Long }, { it["end_ms"] as Long })).map { call ->
+    ).apply {
+        if (summaryOnly) return@apply
+        put("user_wait_ms", if (task.waits.truncated) null else overlap(task.waits.intervals, task.start, now))
+        put("user_waits", task.waits.intervals.map { linkedMapOf("start_ms" to it.start, "end_ms" to (it.end ?: now), "kind" to it.kind) })
+        put("calls", task.calls.sortedWith(compareBy({ it["start_ms"] as Long }, { it["end_ms"] as Long })).map { call ->
             if (task.waits.truncated) call + ("user_wait_ms" to null) else call.toMap()
-        },
-    )
+        })
+    }
 
     companion object {
         const val MAX_CALLS = 1000

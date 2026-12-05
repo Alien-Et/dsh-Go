@@ -7,7 +7,7 @@ import java.util.concurrent.Executor
 
 /** Separate read-only channel: no phone arguments, policy changes, or execution entry point. */
 class PhoneTraceChannel(messenger: BinaryMessenger, private val main: Handler, private val io: Executor,
-    private val read: () -> List<Map<String, Any?>>,
+    private val read: (Boolean) -> List<Map<String, Any?>>,
     private val readSelfCheck: (String) -> Map<String, Any?>?) {
     @Volatile private var closed = false
     private val channel = MethodChannel(messenger, "dsh/phone/trace")
@@ -25,7 +25,7 @@ class PhoneTraceChannel(messenger: BinaryMessenger, private val main: Handler, p
                 val value = runCatching {
                     if (call.method == "readSelfCheck") readSelfCheck(checkNotNull(id))
                     else {
-                        val records = read()
+                        val records = read(call.method == "list")
                         if (call.method == "list") records.map { record -> record.filterKeys { it in SUMMARY } }
                         else records.firstOrNull { it["trace_id"] == id }
                     }
