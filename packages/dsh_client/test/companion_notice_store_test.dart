@@ -91,6 +91,42 @@ void main() {
     });
   }
 
+  test('a shown notice can age on the corrected clock before its former reservation date returns', () {
+    initiative();
+    final former = DateTime.utc(2030, 1, 15, 10).millisecondsSinceEpoch;
+    final corrected = DateTime.utc(2026, 1, 15, 10).millisecondsSinceEpoch;
+    now = former;
+    final id = reserve(1, person: 7)!;
+    now = corrected;
+    store.settleInitiative(id, outcome: 'shown');
+    reopen();
+    final row = db.select('SELECT reserved_at_ms,presented_at_ms FROM memory_initiative_spends WHERE id=?', [id]).single;
+    expect([row['reserved_at_ms'], row['presented_at_ms']], [former, corrected]);
+    expect(store.initiativeRecord()!['signalAtMs'], [corrected]);
+
+    String? invite({int daily = 10, int gap = 0}) =>
+        store.reserveInitiative(kind: 'invite', nowMs: now, maxPerDay: daily, gapMs: gap);
+    now = corrected + hour - 1;
+    expect(invite(gap: hour), isNull);
+    now++;
+    store.settleInitiative(invite(gap: hour)!, outcome: 'released');
+    now = corrected + 2 * hour - 1;
+    expect(reserve(2, person: 7), isNull);
+    now++;
+    store.settleInitiative(reserve(2, person: 7)!, outcome: 'released');
+    now = corrected + day - 1;
+    expect(invite(daily: 1), isNull);
+    now++;
+    expect(store.initiativeRecord()!['signalAtMs'], isEmpty);
+    store.settleInitiative(invite(daily: 1)!, outcome: 'released');
+
+    now = former + 1000;
+    reopen();
+    expect(store.initiativeRecord()!['signalAtMs'], [former]);
+    expect(invite(daily: 1), isNull);
+    expect(reserve(2, person: 7), isNull);
+  });
+
   test('a regressed delivery cannot reopen a different signal before its gap', () {
     initiative();
     final reserved = now;
