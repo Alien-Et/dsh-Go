@@ -59,11 +59,11 @@ class PhoneCallWork(
     internal companion object {
         private val invoking = ThreadLocal<NumberedReply?>()
 
-        fun registerReturned(out: ToolOutput, register: () -> Unit) {
+        fun registerReturned(out: ToolOutput, register: (deferred: Boolean) -> Unit) {
             val reply = invoking.get()
-            if (reply == null) register() else {
+            if (reply == null) register(false) else {
                 reply.output = out
-                reply.register = register
+                reply.register = { register(true) }
             }
         }
 

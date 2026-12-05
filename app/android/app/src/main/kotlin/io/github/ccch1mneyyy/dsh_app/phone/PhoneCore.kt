@@ -569,7 +569,7 @@ class PhoneCore(
             if (name == PhoneToolCatalog.OPEN) it.openedPackage = visible.openedPackage
             if (!visible.error && owner != null && current(owner)) it.focusObservation = visible.screen?.focus
             if (owner != null && ownerCurrent) (visible.returnedObservation ?: visible.screen)?.let { shown ->
-                registerReturnedObservation(it, owner, shown)
+                registerReturnedObservation(it, owner, shown, visible.readPolicy)
             }
         }
     }
@@ -1570,7 +1570,8 @@ class PhoneCore(
                     step.copy(resolved = null, targetRecordable = false) else step
                 if (localReadable) public else public.copy(localActions = public.localActions.map { it.copy(resolved = null) })
             })
-            lastOut = lastOut?.let { it.copy(text = filteredReceipt(it.text, policy, screenReadable).orEmpty()) }
+            lastOut = lastOut?.let { it.copy(text = filteredReceipt(it.text, policy, screenReadable).orEmpty(),
+                readPolicy = returnedCollectionPolicy) }
             val readable = traced.copy(message = filteredReceipt(traced.message, policy, screenReadable),
                 recoveryExpectMetAtDispatch = traced.recoveryExpectMetAtDispatch.takeIf { dispatchReadable },
                 recoveryDispatchPackage = traced.recoveryDispatchPackage.takeIf { dispatchReadable && traced.recoveryExpectMetAtDispatch == false },
@@ -2276,15 +2277,17 @@ class PhoneCore(
     }
 
     /** Only the exact final visible capture can advance the caller's two-screen native window. */
-    private fun registerReturnedObservation(out: ToolOutput, owner: PhoneTasks.Owner, snapshot: ScreenSnapshot) {
+    private fun registerReturnedObservation(out: ToolOutput, owner: PhoneTasks.Owner, snapshot: ScreenSnapshot,
+                                            outputPolicy: PhonePolicies?) {
         if (snapshot.hidden) return
         val screen = PhoneScreen.ofScreenId(snapshot.id) ?: return
         val entry = synchronized(runtimeFrames) {
             runtimeFrames[screen]?.takeIf { it.belongsTo(owner) && it.id == snapshot.id }
         } ?: return
-        PhoneCallWork.registerReturned(out) {
+        PhoneCallWork.registerReturned(out) { deferred ->
             if (!current(owner) || synchronized(runtimeFrames) { runtimeFrames[screen] !== entry }) return@registerReturned
-            val policy = env.policies()
+            // A transport can select the encoded reply after read access changes.
+            val policy = if (deferred || outputPolicy == null) env.policies() else outputPolicy
             if (safety.checkReadSources(policy, snapshot.readPackages + listOfNotNull(snapshot.packageName)) != null) {
                 forgetFrames(owner, screen, snapshot.id, entry.driver)
                 return@registerReturned
