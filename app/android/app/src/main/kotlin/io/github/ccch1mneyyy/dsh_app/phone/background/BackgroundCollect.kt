@@ -49,6 +49,7 @@ internal object BackgroundCollect {
         var stop = "listEnd"
         var last: ScreenSnapshot? = null
         var deadlineReached = false
+        var incompletePage = false
         while (pages < limit) {
             if (!allowed()) { stop = PhoneTasks.STOPPED_MESSAGE; break }
             // Even an unusable old descriptor reads once, then refuses with this new screen.
@@ -100,13 +101,19 @@ internal object BackgroundCollect {
             val stopTextMatched = addBackgroundCollectPage(seen, elements, until)
             pages++
             if (stopTextMatched) { stop = "untilMatched"; break }
-            if (limit > 1 && seen.size == before) { stop = "listEnd"; break }
-            if (pages >= limit) {
-                val openList = matched != null && matched.id + elements.size == page.elements.size
-                stop = if (limit == 1 && (page.value(Proto.TREE_COMPLETE) != true || openList &&
-                        (page.value(Proto.ELEMENT_OVERFLOW) != 0 || page.value(Proto.COUNT) != page.elements.size))) {
-                    "页面只读了一部分，无法确认列表是否到底" // l10n:keep agent collect result
-                } else "pageLimit"
+            // Whole-page collection uses the emitted prefix. A repeated prefix cannot prove an end
+            // when the service or host omitted rows, including on an earlier page of this batch.
+            val openSubtree = matched != null && matched.id + elements.size == page.elements.size
+            incompletePage = incompletePage || page.value(Proto.TREE_COMPLETE) != true ||
+                (limit > 1 || openSubtree) && (page.value(Proto.ELEMENT_OVERFLOW) != 0 ||
+                    page.value(Proto.COUNT) != page.elements.size)
+            val repeated = limit > 1 && seen.size == before
+            if (repeated || pages >= limit) {
+                stop = when {
+                    incompletePage -> "页面只读了一部分，无法确认列表是否到底" // l10n:keep agent collect result
+                    repeated -> "listEnd"
+                    else -> "pageLimit"
+                }
                 break
             }
             val action = scroll(snapshot)

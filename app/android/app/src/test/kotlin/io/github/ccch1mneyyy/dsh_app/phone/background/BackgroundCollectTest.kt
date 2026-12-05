@@ -311,6 +311,44 @@ class BackgroundCollectTest {
         assertEquals(1, h.scrolls.size)
     }
 
+    @Test fun aRepeatedPrefixCannotProveTheEndWhenAnyPageWasIncomplete() {
+        val head = listOf(list(), row(2, "order-17"))
+        val full = head + row(3, "order-18")
+        val partial = "页面只读了一部分，无法确认列表是否到底"
+        for (next in listOf(Capture(full, emitted = 2), Capture(full, published = 2),
+            Capture(head, complete = false), Capture(head, mutate = { it.remove(Proto.ELEMENT_OVERFLOW) }))) {
+            for (limit in listOf(2, 3)) {
+                val h = Harness(Capture(head), next)
+                val result = h.run(pages = limit, until = "order-18")
+                assertEquals(partial, result.stopReason)
+                assertEquals(listOf("list", "order-17"), result.items)
+                assertEquals(2, result.pages)
+                assertEquals(2, h.requests.size)
+                assertEquals(1, h.scrolls.size)
+            }
+        }
+        val early = Harness(Capture(full, emitted = 2), Capture(head))
+        assertEquals(partial, early.run(pages = 3).stopReason)
+        assertEquals(1, early.scrolls.size)
+        val complete = Harness(Capture(head), Capture(head))
+        assertEquals("listEnd", complete.run(pages = 3).stopReason)
+    }
+
+    @Test fun aBoundedLastPageKeepsNewRowsAndAPositiveUntilWitness() {
+        val first = Capture(listOf(list(), row(2, "order-17")))
+        val last = Capture(listOf(list(), row(2, "order-18"), row(3, "order-19")), emitted = 2)
+        for (until in listOf("order-18", "order-19")) {
+            val h = Harness(first, last)
+            val result = h.run(pages = 2, until = until)
+            assertEquals(if (until == "order-18") "untilMatched" else "页面只读了一部分，无法确认列表是否到底",
+                result.stopReason)
+            assertEquals(listOf("list", "order-17", "order-18"), result.items)
+            assertEquals(2, result.pages)
+            assertEquals(2, h.requests.size)
+            assertEquals(1, h.scrolls.size)
+        }
+    }
+
     @Test fun untilAndDeadlineStopsRetainTheirActualReadAndActionCounts() {
         val found = Harness(Capture(listOf(list(), row(2, "finish"))))
         assertEquals("untilMatched", found.run(pages = 3, until = "finish").stopReason)
