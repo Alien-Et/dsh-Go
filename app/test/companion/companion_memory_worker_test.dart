@@ -1538,48 +1538,53 @@ void main() {
     expect(phone.store.messages(forModel: true), isEmpty);
   });
 
-  test('a full write keeps its own pending source after another source was saved', () async {
-    final phone = _Phone();
-    const sketch = '出门画画前带上水彩。', train = '我把火车票放在蓝色信封里。';
-    phone.say('sketch', sketch);
-    phone.say('train', train);
-    phone.say('greeting', '早上好。');
-    phone.db.execute('CREATE TABLE storage_pressure(data BLOB)');
-    phone.db.execute('''
-      CREATE TEMP TRIGGER full_on_ticket BEFORE INSERT ON memory_cards WHEN NEW.text='$train'
-      BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END
-    ''');
-    final pages = phone.db.select('PRAGMA page_count').single.values.single as int;
-    phone.db.execute('PRAGMA max_page_count=${pages + 8}');
+  for (final savedOther in [false, true]) {
+    test('a full write keeps its own pending source (saved another: $savedOther)', () async {
+      final phone = _Phone();
+      const sketch = '出门画画前带上水彩。', train = '我把火车票放在蓝色信封里。';
+      if (savedOther) phone.say('sketch', sketch);
+      phone.say('train', train);
+      phone.say('greeting', '早上好。');
+      phone.db.execute('CREATE TABLE storage_pressure(data BLOB)');
+      phone.db.execute('''
+        CREATE TEMP TRIGGER full_on_ticket BEFORE INSERT ON memory_cards WHEN NEW.text='$train'
+        BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END
+      ''');
+      final pages = phone.db.select('PRAGMA page_count').single.values.single as int;
+      phone.db.execute('PRAGMA max_page_count=${pages + 8}');
 
-    var calls = 0;
-    final worker = phone.withHttp((request) async {
-      if (++calls == 1) return _tool('remember', jsonEncode({'text': sketch, 'source': 'sketch'}), id: 'sketch');
-      if (calls == 2) return _tool('remember', jsonEncode({'text': train, 'sources': ['train']}), id: 'train');
-      return _reply('整理结束。');
-    });
-    await worker.extract(forceTail: true, offsetMinutes: 480);
-    expect(phone.store.cards().map((card) => card['text']), [sketch]);
-    expect({for (final row in phone.store.messages()) row['id']: row['extraction_state']},
-        {'sketch': 'done', 'train': 'pending', 'greeting': 'done'});
-    expect(calls, 3);
+      var calls = 0;
+      final worker = phone.withHttp((request) async {
+        calls++;
+        if (savedOther && calls == 1) return _tool('remember', jsonEncode({'text': sketch, 'source': 'sketch'}), id: 'sketch');
+        if (calls == (savedOther ? 2 : 1)) {
+          return _tool('remember', jsonEncode({'text': train, 'sources': ['train']}), id: 'train');
+        }
+        return _reply('整理结束。');
+      });
+      await worker.extract(forceTail: true, offsetMinutes: 480);
+      expect(phone.store.cards().map((card) => card['text']), [if (savedOther) sketch]);
+      expect({for (final row in phone.store.messages()) row['id']: row['extraction_state']},
+          {if (savedOther) 'sketch': 'done', 'train': 'pending', 'greeting': 'done'});
+      expect(calls, savedOther ? 3 : 2);
 
-    phone.db.execute('DROP TRIGGER full_on_ticket');
-    final retrySources = <Object?>[];
-    var retries = 0;
-    final recovered = phone.withHttp((request) async {
-      if (++retries == 1) {
-        retrySources.addAll((_input(request)['sources']! as List).cast<Map>().map((row) => row['id']));
-        return _tool('remember', jsonEncode({'text': train, 'source': 'train'}), id: 'retry-train');
-      }
-      return _reply('整理结束。');
+      phone.db.execute('DROP TRIGGER full_on_ticket');
+      final retrySources = <Object?>[];
+      var retries = 0;
+      final recovered = phone.withHttp((request) async {
+        if (++retries == 1) {
+          retrySources.addAll((_input(request)['sources']! as List).cast<Map>().map((row) => row['id']));
+          return _tool('remember', jsonEncode({'text': train, 'source': 'train'}), id: 'retry-train');
+        }
+        return _reply('整理结束。');
+      });
+      expect(await recovered.extract(forceTail: true, offsetMinutes: 480), CompanionMemoryWork.committed);
+      expect(retrySources, ['train']);
+      expect(phone.store.cards().map((card) => card['text']).toSet(), {if (savedOther) sketch, train});
+      expect(phone.store.messages().every((row) => row['extraction_state'] == 'done'), isTrue);
+      expect(phone.store.requests(), hasLength(calls + 2));
     });
-    expect(await recovered.extract(forceTail: true, offsetMinutes: 480), CompanionMemoryWork.committed);
-    expect(retrySources, ['train']);
-    expect(phone.store.cards().map((card) => card['text']).toSet(), {sketch, train});
-    expect(phone.store.messages().every((row) => row['extraction_state'] == 'done'), isTrue);
-    expect(phone.store.requests(), hasLength(5));
-  });
+  }
 
   for (final outcome in ['full', 'partly saved', 'recovered', 'nothing to save', 'rejected']) {
     test('extract keeps a source after a full store with no committed write ($outcome)', () async {
