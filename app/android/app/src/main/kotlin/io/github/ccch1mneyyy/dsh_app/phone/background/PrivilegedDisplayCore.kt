@@ -125,26 +125,27 @@ class PrivilegedDisplayCore internal constructor(
     private var releasingDisplayId: Int? = null
     private var displayCreationAttempted = false
     private var displayApiReleased = false
+    private var releaseIdentityLost = false
     private var probeDisplay = false
     private var lastReleasedOwner: String? = null
     private var lastReleaseNeverCreated = false
+    private var lastLegacyReleaseOwner: String? = null
     private val taskManager by lazy { Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null) }
     private val rootTasksMethod by lazy {
         Class.forName("android.app.IActivityTaskManager").getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
     }
     private val rootTaskInfoType by lazy { Class.forName("android.app.ActivityTaskManager\$RootTaskInfo") }
 
-    private fun rootTaskInfos(displayId: Int): List<Any> {
+    private fun rootTaskInfos(displayId: Int, allowRemoved: Boolean = true): List<Any> {
         val result = try {
             rootTasksMethod.invoke(taskManager, displayId) as? List<*> ?: throw Fault("releaseQueryFailed")
         } catch (error: InvocationTargetException) {
             // A virtual display ATMS has already forgotten is an empty task scope, not a failed
             // query. The default display must stay readable, and permission/transport failures
             // keep their stable releaseQueryFailed code.
-            if (displayId != Display.DEFAULT_DISPLAY && error.cause is IllegalArgumentException) return emptyList()
+            if (allowRemoved && displayId != Display.DEFAULT_DISPLAY && error.cause is IllegalArgumentException) return emptyList()
             throw Fault("releaseQueryFailed")
         } catch (_: IllegalArgumentException) {
-            if (displayId != Display.DEFAULT_DISPLAY) return emptyList()
             throw Fault("releaseQueryFailed")
         }
         if (result.any { !rootTaskInfoType.isInstance(it) }) throw Fault("releaseQueryFailed")
@@ -154,8 +155,12 @@ class PrivilegedDisplayCore internal constructor(
     internal fun rootTasksEmpty(displayId: Int): Boolean = rootTaskInfos(displayId).isEmpty()
 
     /** A probe display carries only this app's own task; it must not block the owner's release. */
-    private fun releaseTasksGone(displayId: Int): Boolean =
-        probeDisplay || selfCheckOwner || rootTaskInfos(displayId).isEmpty()
+    private fun releaseTasksGone(displayId: Int): Boolean {
+        if (probeDisplay || selfCheckOwner) return true
+        val original = display?.display
+        val removed = original != null && original.displayId == displayId && !original.isValid
+        return rootTaskInfos(displayId, allowRemoved = removed).isEmpty()
+    }
 
     /** [shown] is the package now on top, for `foregroundChanged` only. */
     private class Fault(val code: String, val shown: String? = null) : Exception()
@@ -254,9 +259,11 @@ class PrivilegedDisplayCore internal constructor(
                 selfCheckReply = selfCheckReply || selfCheckOwner
                 try { dispatch(op, actionRequest, response, deadline) }
                 catch (e: Throwable) {
-                    clearPendingSearchSubmit()
-                    coordinateObservation = null
-                    visualObservation = null
+                    if (op != Proto.OP_RELEASE) {
+                        clearPendingSearchSubmit()
+                        coordinateObservation = null
+                        visualObservation = null
+                    }
                     if (request.get(Proto.OWNER) == owner && (op == Proto.OP_CREATE || op == Proto.OP_LAUNCH)) preview.invalidate()
                     throw e
                 }
@@ -294,7 +301,9 @@ class PrivilegedDisplayCore internal constructor(
         else e.javaClass.simpleName
 
     private fun dispatch(op: String?, request: Bundle, response: Bundle, actionDeadline: ActionDeadline?) {
-        if (op != Proto.OP_TEXT || !request.containsKey(Proto.PENDING_SEARCH_SUBMIT)) clearPendingSearchSubmit()
+        // Only an admitted release may clear the live owner's input witness and observations.
+        if (op != Proto.OP_RELEASE && (op != Proto.OP_TEXT || !request.containsKey(Proto.PENDING_SEARCH_SUBMIT)))
+            clearPendingSearchSubmit()
         if (SelfCheckTargetRequest.Step.entries.any { it.op == op }) {
             selfCheckTarget(request, response)
             return
@@ -307,6 +316,7 @@ class PrivilegedDisplayCore internal constructor(
         val ownerId = request.getString(Proto.OWNER).orEmpty()
         if (op == null || ownerId.isEmpty()) throw Fault("invalidArguments")
         if (op == Proto.OP_RELEASE) {
+            if (owner != null && owner != ownerId) throw Fault("identityChanged")
             val c2Keys = setOf(Proto.SELF_CHECK_TARGET_C2_VERSION, Proto.SELF_CHECK_FINAL_MAIN, Proto.TARGET_RUN, Proto.RELEASE_NONCE)
             if (targetSequence?.c2 == true || lastC2Release?.request?.owner == ownerId || request.keySet().any { it in c2Keys }) {
                 val release = SelfCheckTargetRelease.parse(request.keySet()) { request.get(it) } ?: throw Fault("invalidArguments")
@@ -330,7 +340,10 @@ class PrivilegedDisplayCore internal constructor(
                 if (neverCreated) response.putBoolean("neverCreated", true)
                 else { response.putBoolean("released", true); response.putBoolean(Proto.TASK_SCOPE_EMPTY, true) }
             } else {
-                if (owner == ownerId) releaseAll()
+                if (owner == ownerId) {
+                    releaseAll()
+                    lastLegacyReleaseOwner = ownerId
+                } else if (lastLegacyReleaseOwner != ownerId) throw Fault("identityChanged")
                 response.putBoolean("released", true)
             }
             return
@@ -973,8 +986,21 @@ class PrivilegedDisplayCore internal constructor(
     private fun releasePhysical(): Boolean {
         clearPendingSearchSubmit()
         coordinateObservation = null
-        closeTreeConnection()
         visualObservation = null
+        val neverCreated = !displayCreationAttempted
+        if (neverCreated && (display != null || releasingDisplayId != null || displayApiReleased))
+            throw Fault("releaseUnconfirmed")
+        if (!neverCreated && !displayApiReleased) {
+            if (releaseIdentityLost) throw Fault("releaseUnconfirmed")
+            val expected = releasingDisplayId ?: throw Fault("releaseUnconfirmed")
+            val actual = display?.display ?: throw Fault("releaseUnconfirmed")
+            if (expected <= Display.DEFAULT_DISPLAY || actual.displayId != expected || !actual.isValid) {
+                // A removed Display may become valid again if Android reuses its numeric id.
+                releaseIdentityLost = true
+                throw Fault("releaseUnconfirmed")
+            }
+        }
+        closeTreeConnection()
         stopPreview()
         preview.invalidate()
         selfCheckWindow?.let { window ->
@@ -984,9 +1010,7 @@ class PrivilegedDisplayCore internal constructor(
             selfCheckWindow = null
             runCatching { window.close() }
         }
-        val neverCreated = !displayCreationAttempted
         if (neverCreated) {
-            if (display != null || releasingDisplayId != null) throw Fault("releaseUnconfirmed")
             closeReaders()
         } else {
             val displayId = releasingDisplayId ?: throw Fault("releaseUnconfirmed")
@@ -997,9 +1021,8 @@ class PrivilegedDisplayCore internal constructor(
             }
             closeReaders()
             val deadline = SystemClock.uptimeMillis() + 1_000
-            // The display itself is already released. A ROM whose task query is unreadable cannot
-            // confirm the tasks left; that is not a reason to fail every release on it.
-            while (!runCatching { releaseTasksGone(displayId) }.getOrDefault(true)) {
+            // A query failure leaves this exact owner's release pending; retries skip physical release.
+            while (!releaseTasksGone(displayId)) {
                 val remaining = deadline - SystemClock.uptimeMillis()
                 if (remaining <= 0) throw Fault("releasePending")
                 Thread.sleep(minOf(50L, remaining))
@@ -1009,6 +1032,7 @@ class PrivilegedDisplayCore internal constructor(
     }
 
     private fun clearResourceState() {
+        releaseIdentityLost = false
         display = null; owner = null; strictOwner = false; selfCheckOwner = false
         targetSequence = null; targetSnapshot = null; targetMain = null
         releasingDisplayId = null; displayCreationAttempted = false; displayApiReleased = false; probeDisplay = false
