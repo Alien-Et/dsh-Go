@@ -113,6 +113,50 @@ class PhonePromptTest {
         assertNotNull(arbiter.begin("engine", source, content(), 30_000) { true })
     }
 
+    @Test fun aCompletedQuestionDoesNotBlockAdmissionWhileItsReleaseCallbackWaits() {
+        val release = CountDownLatch(1)
+        var duringCheck: (() -> Unit)? = null
+        var firstOutcome: PromptOutcome? = null
+        val first = begin("first") { duringCheck?.invoke(); true }
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val completed = worker.submit {
+                check(release.await(2, TimeUnit.SECONDS))
+                first.unavailable()
+            }
+            duringCheck = {
+                duringCheck = null
+                release.countDown()
+                // The result is committed before completion callbacks reacquire the slot lock.
+                firstOutcome = first.await().outcome
+            }
+            val second = arbiter.begin("second", Any(), content(), 30_000) { true }
+            completed.get(2, TimeUnit.SECONDS)
+            assertEquals(PromptOutcome.UNAVAILABLE, firstOutcome)
+            assertNotNull(second)
+            assertSame(second, arbiter.current())
+            assertTrue(second!!.live)
+            assertNull(arbiter.begin("third", source, content(), 30_000) { true })
+        } finally {
+            release.countDown()
+            worker.shutdownNow()
+        }
+    }
+
+    @Test fun expiringAnOldQuestionDoesNotRemoveItsReentrantSuccessor() {
+        val first = begin("first")
+        var successor: PromptTicket? = null
+        first.onFinished {
+            successor = arbiter.begin("from-callback", Any(), content(), 30_000) { true }
+        }
+        now = first.deadline
+        assertNull(arbiter.begin("competing", source, content(), 30_000) { true })
+        assertEquals(PromptOutcome.TIMEOUT, first.finalResult().outcome)
+        assertNotNull(successor)
+        assertSame(successor, arbiter.current())
+        assertTrue(successor!!.live)
+    }
+
     @Test fun concurrentRequestsStillHaveOneWinner() {
         val pool = Executors.newFixedThreadPool(4)
         val start = CountDownLatch(1)

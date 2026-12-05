@@ -114,7 +114,9 @@ class PromptArbiter(
 
     fun begin(requestId: String?, owner: Any, content: PromptContent, timeoutMs: Long,
               current: () -> Boolean): PromptTicket? = synchronized(lock) {
-        active?.check()
+        val previous = active
+        // Its waiter may have returned before its slot-release callback acquired this lock.
+        if (previous != null && !previous.live && active === previous) active = null
         if (active != null || (requestId != null && requestId in recent) || !runCatching(current).getOrDefault(false)) return null
         val revoked = PromptRevocation()
         if (requestId != null) {
