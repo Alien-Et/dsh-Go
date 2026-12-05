@@ -57,6 +57,12 @@ object ProtectedPages {
         }
     }
 
+    /** Target lookup only. Scroll rechecks the live node and windows before native dispatch. */
+    internal fun ownNotificationBlocksTarget(windows: List<UiWindow>, ownPackage: String, ref: Int, area: Box,
+                                             nativeListScroll: Boolean): Boolean =
+        ownNotificationAt(windows, ownPackage, area.centerX, area.centerY) &&
+            (!nativeListScroll || !nativeNotificationListAllowsScroll(windows, ownPackage, ref, area))
+
     internal fun ownNotificationAt(windows: List<UiWindow>, ownPackage: String, x: Int, y: Int,
                                    x2: Int = x, y2: Int = y): Boolean =
         ownNotificationBounds(windows, ownPackage).any { it.intersectsSegment(x, y, x2, y2) }
