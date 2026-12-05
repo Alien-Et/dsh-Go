@@ -971,9 +971,7 @@ class BackgroundDisplay internal constructor(
                     }
                 }
             } catch (error: Exception) { clearSnapshot(); throw error }
-                ?: return ActionResult(false, if (inputApplied)
-                    "输入框已接受文字请求，本次没有继续提交。请先核对，不要自动重复输入或提交。" // l10n:keep agent input receipt
-                    else PhoneTasks.STOPPED_MESSAGE)
+                ?: return pendingSubmitStopped(inputApplied)
             // A refusal from the second RPC cannot withdraw the first RPC's accepted text.
             if (inputApplied) reply.putBoolean(Proto.ACCEPTED, true)
             toResult(reply, app, "已在原输入框提交", textAction = true, after = after) // l10n:keep agent input receipt
@@ -1596,3 +1594,8 @@ class BackgroundDisplay internal constructor(
         private const val COORDINATE_UNKNOWN = "后台坐标请求未获得可信回执，可能已产生作用。请用 screen(background:true) 核对后台屏，不要直接重试。"
     }
 }
+
+/** The queued submit was stopped before its transport write. The earlier text receipt still applies. */
+internal fun pendingSubmitStopped(inputApplied: Boolean) = ActionResult(false, if (inputApplied)
+    "输入框已接受文字请求，本次没有继续提交。请先核对，不要自动重复输入或提交。" // l10n:keep agent input receipt
+    else PhoneTasks.STOPPED_MESSAGE)

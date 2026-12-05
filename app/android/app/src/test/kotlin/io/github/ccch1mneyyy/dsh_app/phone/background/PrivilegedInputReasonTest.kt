@@ -1,10 +1,23 @@
 package io.github.ccch1mneyyy.dsh_app.phone.background
 
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrivilegedInputReasonTest {
+    @Test fun aStoppedPendingSubmitKeepsOnlyTheEarlierTextReceipt() {
+        val accepted = pendingSubmitStopped(inputApplied = true)
+        assertFalse(accepted.ok)
+        assertTrue(accepted.message.contains("已接受文字请求"))
+        assertTrue(accepted.message.contains("没有继续提交"))
+        assertFalse(accepted.stoppedBeforeWrite)
+        val untouched = pendingSubmitStopped(inputApplied = false)
+        assertFalse(untouched.ok)
+        assertEquals(PhoneTasks.STOPPED_MESSAGE, untouched.message)
+    }
+
 
     @Test fun aNativeScrollPreflightCodeIdentifiesZeroWritesEvenWithoutTheOptionalAttemptBit() {
         assertTrue(BackgroundRuntime.stoppedBeforeWrite("inputNotDispatched", null, null))
