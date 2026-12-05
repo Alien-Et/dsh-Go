@@ -129,6 +129,38 @@ void main() {
     });
   }
 
+  for (final savedSecond in [false, true]) {
+    test('a partially retried extraction checks which source the earlier write used (saved second: $savedSecond)', () {
+      final first = say('reading', '我的读书笔记写在右边。');
+      final second = say('travel', '我把火车票放在蓝色信封里。');
+      String extract() {
+        final claim = store.nextAgentMaintenance(
+          kind: 'extract', offsetMinutes: 0, forceTail: true, estimateTokens: (text) => text.length,
+        )!;
+        return store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
+      }
+
+      final old = extract();
+      final saved = call(old, 'reading-note', 'remember', {'source': first['id'], 'text': first['text']});
+      expect(saved.targetId, isNotNull);
+      if (savedSecond) {
+        expect(call(old, 'travel-note', 'remember', {'source': second['id'], 'text': second['text']}).targetId,
+            isNotNull);
+      }
+      reopen();
+      store.deleteCard(id: saved.targetId!, expectedRowRev: 1);
+      final retry = extract();
+      expect(store.messages().map((row) => (row['id'], row['extraction_state'])).toSet(),
+          {('reading', 'skipped'), ('travel', 'pending')});
+      expect(store.extractionAlreadyChangedMemory(retry), savedSecond);
+      if (!savedSecond) {
+        expect(call(retry, 'travel-note', 'remember', {'source': second['id'], 'text': second['text']}).targetId,
+            isNotNull);
+        expect(store.extractionAlreadyChangedMemory(retry), isTrue);
+      }
+    });
+  }
+
   for (final action in ['delete_source', 'delete_card', 'forget', 'never', 'agent_forget', 'agent_never']) {
     test('a local $action keeps unrelated pending sources extractable across reopen and edit', () {
       final original = say('target', '我喝咖啡不加糖。');
