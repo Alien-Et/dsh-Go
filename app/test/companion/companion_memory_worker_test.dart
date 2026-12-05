@@ -1586,6 +1586,48 @@ void main() {
     });
   }
 
+  for (final operation in ['revise', 'group', 'ask_later', 'retried followup']) {
+    test('a full revision preserves its source across tool results ($operation)', () async {
+      final phone = _Phone();
+      const sketch = '出门画画前带上水彩。', train = '明天可以问我火车票的事。';
+      phone.say('sketch', sketch);
+      phone.say('train', train);
+      phone.say('greeting', '早上好。');
+      final followup = operation == 'ask_later' || operation == 'retried followup';
+      final retry = operation == 'retried followup';
+      final write = followup ? 'INSERT ON memory_followups' : "UPDATE OF text ON memory_cards WHEN NEW.text='$train'";
+      phone.db.execute('CREATE TABLE storage_pressure(data BLOB)');
+      phone.db.execute('CREATE TEMP TRIGGER full_on_ticket BEFORE $write '
+          'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+      final pages = phone.db.select('PRAGMA page_count').single.values.single as int;
+      phone.db.execute('PRAGMA max_page_count=${pages + 8}');
+      var calls = 0;
+      final worker = phone.withHttp((request) async {
+        if (++calls == 1) return _tool('remember', jsonEncode({'text': sketch, 'source': 'sketch'}), id: 'sketch');
+        if (calls == 2 || (retry && calls == 3)) {
+          final card = phone.store.cards().single['id'];
+          if (calls == 3) phone.db.execute('DROP TRIGGER full_on_ticket');
+          if (followup) {
+            return _tool('ask_later', jsonEncode({'card': card, 'source': 'train', 'cue': '问问火车票。', 'whenMs': phone.now + 60000}), id: 'ask-$calls');
+          }
+          final change = {'card': card, 'text': train, 'source': 'train'};
+          return _tool('revise', jsonEncode(operation == 'group' ? {'changes': [change]} : change), id: 'revise-train');
+        }
+        return _reply('整理结束。');
+      });
+      await worker.extract(forceTail: true, offsetMinutes: 480);
+      expect(calls, retry ? 4 : 3);
+      expect(phone.store.cards().single['text'], sketch);
+      final states = {for (final row in phone.store.messages()) row['id']: row['extraction_state']};
+      expect(states['train'], retry ? 'done' : 'pending');
+      expect(states['greeting'], 'done');
+      if (followup) {
+        expect(phone.db.select('SELECT message_id FROM memory_followups').map((row) => row['message_id']),
+            [if (retry) 'train']);
+      }
+    });
+  }
+
   for (final outcome in ['full', 'partly saved', 'recovered', 'nothing to save', 'rejected']) {
     test('extract keeps a source after a full store with no committed write ($outcome)', () async {
       final phone = _Phone();
