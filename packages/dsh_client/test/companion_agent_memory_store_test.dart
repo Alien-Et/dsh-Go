@@ -129,37 +129,60 @@ void main() {
     });
   }
 
-  for (final savedSecond in [false, true]) {
-    test('a partially retried extraction checks which source the earlier write used (saved second: $savedSecond)', () {
-      final first = say('reading', '我的读书笔记写在右边。');
-      final second = say('travel', '我把火车票放在蓝色信封里。');
-      String extract() {
-        final claim = store.nextAgentMaintenance(
-          kind: 'extract', offsetMinutes: 0, forceTail: true, estimateTokens: (text) => text.length,
-        )!;
-        return store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
+  group('applied extraction evidence', () {
+    String extract() {
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, forceTail: true, estimateTokens: (text) => text.length,
+      )!;
+      return store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
+    }
+
+    for (final legacy in [false, true]) {
+      for (final savedSecond in [false, true]) {
+        test('only the surviving pending source counts (saved second: $savedSecond, v22: $legacy)', () {
+          final first = say('reading', '我的读书笔记写在右边。');
+          final second = say('travel', '我把火车票放在蓝色信封里。');
+          final old = extract();
+          final saved = call(old, 'reading-note', 'remember', {'source': first['id'], 'text': first['text']});
+          expect(saved.targetId, isNotNull);
+          if (savedSecond) {
+            expect(call(old, 'travel-note', 'remember', {'source': second['id'], 'text': second['text']}).targetId,
+                isNotNull);
+          }
+          reopen();
+          store.deleteCard(id: saved.targetId!, expectedRowRev: 1);
+          if (legacy) restoreOldMemorySchema(database, 22);
+          reopen();
+          final retry = extract();
+          expect(store.messages().map((row) => (row['id'], row['extraction_state'])).toSet(),
+              {('reading', 'skipped'), ('travel', 'pending')});
+          expect(store.extractionAlreadyChangedMemory(retry), savedSecond);
+          if (!savedSecond) {
+            expect(call(retry, 'travel-note', 'remember', {'source': second['id'], 'text': second['text']}).targetId,
+                isNotNull);
+            expect(store.extractionAlreadyChangedMemory(retry), isTrue);
+          }
+        });
       }
 
-      final old = extract();
-      final saved = call(old, 'reading-note', 'remember', {'source': first['id'], 'text': first['text']});
-      expect(saved.targetId, isNotNull);
-      if (savedSecond) {
-        expect(call(old, 'travel-note', 'remember', {'source': second['id'], 'text': second['text']}).targetId,
-            isNotNull);
-      }
-      reopen();
-      store.deleteCard(id: saved.targetId!, expectedRowRev: 1);
-      final retry = extract();
-      expect(store.messages().map((row) => (row['id'], row['extraction_state'])).toSet(),
-          {('reading', 'skipped'), ('travel', 'pending')});
-      expect(store.extractionAlreadyChangedMemory(retry), savedSecond);
-      if (!savedSecond) {
-        expect(call(retry, 'travel-note', 'remember', {'source': second['id'], 'text': second['text']}).targetId,
-            isNotNull);
-        expect(store.extractionAlreadyChangedMemory(retry), isTrue);
-      }
-    });
-  }
+      test('a later chat revision cannot lend its proof to an old extraction (v22: $legacy)', () {
+        final first = say('reading', '我每周跑十公里。');
+        final second = say('cycling', '我喜欢骑自行车。');
+        final old = extract();
+        final saved = call(old, 'reading-note', 'remember', {'source': first['id'], 'text': first['text']});
+        reopen();
+        final chat = begin(second, [actualCard(saved.targetId!)]);
+        final revised = call(chat, 'change-note', 'revise', {'card': saved.targetId, 'text': second['text']});
+        expect(revised.applied, isTrue, reason: revised.code);
+        store.closeAgentTurn(chat);
+        if (legacy) restoreOldMemorySchema(database, 22);
+        reopen();
+        final retry = extract();
+        expect((actualCard(saved.targetId!)['evidence'] as List).single['message_id'], second['id']);
+        expect(store.extractionAlreadyChangedMemory(retry), isFalse);
+      });
+    }
+  });
 
   for (final action in ['delete_source', 'delete_card', 'forget', 'never', 'agent_forget', 'agent_never']) {
     test('a local $action keeps unrelated pending sources extractable across reopen and edit', () {
