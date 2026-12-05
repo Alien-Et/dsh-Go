@@ -915,15 +915,20 @@ class PrivilegedDisplayCore internal constructor(
         }
     }
 
-    private fun resolveLaunch(pkg: String, expected: PhoneAppIdentity?): Intent {
+    private data class OpenTarget(val intent: Intent?, val uid: Int)
+
+    private fun resolveLaunch(pkg: String, expected: PhoneAppIdentity?): OpenTarget {
         val pm = privileged.packageManager
-        val intent = runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull() ?: throw Fault("notLaunchable")
-        // Another install of the same package (another user's copy, a reinstall) is a different app.
-        // An unreadable resolution is not evidence of that: the launch goes ahead.
-        val actual = if (expected == null) null else runCatching { pm.resolveActivity(intent, 0)?.activityInfo }.getOrNull()
-        if (actual != null && !TargetIdentity.matches(checkNotNull(expected), actual.packageName, actual.applicationInfo.uid))
-            throw Fault("targetIdentityChanged")
-        return intent
+        val intent = runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull()
+        if (intent == null && display == null) throw Fault("notLaunchable")
+        val activity = intent?.let { runCatching { pm.resolveActivity(it, 0)?.activityInfo }.getOrNull() }
+        if (activity != null && activity.packageName != pkg) throw Fault("targetIdentityChanged")
+        // Resolve the installation in the launch context's user, independently of the caller's saved UID.
+        val uid = activity?.applicationInfo?.uid ?: runCatching { pm.getApplicationInfo(pkg, 0).uid }.getOrNull()
+            ?: throw Fault(if (intent == null) "notLaunchable" else "launchUnconfirmed")
+        if (uid < 0) throw Fault("launchUnconfirmed")
+        if (expected != null && !TargetIdentity.matches(expected, pkg, uid)) throw Fault("targetIdentityChanged")
+        return OpenTarget(intent, uid)
     }
 
     /** The owned display's top task, from one running-task read; null with no display or no task. */
@@ -1000,8 +1005,82 @@ class PrivilegedDisplayCore internal constructor(
         return if (reportIdentity) TargetIdentity.shown(shownPackage, shownUid) else null
     }
 
-    private fun launchPackage(pkg: String, intent: Intent, actionDeadline: ActionDeadline?) {
+    /** Cross-check the leaf IDs of the owned display against its front-to-back running tasks. */
+    private fun existingOpenTask(displayId: Int, pkg: String, uid: Int): BackgroundOpenTasks.Found? {
+        try {
+            val users = mutableMapOf<Int, Int>()
+            for (root in rootTaskInfos(displayId, allowRemoved = false)) {
+                if (rootTaskInfoType.getField("displayId").getInt(root) != displayId) throw Fault("launchUnconfirmed")
+                val ids = rootTaskInfoType.getField("childTaskIds").get(root) as? IntArray ?: throw Fault("launchUnconfirmed")
+                val userIds = rootTaskInfoType.getField("childTaskUserIds").get(root) as? IntArray ?: throw Fault("launchUnconfirmed")
+                if (ids.size != userIds.size || ids.isEmpty() && rootTaskInfoType.getField("topActivity").get(root) != null)
+                    throw Fault("launchUnconfirmed")
+                for (i in ids.indices) {
+                    if (ids[i] < 0 || userIds[i] < 0 || users.put(ids[i], userIds[i]) != null)
+                        throw Fault("launchUnconfirmed")
+                }
+            }
+            if (users.isEmpty()) return null
+            val integer = Int::class.javaPrimitiveType
+            val bool = Boolean::class.javaPrimitiveType
+            val query = Class.forName("android.app.IActivityTaskManager").getMethod("getTasks", integer, bool, bool, integer)
+            val rows = query.invoke(taskManager, users.size + 1, false, false, displayId) as? List<*>
+                ?: throw Fault("launchUnconfirmed")
+            if (rows.size != users.size) throw Fault("launchUnconfirmed")
+            val displayField = taskDisplayIdField ?: throw Fault("launchUnconfirmed")
+            val targetUser = android.os.UserHandle::class.java.getMethod("getUserId", integer).invoke(null, uid) as Int
+            val taskType = ActivityManager.RunningTaskInfo::class.java
+            val userId = taskType.getField("userId")
+            val focused = taskType.getField("isFocused")
+            val visible = taskType.getField("isVisible")
+            val token = taskType.getField("token")
+            val tasks = rows.map { value ->
+                val task = value as? ActivityManager.RunningTaskInfo ?: throw Fault("launchUnconfirmed")
+                if (users[task.taskId] != userId.getInt(task)) throw Fault("launchUnconfirmed")
+                BackgroundOpenTasks.Row(task.taskId, displayField.getInt(task), task.baseActivity?.packageName,
+                    task.topActivity?.packageName, taskUid(task), focused.getBoolean(task), visible.getBoolean(task), token.get(task))
+            }
+            return when (val result = BackgroundOpenTasks.select(displayId, pkg, uid, targetUser, users, tasks)) {
+                is BackgroundOpenTasks.Found -> result
+                BackgroundOpenTasks.Absent -> null
+                BackgroundOpenTasks.IdentityChanged -> throw Fault("targetIdentityChanged")
+                BackgroundOpenTasks.Unconfirmed -> throw Fault("launchUnconfirmed")
+            }
+        } catch (_: ReflectiveOperationException) {
+            throw Fault("launchUnconfirmed")
+        } catch (error: Fault) {
+            if (error.code == "releaseQueryFailed") throw Fault("launchUnconfirmed")
+            throw error
+        }
+    }
+
+    private fun launchPackage(pkg: String, target: OpenTarget, actionDeadline: ActionDeadline?) {
         val display = this.display ?: throw Fault("displayMissing")
+        val id = display.display.displayId
+        if (!display.display.isValid || id <= Display.DEFAULT_DISPLAY) throw Fault("displayMissing")
+        val existing = existingOpenTask(id, pkg, target.uid)
+        if (existing != null) {
+            val current = existingOpenTask(id, pkg, target.uid)
+            if (current?.id != existing.id || current.token != existing.token) throw Fault("targetIdentityChanged")
+            resolveLaunch(pkg, PhoneAppIdentity(pkg, target.uid))
+            actionDeadline?.check()
+            if (!current.inFront) {
+                actionDeadline?.beforeAction()
+                try { activities.moveTaskToFront(current.id, 0) }
+                catch (_: SecurityException) { throw Fault("launchDenied") }
+                val until = SystemClock.uptimeMillis() + 4000
+                while (true) {
+                    actionDeadline?.check()
+                    val shown = existingOpenTask(id, pkg, target.uid)
+                    if (shown?.id != current.id || shown.token != current.token) throw Fault("launchUnconfirmed")
+                    if (shown.inFront) break
+                    if (SystemClock.uptimeMillis() >= until) throw Fault("launchUnconfirmed")
+                    sleepChecked(120)
+                }
+            }
+            return
+        }
+        val intent = target.intent ?: throw Fault("notLaunchable")
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         val options = ActivityOptions.makeBasic().apply { launchDisplayId = display.display.displayId }
         // A shell/UserService is not an ActivityManager-attached app process: a PendingIntent
@@ -1013,6 +1092,8 @@ class PrivilegedDisplayCore internal constructor(
                 PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE,
             )
             val launchOptions = options.toBundle()
+            if (existingOpenTask(id, pkg, target.uid) != null) throw Fault("launchUnconfirmed")
+            resolveLaunch(pkg, PhoneAppIdentity(pkg, target.uid))
             actionDeadline?.beforeAction()
             pending.send(privileged, 0, null, null, null, null, launchOptions)
         } catch (_: SecurityException) { throw Fault("launchDenied") }
@@ -1022,7 +1103,12 @@ class PrivilegedDisplayCore internal constructor(
         // by the read that follows; only a screen still empty, or a target that went to another
         // display, means the open did not happen here.
         val deadline = SystemClock.uptimeMillis() + 4000
-        while (foregroundPackage() != pkg) {
+        while (true) {
+            val top = foregroundTask()
+            if (top?.topActivity?.packageName == pkg) {
+                if (taskUid(top) != target.uid) throw Fault("targetIdentityChanged")
+                return
+            }
             if (SystemClock.uptimeMillis() >= deadline) {
                 if (foregroundTask() != null) return
                 val placement = taskRows()?.let { TargetIdentity.placement(pkg, display.display.displayId, it) }
