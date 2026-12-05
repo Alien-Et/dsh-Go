@@ -27,6 +27,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yKeeper
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.MlKitLocalOcr
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService
 import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundHandoffChoice
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundTaskHandoff
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundControl
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundPreview
 import io.github.ccch1mneyyy.dsh_app.phone.background.SecureSettingsGrant
@@ -755,6 +757,25 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     internal fun localTurnStarted(launch: Long, session: String): Boolean = sessions.localTurnStarted(launch, session)
     internal fun localSessionRemoved(launch: Long, session: String): Boolean = sessions.sessionRemoved(launch, session)
     internal fun closeCompanionDisplays(domain: PhoneTaskSessions.CompanionDomain) = sessions.closeCompanionDisplays(domain)
+    internal fun retainedHandoffSource(taskId: Long): (() -> Boolean)? = sessions.retainedHandoffSource(taskId)
+
+    internal fun retainedHandoffChoices(taskId: Long, userPresent: () -> Boolean): List<BackgroundHandoffChoice>? {
+        fun allowed() = userPresent() && !isLocked()
+        return if (allowed()) background.handoffChoices(taskId, ::allowed) else null
+    }
+
+    internal fun takeOverRetainedChoice(taskId: Long, token: String, userPresent: () -> Boolean): BackgroundTaskHandoff {
+        fun allowed() = userPresent() && !isLocked()
+        if (!allowed()) return BackgroundTaskHandoff(HandoffMoveState.NOT_MOVED, reason = "userRequestUnavailable")
+        val move = background.handoffChoice(taskId, token, ::allowed)
+        // Moving one root leaves other roots alone. Only the ordinary release receipt frees the slot.
+        if (move.state == HandoffMoveState.MOVED) {
+            try { sessions.retryCleanup(taskId) }
+            catch (e: Exception) { android.util.Log.w("PhoneControl", "Retained display cleanup did not finish", e) }
+        }
+        return move
+    }
+
     fun retryTaskCleanup(taskId: Long): Boolean = sessions.retryCleanup(taskId)
     fun resumeTask(taskId: Long): Boolean {
         val record = sessions.task(taskId) ?: return false

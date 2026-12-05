@@ -873,6 +873,22 @@ class PhoneTaskSessions(
         skill.settled = true
     }
 
+    /** Captured when the local picker opens and checked again before sending the person's choice. */
+    internal fun retainedHandoffSource(taskId: Long): (() -> Boolean)? = synchronized(lock) {
+        val screen = parked[taskId]
+        val holder = backgroundHolders.firstOrNull { it.resourceTaskId == taskId }
+        val launch = callerLaunch
+        val stopEpoch = epoch
+        fun current(): Boolean {
+            if (resetting || callerLaunch != launch || epoch != stopEpoch) return false
+            if (screen != null) return parked[taskId] === screen && screen.cleanupFailed && !screen.releasing
+            return holder != null && holder in backgroundHolders && holder.resourceTaskId == taskId &&
+                holder.cleanupFailed && !holder.resourcesReleased && !holder.closing && !holder.running &&
+                !holder.cancelling && holder.pending == 0 && (holder.retired != null || !holder.tasks.isActive)
+        }
+        if (current()) ({ synchronized(lock) { current() } }) else null
+    }
+
     /** A user retry only repeats cleanup for the original physical task; it never resumes work. */
     fun retryCleanup(taskId: Long): Boolean {
         val pending = synchronized(lock) { parked[taskId]?.takeIf { it.cleanupFailed } }

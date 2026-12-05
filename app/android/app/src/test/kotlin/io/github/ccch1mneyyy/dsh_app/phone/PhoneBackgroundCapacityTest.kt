@@ -102,6 +102,47 @@ class PhoneBackgroundCapacityTest {
         override fun close() { pool.shutdownNow(); worker.shutdown(); backgroundWorkers.toList().forEach { it.shutdown() } }
     }
 
+    @Test fun retainedHandoffFollowsTheFailedPhysicalScreenAcrossLocalRecovery() {
+        for (parked in listOf(false, true)) Fixture(park = if (parked) ({ true }) else null).use { f ->
+            assertFalse(f.open("chat").isError)
+            val task = f.task("chat")
+            val owner = checkNotNull(task.tasks.activeOwner())
+            val id = owner.taskId
+            assertNull(f.sessions.retainedHandoffSource(id))
+            val attempts = mutableListOf<Long>()
+            f.cleanup = { attempts += it; error("screen retained") }
+            if (parked) {
+                f.end("chat")
+                assertNull(f.sessions.retainedHandoffSource(id))
+                assertTrue(f.sessions.sessionRemoved(0, "chat"))
+            } else {
+                assertTrue(f.sessions.stop(task, "stop"))
+            }
+            val opened = checkNotNull(f.sessions.retainedHandoffSource(id))
+            assertTrue(opened())
+            assertNull(f.sessions.retainedHandoffSource(id + 1))
+            assertEquals(listOf(id), attempts)
+            assertFalse(task.tasks.isCurrent(owner))
+            assertEquals(1, f.sessions.backgroundHeldSlots())
+
+            f.sessions.stopAll("screen off", PhoneTasks.StopSource.SCREEN_OFF)
+            assertFalse(opened())
+            val afterStop = checkNotNull(f.sessions.retainedHandoffSource(id))
+            f.sessions.beginCallerLaunch()
+            assertFalse(afterStop())
+            val refreshed = checkNotNull(f.sessions.retainedHandoffSource(id))
+            f.cleanup = {
+                assertEquals(id, it)
+                assertFalse(refreshed())
+                assertNull(f.sessions.retainedHandoffSource(id))
+            }
+            assertTrue(f.sessions.retryCleanup(id))
+            assertFalse(refreshed())
+            assertNull(f.sessions.retainedHandoffSource(id))
+            assertEquals(0, f.sessions.backgroundHeldSlots())
+        }
+    }
+
     @Test fun onlyAnAttributedBackgroundHolderCanEnterTheParkingCallback() {
         val attempts = mutableListOf<Long>()
         Fixture(park = { attempts += it; true }).use { f ->
