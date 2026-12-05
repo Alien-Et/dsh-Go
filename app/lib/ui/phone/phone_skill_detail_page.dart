@@ -268,12 +268,13 @@ class _RecentDots extends StatelessWidget {
 /// sections, or a draft's five sections before it is accepted. Saving runs
 /// the same checks as a draft; a refusal says what to fix.
 class PhoneSkillEditPage extends ConsumerStatefulWidget {
-  const PhoneSkillEditPage.skill({super.key, required PhoneSkill this.skill}) : draft = null;
+  const PhoneSkillEditPage.skill({super.key, required PhoneSkill this.skill}) : draft = null, onHandled = null;
 
-  const PhoneSkillEditPage.draft({super.key, required PhoneSkillDraft this.draft}) : skill = null;
+  const PhoneSkillEditPage.draft({super.key, required PhoneSkillDraft this.draft, this.onHandled}) : skill = null;
 
   final PhoneSkill? skill;
   final PhoneSkillDraft? draft;
+  final VoidCallback? onHandled;
 
   @override
   ConsumerState<PhoneSkillEditPage> createState() => _PhoneSkillEditPageState();
@@ -352,6 +353,7 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
     final notifier = ref.read(phoneSkillsProvider.notifier);
     final skill = widget.skill;
     final route = ModalRoute.of(context);
+    final onHandled = widget.onHandled;
     PhoneSkill? accepted;
     setState(() => _saving = true);
     try {
@@ -371,6 +373,7 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
         );
       } else {
         accepted = await notifier.accept(widget.draft!.id, edited: _sections);
+        onHandled?.call();
       }
       if (!mounted || route?.isCurrent == false) return;
       showBriefNotice(

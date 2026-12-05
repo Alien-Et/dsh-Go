@@ -311,10 +311,11 @@ class PhoneSkillAppIcon extends ConsumerWidget {
 /// change, and 收下 / 改一改 / 不要. Used on the skills page and in the chat
 /// the task ran in ([showSource] off there).
 class PhoneSkillDraftCard extends ConsumerStatefulWidget {
-  const PhoneSkillDraftCard({super.key, required this.draft, this.showSource = true, this.compact = false});
+  const PhoneSkillDraftCard({super.key, required this.draft, this.showSource = true, this.compact = false, this.onHandled});
 
   final PhoneSkillDraft draft;
   final bool showSource;
+  final VoidCallback? onHandled;
 
   /// In the chat: the description and diff are shorter.
   final bool compact;
@@ -457,9 +458,11 @@ class _PhoneSkillDraftCardState extends ConsumerState<PhoneSkillDraftCard> {
   }
 
   Future<void> _accept() async {
+    final onHandled = widget.onHandled;
     setState(() => _busy = true);
     try {
       final skill = await ref.read(phoneSkillsProvider.notifier).accept(_draft.id);
+      onHandled?.call();
       if (mounted) showBriefNotice(context, context.l10n.phoneSkillAccepted(skill.display));
     } on PhoneSkillException catch (e) {
       if (mounted) showBriefNotice(context, skillErrorText(context, e));
@@ -468,12 +471,15 @@ class _PhoneSkillDraftCardState extends ConsumerState<PhoneSkillDraftCard> {
     }
   }
 
-  void _edit() =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PhoneSkillEditPage.draft(draft: _draft)));
+  void _edit() {
+    final page = PhoneSkillEditPage.draft(draft: _draft, onHandled: widget.onHandled);
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  }
 
   /// Gone at once; 「撤销」 keeps it for five seconds before the native side forgets it.
   Future<void> _discard() async {
     if (_busy) return;
+    final onHandled = widget.onHandled;
     final notifier = ref.read(phoneSkillsProvider.notifier);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final l10n = context.l10n;
@@ -500,6 +506,7 @@ class _PhoneSkillDraftCardState extends ConsumerState<PhoneSkillDraftCard> {
     if (undone) return;
     try {
       await notifier.discard(_draft.id);
+      onHandled?.call();
     } on PhoneSkillException {
       hidden.show(_draft.id);
     }
