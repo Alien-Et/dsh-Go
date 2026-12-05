@@ -87,6 +87,80 @@ void main() {
     expect(native.callsOf('skills.save'), isEmpty);
   });
 
+  for (final (saved, timing, fails) in [
+    (false, 'current', false), (false, 'current', true),
+    (false, 'leaving', false), (false, 'leaving', true),
+    (false, 'left', false), (false, 'left', true),
+    (true, 'current', false), (true, 'leaving', false),
+  ]) {
+    testWidgets('an edit reply acts on its own route (saved=$saved, $timing, fails=$fails)', (tester) async {
+      final native = FakePhoneNative()
+        ..drafts['d1'] = _draft()
+        ..skills['phone-wechat-voice'] = _skill();
+      await pumpPhone(
+        tester,
+        Scaffold(body: Builder(builder: (context) => TextButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => PhoneSkillsPage(drafts: !saved)),
+          ),
+          child: const Text('Open skills'),
+        ))),
+        native: native,
+      );
+      await tester.tap(find.text('Open skills'));
+      await tester.pumpAndSettle();
+      if (saved) {
+        await tester.tap(find.text('微信发语音'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byKey(ValueKey(saved ? 'phone-skill-edit' : 'phone-skill-draft-edit')));
+      await tester.pumpAndSettle();
+      final editor = tester.state(find.byType(PhoneSkillEditPage));
+      final write = Completer<Map<String, Object?>>();
+      final changes = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(phoneMethods, (call) async {
+        if (call.method == 'skills.save' || call.method == 'skills.accept') {
+          changes.add(call);
+          return write.future;
+        }
+        if (call.method == 'skills.list') {
+          return {'learn': true, 'skills': [_skill()], 'drafts': [if (fails) _draft()], 'legacy': [], 'archived': []};
+        }
+        if (call.method == 'skills.get') return _skill();
+        if (call.method == 'appInfo') return <String, Object?>{};
+        throw MissingPluginException(call.method);
+      });
+      await tester.tap(find.byKey(const ValueKey('phone-skill-save')));
+      await tester.pump();
+      expect(changes.single.method, saved ? 'skills.save' : 'skills.accept');
+      if (timing != 'current') {
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        if (timing == 'leaving') {
+          expect(editor.mounted, isTrue);
+          expect(ModalRoute.of(editor.context)!.isCurrent, isFalse);
+        } else {
+          await tester.pumpAndSettle();
+          expect(editor.mounted, isFalse);
+        }
+      }
+      write.complete(fails ? {'error': 'changed', 'detail': 'The skill changed.'} : _skill());
+      await tester.pump(const Duration(milliseconds: 25));
+      await tester.pumpAndSettle();
+
+      final staysInEditor = timing == 'current' && fails;
+      expect(find.byType(PhoneSkillEditPage), staysInEditor ? findsOneWidget : findsNothing);
+      if (!staysInEditor) {
+        expect(find.byType(saved ? PhoneSkillDetailPage : PhoneSkillsPage), findsOneWidget);
+      }
+      final notice = fails ? '这项技能在你改的时候变了，这次修改没有覆盖它。回去重新看看。' :
+          saved ? '已保存' : '已收下「微信发语音」，先试用';
+      expect(find.text(notice), timing == 'current' ? findsOneWidget : findsNothing);
+      expect(changes, hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('the page: 从做过的事里学 on by default, a learned skill with its state, turning learning off', (tester) async {
     final native = FakePhoneNative()..skills['phone-wechat-voice'] = _skill(state: 'active', uses: 12);
     await pumpPhone(tester, const PhoneSkillsPage(), native: native);
