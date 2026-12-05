@@ -275,6 +275,9 @@ integration('a single empty Gemini candidate paces the next screen observation',
       packet([candidate([])], { responseId: 'different' })], 'provider_error', 'EMPTY_RESPONSE'],
     ['blocked prompt', [packet([candidate([])], { promptFeedback: { blockReason: 'SAFETY' } })], 'provider_error', 'EMPTY_RESPONSE'],
     ['candidate blocked', [packet([{ ...candidate([]), safetyRatings: [{ category: 'HARM_CATEGORY_HARASSMENT', blocked: true }] }])], 'provider_error', 'EMPTY_RESPONSE'],
+    ['chosen token', [packet([{ ...candidate([]), logprobsResult: { chosenCandidates: [
+      { token: 'Book', tokenId: 100, logProbability: -0.1 }] } }])], 'provider_error', 'EMPTY_RESPONSE'],
+    ['zero decoding steps', [packet([{ ...candidate([]), logprobsResult: { chosenCandidates: [], topCandidates: [] } }])], 'provider_error', 'EMPTY_RESPONSE'],
     ['prior media', [packet([candidate([{ inlineData: { mimeType: 'audio/wav', data: 'AA==' } }], null)]), empty], 'provider_error', 'EMPTY_RESPONSE'],
     ['binary', [packet([candidate([{ inlineData: { mimeType: 'audio/wav', data: 'AA==' } }])])], 'provider_error', 'EMPTY_RESPONSE'],
     ['second candidate', [packet([candidate([]), { ...candidate([{ text: 'The page turned.' }]), index: 1 }])], 'provider_error', 'EMPTY_RESPONSE'],
@@ -299,5 +302,5 @@ integration('a single empty Gemini candidate paces the next screen observation',
     assert.equal(finish.error?.code, code, name);
     if (finish.emptyResponseCompleted === true) marked.push(name);
   }
-  assert.deepEqual(marked, ['empty', 'reported usage', 'open then stop', 'final usage only']);
+  assert.deepEqual(marked, ['empty', 'reported usage', 'open then stop', 'final usage only', 'zero decoding steps']);
 });
