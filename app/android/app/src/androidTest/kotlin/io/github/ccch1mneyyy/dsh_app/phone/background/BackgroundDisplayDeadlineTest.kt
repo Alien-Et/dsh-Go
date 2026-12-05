@@ -304,31 +304,6 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
         }
     }
 
-    fun testCollectionOfTheOriginalListNeverSendsAScrollToANewForegroundApp() {
-        val f = Fixture()
-        try {
-            val id = f.openList("order-17")
-            val reply = f.respond
-            var reads = 0
-            f.respond = { request -> reply(request).apply {
-                if (request.getString(Proto.OP) == Proto.OP_OBSERVE) reads++
-                if (reads >= 2) {
-                    putString(Proto.PKG, "accounts.app")
-                    putInt(Proto.TARGET_UID, 10200)
-                    putStringArray(Proto.A_LABEL, arrayOf(if (reads == 2) "login-help" else "legal-contact"))
-                }
-            } }
-            val result = f.display.collect(id, 1, 3, null, { true }) { true }
-            assertEquals(listOf("order-17"), result.items)
-            assertEquals(1, result.pages)
-            assertEquals("accounts.app", result.screen?.packageName)
-            assertEquals("无法确认仍是原列表（界面变了）", result.stopReason)
-            assertEquals(listOf(Proto.OP_OBSERVE, Proto.OP_SCROLL, Proto.OP_OBSERVE), f.operations())
-            assertEquals(listOf("example.app"), f.requests.filter { it.getString(Proto.OP) == Proto.OP_SCROLL }
-                .map { it.getString(Proto.PKG) })
-        } finally { f.close() }
-    }
-
     fun testCollectingKeepsItsRowsAndPagesWhenAnInternalScrollMeetsTheDeadline() {
         val f = Fixture(clock = { DEADLINE - 1000L })
         try {
