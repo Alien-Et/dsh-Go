@@ -22,7 +22,6 @@ class PhoneBackgroundCapacityTest {
         val d = PhoneAppIdentity("sample.d", 10126)
         @Volatile var limit = 1
         @Volatile var now: () -> Long = time::get
-        @Volatile var ready: () -> Boolean = { false }
         @Volatile var prepare: (PhoneTaskSessions.Task, PhoneTasks.Owner) -> String? = { _, _ -> null }
         @Volatile var onDriver: (PhoneScreen) -> Unit = {}
         @Volatile var read: (PhoneScreen) -> Unit = {}
@@ -71,7 +70,7 @@ class PhoneBackgroundCapacityTest {
         val sessions = PhoneTaskSessions({ now() }, ids::incrementAndGet,
             { tasks, _ -> core(tasks) }, legacy, core(legacy), { changed() }, settleResources = { cleanup(it) },
             createBackgroundWorker = { SerialWorker("capacity-background", time::get) { false }.also { backgroundWorkers += it } },
-            backgroundCapacity = { limit }, recoveryReady = { ready() }, parkScreen = park, prepareBackground = { task, owner -> prepare(task, owner) })
+            backgroundCapacity = { limit }, parkScreen = park, prepareBackground = { task, owner -> prepare(task, owner) })
         fun task(session: String) = sessions.all().single { it.sessionId == session }
         fun open(session: String, target: PhoneAppIdentity = a): ToolOutput = sessions.run(
             sessions.admit(PhoneCaller(session, "run", "call", runLifecycle = 1)), PhoneToolCatalog.OPEN,
@@ -100,15 +99,24 @@ class PhoneBackgroundCapacityTest {
             }
             return entered
         }
-        fun admitDuringReadiness(caller: PhoneCaller, during: () -> Unit) {
-            val checking = CountDownLatch(1)
+        fun admitWhileSamplingStart(caller: PhoneCaller, during: () -> Unit) {
+            val sampled = CountDownLatch(1)
             val resume = CountDownLatch(1)
-            ready = { checking.countDown(); check(resume.await(5, TimeUnit.SECONDS)); true }
-            val admission = pool.submit<PhoneTaskSessions.Admission> { sessions.admit(caller) }
-            try { assertTrue(checking.await(5, TimeUnit.SECONDS)); during() }
-            finally { resume.countDown() }
+            val admission = pool.submit<PhoneTaskSessions.Admission> {
+                val requester = Thread.currentThread()
+                now = {
+                    val value = time.get()
+                    if (Thread.currentThread() === requester && sampled.count > 0) {
+                        sampled.countDown()
+                        check(resume.await(5, TimeUnit.SECONDS))
+                    }
+                    value
+                }
+                sessions.admit(caller)
+            }
+            try { assertTrue(sampled.await(5, TimeUnit.SECONDS)); during() }
+            finally { resume.countDown(); now = time::get }
             assertNull(admission.get(5, TimeUnit.SECONDS).refusal)
-            ready = { false }
         }
 
         fun rejectBusinessCalls() {
@@ -241,7 +249,7 @@ class PhoneBackgroundCapacityTest {
             f.rejectBusinessCalls()
             val start = f.time.addAndGet(10)
             val later = start + 20
-            f.admitDuringReadiness(PhoneCaller("chat", "next", "call", 1)) {
+            f.admitWhileSamplingStart(PhoneCaller("chat", "next", "call", 1)) {
                 f.time.set(later)
                 assertTrue(f.sessions.localTurnStarted(0, "chat"))
             }
@@ -272,8 +280,7 @@ class PhoneBackgroundCapacityTest {
             f.rejectBusinessCalls()
             val later = PhoneCaller("chat", "later", "call", 1)
             val tick = f.time.incrementAndGet()
-            f.admitDuringReadiness(PhoneCaller("chat", "older", "call", 1)) {
-                f.ready = { true }
+            f.admitWhileSamplingStart(PhoneCaller("chat", "older", "call", 1)) {
                 assertNull(f.sessions.admit(later).refusal)
             }
             f.time.incrementAndGet()
@@ -286,7 +293,7 @@ class PhoneBackgroundCapacityTest {
         }
     }
 
-    @Test fun aReadinessResultAtTheIdleBoundaryCannotReviveAnExpiredRecord() {
+    @Test fun anAdmissionAtTheIdleBoundaryCannotReviveAnExpiredRecord() {
         Fixture(park = { true }).use { f ->
             assertFalse(f.open("chat").isError)
             val original = f.task("chat").tasks.snapshot().id
@@ -294,7 +301,7 @@ class PhoneBackgroundCapacityTest {
             f.rejectBusinessCalls()
             val deadline = f.time.get() + PhoneTaskSessions.PARK_IDLE_MS
             f.time.set(deadline - 1)
-            f.admitDuringReadiness(PhoneCaller("chat", "next", "call", 1)) { f.time.set(deadline) }
+            f.admitWhileSamplingStart(PhoneCaller("chat", "next", "call", 1)) { f.time.set(deadline) }
             assertFalse("expired record was extended", f.sessions.localTurnStarted(0, "chat"))
             val releases = mutableListOf<Long>()
             f.cleanup = { releases += it; error("receipt unavailable") }
@@ -316,7 +323,7 @@ class PhoneBackgroundCapacityTest {
             val original = f.task("chat").tasks.snapshot().id
             f.rejectBusinessCalls()
             val caller = PhoneCaller("chat", "next", "call", 1)
-            f.admitDuringReadiness(caller) { f.time.addAndGet(parkDelay); f.end("chat") }
+            f.admitWhileSamplingStart(caller) { f.time.addAndGet(parkDelay); f.end("chat") }
             val parkedAt = f.time.get()
             f.time.incrementAndGet()
             assertNull(f.sessions.admit(caller).refusal)
