@@ -61,8 +61,9 @@ internal class PrivilegedDisplayHost(private val context: Context) {
                 }
             } finally { scopes.leaveGlobal() }
         }
+        val selection = op == Proto.OP_LIST_HANDOFF_TASKS || op == Proto.OP_HANDOFF_TASK
         if (!request.containsKey(Proto.OWNER_SCOPE_VERSION)) {
-            if (op == Proto.OP_REPLAY_NAVIGATION || op == Proto.OP_HANDOFF_TO_MAIN) return failure("invalidArguments")
+            if (selection || op == Proto.OP_REPLAY_NAVIGATION || op == Proto.OP_HANDOFF_TO_MAIN) return failure("invalidArguments")
             scopes.enterGlobal(legacyResource = true)?.let { return failure(it) }
             return try { legacy.handle(request) } finally { scopes.leaveGlobal() }
         }
@@ -75,8 +76,9 @@ internal class PrivilegedDisplayHost(private val context: Context) {
         // Known identities never receive scopeAccepted=false for malformed subsequent requests.
         val handoff = op == Proto.OP_HANDOFF_TO_MAIN
         if (handoff && inner.keySet() != setOf(Proto.OP, Proto.OWNER)) return failure("invalidArguments")
-        val entry = scopes.enter(owner, opening && initial != null, initial?.maintenance == true,
-            op == Proto.OP_RELEASE, handoff) {
+        if (selection && !validHandoffSelection(op, inner)) return failure("invalidArguments")
+        val entry = if (selection) scopes.enterClosing(owner) else scopes.enter(owner,
+            opening && initial != null, initial?.maintenance == true, op == Proto.OP_RELEASE, handoff) {
             PrivilegedDisplayCore(context, trees, checkNotNull(initial))
         }
         val response = when (entry) {

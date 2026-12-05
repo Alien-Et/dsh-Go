@@ -37,6 +37,24 @@ class OwnerScopesTest {
         assertFalse((enter(table, "A") as OwnerScopes.Entry.Refused<Any, String>).unknown)
     }
 
+    @Test fun readOrSelectAnExistingClosingOwnerCannotSealAnActiveOwnerOrReviveACompletedOne() {
+        val table = OwnerScopes<Any, String>()
+        fun select(owner: String) = table.enterClosing(owner)
+        assertTrue(select("unopened") is OwnerScopes.Entry.Refused)
+        val original = record(enter(table, "ordinary")); table.leave(original)
+        assertTrue(select("ordinary") is OwnerScopes.Entry.Refused)
+        assertSame(original, record(enter(table, "ordinary", opening = false))); table.leave(original)
+        val releasing = record(enter(table, "ordinary", release = true))
+        assertTrue(select("ordinary") is OwnerScopes.Entry.Refused)
+        table.leave(releasing)
+        assertSame(original, record(select("ordinary"))); table.leave(original)
+        table.leave(record(enter(table, "ordinary", release = true)), "done")
+        assertTrue(select("ordinary") is OwnerScopes.Entry.Refused)
+        table.leave(record(enter(table, "probe", maintenance = true)))
+        table.leave(record(enter(table, "probe", release = true)))
+        assertTrue(select("probe") is OwnerScopes.Entry.Refused)
+    }
+
     @Test fun aLongRunningConnectionKeepsAcceptingTasksAndForgetsOnlyTheOldestReceipts() {
         val table = OwnerScopes<Any, String>()
         for (i in 0 until 300) {

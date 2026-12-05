@@ -18,7 +18,14 @@ internal class OwnerScopes<C : Any, R : Any>(private val limit: Int = 3, private
     private var mode: Boolean? = null
 
     fun enter(owner: String, opening: Boolean, maintenance: Boolean, release: Boolean, handoff: Boolean = false,
-              create: () -> C): Entry<C, R> = synchronized(lock) {
+              create: () -> C): Entry<C, R> = enter(owner, opening, maintenance, release, handoff, false, create)
+
+    fun enterClosing(owner: String): Entry<C, R> = enter(owner, false, false, false, false, true) {
+        error("A closing owner must already have its original resource")
+    }
+
+    private fun enter(owner: String, opening: Boolean, maintenance: Boolean, release: Boolean, handoff: Boolean,
+                      closingOnly: Boolean, create: () -> C): Entry<C, R> = synchronized(lock) {
         val known = active.containsKey(owner) || completed.containsKey(owner)
         fun no(code: String) = Entry.Refused<C, R>(code, !known)
         if (mode == false) return no("scopeModeMismatch")
@@ -34,10 +41,11 @@ internal class OwnerScopes<C : Any, R : Any>(private val limit: Int = 3, private
             active[owner] = record
             mode = true
         }
+        if (closingOnly && (!record.closing || record.maintenance)) return no("identityChanged")
         if (handoff && record.maintenance) return no("identityChanged")
         if (release || handoff) record.closing = true
         if (record.busy) return no(if (release) "releasePending" else "scopeBusy")
-        if (record.closing && !release && !handoff) return no("releasePending")
+        if (record.closing && !release && !handoff && !closingOnly) return no("releasePending")
         record.busy = true
         Entry.Acquired(record)
     }

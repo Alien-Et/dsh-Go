@@ -10,6 +10,13 @@ import android.os.Parcel
 import java.io.InputStream
 import java.io.OutputStream
 
+internal fun validHandoffSelection(op: String, request: Bundle): Boolean = when (op) {
+    Proto.OP_LIST_HANDOFF_TASKS -> request.keySet() == setOf(Proto.OP, Proto.OWNER)
+    Proto.OP_HANDOFF_TASK -> request.keySet() == setOf(Proto.OP, Proto.OWNER, Proto.HANDOFF_TOKEN) &&
+        (request.get(Proto.HANDOFF_TOKEN) as? String)?.let(OwnedTaskHandoff::validToken) == true
+    else -> false
+}
+
 // The one request/response contract the privileged engine speaks, independent of how
 // it is reached: a Shizuku Binder (IPrivilegedDisplay) or an adb `app_process` stdin/
 // stdout stream (PrivilegedDisplayMain). Both carry the same [Bundle]; the engine
@@ -21,7 +28,7 @@ object Proto {
     const val OP_REPLAY_NAVIGATION = "replayNavigation"
     const val NAVIGATION = "navigation"
     // A running service whose revision differs is refused at connect and replaced (see the starters).
-    const val REVISION = "dsh-vdisplay-12"
+    const val REVISION = "dsh-vdisplay-13"
 
     // request keys
     const val OP = "op"
@@ -184,6 +191,12 @@ object Proto {
     const val TASK_SCOPE_EMPTY = "taskScopeEmpty"
     const val OP_RELEASE = "release"
     const val OP_HANDOFF_TO_MAIN = "handoffToMain"
+    const val OP_LIST_HANDOFF_TASKS = "listHandoffTasks"
+    const val OP_HANDOFF_TASK = "handoffTask"
+    const val HANDOFF_TOKEN = "handoffToken"
+    const val HANDOFF_TOKENS = "handoffTokens"
+    const val HANDOFF_PACKAGES = "handoffPackages"
+    const val HANDOFF_TASK_IDS = "handoffTaskIds"
     const val HANDOFF_STATE = "handoffState"
     const val OP_DESTROY = "destroy"
     const val OP_COLLECT_SYSTEM_IME = "collectSystemIme"

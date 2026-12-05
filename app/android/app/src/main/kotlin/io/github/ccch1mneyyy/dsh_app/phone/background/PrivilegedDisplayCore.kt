@@ -253,6 +253,11 @@ class PrivilegedDisplayCore internal constructor(
                 response.putBoolean(Proto.OK, true)
                 return response
             }
+            if (op == Proto.OP_LIST_HANDOFF_TASKS || op == Proto.OP_HANDOFF_TASK) {
+                lock.withLock { selectHandoffTask(op, request, response) }
+                response.putBoolean(Proto.OK, true)
+                return response
+            }
             lock.withLock {
                 targetReply = targetReply || targetSequence != null
                 selfCheckReply = selfCheckReply || selfCheckOwner
@@ -556,43 +561,101 @@ class PrivilegedDisplayCore internal constructor(
             handoff.unavailable()
         else handoff.transfer(
             current = { handoffRoot(source.displayId) },
-            move = { task ->
-                try {
-                    Class.forName("android.app.IActivityTaskManager")
-                        .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                        .invoke(taskManager, task.id, Display.DEFAULT_DISPLAY)
-                    true
-                } catch (e: InvocationTargetException) {
-                    if (e.cause is SecurityException) false else throw e
-                } catch (_: ReflectiveOperationException) { false }
-                catch (_: SecurityException) { false }
-            },
-            onMain = { task ->
-                val match = rootTaskInfos(Display.DEFAULT_DISPLAY, allowRemoved = false).singleOrNull { row ->
-                    rootTaskInfoType.getField("displayId").getInt(row) == Display.DEFAULT_DISPLAY &&
-                        rootTaskInfoType.getField("taskId").getInt(row) == task.id &&
-                        rootTaskInfoType.getField("userId").getInt(row) == task.user &&
-                        rootTaskInfoType.getField("token").get(row) == task.token
-                }
-                if (match == null) null else {
-                    val focused = runCatching { readGlobalFocus() }.getOrNull()
-                    val pkg = (rootTaskInfoType.getField("topActivity").get(match) as? ComponentName)?.packageName
-                    val onTop = handoffRootIsLeaf(match, task.id, task.user) &&
-                        focused?.display == Display.DEFAULT_DISPLAY && focused.task == task.id &&
-                        rootTaskInfoType.getField("isVisible").getBoolean(match) &&
-                        rootTaskInfoType.getField("isFocused").getBoolean(match)
-                    BackgroundTaskHandoff(HandoffMoveState.MOVED, pkg?.takeIf { onTop && it == task.packageName })
-                }
-            })
+            move = ::moveHandoffRoot, onMain = ::handoffOnMain)
+        putHandoffResult(response, result)
+    }
+
+    private fun putHandoffResult(response: Bundle, result: BackgroundTaskHandoff) {
         response.putString(Proto.HANDOFF_STATE, result.state.wire)
         result.packageName?.let { response.putString(Proto.FG_PKG, it) }
+    }
+
+    private fun moveHandoffRoot(task: OwnedTaskHandoff.Root): Boolean = try {
+        Class.forName("android.app.IActivityTaskManager")
+            .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            .invoke(taskManager, task.id, Display.DEFAULT_DISPLAY)
+        true
+    } catch (e: InvocationTargetException) {
+        if (e.cause is SecurityException) false else throw e
+    } catch (_: ReflectiveOperationException) { false }
+    catch (_: SecurityException) { false }
+
+    private fun handoffOnMain(task: OwnedTaskHandoff.Root): BackgroundTaskHandoff? {
+        val match = rootTaskInfos(Display.DEFAULT_DISPLAY, allowRemoved = false).singleOrNull { row ->
+            rootTaskInfoType.getField("displayId").getInt(row) == Display.DEFAULT_DISPLAY &&
+                rootTaskInfoType.getField("taskId").getInt(row) == task.id &&
+                rootTaskInfoType.getField("userId").getInt(row) == task.user &&
+                rootTaskInfoType.getField("token").get(row) == task.token
+        } ?: return null
+        val focused = runCatching { readGlobalFocus() }.getOrNull()
+        val pkg = (rootTaskInfoType.getField("topActivity").get(match) as? ComponentName)?.packageName
+        val onTop = handoffRootIsLeaf(match, task.id, task.user) &&
+            focused?.display == Display.DEFAULT_DISPLAY && focused.task == task.id &&
+            rootTaskInfoType.getField("isVisible").getBoolean(match) &&
+            rootTaskInfoType.getField("isFocused").getBoolean(match)
+        return BackgroundTaskHandoff(HandoffMoveState.MOVED, pkg?.takeIf { onTop && it == task.packageName })
+    }
+
+    private fun selectHandoffTask(op: String, request: Bundle, response: Bundle) {
+        if (hosted == null || hosted.maintenance || owner != hosted.owner || request.get(Proto.OWNER) != owner ||
+            !validHandoffSelection(op, request)) throw Fault("invalidArguments")
+        val source = display?.display
+        fun available() = source != null && source.isValid && source.displayId > Display.DEFAULT_DISPLAY &&
+            source.displayId == releasingDisplayId && !displayApiReleased && Build.VERSION.SDK_INT >= 34 && !isKeyguardLocked()
+        if (!available()) {
+            if (op == Proto.OP_LIST_HANDOFF_TASKS) handoff.discardMenu()
+            throw Fault("handoffUnavailable")
+        }
+        val id = checkNotNull(source).displayId
+        if (op == Proto.OP_LIST_HANDOFF_TASKS) {
+            val choices = handoff.list(id) { selectableHandoffRoots(id) }
+                ?: throw Fault("handoffUnavailable")
+            if (!available()) throw Fault("handoffUnavailable")
+            response.putStringArray(Proto.HANDOFF_TOKENS, choices.map { it.token }.toTypedArray())
+            response.putStringArray(Proto.HANDOFF_PACKAGES, choices.map { it.packageName }.toTypedArray())
+            response.putIntArray(Proto.HANDOFF_TASK_IDS, choices.map { it.taskId }.toIntArray())
+        } else {
+            val token = checkNotNull(request.getString(Proto.HANDOFF_TOKEN))
+            val result = handoff.select(token, id,
+                { selectableHandoffRoots(id)?.takeIf { available() } }, ::moveHandoffRoot,
+                { task -> if (available()) handoffOnMain(task) else null }) ?: throw Fault("handoffSelectionStale")
+            response.putString(Proto.HANDOFF_TOKEN, token)
+            putHandoffResult(response, result)
+        }
+    }
+
+    private fun selectableHandoffRoots(id: Int): List<OwnedTaskHandoff.Root>? {
+        val rows = rootTaskInfos(id, allowRemoved = false)
+        if (rows.size > OwnedTaskHandoff.MAX_ROOTS) return null
+        // Every row must really belong to this display and one Android user. A group root on
+        // that same screen cannot authorize its children, but need not hide independent leaf roots.
+        if (rows.any { rootTaskInfoType.getField("displayId").getInt(it) != id }) return null
+        val users = rows.map { rootTaskInfoType.getField("userId").getInt(it) }
+        val ids = rows.map { rootTaskInfoType.getField("taskId").getInt(it) }
+        if (users.any { it < 0 } || users.distinct().size > 1 || ids.any { it < 0 } || ids.distinct().size != rows.size)
+            return null
+        val tokens = rows.mapNotNull { rootTaskInfoType.getField("token").get(it) }
+        if (tokens.distinct().size != tokens.size) return null
+        val supported = rows.mapNotNull { row ->
+            // Standard fullscreen root and leaf, including an obscured application below the focused one.
+            if (rootTaskInfoType.getMethod("getActivityType").invoke(row) != 1 ||
+                rootTaskInfoType.getField("topActivityType").getInt(row) != 1 ||
+                rootTaskInfoType.getMethod("getWindowingMode").invoke(row) != 1 ||
+                rootTaskInfoType.getMethod("getParentTaskId").invoke(row) != -1) null
+            else handoffRootIdentity(row, id)
+        }
+        return supported.takeIf { rows.isEmpty() || it.isNotEmpty() }
     }
 
     private fun handoffRoot(id: Int): OwnedTaskHandoff.Root? {
         val rows = rootTaskInfos(id, allowRemoved = false)
         val row = rows.singleOrNull { rootTaskInfoType.getField("isFocused").getBoolean(it) } ?: return null
-        if (rootTaskInfoType.getField("displayId").getInt(row) != id ||
-            !rootTaskInfoType.getField("isVisible").getBoolean(row)) return null
+        if (!rootTaskInfoType.getField("isVisible").getBoolean(row)) return null
+        return handoffRootIdentity(row, id)
+    }
+
+    private fun handoffRootIdentity(row: Any, id: Int): OwnedTaskHandoff.Root? {
+        if (rootTaskInfoType.getField("displayId").getInt(row) != id) return null
         val task = rootTaskInfoType.getField("taskId").getInt(row)
         val user = rootTaskInfoType.getField("userId").getInt(row)
         val pkg = (rootTaskInfoType.getField("topActivity").get(row) as? ComponentName)?.packageName
