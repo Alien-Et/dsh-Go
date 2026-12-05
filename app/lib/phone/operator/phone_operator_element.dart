@@ -33,9 +33,9 @@ class PhoneOperatorElement {
   // l10n:keep BackgroundTree.redact masks a card or an ID after capping its label
   static final _backgroundMask = RegExp(r'«(?:银行卡|身份证) \*{4}[0-9]{3}[0-9Xx]»');
 
-  // These controls can change the rendering of other text but carry no glyph of their own.
+  // Native text does not report layout-dependent glyphs (for example, a soft hyphen at a line break).
   static final _evidenceText = RegExp(
-    r'[^\s\p{Bidi_Control}\p{Join_Control}\p{Variation_Selector}\u200b\u2060]',
+    r'[^\s\p{Control}\p{Default_Ignorable_Code_Point}]',
     unicode: true,
   );
 

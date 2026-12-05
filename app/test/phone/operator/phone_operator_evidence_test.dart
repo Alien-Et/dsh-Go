@@ -280,6 +280,24 @@ void main() {
     }
   });
 
+  test('default-ignorable math operators and layout controls cannot certify their own display', () {
+    for (final header in ['屏幕 s1 · App（歧义原文加引号）', '屏幕 b1 · 后台屏 · App']) {
+      for (final mark in ['\u2061', '\u2062', '\u2063', '\u2064', '\u034f', '\u00ad', '\u007f']) {
+        final row = '[1] 按钮 $mark';
+        final empty = PhoneOperatorScreen('$header\n$row');
+        expect(empty.verifyEvidence([mark]), isNull);
+        expect(empty.verifyEvidence([row]), isNull);
+        expect(empty.verifyEvidenceRows([row.replaceFirst('[1]', '[7]')]), isNull);
+        final text = 'co${mark}operate';
+        final word = '[1] 按钮 $text';
+        final screen = PhoneOperatorScreen('$header\n$word');
+        expect(screen.verifyEvidence([mark]), isNull);
+        expect(screen.verifyEvidence([text]), [word]);
+        expect(screen.verifyEvidenceRows([word.replaceFirst('[1]', '[7]')]), [word]);
+      }
+    }
+  });
+
   test('legacy ambiguous inputs and quoted fields use the visible part of the decoded text', () {
     final oldRow = '[1] 输入框 \u2067账单 "123"';
     final old = PhoneOperatorScreen('屏幕 s1 · App\n$oldRow');
