@@ -167,13 +167,17 @@ export function skillContent(skill) {
     (skill.needsRelearn === true ? '\n需要重新学习：是。' : '') + '\n' + SCRIPT_GUIDANCE + '\n\n' + body;
 }
 
+function skillDescription(skill) {
+  return (skill.state === 'trial' ?
+    '(Trial: not yet successful in use; verify each result.) ' : '') +
+    // l10n:keep 模型技能目录中的脚本和重新学习标记。
+    (skill.hasScript === true ? '[可直接回放] ' : '') + (skill.needsRelearn === true ? '[需重新学习] ' : '') + skill.description;
+}
+
 function summary(skill, state) {
   const enabled = state.enabled && skill.state !== 'suspended';
   return {
-    name: skill.name, description: (skill.state === 'trial' ?
-      '(Trial: not yet successful in use; verify each result.) ' : '') +
-      // l10n:keep 模型技能目录中的脚本和重新学习标记。
-      (skill.hasScript === true ? '[可直接回放] ' : '') + (skill.needsRelearn === true ? '[需重新学习] ' : '') + skill.description,
+    name: skill.name, description: skillDescription(skill),
     whenToUse: skill.whenToUse,
     provider: PROVIDER, source: 'user-dsh',
     path: '/root/.dsh/skills/' + skill.name + '/SKILL.md',
@@ -198,7 +202,7 @@ export function indexText(state) {
     'a sensitive action. Trial procedures need a fresh screen check at each step.\n' +
     (selected.some(skill => skill.hasScript === true) ? SCRIPT_GUIDANCE + '\n' : '') +
     selected.map(skill =>
-      JSON.stringify({ name: skill.name, display: skill.display, description: summary(skill, state).description,
+      JSON.stringify({ name: skill.name, display: skill.display, description: skillDescription(skill),
         whenToUse: skill.whenToUse, apps: skill.apps,
         state: skill.state,
         ...(skill.hasScript === true ? { hasScript: true, parameterNames: parameterNames(skill) } : {}),
