@@ -418,8 +418,6 @@ class CompanionMemoryStore {
         });
       }
       _transaction(() {
-        _db.execute('''CREATE INDEX IF NOT EXISTS memory_request_budget_clock
-          ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
         // Existing v21 files also need the lookup for sent, unfinished requests.
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_organize_inflight_clock ON memory_requests(sent_at_ms)
           WHERE category='organize' AND terminal IS NULL''');
@@ -446,6 +444,8 @@ class CompanionMemoryStore {
           "WHERE state='reserved' AND id IN (SELECT opportunity_id FROM memory_initiative_spends WHERE state='reserved')",
         );
         _db.execute("UPDATE memory_initiative_spends SET state='unknown' WHERE state='reserved'");
+        _db.execute('''CREATE INDEX IF NOT EXISTS memory_request_budget_clock
+          ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
       });
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
     } catch (_) {
