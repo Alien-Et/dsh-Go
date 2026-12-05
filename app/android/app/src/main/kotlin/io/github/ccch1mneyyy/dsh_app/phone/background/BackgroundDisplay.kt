@@ -521,9 +521,10 @@ class BackgroundDisplay internal constructor(
         return BackgroundCollect.collect(original.target, original.elements, listElementId, maxPages, until,
             activeAllowed, canRead,
             observe = { fields ->
-                // A condition's pre-dispatch baseline used detail before; reuse that one read.
+                // Resolve a list beyond the compact prefix in the same first read.
                 val first = firstRead
-                val detail = first && (maxPages <= 1 || scope?.request?.onBeforeDispatch != null)
+                val detail = first && (maxPages <= 1 || listElementId > BackgroundTree.COMPACT_ELEMENT_LIMIT ||
+                    scope?.request?.onBeforeDispatch != null)
                 firstRead = false
                 val snapshot = try {
                     observeFrame(detail, false, false, referenceTarget = original.target.takeIf { first },
@@ -1292,7 +1293,7 @@ class BackgroundDisplay internal constructor(
         val compactRuntime = runtimeWaitSupported && actionWaits.get() != null &&
             runtimeWaits.current()?.request?.let { it.condition == null && it.onLocalAction == null } == true
         val decoded = buildElements(response, markNew)
-        val elements = if (compactRuntime) decoded.take(120).map { it.copy(bounds = null) } else decoded
+        val elements = if (compactRuntime) decoded.take(BackgroundTree.COMPACT_ELEMENT_LIMIT).map { it.copy(bounds = null) } else decoded
         val overflow = (response.get(Proto.ELEMENT_OVERFLOW) as? Int)?.takeIf {
             it >= 0 && response.get(Proto.COUNT) == decoded.size
         }
