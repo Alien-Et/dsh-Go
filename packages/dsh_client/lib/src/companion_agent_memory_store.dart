@@ -1014,7 +1014,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     final id = _createId();
     final write = _agentPrepareEntry(turn, id, null, {...input, 'collection': collection}, const {}, const {});
     if (turn['origin_kind'] == 'extract' && inputDigest != null &&
-        (_appliedScreenExtraction(turn, write, input, inputDigest) || _appliedOrdinaryExtraction(turn, write, input, inputDigest))) {
+        (_appliedScreenExtraction(turn, write, input, inputDigest) || _appliedOrdinaryExtraction(turn, write, input))) {
       // The original receipt committed with the card. Do not grant an old
       // target or mark the source done: the turn may still discover other facts.
       return (changed: <String>{}, target: null);
@@ -1102,7 +1102,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         _sameScreenCreation(receipt['target_id'] as String, write));
   }
 
-  bool _appliedOrdinaryExtraction(Row turn, _AgentEntryWrite write, MemoryRow input, String inputDigest) {
+  bool _appliedOrdinaryExtraction(Row turn, _AgentEntryWrite write, MemoryRow input) {
     if (turn['character_id'] != null || write.collection != 'about_you' || write.references.isNotEmpty ||
         write.proofSources.length != 1 ||
         input.keys.any((key) => !const {'collection', 'kind', 'keywords', 'source', 'sources', 'text'}.contains(key))) {
@@ -1119,18 +1119,26 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     final event = _agentRevisions(claim['event_sequences'] as String)[id];
     if (event == null || event != source['event_seq']) return false;
     // Compare what was created even if the owner has since pinned or edited it.
-    final digests = [inputDigest];
-    for (final proof in [{'source': id}, {'sources': [id]}]) {
-      for (final collection in [null, 'about_you']) {
-        for (final kind in [
-          if (write.kind == 'fact') ...[const <String, Object?>{}, {'kind': null}],
-          {'kind': write.kind},
-        ]) {
-          final spelling = {...proof, ...kind, 'text': write.text, 'collection': ?collection, 'keywords': ?input['keywords']};
-          digests.add(sha256.convert(utf8.encode(_canonicalJson(spelling))).toString());
-        }
-      }
+    String digest(MemoryRow value) => sha256.convert(utf8.encode(_canonicalJson(value))).toString();
+    var spellings = <MemoryRow>[
+      {'source': id, 'text': write.text},
+      {'sources': [id], 'text': write.text},
+    ];
+    // An omitted or null field takes its creation default. An explicit keyword
+    // list only shares that default when it contains exactly the original text.
+    for (final (key, value, isDefault) in [
+      ('collection', write.collection, true),
+      ('kind', write.kind, write.kind == 'fact'),
+      ('keywords', write.keywords, write.keywords.length == 1 && write.keywords.single == write.text),
+    ]) {
+      spellings = [
+        for (final spelling in spellings) ...[
+          if (isDefault) ...[spelling, {...spelling, key: null}],
+          {...spelling, key: value},
+        ],
+      ];
     }
+    final digests = [digest(input), ...spellings.map(digest)];
     // Both claims must own this exact queued revision. Another pending member
     // of either claim cannot make completed context an interrupted creation.
     // A failed continuation can close the parent as finished with this event
