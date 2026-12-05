@@ -369,6 +369,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
         return;
       }
     }
+    store.retryDeferredScreenUsage();
   }
 
   /// Chat usage and explicit task commands can finish after leaving the
