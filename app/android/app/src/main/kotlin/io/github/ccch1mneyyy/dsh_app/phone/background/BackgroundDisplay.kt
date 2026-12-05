@@ -858,8 +858,8 @@ class BackgroundDisplay internal constructor(
             var skipped = false
             try {
                 val screen = result.screen
-                if (screen != null && !screen.hidden && currentTarget == target && activeAllowed() &&
-                    actionSourcesAllowed(screen.readPackages)) {
+                if (screen != null && !screen.hidden && actionSourcesAllowed(screen.readPackages) &&
+                    currentTarget == target && activeAllowed()) {
                     optionalMissing()
                     skipped = true
                 }

@@ -66,7 +66,7 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
 
     fun testOptionalMissingRowPreservesAnotherBoundRowOnlyAfterAReadableSameAppRefusal() {
         for (scenario in listOf("same", "boundedReadable", "otherProfile", "unknownProfile", "otherSourceDenied", "missingSources", "invalidSources",
-                "incomplete", "badFlags", "notReady", "policyError", "hidden", "noFrame", "attempted", "required")) {
+                "incomplete", "badFlags", "notReady", "retiredDuringPolicy", "policyError", "hidden", "noFrame", "attempted", "required")) {
             val preserves = scenario == "same" || scenario == "boundedReadable"
             val f = Fixture()
             try {
@@ -111,6 +111,10 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                     f.display.withRuntimeWait(RuntimeWait(remainingMs = { 1000L }, nativeReference = firstRef,
                         onNativeTargetMissing = if (scenario == "required") null else ({ skipped = true }))) {
                         f.display.perform(PhoneAction.Tap(first, 1), { true }, null) { packages ->
+                            if (scenario == "retiredDuringPolicy") {
+                                f.respond = f::ack
+                                assertTrue(f.display.release())
+                            }
                             check(scenario != "policyError") { "policy unavailable" }
                             "other.app" !in packages
                         }
@@ -128,7 +132,9 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                 val sent = f.requests.filter { it.getString(Proto.OP) == Proto.OP_TAP }
                 assertEquals(scenario, if (preserves) listOf("first", "second") else listOf("first"),
                     sent.map { it.getString(Proto.EXPECT_LABEL) })
-                assertEquals(scenario, sent.size, f.operations().size)
+                val operations = if (scenario == "retiredDuringPolicy") listOf(Proto.OP_TAP, Proto.OP_RELEASE)
+                    else List(sent.size) { Proto.OP_TAP }
+                assertEquals(scenario, operations, f.operations())
             } finally { f.close() }
         }
     }
