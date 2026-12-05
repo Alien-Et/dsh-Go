@@ -75,7 +75,6 @@ internal class PhoneSkillService(
                     if (skill.readFingerprint != ref.string("fingerprint")) changedSkill()
                     skill
                 }
-                if (docs.isNotEmpty() && docs.all { it.status.state == "suspended" }) changedSkill()
                 runs.readSaved(key, docs, epoch)
                 emptyMap()
             }

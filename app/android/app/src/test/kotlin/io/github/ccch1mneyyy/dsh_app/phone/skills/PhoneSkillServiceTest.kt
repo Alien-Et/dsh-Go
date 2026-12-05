@@ -109,11 +109,46 @@ class PhoneSkillServiceTest {
         assertTrue(s.list().drafts.isEmpty())
     }
 
-    @Test fun anEntirelySuspendedOrStaleReadBatchStillRefusesTheOriginalWitness() {
+    @Test fun aLaterSuspensionDoesNotEraseAnUnrelatedReceiptFromAnEarlierStep() {
+        val s = store()
+        val notes = install(s)
+        val other = s.accept(s.putDraft(document.copy(name = "phone-other", apps = listOf("example.other")),
+            PhoneSkillOrigin(key.session, owner.taskId)).id)
+        follow(s, notes)
+        val epoch = start()
+        action(traceApp)
+        s.setEnabled(other.document.name, false)
+        // The host already reported notes. Only the newly observed body is sent on this step.
+        follow(s, other)
+        action(traceApp)
+        assertSkipped("followed", service.engine(mapOf("op" to "finish", "draft" to true,
+            "observationComplete" to true), s, epoch, finish(epoch)))
+        assertEquals(1L, s.get(notes.document.name).status.uses)
+        assertEquals(0L, s.get(other.document.name).status.uses)
+        assertEquals("promoted", events.single()["change"])
+        assertTrue(s.list().drafts.isEmpty())
+    }
+
+    @Test fun anEntirelySuspendedReadCannotEarnCreditOrProposeADraft() {
         val s = store()
         val notes = install(s)
         s.setEnabled(notes.document.name, false)
-        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) { follow(s, notes) }.code)
+        for (app in listOf(traceApp, "example.unrelated")) {
+            follow(s, notes)
+            val epoch = start()
+            repeat(3) { action(app) }
+            assertSkipped("observationIncomplete", service.engine(mapOf("op" to "finish", "draft" to true,
+                "observationComplete" to true), s, epoch, finish(epoch)))
+        }
+        assertEquals(0L, s.get(notes.document.name).status.uses)
+        assertTrue(events.isEmpty())
+        assertTrue(s.list().drafts.isEmpty())
+    }
+
+    @Test fun anEditedOrDeletedBodyStillRefusesTheWholeBatch() {
+        val s = store()
+        val notes = install(s)
+        s.setEnabled(notes.document.name, false)
         val active = s.accept(s.putDraft(document.copy(name = "phone-active"), PhoneSkillOrigin(key.session, owner.taskId)).id)
         s.save(notes.document.name, display = "Edited")
         assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) { follow(s, active, notes) }.code)
