@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -273,6 +274,21 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
   late final _success = TextEditingController(text: _from.success);
   late final _handoff = TextEditingController(text: _from.handoff);
   bool _saving = false;
+  String? _acceptedName;
+  late Map<String, String> _baseline;
+
+  Map<String, String> get _fields => {
+    'display': _display.text.trim(),
+    'description': _description.text.trim(),
+    'whenToUse': _when.text.trim(),
+    ..._sections.toMap(),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _baseline = _fields;
+  }
 
   List<TextEditingController> get _all => [
     _display,
@@ -313,7 +329,7 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
         TextButton(
           key: const ValueKey('phone-skill-save'),
           onPressed: _saving ? null : () => unawaited(_save()),
-          child: Text(draft == null ? l10n.commonSave : l10n.phoneSkillAccept),
+          child: Text(draft == null || _acceptedName != null ? l10n.commonSave : l10n.phoneSkillAccept),
         ),
       ],
       children: [
@@ -332,32 +348,33 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
+    final route = ModalRoute.of(context);
     final notifier = ref.read(phoneSkillsProvider.notifier);
-    final skill = widget.skill;
+    final name = widget.skill?.name ?? _acceptedName;
+    final submitted = _fields;
     setState(() => _saving = true);
     try {
-      if (skill != null) {
-        String? changed(TextEditingController field, String original) {
-          final value = field.text.trim();
-          return value == original.trim() ? null : value;
-        }
-        final original = _from.toMap();
-        final sectionEdits = _sections.toMap()..removeWhere((key, text) => text == original[key]!.trim());
-        await notifier.save(
-          skill.name,
-          display: changed(_display, skill.display),
-          description: changed(_description, skill.description),
-          whenToUse: changed(_when, skill.whenToUse),
-          sectionEdits: sectionEdits.isEmpty ? null : sectionEdits,
-        );
-        if (mounted) showBriefNotice(context, context.l10n.phoneSkillSaved);
+      PhoneSkill? accepted;
+      if (name != null) {
+        final edits = Map.of(submitted)..removeWhere((key, value) => _baseline[key] == value);
+        final display = edits.remove('display');
+        final description = edits.remove('description');
+        final whenToUse = edits.remove('whenToUse');
+        await notifier.save(name, display: display, description: description, whenToUse: whenToUse,
+          sectionEdits: edits.isEmpty ? null : edits);
       } else {
-        final saved = await notifier.accept(widget.draft!.id, edited: _sections);
-        if (mounted) showBriefNotice(context, context.l10n.phoneSkillAccepted(saved.display));
+        accepted = await notifier.accept(widget.draft!.id, edited: PhoneSkillSections.fromMap(submitted));
       }
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      if (accepted != null) _acceptedName = accepted.name;
+      // The keyboard can still edit this form while the write and list refresh are pending.
+      _baseline = submitted;
+      if (route?.isCurrent == false || !mapEquals(_fields, submitted)) return;
+      showBriefNotice(context, accepted == null ? context.l10n.phoneSkillSaved : context.l10n.phoneSkillAccepted(accepted.display));
+      Navigator.of(context).pop();
     } on PhoneSkillException catch (e) {
-      if (mounted) showBriefNotice(context, skillErrorText(context, e));
+      if (mounted && route?.isCurrent != false) showBriefNotice(context, skillErrorText(context, e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
