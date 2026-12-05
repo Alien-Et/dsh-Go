@@ -125,7 +125,7 @@ class BackgroundPostActionInvalidationTest : AndroidTestCase() {
             assertFalse(reader.isAlive)
             assertNull(result.get())
             assertTrue(failure.get() is IllegalStateException)
-            assertNull(f.field("lastScreenId").get(f.driver))
+            assertNull(f.field("latest").get(f.driver))
             assertNull(f.coordinates.take("b-old"))
         } finally { answer.countDown(); reader.join(5_000); f.finish() }
     }
@@ -147,7 +147,7 @@ class BackgroundPostActionInvalidationTest : AndroidTestCase() {
             val result = f.driver.perform(PhoneAction.Key("b-old", PhoneAction.GlobalKey.BACK))
             assertTrue(result.ok)
             assertNull(result.screen)
-            assertNull(f.field("lastScreenId").get(f.driver))
+            assertNull(f.field("latest").get(f.driver))
             assertNull(f.coordinates.take("b-old"))
             assertEquals(1, f.sends.get())
         } finally { f.beforeReply = {}; f.finish() }
@@ -160,7 +160,7 @@ class BackgroundPostActionInvalidationTest : AndroidTestCase() {
             var failure: Throwable? = null
             try { f.driver.observe(false, false) } catch (e: Throwable) { failure = e }
             assertTrue(failure is IllegalStateException)
-            assertNull(f.field("lastScreenId").get(f.driver))
+            assertNull(f.field("latest").get(f.driver))
         } finally { f.finish() }
     }
 
