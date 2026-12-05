@@ -769,7 +769,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     }
     /** Local Flutter control. The reply describes the move as soon as it can be checked.
      * The existing handoff card may stay open waiting for the person after this reply. */
-    fun takeOverBackgroundTask(taskId: Long, reply: (Map<String, Any?>) -> Unit) {
+    /** [joinHandoffOnly]: a handoff card's button only joins that open handoff, never starts a new takeover. */
+    fun takeOverBackgroundTask(taskId: Long, joinHandoffOnly: Boolean = false, reply: (Map<String, Any?>) -> Unit) {
         val record = sessions.task(taskId)
         val owner = record?.tasks?.activeOwner(taskId)
         val replied = java.util.concurrent.atomic.AtomicBoolean()
@@ -804,6 +805,10 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                 true
             }
         }) return
+        if (joinHandoffOnly) {
+            answer("notMoved", reason = "handoffEnded")
+            return
+        }
         val admission = sessions.admitTakeover(record, owner, ::move)
         if (admission == null) {
             if (sessions.takeoverPending(record)) answer("pending", reason = "takeoverPending")

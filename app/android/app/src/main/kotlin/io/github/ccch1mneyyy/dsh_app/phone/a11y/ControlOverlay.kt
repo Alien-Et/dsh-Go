@@ -1499,7 +1499,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
             button.text = AppStrings.get(service, R.string.overlay_taking_over)
             // The move waits for the task's own lane; keep it off the main thread.
             Thread({
-                try { control.takeOverBackgroundTask(taskId) { reply -> main.post { answered(reply) } } }
+                try { control.takeOverBackgroundTask(taskId, joinHandoffOnly = true) { reply -> main.post { answered(reply) } } }
                 catch (_: Exception) { main.post { answered(null) } }
             }, "dsh-take-over").apply { isDaemon = true }.start()
         }
