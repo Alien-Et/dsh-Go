@@ -133,6 +133,23 @@ void main() {
     expect(find.text('没有要确认的草稿'), findsOneWidget);
   });
 
+  for (final (error, expired, extraReads) in [('changed', true, 1), ('changed', false, 1), ('sensitive', false, 0)]) {
+    testWidgets('accepting a draft reloads its actual presence on conflict ($error, expired=$expired)', (tester) async {
+      final native = FakePhoneNative()..drafts['d1'] = _draft();
+      await pumpPhone(tester, const Scaffold(body: PhoneSkillBanner(sessionId: 'session-A')), native: native);
+      final reads = native.callsOf('skills.list').length;
+      expect(find.byType(PhoneSkillDraftCard), findsOneWidget);
+      if (expired) native.drafts.remove('d1');
+      native.results['skills.accept'] = {'error': error, 'detail': 'Draft could not be accepted.'};
+
+      await tester.tap(find.byKey(const ValueKey('phone-skill-draft-accept')));
+      await settlePhone(tester);
+      expect(native.callsOf('skills.accept'), hasLength(1));
+      expect(find.byType(PhoneSkillDraftCard), expired ? findsNothing : findsOneWidget);
+      expect(native.callsOf('skills.list'), hasLength(reads + extraReads));
+    });
+  }
+
   testWidgets('discard keeps the draft hidden until native confirms its absence, even after a failed refresh', (tester) async {
     final native = FakePhoneNative()..drafts['d1'] = _draft();
     await pumpPhone(tester, const PhoneSkillsPage(drafts: true), native: native);
