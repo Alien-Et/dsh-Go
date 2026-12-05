@@ -297,6 +297,20 @@ class BackgroundRuntimeTest {
         }
     }
 
+    @Test fun anInitialFrameSharesTheDeadlineAndElapsedTimeOfTheOriginalPoll() {
+        for (gap in listOf(9L, 10L, 11L, 30L)) {
+            var started = false
+            var checks = 0
+            val result = BackgroundRuntime.poll("initial", 10, { 1000L },
+                nowMs = { if (started) gap else 0L.also { started = true } },
+                sleep = { error("unexpected wait") }, cancelled = { false },
+                read = { error("unexpected read") }, condition = { checks++; ConditionCheck.Met })
+            assertEquals(if (gap <= 10) WaitedFor.EXPECT else WaitedFor.TIMEOUT, result.waitedFor)
+            assertEquals(if (gap <= 10) 1 else 0, checks)
+            assertEquals(gap, result.waitMs)
+        }
+    }
+
     @Test fun pendingConditionsUseBoundedQuarterSecondSampling() {
         var time = 0L
         var reads = 0

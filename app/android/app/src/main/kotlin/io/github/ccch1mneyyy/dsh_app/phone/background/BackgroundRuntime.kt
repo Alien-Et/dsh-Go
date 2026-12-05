@@ -190,7 +190,7 @@ internal object BackgroundRuntime {
             } }, fixedFallback = true,
             yieldForLocalAction = yieldForLocalAction?.let { detect -> { current: T? ->
                 current != null && detect(current)
-            } }, refreshIncomplete = refreshIncomplete)
+            } }, refreshIncomplete = refreshIncomplete, start = started)
         // A missing sample cannot prove a condition or stability. Retain the last actual
         // observation only for the result, never as a replacement sample in the waiter.
         return Poll(lastValue, result.waitMs, result.waitedFor,
