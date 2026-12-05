@@ -469,6 +469,26 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
         }
     }
 
+    fun testAnInitialRefusalWithAPositiveDisplayIdKeepsTheOriginalCleanupObligation() {
+        val f = Fixture()
+        f.respond = { request -> f.ack(request).apply {
+            if (request.getString(Proto.OP) == Proto.OP_LAUNCH) {
+                putBoolean(Proto.OK, false)
+                putBoolean(Proto.SCOPE_ACCEPTED, false)
+                putInt(Proto.DISPLAY_ID, 42)
+            }
+        } }
+        assertTrue(runCatching { f.display.open(f.target) }.isFailure)
+        f.respond = { request -> f.ack(request).apply {
+            remove("released"); remove(Proto.TASK_SCOPE_EMPTY)
+            putBoolean("neverCreated", true)
+        } }
+        assertFalse(f.display.release())
+        f.respond = f::ack
+        assertTrue(f.display.release())
+        assertEquals(listOf(Proto.OP_PROBE, Proto.OP_LAUNCH, Proto.OP_RELEASE, Proto.OP_RELEASE), f.operations())
+    }
+
     fun testReleaseRequiresAnUnambiguousReceiptForTheSameOwnerBeforeFreeingTheDisplay() {
         val f = Fixture()
         f.respond = { request -> f.ack(request).apply {

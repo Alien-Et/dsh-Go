@@ -12,12 +12,19 @@ internal object OwnerScopeProtocol {
     }
 
     fun first(io: BackgroundDisplayIo<PrivilegedChannel>, peer: PrivilegedChannel, request: Bundle,
+              onScopedReply: (Bundle) -> Unit = {},
               admit: ((() -> Unit) -> Boolean) = { action -> action(); true }): Bundle {
-        fun accepted(reply: Bundle): Boolean? = OwnerScopeReply.first(io.owner,
-            reply.get(Proto.OWNER_SCOPE_VERSION), reply.get(Proto.OWNER), reply.get(Proto.SCOPE_ACCEPTED), reply.get(Proto.OK))
+        fun accepted(reply: Bundle): Boolean? {
+            val result = OwnerScopeReply.first(io.owner, reply.get(Proto.OWNER_SCOPE_VERSION),
+                reply.get(Proto.OWNER), reply.get(Proto.SCOPE_ACCEPTED), reply.get(Proto.OK))
+            if (result == false && (reply.get(Proto.DISPLAY_ID) as? Int)?.let { it > 0 } == true) return null
+            return result
+        }
         val raw = io.startResource(peer, { beforeSend ->
             peer.execute(OwnerScopeProtocol.request(request)) { check(admit(beforeSend)) { Reasons.of("deviceUnavailable") } }
         }, ::accepted)
+        if (matches(io.owner, raw)) onScopedReply(raw)
+        if (accepted(raw) == null) io.seal()
         check(accepted(raw) != null) { Reasons.of("scopeIdentityUnavailable") }
         return response(io.owner, raw)
     }

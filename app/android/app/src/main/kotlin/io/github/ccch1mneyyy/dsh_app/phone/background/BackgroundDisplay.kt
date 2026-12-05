@@ -219,12 +219,12 @@ class BackgroundDisplay internal constructor(
                     runtimeWaitSupported = BackgroundRuntime.supported(probe.get(Proto.RUNTIME_WAIT))
                     check(mayUse() && !resourceIo.previewClosed()) { Reasons.of("deviceUnavailable") }
                     // The first request creates the screen and pins this peer before any transport write.
-                    OwnerScopeProtocol.first(resourceIo, active, request) { commit ->
+                    OwnerScopeProtocol.first(resourceIo, active, request, onScopedReply = { recordDisplay(it) }) { commit ->
                         admitUse {
                             if (!allowed()) throw NotAdmitted()
                             commit()
                         }
-                    }.let(::recordDisplay)
+                    }
                 } else scopedCall(active, request) {
                     check(admitUse {
                         if (!allowed()) throw NotAdmitted()
