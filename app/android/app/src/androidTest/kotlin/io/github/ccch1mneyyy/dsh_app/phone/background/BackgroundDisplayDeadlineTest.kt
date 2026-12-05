@@ -65,12 +65,15 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
     }
 
     fun testOptionalMissingRowPreservesAnotherBoundRowOnlyAfterAReadableSameAppRefusal() {
-        for (scenario in listOf("same", "otherProfile", "otherSourceDenied", "hidden", "noFrame", "attempted", "required")) {
+        for (scenario in listOf("same", "otherProfile", "otherSourceDenied", "policyError", "hidden", "noFrame", "attempted", "required")) {
             val f = Fixture()
             try {
                 val first = f.openList("first")
                 val source = f.respond
-                f.respond = { request -> source(request).apply { putStringArray(Proto.A_LABEL, arrayOf("second")) } }
+                f.respond = { request -> source(request).apply {
+                    putStringArray(Proto.A_LABEL, arrayOf("second"))
+                    putStringArray(Proto.A_LABEL_HASH, arrayOf(BackgroundTree.labelHash("second", "", false, false, false)))
+                } }
                 val second = f.display.observe(detail = true, image = false).id
                 assertTrue(f.display.commitReturnedObservation(second))
                 val firstRef = checkNotNull(f.display.nativeReference(first) { true })
@@ -85,20 +88,30 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                     if (scenario == "otherProfile") putInt(Proto.TARGET_UID, f.target.uid + 1)
                     if (scenario == "hidden") putBoolean(Proto.SECURE, true)
                     if (scenario == "noFrame") remove(Proto.COUNT)
-                    if (scenario == "otherSourceDenied") putStringArray(Proto.DISPATCH_READ_PACKAGES, arrayOf("other.app"))
+                    if (scenario == "otherSourceDenied") putStringArray(Proto.DISPATCH_READ_PACKAGES, arrayOf(f.target.packageName, "other.app"))
                 } }
-                val failure = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 1000L }, nativeReference = firstRef,
-                    onNativeTargetMissing = if (scenario == "required") null else ({ skipped = true }))) {
-                    f.display.perform(PhoneAction.Tap(first, 1), { true }, null) { "other.app" !in it }
-                }.value
-                assertFalse(scenario, failure.ok)
+                val failure = runCatching {
+                    f.display.withRuntimeWait(RuntimeWait(remainingMs = { 1000L }, nativeReference = firstRef,
+                        onNativeTargetMissing = if (scenario == "required") null else ({ skipped = true }))) {
+                        f.display.perform(PhoneAction.Tap(first, 1), { true }, null) { packages ->
+                            check(scenario != "policyError") { "policy unavailable" }
+                            "other.app" !in packages
+                        }
+                    }.value
+                }
+                if (scenario == "policyError") assertEquals("policy unavailable", failure.exceptionOrNull()?.message)
+                else assertFalse(scenario, failure.getOrThrow().ok)
+                assertNull(scenario, f.display.nativeReference(second) { true })
                 assertEquals(scenario, scenario == "same", skipped)
                 f.respond = f::ack
                 val next = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 1000L }, nativeReference = secondRef)) {
                     f.display.perform(PhoneAction.Tap(second, 1))
                 }.value
                 assertEquals(scenario, scenario == "same", next.ok)
-                assertEquals(scenario, if (scenario == "same") 2 else 1, f.operations().count { it == Proto.OP_TAP })
+                val sent = f.requests.filter { it.getString(Proto.OP) == Proto.OP_TAP }
+                assertEquals(scenario, if (scenario == "same") listOf("first", "second") else listOf("first"),
+                    sent.map { it.getString(Proto.EXPECT_LABEL) })
+                assertEquals(scenario, sent.size, f.operations().size)
             } finally { f.close() }
         }
     }

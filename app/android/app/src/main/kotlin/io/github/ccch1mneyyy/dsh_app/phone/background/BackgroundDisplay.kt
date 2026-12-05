@@ -140,10 +140,10 @@ class BackgroundDisplay internal constructor(
         }
     }
 
-    private fun clearNativeScreens() = synchronized(nativeGrants) {
+    private fun clearNativeScreens(keepBoundReferences: Boolean = false) = synchronized(nativeGrants) {
         numberedScreens = emptyList()
         currentNativeScreen = null
-        nativeGrants.revoke()
+        if (!keepBoundReferences) nativeGrants.revoke()
     }
 
     override fun runtimeFrame(screenId: String): RuntimeFrame? {
@@ -679,7 +679,11 @@ class BackgroundDisplay internal constructor(
 
     override fun perform(action: PhoneAction): ActionResult = perform(action) { true }
 
-    override fun perform(action: PhoneAction, allowed: () -> Boolean): ActionResult {
+    override fun perform(action: PhoneAction, allowed: () -> Boolean): ActionResult =
+        perform(action, allowed, null) { true }
+
+    override fun perform(action: PhoneAction, allowed: () -> Boolean, coordinateAdmission: ((() -> Boolean) -> Boolean)?,
+                         actionSourcesAllowed: (Set<String>) -> Boolean): ActionResult {
         // Capture on the invocation thread, including collect's internal scrolls.
         val deadlineElapsedMs = runtimeWaits.current()?.request?.deadlineElapsedMs
         val started = if (afterVisualSupported) SystemClock.uptimeMillis() else 0L
@@ -832,8 +836,6 @@ class BackgroundDisplay internal constructor(
                 pendingSearchSubmit = BackgroundSearchSubmit(peer, target, actual, token, inputApplied,
                     deadlineElapsedMs, after, publicationId, activeAllowed))
         }
-        if (BackgroundDispatchTarget.missing(response::get) && BackgroundObserveTarget.sourceMatches(target, response::get))
-            passive?.onNativeTargetMissing?.invoke()
         BackgroundDispatchObservation.attach(encode = {
             response.getString(Proto.DISPATCH_TARGET_FACTS)?.let(BackgroundDispatchTarget::target)
                 ?.takeIf { it.screenId == action.screenId }
@@ -843,8 +845,27 @@ class BackgroundDisplay internal constructor(
             value = { before, key -> before.get(key) }, frame = ::privateRuntimeFrame)
         val noInputFrame = response.get(Proto.OK) == false && response.get(Proto.ACTION_ATTEMPTED) == false &&
             response.getString(Proto.ERROR) in setOf("targetMatchRefused", "dispatchTargetRecheck")
-        return toResult(response, target, "已在后台屏执行", textAction = action is PhoneAction.Type,
-            after = after.takeUnless { noInputFrame })
+        val optionalMissing = passive?.onNativeTargetMissing?.takeIf {
+            reference != null && currentTarget == target && BackgroundDispatchTarget.missing(response::get) &&
+                BackgroundObserveTarget.sourceMatches(target, response::get)
+        }
+        val result = toResult(response, target, "已在后台屏执行", textAction = action is PhoneAction.Type,
+            after = after.takeUnless { noInputFrame }, keepBoundReferences = optionalMissing != null)
+        if (optionalMissing != null) {
+            var skipped = false
+            try {
+                val screen = result.screen
+                if (screen != null && !screen.hidden && currentTarget == target && activeAllowed() &&
+                    actionSourcesAllowed(screen.readPackages + target.packageName)) {
+                    optionalMissing()
+                    skipped = true
+                }
+            } finally {
+                // A missing frame, failed policy check or retired reference cannot keep any old grant.
+                if (!skipped) clearNativeScreens()
+            }
+        }
+        return result
     }
 
     private fun discardSearchSubmit(peer: PrivilegedChannel, app: PhoneAppIdentity, token: String) {
@@ -1059,13 +1080,13 @@ class BackgroundDisplay internal constructor(
         openedTarget?.let { request.putString(Proto.OPENED_PKG, it.packageName) }
     }
 
-    private fun clearSnapshot() {
+    private fun clearSnapshot(keepBoundReferences: Boolean = false) {
         coordinateOcrEpoch = null
         coordinateImage.invalidateScope()
         coordinateImage.clear()
         latest = null
         previousLabels = emptySet()
-        clearNativeScreens()
+        clearNativeScreens(keepBoundReferences)
     }
 
     private data class AfterRead(val started: Long, val epoch: Long?, val target: PhoneAppIdentity, val requested: Boolean)
@@ -1105,7 +1126,8 @@ class BackgroundDisplay internal constructor(
                 coordinatesAllowed = false, runtimeAfter = true) else null
     }
 
-    private fun toResult(response: Bundle, target: PhoneAppIdentity, okMessage: String, textAction: Boolean = false, after: AfterRead? = null): ActionResult {
+    private fun toResult(response: Bundle, target: PhoneAppIdentity, okMessage: String, textAction: Boolean = false,
+                         after: AfterRead? = null, keepBoundReferences: Boolean = false): ActionResult {
         val ok = response.getBoolean(Proto.OK)
         val code = response.getString(Proto.ERROR)
         val attempted = response.get(Proto.ACTION_ATTEMPTED)
@@ -1130,7 +1152,7 @@ class BackgroundDisplay internal constructor(
             val detail = if (now == null) "后台屏上现在没有应用界面" else "后台屏上现在是 $now"
             return ActionResult(false, Reasons.withDetail(message, detail), staleSnapshot = undispatched)
         }
-        if (!ok) clearSnapshot()
+        if (!ok) clearSnapshot(keepBoundReferences)
         // The original request's ACK is independent of whether its postread may still publish.
         val prior = collecting.get()
         if (!ok) collecting.set(true) // A failed action never starts its success-condition wait.
