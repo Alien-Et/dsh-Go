@@ -39,7 +39,7 @@ internal class ScreenObservation(
     // Keep only shared-classifier facts, never the raw fields or a whole-screen eligibility gate.
     private val coordinateRisks = buildList {
         fun visit(node: UiNode, windowId: Int) {
-            val fields = listOf(node.text, node.desc, node.hint, node.viewId)
+            val fields = listOfNotNull(node.text, node.desc, node.hint, node.viewId)
             val words = fields.mapNotNull { SafetyRules.sensitiveWord(it) }.toSet() +
                 listOfNotNull(SafetyRules.sensitiveWord(null, node.viewId))
             val secret = node.password || fields.any { SafetyRules.isSecret(it) } || SafetyRules.isSecret(null, node.viewId)
