@@ -270,6 +270,53 @@ class PhonePromptTest {
         assertNull(tasks.beforeTaskOwner())
     }
 
+    @Test fun preToolPromptCanBindWhenTheStatusReportsIdleBeforeTheSweep() {
+        var time = 1_000L
+        val tasks = PhoneTasks(clock = { time })
+        val old = (tasks.begin() as PhoneTasks.Begin.Go).owner
+        assertTrue(tasks.confirmIfCurrent(old, "example.app", waiveTask = true))
+        val ended = mutableListOf<PhoneTasks.Snapshot>()
+        tasks.addListener { ended += it }
+
+        time += tasks.idleMs
+        assertTrue(tasks.snapshot().active)
+        assertNull(tasks.beforeTaskOwner())
+        time++
+        assertFalse(tasks.snapshot().active)
+        val owner = checkNotNull(tasks.beforeTaskOwner())
+        assertEquals(listOf(old.taskId), ended.map { it.id })
+        assertFalse(ended.single().active)
+        assertFalse(tasks.expireIdle())
+        assertTrue(tasks.isCurrent(owner))
+        assertFalse(tasks.isCurrent(old))
+        assertFalse(tasks.isApproved("example.app"))
+        assertFalse(tasks.isWaived)
+
+        val ticket = begin { tasks.isCurrent(owner) }
+        assertTrue(shown(ticket).choose(PromptChoice.ALLOW_ONCE))
+        assertEquals(PromptOutcome.ALLOW_ONCE, ticket.finalResult().outcome)
+        assertFalse(tasks.isApproved("example.app"))
+        tasks.begin()
+        assertEquals(PromptOutcome.STOPPED, ticket.finalResult().outcome)
+    }
+
+    @Test fun preToolPromptCannotAdoptANewLifetimeCreatedByAnIdleListener() {
+        var time = 1_000L
+        val tasks = PhoneTasks(clock = { time })
+        val old = (tasks.begin() as PhoneTasks.Begin.Go).owner
+        tasks.addListener { state ->
+            if (!state.active && state.id == old.taskId) {
+                tasks.begin()
+                assertTrue(tasks.finish())
+            }
+        }
+        time += tasks.idleMs + 1
+        assertNull(tasks.beforeTaskOwner())
+        assertFalse(tasks.snapshot().active)
+        assertNotEquals(old.taskId, tasks.snapshot().id)
+        assertNotNull(tasks.beforeTaskOwner())
+    }
+
     @Test fun preToolPromptRetiresOnEngineLossEvenWithNoActiveTask() {
         val tasks = PhoneTasks(); val owner = tasks.beforeTaskOwner()!!
         val t = begin { tasks.isCurrent(owner) }; tasks.invalidateOwners()
