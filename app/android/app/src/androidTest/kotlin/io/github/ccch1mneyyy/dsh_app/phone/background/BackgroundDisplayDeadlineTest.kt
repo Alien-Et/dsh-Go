@@ -109,6 +109,81 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
         }
     }
 
+    fun testOptionalMissingRowPreservesAnotherBoundRowOnlyAfterAReadableSameAppRefusal() {
+        for (scenario in listOf("same", "boundedReadable", "otherProfile", "unknownProfile", "otherSourceDenied", "missingSources", "invalidSources",
+                "incomplete", "badFlags", "notReady", "retiredDuringPolicy", "policyError", "hidden", "noFrame", "attempted", "required")) {
+            val preserves = scenario == "same" || scenario == "boundedReadable"
+            val f = Fixture()
+            try {
+                val first = f.openList("first")
+                val source = f.respond
+                f.respond = { request -> source(request).apply {
+                    putStringArray(Proto.A_LABEL, arrayOf("second"))
+                    putStringArray(Proto.A_LABEL_HASH, arrayOf(BackgroundTree.labelHash("second", "", false, false, false)))
+                } }
+                val second = f.display.observe(detail = true, image = false).id
+                assertTrue(f.display.commitReturnedObservation(second))
+                val firstRef = checkNotNull(f.display.nativeReference(first) { true })
+                val secondRef = checkNotNull(f.display.nativeReference(second) { true })
+                f.requests.clear()
+                var skipped = false
+                f.respond = { request -> f.frameReply(f.ack(request)).apply {
+                    putBoolean(Proto.OK, false)
+                    putString(Proto.ERROR, "targetMatchRefused")
+                    putBoolean(Proto.ACTION_ATTEMPTED, scenario == "attempted")
+                    putBoolean(Proto.DISPATCH_TARGET_MISSING, true)
+                    putIntArray(Proto.A_BOUNDS, intArrayOf(0, 0, 100, 100))
+                    putInt(Proto.ELEMENT_OVERFLOW, if (scenario == "boundedReadable") 1 else 0)
+                    putIntArray(Proto.A_REGION, intArrayOf(0))
+                    putStringArray(Proto.A_STATES, arrayOf(""))
+                    putStringArray(Proto.A_VIEW_ID, arrayOfNulls<String>(1))
+                    putStringArray(Proto.A_INPUT_LABEL, arrayOfNulls<String>(1))
+                    putBoolean(Proto.SECURE, false)
+                    putBoolean(Proto.FRAME_NOT_READY, false)
+                    putBoolean(Proto.TREE_COMPLETE, scenario != "incomplete")
+                    putStringArray(Proto.DISPATCH_READ_PACKAGES, arrayOf(f.target.packageName))
+                    if (scenario == "badFlags") remove(Proto.A_FLAGS)
+                    if (scenario == "notReady") putBoolean(Proto.FRAME_NOT_READY, true)
+                    if (scenario == "missingSources") remove(Proto.DISPATCH_READ_PACKAGES)
+                    if (scenario == "invalidSources") putStringArray(Proto.DISPATCH_READ_PACKAGES, arrayOf("other.app"))
+                    if (scenario == "unknownProfile") remove(Proto.TARGET_UID)
+                    if (scenario == "otherProfile") putInt(Proto.TARGET_UID, f.target.uid + 1)
+                    if (scenario == "hidden") putBoolean(Proto.SECURE, true)
+                    if (scenario == "noFrame") remove(Proto.COUNT)
+                    if (scenario == "otherSourceDenied") putStringArray(Proto.DISPATCH_READ_PACKAGES, arrayOf(f.target.packageName, "other.app"))
+                } }
+                val failure = runCatching {
+                    f.display.withRuntimeWait(RuntimeWait(remainingMs = { 1000L }, nativeReference = firstRef,
+                        onNativeTargetMissing = if (scenario == "required") null else ({ skipped = true }))) {
+                        f.display.perform(PhoneAction.Tap(first, 1), { true }, null) { packages ->
+                            if (scenario == "retiredDuringPolicy") {
+                                f.respond = f::ack
+                                assertTrue(f.display.release())
+                            }
+                            check(scenario != "policyError") { "policy unavailable" }
+                            "other.app" !in packages
+                        }
+                    }.value
+                }
+                if (scenario == "policyError") assertEquals("policy unavailable", failure.exceptionOrNull()?.message)
+                else assertFalse(scenario, failure.getOrThrow().ok)
+                assertNull(scenario, f.display.nativeReference(second) { true })
+                assertEquals(scenario, preserves, skipped)
+                f.respond = f::ack
+                val next = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 1000L }, nativeReference = secondRef)) {
+                    f.display.perform(PhoneAction.Tap(second, 1))
+                }.value
+                assertEquals(scenario, preserves, next.ok)
+                val sent = f.requests.filter { it.getString(Proto.OP) == Proto.OP_TAP }
+                assertEquals(scenario, if (preserves) listOf("first", "second") else listOf("first"),
+                    sent.map { it.getString(Proto.EXPECT_LABEL) })
+                val operations = if (scenario == "retiredDuringPolicy") listOf(Proto.OP_TAP, Proto.OP_RELEASE)
+                    else List(sent.size) { Proto.OP_TAP }
+                assertEquals(scenario, operations, f.operations())
+            } finally { f.close() }
+        }
+    }
+
     fun testAnExistingWaitWithoutAnAbsoluteDeadlineKeepsTheOriginalRequestShape() {
         val f = Fixture()
         try {
