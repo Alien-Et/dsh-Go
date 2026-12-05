@@ -471,6 +471,9 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
 
     fun testReleaseRequiresAnUnambiguousReceiptForTheSameOwnerBeforeFreeingTheDisplay() {
         val f = Fixture()
+        f.respond = { request -> f.ack(request).apply {
+            if (request.getString(Proto.OP) == Proto.OP_LAUNCH) putInt(Proto.DISPLAY_ID, 42)
+        } }
         f.ready()
         val invalid = listOf<Bundle.() -> Unit>(
             { remove(Proto.RELEASE_RECEIPT) },
@@ -481,6 +484,8 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             { putBoolean("neverCreated", true) },
             { putBoolean("neverCreated", false) },
             { putString(Proto.OWNER, "a-different-owner") },
+            { putBoolean(Proto.SCOPE_ACCEPTED, false) },
+            { remove("released"); remove(Proto.TASK_SCOPE_EMPTY); putBoolean("neverCreated", true) },
             { putBoolean(Proto.OK, false) },
             { putString(Proto.ERROR, "taskScreenRetained") },
         )
@@ -495,7 +500,13 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
         assertEquals(List(invalid.size + 1) { Proto.OP_RELEASE }, f.operations())
 
         val never = Fixture()
-        never.ready()
+        never.respond = { request -> never.ack(request).apply {
+            if (request.getString(Proto.OP) == Proto.OP_LAUNCH) {
+                putBoolean(Proto.OK, false)
+                putString(Proto.ERROR, "deviceUnavailable")
+            }
+        } }
+        assertFalse(never.display.open(never.target).ok)
         never.respond = { request -> never.ack(request).apply {
             remove("released")
             remove(Proto.TASK_SCOPE_EMPTY)

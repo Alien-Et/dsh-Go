@@ -53,11 +53,22 @@ class BackgroundDisplay internal constructor(
 
     private val resourceIo = BackgroundDisplayIo<PrivilegedChannel>()
     internal val ownerToken: String get() = resourceIo.owner
+    @Volatile private var displayObserved = false
+
+    private fun recordDisplay(reply: Bundle): Bundle {
+        // CREATE writes this ID immediately after allocation, even if launching the app later fails.
+        if ((reply.get(Proto.DISPLAY_ID) as? Int)?.let { it > 0 } == true) displayObserved = true
+        return reply
+    }
+
+    private fun scopedCall(peer: PrivilegedChannel, request: Bundle, beforeSend: () -> Unit = {}): Bundle =
+        recordDisplay(OwnerScopeProtocol.execute(peer, ownerToken, request, beforeSend))
+
     internal fun seal() { resourceIo.seal(); coordinateImage.invalidateScope() }
     internal fun previewAvailable(peer: PrivilegedChannel): Boolean = resourceIo.previewAvailable(peer)
     internal fun previewClosed(): Boolean = resourceIo.previewClosed()
     internal fun tryPreview(request: Bundle): Bundle? = resourceIo.tryPreview { peer ->
-        peer.tryExecute(OwnerScopeProtocol.request(request))?.let { OwnerScopeProtocol.response(ownerToken, it) }
+        peer.tryExecute(OwnerScopeProtocol.request(request))?.let { recordDisplay(OwnerScopeProtocol.response(ownerToken, it)) }
     }
 
     override val screen: PhoneScreen = PhoneScreen.BACKGROUND
@@ -213,8 +224,8 @@ class BackgroundDisplay internal constructor(
                             if (!allowed()) throw NotAdmitted()
                             commit()
                         }
-                    }
-                } else OwnerScopeProtocol.execute(active, ownerToken, request) {
+                    }.let(::recordDisplay)
+                } else scopedCall(active, request) {
                     check(admitUse {
                         if (!allowed()) throw NotAdmitted()
                         resourceIo.checkDispatch()
@@ -257,7 +268,7 @@ class BackgroundDisplay internal constructor(
             putBoolean(Proto.LOCAL_VISUAL, true)
         }
         val response = try {
-            resourceIo.call { OwnerScopeProtocol.execute(channel(), ownerToken, request) }
+            resourceIo.call { scopedCall(channel(), request) }
         } catch (e: Exception) {
             clearSnapshot()
             throw e
@@ -489,7 +500,7 @@ class BackgroundDisplay internal constructor(
         val request = navigationRequest(step, null)
         val parsed = checkNotNull(BackgroundNavigationProtocol.request(request.keySet(), request::get))
         val response = dispatch({ navigationCurrent(target, peer) }) {
-            OwnerScopeProtocol.execute(peer, ownerToken, request, it)
+            scopedCall(peer, request, it)
         } ?: return io.github.ccch1mneyyy.dsh_app.phone.Either.Left(PhoneTasks.STOPPED_MESSAGE)
         val facts = navigationFacts(response, target, parsed)
             ?: return io.github.ccch1mneyyy.dsh_app.phone.Either.Left("后台公共导航前读未获完整核验，未执行。") // l10n:keep
@@ -554,7 +565,7 @@ class BackgroundDisplay internal constructor(
             val request = navigationRequest(step, inspected)
             val parsed = checkNotNull(BackgroundNavigationProtocol.request(request.keySet(), request::get))
             val response = dispatch({ allowed() && navigationCurrent(originalTarget, peer) }) { beforeSend ->
-                OwnerScopeProtocol.execute(peer, ownerToken, request) {
+                scopedCall(peer, request) {
                     beforeSend()
                     // Exact original transport admission. A read-only revalidation cannot click.
                     synchronized(this) {
@@ -795,7 +806,7 @@ class BackgroundDisplay internal constructor(
             val request = request(submit = true)
             val reply = try {
                 dispatch(allowed) { beforeSend ->
-                    OwnerScopeProtocol.execute(peer, ownerToken, request) {
+                    scopedCall(peer, request) {
                         beforeSend()
                         consumed = true // An uncertain transport result is never retried or discarded as unsent.
                     }
@@ -867,7 +878,7 @@ class BackgroundDisplay internal constructor(
         }
         val response = try {
             dispatch({ allowed() && coordinateEpochCurrent() && (!secretPath || PhoneRegistry.unlocks().secretFields) }) {
-                OwnerScopeProtocol.execute(channel(), ownerToken, request, it)
+                scopedCall(channel(), request, it)
             }
         } catch (_: Exception) {
             clearSnapshot()
@@ -907,7 +918,7 @@ class BackgroundDisplay internal constructor(
     /** False: the screen may still exist on [peer]; the sealed screen remains available for a cleanup retry. */
     fun release(): Boolean {
         val acknowledged = try {
-            resourceIo.release { pinned -> OwnerScopeProtocol.release(pinned, ownerToken) }
+            resourceIo.release { pinned -> OwnerScopeProtocol.release(pinned, ownerToken, displayObserved) }
         } catch (_: Exception) { false }
         // Once release starts no further observation can be committed, even if the screen still exists.
         clearSnapshot()
@@ -1200,7 +1211,7 @@ class BackgroundDisplay internal constructor(
             if (pixels && coordinateSupported) putInt(Proto.BACKGROUND_COORDINATES, 1)
             putBoolean(Proto.LOCAL_VISUAL, true)
         }
-        val reply = dispatch(::allowed) { OwnerScopeProtocol.execute(channel(), ownerToken, request, it) }
+        val reply = dispatch(::allowed) { scopedCall(channel(), request, it) }
             ?: if (requestScope?.deadlineElapsedMs != null) {
                 // The failed admission already sampled its cause. Do not classify it using a later clock.
                 if (deniedActive == false) {
