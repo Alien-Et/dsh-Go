@@ -1731,7 +1731,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         try {
             refuseRuntimeSensitive(r.cap)?.let { return it }
             // l10n:keep agent screen result
-            if ((r.el.packageName == ownPackage || r.cap.ownAppInFront) && !lifted.ownApp) return ActionResult(false, "这是 DSH 自己的界面，不操作。")
+            if (isOwnScrollTarget(ownPackage, r.el.packageName, r.node.packageName?.toString()) ||
+                r.cap.ownAppInFront && !lifted.ownApp) return ActionResult(false, "这是 DSH 自己的界面，不操作。").beforeWrite()
             val overlapsOwnRow = ProtectedPages.ownNotificationIn(r.cap.windows, ownPackage, r.el.bounds)
             if (overlapsOwnRow && (!actuator.hasNativeScroll(r.el.scroll, r.el.horizontal, a.direction) ||
                     !nativeNotificationListAllowsScroll(r.cap, r.node, r.el.bounds))) return ActionResult(false, OWN_NOTIFICATION)
@@ -2644,6 +2645,11 @@ internal fun typedNote(name: String, match: ReadBackMatch): String = when (match
     // l10n:keep agent screen result
     else -> "已在「$name」输入，但读回来是空的：这个应用可能不把框里的字交给读屏（比如计算器的显示屏），无法确认内容。不要重复输入，能截图就截图核对。"
 }
+
+/** The selected window and its native scroll target can have different owners. */
+internal fun isOwnScrollTarget(installedPackage: String, windowPackage: String?, nodePackage: String?): Boolean =
+    windowPackage == installedPackage || windowPackage == SafetyRules.OWN_PACKAGE ||
+        nodePackage == installedPackage || nodePackage == SafetyRules.OWN_PACKAGE
 
 /** Bind the bounded original-wrapper sample to the observed absolute node/F1 selection. */
 internal fun focusSampleMatchesSelection(sample: FocusReadback.Sample?, start: Int, end: Int): Boolean {
