@@ -647,6 +647,9 @@ void main() {
       ],
     };
     await pumpPhone(tester, const PhoneControlScreen(), native: native);
+    final parked = phoneOf(tester).status.parkedCleanupTasks;
+    expect(parked[11]!.backgroundSlot, isTrue);
+    expect(parked[12]!.backgroundSlot, isTrue);
     Finder button(int id) => find.byKey(ValueKey('phone-resume-$id'));
     expect(button(11), findsOneWidget); // Also present in the native run registry.
     expect(button(12), findsOneWidget); // Its run has retired.

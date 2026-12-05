@@ -651,7 +651,7 @@ class PhoneStatus {
       if (m['parkedBackgroundDisplays'] case final List parked)
         for (final item in parked)
           if (item case {'taskId': final int id, 'cleanupFailed': true, 'releasing': final bool releasing} when id > 0)
-            id: PhoneTaskStatus(id: id, cleanupFailed: true, settling: releasing),
+            id: PhoneTaskStatus(id: id, backgroundSlot: true, cleanupFailed: true, settling: releasing),
     },
     parallelLimit: _int(m['parallelLimit']) ?? 1,
     device: PhoneDevice.fromMap(_map(m['device'])),
