@@ -2,6 +2,8 @@
 // (未就绪 / safe mode / remote host), permission rows with fixes, the test read,
 // a running task, the recent log and live status events.
 
+import 'dart:async';
+
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/compose_inbox.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -602,6 +604,60 @@ void main() {
     await tester.tap(action);
     await tester.pump();
     expect(h.native!.callsOf('resumeTask').single.arguments, {'taskId': 11});
+  });
+
+  testWidgets('cleanup clicks wait for their own physical receipt across row rebuilds', (tester) async {
+    Map<String, Object?> rows(List<int> ids) => {
+      ...phoneStatus(a11y: true),
+      'taskProtocol': 1,
+      'tasks': [for (final id in ids) {'id': id, 'sessionId': 's$id', 'finishing': true, 'cleanupFailed': true}],
+    };
+    final pending = {11: Completer<bool>(), 12: Completer<bool>()};
+    final native = FakePhoneNative(status: rows([11, 12]))..onRetryCleanup = (id) => pending[id]!.future;
+    final generation = ValueNotifier<int>(0);
+    addTearDown(generation.dispose);
+    final h = await pumpPhone(
+      tester,
+      ValueListenableBuilder<int>(
+        valueListenable: generation,
+        builder: (_, n, _) => PhoneControlScreen(key: ValueKey(n)),
+      ),
+      native: native,
+    );
+    FixButton button(int id) => tester.widget<FixButton>(find.byKey(ValueKey('phone-resume-$id')));
+    List<Object?> calls() => h.native!.callsOf('retryTaskCleanup').map((call) => call.arguments).toList();
+
+    final first = button(11).onPressed!;
+    first();
+    first(); // Second tap can arrive before a frame disables the old button.
+    await tester.pump();
+    expect(calls(), [{'taskId': 11}]);
+    expect(button(11).onPressed, isNull);
+
+    native.push(rows([12, 11]));
+    await settlePhone(tester);
+    first();
+    expect(button(11).onPressed, isNull);
+    generation.value++;
+    await settlePhone(tester);
+    expect(button(11).onPressed, isNull);
+    first(); // The old route has now been disposed.
+    await tester.tap(find.byKey(const ValueKey('phone-resume-12')));
+    await tester.pump();
+    expect(calls(), [{'taskId': 11}, {'taskId': 12}]);
+    expect(button(12).onPressed, isNull);
+
+    pending[11]!.complete(false);
+    await settlePhone(tester);
+    expect(button(12).onPressed, isNull);
+    pending[11] = Completer<bool>();
+    await tester.tap(find.byKey(const ValueKey('phone-resume-11')));
+    await tester.pump();
+    expect(calls(), [{'taskId': 11}, {'taskId': 12}, {'taskId': 11}]);
+    pending[11]!.complete(true);
+    pending[12]!.complete(true);
+    await settlePhone(tester);
+    expect(h.native!.callsOf('resumeTask'), isEmpty);
   });
 
   testWidgets('a newer stopped run cannot hide an older cleanup failure in its session', (tester) async {
