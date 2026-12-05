@@ -181,8 +181,10 @@ internal class PhoneSkillService(
         for (record in completed.plans) {
             val receipts = record.result.steps.associateBy { it.step }
             for ((index, step) in checkNotNull(record.script).steps.withIndex()) {
-                val pkg = receipts[index + 1]?.takeIf { it.pageFeaturesInPackage }?.packageAfter ?: continue
-                val group = PhoneSkillPageKnowledge.project(record.screen.name.lowercase(), step["expect"]) ?: continue
+                val receipt = receipts[index + 1] ?: continue
+                val pkg = receipt.packageAfter ?: continue
+                val group = PhoneSkillPageKnowledge.project(record.screen.name.lowercase(), step["expect"],
+                    receipt.witnessedPageLeaves) ?: continue
                 observed.getOrPut(pkg) { mutableListOf() } += group
             }
             if (!limited) for (control in record.closedControls) {
