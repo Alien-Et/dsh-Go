@@ -197,6 +197,42 @@ class PhoneBackgroundCapacityTest {
         }
     }
 
+    @Test fun aPeerLostWhileParkingRetiresItsOriginalWithoutPublishingADeadSlot() {
+        for (gone in listOf(false, true)) {
+            val original = Any()
+            val slot = BackgroundTaskSlot<Any, Any>(Any())
+            val sealed = CountDownLatch(1)
+            val publish = CountDownLatch(1)
+            Fixture(park = { id ->
+                val record = slot.seal(id).single()
+                sealed.countDown()
+                check(publish.await(5, TimeUnit.SECONDS))
+                record.peer === original
+            }).use { f ->
+                var releases = 0
+                f.cleanup = { id ->
+                    check(slot.releaseSealed(slot.seal(id)) { releases++; true })
+                }
+                assertFalse(f.open("chat").isError)
+                val owner = checkNotNull(f.task("chat").tasks.activeOwner())
+                assertNotNull(slot.acquire(owner, original, 1, { true }) { Any() })
+                val end = f.pool.submit { f.end("chat") }
+                try {
+                    assertTrue(sealed.await(5, TimeUnit.SECONDS))
+                    assertNull(f.sessions.parkedDisplay(owner.taskId))
+                    slot.deadPeerOwners { gone && it === original }.forEach(f.sessions::backgroundPeerDied)
+                    assertEquals(0, releases)
+                    publish.countDown()
+                    end.get(5, TimeUnit.SECONDS)
+                    assertEquals(!gone, f.sessions.parkedDisplay(owner.taskId) != null)
+                    assertEquals(if (gone) 0 else 1, f.sessions.backgroundHeldSlots())
+                    assertEquals(if (gone) 1 else 0, releases)
+                    assertEquals(!gone, slot.boundPeer === original)
+                } finally { publish.countDown() }
+            }
+        }
+    }
+
     @Test fun aDeadPeerEndsOnlyItsMatchingActiveLifetimeAsAnEnvironmentStop() {
         Fixture().use { f ->
             f.capacity(2)
