@@ -26,15 +26,32 @@ class MainCoordinateDispatchTest {
         val tasks = PhoneTasks()
         val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
 
-        fun ticket(deadline: ActionDeadline? = null, check: () -> Boolean): CoordinateDispatch =
+        fun ticket(deadline: ActionDeadline? = null, checkNow: Boolean = false, check: () -> Boolean): CoordinateDispatch =
             CoordinateDispatch(Thread.currentThread(), { state.isCurrent(scope, revision) }, { claim ->
                 var accepted = false
                 tasks.runIfCurrent(owner) { accepted = claim() }
                 accepted
             }, deadline, revalidate = {
-                val checked = state.revalidateCoordinates(revision, readableTree) { reads++; check() }
+                val checked = state.revalidateCoordinates(revision, readableTree, checkNow) { reads++; check() }
                 if (checked == null) false else { revision = checked; true }
             }) { writes++; true }
+    }
+
+    @Test fun lockedSecretPathIsReadOnceAtStartEvenWithoutAnEvent() {
+        val before = observation()
+        for (event in listOf(false, true)) for (inPath in listOf(false, true)) {
+            val run = Run()
+            val bounds = if (inPath) Box(190, 390, 210, 420) else Box(300, 390, 320, 420)
+            val windows = listOf(UiWindow(1, WindowKind.APP, "example.app", null, frame,
+                UiNode(bounds = frame, children = listOf(UiNode(password = true, bounds = bounds)))))
+            val now = ScreenObservation("example.app", windows, frame, false, false, false, ScreenFormat.observationKeys(windows))
+            val ticket = run.ticket(checkNow = true) { !now.secretFieldsOnPath(before, 200, 200, 200, 650) }
+            if (event) run.state.windowChanged()
+            ticket.run()
+            assertEquals(!inPath, ticket.awaitStart(0))
+            assertEquals(1, run.reads)
+            assertEquals(if (inPath) 0 else 1, run.writes)
+        }
     }
 
     @Test fun unchangedEventFreeCoordinatesDoNotReadTheTreeAgain() {

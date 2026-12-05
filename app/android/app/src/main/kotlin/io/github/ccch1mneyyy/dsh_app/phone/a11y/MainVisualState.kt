@@ -30,11 +30,13 @@ internal class MainVisualState(private val driverEpoch: Any) {
     @Synchronized fun isCurrent(scope: VisualScope.Main?, transitions: Long): Boolean =
         current === scope && this.transitions == transitions
     @Synchronized fun transitions(): Long = transitions
-    /** Read only after an intervening event, outside this monitor; the caller checks the returned revision at claim. */
+    /** A window change invalidates a canvas. Other required checks share one read before admission. */
     fun revalidateCoordinates(capturedTransitions: Long, readableTree: Boolean = true,
-                              readLocal: () -> Boolean): Long? {
-        val observedTransitions = transitions()
-        return if (observedTransitions == capturedTransitions || readableTree && readLocal()) observedTransitions else null
+                              checkNow: Boolean = false, readLocal: () -> Boolean): Long? {
+        val revision = transitions()
+        val changed = revision != capturedTransitions
+        if (changed && !readableTree) return null
+        return revision.takeIf { !changed && !checkNow || readLocal() }
     }
     /** Only a readable tree can compare its target after an event. A canvas keeps the old lifetime. */
     @Synchronized fun windowChanged() {

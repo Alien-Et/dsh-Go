@@ -97,7 +97,8 @@ internal object TreeCapture {
         )
     }
 
-    private class State(val deadline: Long, val typedTransitions: Long?, val typedEvents: Long?, val eventTexts: EventTexts?) {
+    private class State(val deadline: Long, val typedTransitions: Long?, val typedEvents: Long?, val eventTexts: EventTexts?,
+                        val refreshContent: Boolean = false) {
         val natives = ArrayList<AccessibilityNodeInfo>(256)
         var count = 0
         var visitedNodes = 0
@@ -110,8 +111,9 @@ internal object TreeCapture {
     }
 
     fun capture(service: AccessibilityService, screen: Box, ownPackage: String, budgetMs: Long, typedTransitions: Long? = null,
-                typedEvents: Long? = null, imageTransitions: Long? = null): Capture {
-        val st = State(SystemClock.uptimeMillis() + budgetMs, typedTransitions, typedEvents, (service as? PhoneA11yService)?.eventTexts)
+                typedEvents: Long? = null, imageTransitions: Long? = null, refreshContent: Boolean = false): Capture {
+        val st = State(SystemClock.uptimeMillis() + budgetMs, typedTransitions, typedEvents,
+            (service as? PhoneA11yService)?.eventTexts, refreshContent)
         val all = try { service.windows } catch (_: Throwable) { null }
         val sorted = all.orEmpty().sortedByDescending { it.layer }
         // Scan every window before the content loop can stop at an opaque app window.
@@ -137,7 +139,7 @@ internal object TreeCapture {
                         val root = w.root
                         try {
                             if (root != null) st.visitedNodes++
-                            refreshTyped(root, st)
+                            refreshNode(root, st)
                             if (root?.packageName?.toString() != ownPackage) { complete = false; occlusions += box }
                         }
                         finally { root?.let(::release) }
@@ -187,7 +189,7 @@ internal object TreeCapture {
                     st.partial = true
                     continue
                 }
-                refreshTyped(root, st)
+                refreshNode(root, st, content = true)
                 val pkg = root.packageName?.toString()
                 if (chosen.isEmpty()) {
                     topPackage = pkg
@@ -273,7 +275,7 @@ internal object TreeCapture {
                     // API 33 permits no prefetch. Older getRoot may prefetch internally;
                     // the image source check itself never inspects child/text data.
                     val root = if (Build.VERSION.SDK_INT >= 33) w.getRoot(0) else w.root
-                    try { if (root != null) st.visitedNodes++; refreshTyped(root, st); pkg = root?.packageName?.toString()?.takeIf { it.isNotBlank() } }
+                    try { if (root != null) st.visitedNodes++; refreshNode(root, st); pkg = root?.packageName?.toString()?.takeIf { it.isNotBlank() } }
                     finally { root?.let(::release) }
                 } catch (_: Exception) {
                     // A failed root lookup establishes no package identity.
@@ -313,20 +315,20 @@ internal object TreeCapture {
     @Suppress("DEPRECATION")
     private fun release(node: AccessibilityNodeInfo) { if (Build.VERSION.SDK_INT < 33) runCatching { node.recycle() } }
 
-    private fun refreshTyped(node: AccessibilityNodeInfo?, st: State) {
-        if (st.typedTransitions == null) return
-        if (node == null || Thread.currentThread().isInterrupted || SystemClock.uptimeMillis() > st.deadline) {
+    private fun refreshNode(node: AccessibilityNodeInfo?, st: State, content: Boolean = false) {
+        val verifyContent = content && st.refreshContent
+        if (st.typedTransitions == null && !verifyContent) return
+        val refreshed = node != null && !Thread.currentThread().isInterrupted && SystemClock.uptimeMillis() <= st.deadline &&
+            try { node.refresh() } catch (_: Exception) { false }
+        if (!refreshed || Thread.currentThread().isInterrupted || SystemClock.uptimeMillis() > st.deadline) {
             st.typedFresh = false
-            return
+            if (verifyContent) st.partial = true
         }
-        val refreshed = try { node.refresh() } catch (_: Exception) { false }
-        if (!refreshed || Thread.currentThread().isInterrupted || SystemClock.uptimeMillis() > st.deadline)
-            st.typedFresh = false
     }
 
     private fun convert(node: AccessibilityNodeInfo, depth: Int, st: State, refresh: Boolean = true): UiNode? {
         st.visitedNodes++
-        if (refresh) refreshTyped(node, st)
+        if (refresh) refreshNode(node, st, content = true)
         if (!node.isVisibleToUser) { release(node); return null }
         node.getBoundsInScreen(st.rect)
         val bounds = Box(st.rect.left, st.rect.top, st.rect.right, st.rect.bottom)
