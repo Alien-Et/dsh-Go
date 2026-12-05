@@ -10,8 +10,13 @@ T _field<T>(SkillWireMap map, String key) {
 List<T> _items<T>(SkillWireMap map, String key, T Function(Object?) parse) =>
     List.unmodifiable(_field<List<Object?>>(map, key).map(parse));
 
-T _enum<T extends Enum>(SkillWireMap map, String key, List<T> values) =>
-    values.asNameMap()[_field<String>(map, key)] ?? (throw FormatException('Invalid skill field: $key'));
+T _enum<T extends Enum>(SkillWireMap map, String key, List<T> values) {
+  final name = _field<String>(map, key);
+  for (final value in values) {
+    if (value.name == name) return value;
+  }
+  throw FormatException('Invalid skill field: $key');
+}
 
 enum PhoneSkillState { trial, active, suspended }
 
