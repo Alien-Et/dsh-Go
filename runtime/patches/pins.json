@@ -191,7 +191,7 @@
     "companion-screen-empty-piai.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "47b5df200537123e28c7f157524275d1a3299c2231235d5252802b90394cbc57",
+          "after": "f6ad481009eea5a11e905ada04d7ba21054a9259539db1dfcd90d53b42ca6c73",
           "before": "b7e849023dcc8a6c278e5de11fcc18cdfc570d4d1f0585eb3aa4c25c27772fd9"
         }
       }
@@ -607,8 +607,8 @@
     "ohos-attachment-diagnostic.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "8c24941042a58a6e30b83bdc6b2ae2eddb314fc59d77349d3bd1e75d79461261",
-          "before": "47b5df200537123e28c7f157524275d1a3299c2231235d5252802b90394cbc57"
+          "after": "f3cd96066dbbefd9462c5f04689aebd7502950f597e03c529e25329552109dd1",
+          "before": "f6ad481009eea5a11e905ada04d7ba21054a9259539db1dfcd90d53b42ca6c73"
         }
       }
     },
@@ -755,8 +755,8 @@
     "ohos-piai-text-preabort.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "aba9a7c4387cc078f27d43c9e6071ec65af2ea88a31582e297f60f4f83432e7f",
-          "before": "8c24941042a58a6e30b83bdc6b2ae2eddb314fc59d77349d3bd1e75d79461261"
+          "after": "d6bc05e8b4af632a2ebcd4f1401ddc17b71bad73ae78ea4b830fc505d2a244ef",
+          "before": "f3cd96066dbbefd9462c5f04689aebd7502950f597e03c529e25329552109dd1"
         }
       }
     },
