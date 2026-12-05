@@ -200,6 +200,60 @@ class ScreenObservationFormatTest {
         assertEquals(movedBounds, followed.bounds)
     }
 
+    private class ListFollower(val original: ScreenElement) {
+        private var bounds = original.bounds
+        fun follow(index: List<IndexedElement>, complete: Boolean): IndexedElement? =
+            ScreenFormat.followList(index, original.fingerprint, bounds)?.also { bounds = it.bounds }
+    }
+
+    private fun listWindows(vararg tops: Int, packageName: String = "example.app"): List<UiWindow> {
+        val nodes = tops.mapIndexed { index, top ->
+            UiNode(ref = index + 1, className = "android.widget.ScrollView", desc = "Results",
+                viewId = "results", scrollable = true, bounds = Box(0, top, 400, top + 300),
+                children = listOf(UiNode(text = "Row $index", bounds = Box(0, top + 10, 100, top + 40))))
+        }
+        return listOf(UiWindow(1, WindowKind.APP, packageName, null, frame, UiNode(bounds = frame, children = nodes)))
+    }
+
+    private fun publishedList(windows: List<UiWindow>, complete: Boolean = true) =
+        ScreenFormat.format(ScreenInput("s1", "Example", "example.app", 400, 800, false, windows,
+            captureComplete = complete)).elements.first { it.kind == ElementKind.LIST }
+
+    @Test fun movingAListNeedsUniqueCompleteIdentityOnBothPagesAndActualOverlap() {
+        fun match(original: List<UiWindow>, current: List<UiWindow>, oldComplete: Boolean = true,
+                  newComplete: Boolean = true): IndexedElement? {
+            val target = ListFollower(publishedList(original, oldComplete))
+            return target.follow(ScreenFormat.index(current), newComplete)
+        }
+        val initial = listWindows(20)
+        assertEquals(1, match(initial, listWindows(80))?.ref)
+        assertNull(match(initial, listWindows(80, 120)))
+        assertNull(match(initial, listWindows(80, 500)))
+        assertNull(match(listWindows(20, 500), listWindows(80)))
+        assertNull(match(initial, listWindows(80), oldComplete = false))
+        assertNull(match(initial, listWindows(80), newComplete = false))
+        assertNull(match(initial, listWindows(320)))
+        assertNull(match(initial, listWindows(20, 20)))
+        assertNull(match(initial, listWindows(20, packageName = "other.example")))
+        assertNull(match(initial, listWindows(80, packageName = "other.example")))
+        assertEquals(1, match(initial, listWindows(20), oldComplete = false, newComplete = false)?.ref)
+    }
+
+    @Test fun followingAListUsesTheLastMatchedPositionAndCannotBorrowASiblingsIdentity() {
+        fun follow(vararg pages: List<UiWindow>, middleComplete: Boolean = true): List<Int?> {
+            val target = ListFollower(publishedList(listWindows(20)))
+            return pages.mapIndexed { index, windows ->
+                target.follow(ScreenFormat.index(windows), index != 0 || middleComplete)?.ref
+            }
+        }
+        // A stays at 20 while B appears at 180; only B remains on the next page.
+        assertEquals(listOf(1, null), follow(listWindows(20, 180), listWindows(180)))
+        // A moved to 80; B now occupies its old position. Only A at 80 is the last exact match.
+        assertEquals(listOf(1, 2), follow(listWindows(80), listWindows(20, 80)))
+        assertEquals(listOf(1, null), follow(listWindows(20), listWindows(80), middleComplete = false))
+        assertEquals(listOf(1, 1), follow(listWindows(80), listWindows(130)))
+    }
+
     private fun assertIdentityBoundaryChanged(kind: ElementKind, beforeName: String, beforeViewId: String,
                                               afterName: String, afterViewId: String) {
         val beforeWindows = identityWindows(kind, beforeName, beforeViewId)
