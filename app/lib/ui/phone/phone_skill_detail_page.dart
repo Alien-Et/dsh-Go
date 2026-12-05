@@ -334,6 +334,8 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
   Future<void> _save() async {
     final notifier = ref.read(phoneSkillsProvider.notifier);
     final skill = widget.skill;
+    final route = ModalRoute.of(context);
+    PhoneSkill? accepted;
     setState(() => _saving = true);
     try {
       if (skill != null) {
@@ -350,14 +352,17 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
           whenToUse: changed(_when, skill.whenToUse),
           sectionEdits: sectionEdits.isEmpty ? null : sectionEdits,
         );
-        if (mounted) showBriefNotice(context, context.l10n.phoneSkillSaved);
       } else {
-        final saved = await notifier.accept(widget.draft!.id, edited: _sections);
-        if (mounted) showBriefNotice(context, context.l10n.phoneSkillAccepted(saved.display));
+        accepted = await notifier.accept(widget.draft!.id, edited: _sections);
       }
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted || route?.isCurrent == false) return;
+      showBriefNotice(
+        context,
+        accepted == null ? context.l10n.phoneSkillSaved : context.l10n.phoneSkillAccepted(accepted.display),
+      );
+      Navigator.of(context).pop();
     } on PhoneSkillException catch (e) {
-      if (mounted) showBriefNotice(context, skillErrorText(context, e));
+      if (mounted && route?.isCurrent != false) showBriefNotice(context, skillErrorText(context, e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
