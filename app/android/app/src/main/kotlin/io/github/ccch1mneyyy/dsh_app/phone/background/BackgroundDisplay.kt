@@ -523,7 +523,7 @@ class BackgroundDisplay internal constructor(
             observe = { fields ->
                 // Resolve a list beyond the compact prefix in the same first read.
                 val first = firstRead
-                val detail = first && (maxPages <= 1 || listElementId > BackgroundTree.COMPACT_ELEMENT_LIMIT ||
+                val detail = first && BackgroundCollect.needsDetailedFirstRead(listElementId, maxPages,
                     scope?.request?.onBeforeDispatch != null)
                 firstRead = false
                 val snapshot = try {

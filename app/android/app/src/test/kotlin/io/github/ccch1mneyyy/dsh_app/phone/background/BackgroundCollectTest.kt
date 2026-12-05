@@ -14,6 +14,13 @@ import org.junit.Test
 
 /** Runs the production loop and the real native matcher/receipt codec; no Android Bundle shell. */
 class BackgroundCollectTest {
+    @Test fun firstReadRequestsDetailForTargetsOutsideTheCompactPage() {
+        assertFalse(BackgroundCollect.needsDetailedFirstRead(listId = 120, maxPages = 2, hasDispatchBaseline = false))
+        assertTrue(BackgroundCollect.needsDetailedFirstRead(listId = 121, maxPages = 2, hasDispatchBaseline = false))
+        assertTrue(BackgroundCollect.needsDetailedFirstRead(listId = 1, maxPages = 1, hasDispatchBaseline = false))
+        assertTrue(BackgroundCollect.needsDetailedFirstRead(listId = 120, maxPages = 2, hasDispatchBaseline = true))
+    }
+
     private val app = PhoneAppIdentity("example.app", 12345)
     private val oldBounds = ElementBounds(0, 0, 400, 300)
     private val movedBounds = ElementBounds(0, 350, 400, 700)

@@ -10,6 +10,9 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWait
 
 /** The background collect loop, including its first read's native target receipt. */
 internal object BackgroundCollect {
+    fun needsDetailedFirstRead(listId: Int, maxPages: Int, hasDispatchBaseline: Boolean): Boolean =
+        maxPages <= 1 || listId > BackgroundTree.COMPACT_ELEMENT_LIMIT || hasDispatchBaseline
+
     data class Page(val snapshot: ScreenSnapshot, val elements: List<Element>, val value: (String) -> Any?)
 
     class ReadStopped(val reason: String, val rejection: CollectRejection? = null, val deadline: Boolean = false) : RuntimeException(reason)
