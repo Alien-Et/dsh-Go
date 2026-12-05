@@ -108,6 +108,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     final role = visit.characterId;
     final originalUserTime = visit.lastUserInteractionAt;
     final owner = await visit.openMemory();
+    owner.retryScreenReceipts();
     final revision = owner.store.archive['control_revision']! as int;
     bool current() =>
         !_disposed &&
@@ -324,14 +325,16 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
         await request.drain();
       } finally {
         try {
-          if (pendingUsage case final usage?) {
-            settleUsage(usage);
-          } else if (request.notSentProven && !request.sent) {
-            owner.store.finishRequest(id, terminal: 'not_sent');
-          } else if (!request.finalized) {
-            owner.store.finishRequest(id, terminal: request.sent || request.uncertain ? 'cancelled' : 'not_sent');
-          }
-          recordScreenObservationCost(owner.store, id);
+          owner.settleScreenReceipt(id, () {
+            if (pendingUsage case final usage?) {
+              settleUsage(usage);
+            } else if (request.notSentProven && !request.sent) {
+              owner.store.finishRequest(id, terminal: 'not_sent');
+            } else if (!request.finalized) {
+              owner.store.finishRequest(id, terminal: request.sent || request.uncertain ? 'cancelled' : 'not_sent');
+            }
+            recordScreenObservationCost(owner.store, id);
+          });
         } finally {
           request.settled.complete();
           if (identical(_asideRequest, request)) _asideRequest = null;
