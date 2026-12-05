@@ -194,6 +194,6 @@ internal object BackgroundRuntime {
         // A missing sample cannot prove a condition or stability. Retain the last actual
         // observation only for the result, never as a replacement sample in the waiter.
         return Poll(lastValue, result.waitMs, result.waitedFor,
-            (checked as? ConditionCheck.Ambiguous)?.candidates.orEmpty(), result.yieldedForLocalAction)
+            result.candidates(checked), result.yieldedForLocalAction)
     }
 }

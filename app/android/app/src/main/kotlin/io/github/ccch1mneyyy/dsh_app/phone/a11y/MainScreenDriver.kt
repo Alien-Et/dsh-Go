@@ -2156,7 +2156,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 yieldForLocalAction = localAction?.let { detect -> { observed -> detect(frame(observed)) } },
                 refreshIncomplete = scope != null && runtimeCondition,
             )
-            scope?.record(waited.waitMs, waited.waitedFor, (condition as? ConditionCheck.Ambiguous)?.candidates.orEmpty())
+            scope?.record(waited.waitMs, waited.waitedFor, waited.candidates(condition))
             if (waited.yieldedForLocalAction) scope?.recordLocalActionYield()
             return cap!!
         } catch (e: Throwable) {
