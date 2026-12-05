@@ -186,6 +186,18 @@ def record(path, event, cases):
 
 
 def record_many(path, additions, cases):
+    # Replace the log at its target so stable symlink aliases keep sharing one writer lock.
+    if path.is_symlink():
+        try:
+            path.stat()  # Keep filesystem errors such as a symlink loop.
+        except FileNotFoundError:
+            pass  # A dangling link may name a new log.
+        while path.is_symlink():
+            target = os.readlink(path)
+            # Path would discard a trailing separator or dot and turn a directory target into a file.
+            if os.path.basename(target) in ("", ".", ".."):
+                raise IsADirectoryError(target)
+            path = path.parent / target
     # One lock covers validation and atomic replacement; no stale-lock auto-recovery.
     lock = path.with_name(path.name + ".lock")
     staged = None
