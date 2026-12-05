@@ -203,12 +203,21 @@ void main() {
   ]) {
     testWidgets('a native draft opens its source chat on this phone from ${host.kind} with $selected', (tester) async {
       final native = FakePhoneNative()..drafts['d1'] = _draft();
-      await pumpPhone(tester, Builder(builder: (context) => Scaffold(body: TextButton(
-        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PhoneSkillsPage(drafts: true))),
-        child: const Text('Review drafts'),
-      ))), native: native, host: host);
+      String? displayedSession;
+      await pumpPhone(tester, Consumer(builder: (context, ref, _) {
+        displayedSession = ref.watch(currentSessionProvider);
+        return Scaffold(body: TextButton(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PhoneSkillsPage(drafts: true))),
+          child: const Text('Review drafts'),
+        ));
+      }), native: native, host: host);
       final container = containerOf(tester);
       container.read(currentSessionProvider.notifier).select(selected);
+      final sessionsAtHostChange = <String?>[];
+      final subscription = container.listen(activeHostProvider, (_, next) {
+        if (next.isLocal) sessionsAtHostChange.add(displayedSession);
+      });
+      addTearDown(subscription.close);
       await tester.tap(find.text('Review drafts'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('phone-skill-draft-source')));
@@ -216,6 +225,7 @@ void main() {
       expect(find.text('Review drafts'), findsOneWidget);
       expect(container.read(activeHostProvider), HostRef.local);
       expect(container.read(currentSessionProvider), 'session-A');
+      if (!host.isLocal) expect(sessionsAtHostChange, [null]);
     });
   }
 
