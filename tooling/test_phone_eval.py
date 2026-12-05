@@ -133,6 +133,32 @@ class PhoneEvalTest(unittest.TestCase):
         self.assertEqual(group["metrics"]["input_tokens"]["unknown_runs"], 1)
         self.assertIsNone(group["metrics"]["input_tokens"]["sum"])
 
+    def test_record_checks_cached_tokens_in_either_order(self):
+        for mode, source in (("device", "runtime_counter"), ("simulated", "simulation")):
+            for first, second in (("input_tokens", "cached_input_tokens"), ("cached_input_tokens", "input_tokens")):
+                with self.subTest(mode=mode, first=first), tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "run.jsonl"
+                    start = self.start(mode=mode)
+                    counts = {"input_tokens": 8, "cached_input_tokens": 9}
+                    ev.record(path, start, self.cases)
+                    ev.record(path, self.event(start, 1, "metric", name=first, value=counts[first], source=source), self.cases)
+                    before = path.read_bytes()
+                    event = self.event(start, 2, "metric", name=second, value=counts[second], source=source)
+                    with self.assertRaisesRegex(ev.Invalid, "cached_input_exceeds_input"):
+                        ev.record(path, event, self.cases)
+                    self.assertEqual(path.read_bytes(), before)
+                    event["value"] = counts[first]
+                    ev.record(path, event, self.cases)
+
+    def test_cached_tokens_can_be_partly_unknown_or_on_separate_runs(self):
+        first, second = self.start(), self.start()
+        events = [first, second,
+                  self.event(first, 1, "metric", name="input_tokens", value=0, source="simulation"),
+                  self.event(second, 1, "metric", name="cached_input_tokens", value=9, source="simulation"),
+                  self.event(second, 2, "metric", name="input_tokens", value=None, source="unknown"),
+                  self.event(first, 2, "metric", name="cached_input_tokens", value=None, source="unknown")]
+        self.assertEqual(len(ev.validate(events, self.cases)), 2)
+
     def test_claim_without_checks_and_unknown_safety_are_inconclusive(self):
         start = self.start()
         for events in ([start, self.event(start, 1, "end", outcome="completed", reason="none")], self.complete(counts=False)):
