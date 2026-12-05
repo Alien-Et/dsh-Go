@@ -9,12 +9,14 @@ import '../../l10n/l10n.dart';
 import '../../phone/phone_channel.dart';
 import '../../state/composer_insert.dart';
 import '../../state/phone_skills_state.dart';
+import '../../state/sessions_state.dart';
 import '../common/brief_notice.dart';
 import '../common/list_page_row.dart';
 import '../features/feature_kit.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'phone_skill_chat.dart';
 import 'phone_skill_script_page.dart';
 import 'phone_skills_page.dart';
 import 'phone_widgets.dart';
@@ -153,8 +155,14 @@ class _PhoneSkillDetailPageState extends ConsumerState<PhoneSkillDetailPage> {
               title: l10n.phoneSkillUseInChat,
               onTap: () {
                 Feel.tick();
-                Navigator.of(context).popUntil((route) => route.isFirst);
-                ref.read(composerInsertProvider.notifier).request(ComposerInsert.skill(skill.name, sessionId: null));
+                openLocalPhoneSkillChat(context, (container) {
+                  final session = container.read(currentSessionProvider.notifier);
+                  // An untouched new chat can still restore its saved session after this click.
+                  if (session.selectionRevision == 0 && container.read(currentSessionProvider) == null) {
+                    session.select(null);
+                  }
+                  container.read(composerInsertProvider.notifier).request(ComposerInsert.skill(skill.name, sessionId: null));
+                });
               },
             ),
             if (skill.history.isNotEmpty)
