@@ -168,9 +168,45 @@ void main() {
         ]);
         reopen();
         final states = {for (final row in store.messages()) row['id']: row['extraction_state']};
-        expect(states, {'book': 'done', 'ask': accepted ? 'done' : 'pending', 'weather': 'pending'});
+        expect(states, {'book': 'done', 'ask': 'pending', 'weather': 'pending'});
         expect(store.nextFollowup(nowMs: now)?['id'], accepted ? result.targetId : isNull);
       });
+    }
+
+    for (final sameWrite in [true, false]) {
+      test('a full retry of a card compares its original tool input (same: $sameWrite)', () {
+        const fact = '车票装在蓝信封里。', other = '先把车票放在桌上。';
+        say('ticket', '$other$fact');
+        final first = extract();
+        final input = {'source': 'ticket', 'text': fact};
+        expect(call(first, 'save', 'remember', input).applied, isTrue);
+        reopen();
+        store.finishAgentMaintenance(turnId: extract(), complete: true, storageFullWrites: [
+          (tool: 'remember', input: sameWrite ? input : {...input, 'text': other}),
+        ]);
+        expect(store.messages().single['extraction_state'], sameWrite ? 'done' : 'pending');
+      });
+
+      for (final oldReceipt in [false, true]) {
+        test('a full invitation retry compares the appointment (same: $sameWrite, old receipt: $oldReceipt)', () {
+          final card = seed('周末去看画展。')['id'] as String;
+          final source = say('ask', '下次问我画展去了没有。');
+          final first = extract();
+          store.grantAgentCards(turnId: first, cardRevisions: {card: actualCard(card)['row_rev'] as int});
+          final ask = {'source': source['id'], 'card': card, 'whenMs': now};
+          final ticket = call(first, 'schedule', 'ask_later', ask);
+          expect(ticket.applied, isTrue);
+          if (oldReceipt) {
+            database.execute("UPDATE memory_events SET applied_extraction_turn=NULL WHERE message_id='ask'");
+          }
+          reopen();
+          store.finishAgentMaintenance(turnId: extract(), complete: true, storageFullWrites: [
+            (tool: 'ask_later', input: {...ask, 'cue': '聊聊画展', 'whenMs': sameWrite ? now : now + 60000}),
+          ]);
+          expect(store.messages().singleWhere((row) => row['id'] == 'ask')['extraction_state'], sameWrite ? 'done' : 'pending');
+          expect(store.followups().map((row) => row['id']), [ticket.targetId]);
+        });
+      }
     }
 
     for (final legacy in [false, true]) {
