@@ -76,8 +76,6 @@ class BackgroundDisplay internal constructor(
     private val coordinateImage = BackgroundCoordinateImage()
     private var coordinateOcrEpoch: Long? = null
     private var counter = 0
-    @Volatile private var lastScreenId: String? = null
-    private var lastElements: List<Element> = emptyList()
     private var previousLabels: Set<String> = emptySet()
     private val runtimeWaits = RuntimeDriverWait()
     private val parentReadDeadlineStop = RuntimeStop(PlanOutcome.TIMEOUT, Reasons.of("deadlineReached"))
@@ -85,8 +83,10 @@ class BackgroundDisplay internal constructor(
     private data class ActionWait(val before: RuntimeFrame?, val firstMs: Long)
     private val actionWaits = ThreadLocal<ActionWait?>()
     private val collecting = ThreadLocal<Boolean>()
-    @Volatile private var lastRuntime: RuntimeFrame? = null
-    private var lastRuntimeResponse: Bundle? = null
+    private data class Observation(val frame: RuntimeFrame, val elements: List<Element>, val response: Bundle?) {
+        val id get() = frame.snapshot.id
+    }
+    @Volatile private var latest: Observation? = null
     private data class NativeScreen(val frame: RuntimeFrame, val elements: List<Element>, val target: PhoneAppIdentity) {
         val id get() = frame.snapshot.id
     }
@@ -115,19 +115,12 @@ class BackgroundDisplay internal constructor(
                 (!forAction || runtimeWaits.current()?.request?.allowPrivateTargets == true) }
     }
 
-    private fun numberedElements(screenId: String): List<Element>? {
-        if (runtimeWaits.current()?.request?.nativeReference != null) return nativeScreen(screenId)?.elements
-        if (resourceIo.previewClosed()) return null
-        val native = nativeScreen(screenId) ?: return null
-        return if (screenId == lastScreenId) lastElements else native.elements
-    }
-
     override fun commitReturnedObservation(screenId: String): Boolean {
         if (resourceIo.previewClosed()) return false
         return try {
             resourceIo.commitObservation {
                 synchronized(nativeGrants) {
-                    val screen = currentNativeScreen?.takeIf { it.id == screenId && lastScreenId == screenId }
+                    val screen = currentNativeScreen?.takeIf { it.id == screenId && latest?.id == screenId }
                         ?: return@synchronized false
                     numberedScreens = listOf(screen) + numberedScreens.filter { it.id != screenId }.take(1)
                     true
@@ -157,7 +150,7 @@ class BackgroundDisplay internal constructor(
         if (resourceIo.previewClosed()) return null
         val reference = runtimeWaits.current()?.request?.nativeReference
         if (reference?.screenId == screenId) return nativeScreen(screenId, forAction = false)?.frame
-        return lastRuntime?.takeIf { it.snapshot.id == screenId && lastScreenId == screenId }
+        return latest?.frame?.takeIf { it.snapshot.id == screenId }
             ?: nativeScreen(screenId, forAction = false)?.frame
     }
 
@@ -201,7 +194,7 @@ class BackgroundDisplay internal constructor(
             if (scope.request.condition == null) {
                 val snapshot = observeFrame(true, false, false)
                 // Reuse this wait's existing observation; cleanup alone must not start polling.
-                runtimePostRead(lastRuntimeResponse)
+                runtimePostRead(latest?.response)
                 if (scope.stop === parentReadDeadlineStop) {
                     if (!parentReadStopped(scope)) throw InterruptedException()
                     return RuntimeDispatch(PlanOutcome.TIMEOUT, message = parentReadDeadlineStop.message,
@@ -210,14 +203,15 @@ class BackgroundDisplay internal constructor(
                 return RuntimeDispatch(frame = runtimeFrame(snapshot.id), waitMs = scope.waitMs - before,
                     waitedFor = scope.waitedFor, yieldedForLocalAction = scope.yieldedForLocalAction)
             }
-            val response = runtimePostRead(lastRuntimeResponse)
+            val observed = latest
+            val response = runtimePostRead(observed?.response)
             if (scope.stop === parentReadDeadlineStop) {
                 if (!parentReadStopped(scope)) throw InterruptedException()
                 return RuntimeDispatch(PlanOutcome.TIMEOUT, message = parentReadDeadlineStop.message,
                     waitMs = scope.waitMs - before, waitedFor = scope.waitedFor)
             }
-            val snapshot = if (response == null) lastRuntime?.snapshot
-                else if (response === lastRuntimeResponse) lastRuntime?.snapshot
+            val snapshot = if (response == null) latest?.frame?.snapshot
+                else if (observed != null && response === observed.response) observed.frame.snapshot
                 else publishRuntimeResponse(response)
             return RuntimeDispatch(frame = snapshot?.let { runtimeFrame(it.id) }, waitMs = scope.waitMs - before,
                 waitedFor = scope.waitedFor, candidates = scope.candidates,
@@ -431,7 +425,7 @@ class BackgroundDisplay internal constructor(
     override fun coordinateTarget(action: PhoneAction.TapXY): VisualTarget? {
         if (!coordinateEpochCurrent()) return null
         val scope = coordinateImage.acceptedScope(action.screenId) ?: return null
-        if (lastElements.isEmpty()) return VisualTarget(null, TargetInfo(action.screenId, 0, "坐标", "", // l10n:keep native role
+        if (latest?.takeIf { it.id == action.screenId }?.elements.isNullOrEmpty()) return VisualTarget(null, TargetInfo(action.screenId, 0, "坐标", "", // l10n:keep native role
             scope.packageName, null, isPassword = false, isSecretField = false, isEditable = false), unreadable = true)
         if (action.gesture != PhoneAction.CoordinateGesture.TAP) return null
         coordinateImage.sensitiveTargetAt(action.screenId, action.x, action.y)?.let {
@@ -511,9 +505,8 @@ class BackgroundDisplay internal constructor(
                 val snapshot = observeFrame(detail, false, false,
                     referenceTarget = original.target.takeIf { first }, nativeRequest = fields,
                     checkDeadline = detail && scope?.request?.deadlineElapsedMs != null)
-                val response = checkNotNull(lastRuntimeResponse)
-                check(lastScreenId == snapshot.id)
-                BackgroundCollect.Page(snapshot, lastElements, response::get)
+                val observed = checkNotNull(latest?.takeIf { it.id == snapshot.id })
+                BackgroundCollect.Page(snapshot, observed.elements, checkNotNull(observed.response)::get)
             },
             scroll = { snapshot ->
                 val child = scope?.request?.let(BackgroundCollect::followingWait)
@@ -548,14 +541,15 @@ class BackgroundDisplay internal constructor(
     }
 
     override fun target(screenId: String, elementId: Int): TargetInfo? {
-        if (screenId == lastScreenId && runtimeWaits.current()?.request?.nativeReference == null)
-            runtimeFrame(screenId)?.formatted?.element(elementId)?.takeIf { it.coordinate != null }?.let { region ->
+        val observed = latest
+        if (observed?.id == screenId && runtimeWaits.current()?.request?.nativeReference == null && !resourceIo.previewClosed())
+            observed.frame.formatted.element(elementId)?.takeIf { it.coordinate != null }?.let { region ->
             if (!coordinateEpochCurrent() || !coordinateImage.isAccepted(screenId)) return null
             return TargetInfo(screenId, region.id, region.role, region.ocrText ?: region.label,
-                region.packageName, lastRuntime?.snapshot?.appLabel, false, false, false,
+                region.packageName, observed.frame.snapshot.appLabel, false, false, false,
                 coordinate = region.coordinate)
         }
-        val e = numberedElements(screenId)?.getOrNull(elementId - 1) ?: return null
+        val e = nativeScreen(screenId)?.elements?.getOrNull(elementId - 1) ?: return null
         return TargetInfo(
             screenId = screenId,
             elementId = elementId,
@@ -625,7 +619,7 @@ class BackgroundDisplay internal constructor(
         return BackgroundNavigationProtocol.facts(facts.keySet(), facts::get, request)
     }
 
-    /** Private evidence only: no lastElements/sid/coordinate/focus publication or model ledger. */
+    /** Private evidence only: no public screen, coordinate or focus publication or model ledger. */
     private fun navigationScreen(facts: BackgroundNavigationProtocol.Facts, target: PhoneAppIdentity): ScreenSnapshot =
         ScreenSnapshot("private-bg-${java.util.UUID.randomUUID()}", "后台公共导航：${facts.selected}", // l10n:keep
             null, target.packageName, readPackages = setOf(target.packageName))
@@ -698,14 +692,13 @@ class BackgroundDisplay internal constructor(
             is PhoneAction.Scroll -> action.elementId
             else -> null
         }
-        val original = if (elementId != null) numberedElements(action.screenId)
+        val native = if (elementId != null) nativeScreen(action.screenId)
             ?: return ActionResult(false, Reasons.of("staleSnapshot"), staleSnapshot = true) else null
+        val original = native?.elements
         if (original != null && original.getOrNull(checkNotNull(elementId) - 1) == null)
             return ActionResult(false, Reasons.of("elementMissing"))
-        val native = if (original != null) nativeScreen(action.screenId) else null
         // An old number keeps its original package and UID even if another app was observed later.
-        val target = if (original != null) native?.target ?: currentTarget.takeIf { action.screenId == lastScreenId }
-            else currentTarget
+        val target = native?.target ?: currentTarget
         // l10n:keep agent screen protocol
         if (target == null) return ActionResult(false, "后台屏还没有打开应用").beforeWrite()
         if (action is PhoneAction.Key && action.key != PhoneAction.GlobalKey.BACK) {
@@ -713,7 +706,7 @@ class BackgroundDisplay internal constructor(
             return ActionResult(false, "后台屏不支持该系统键，未执行；请用返回或打开指定应用")
         }
         // Explicit element ids are checked by PhoneCore before perform; collect owns its internal scrolls.
-        if (action is PhoneAction.Scroll && action.elementId == null && action.screenId != lastScreenId) {
+        if (action is PhoneAction.Scroll && action.elementId == null && action.screenId != latest?.id) {
             return ActionResult(false, Reasons.of("staleSnapshot"), staleSnapshot = true)
         }
         val after = AfterRead(started, epoch, target, afterVisualSupported && epoch != null && localReadAllowed(target))
@@ -818,7 +811,7 @@ class BackgroundDisplay internal constructor(
             val metadata = response.getBundle(Proto.SEARCH_SUBMIT_TARGET)
             val element = metadata?.let { buildElements(it, markNew = false).singleOrNull() }
             val peer = resourceIo.peer()
-            val publicationId = lastScreenId
+            val publicationId = latest?.id
             if (response.get(Proto.OK) != true || shownApp(response) != target || token.isNullOrEmpty() ||
                 inputApplied == null || element == null || !element.isEditable || peer == null || publicationId == null) {
                 if (!token.isNullOrEmpty() && peer != null) discardSearchSubmit(peer, target, token)
@@ -910,7 +903,7 @@ class BackgroundDisplay internal constructor(
         override fun perform(allowed: () -> Boolean): ActionResult = synchronized(this) {
             if (closed || used) return ActionResult(false, Reasons.of("textTargetChanged"))
             used = true
-            val activeAllowed = { originalAllowed() && allowed() && lastScreenId == publicationId &&
+            val activeAllowed = { originalAllowed() && allowed() && latest?.id == publicationId &&
                 currentTarget == app && resourceIo.existingResource { it === peer } }
             if (!activeAllowed())
                 return ActionResult(false, Reasons.of("textTargetChanged", null, textAccepted = inputApplied))
@@ -1036,11 +1029,8 @@ class BackgroundDisplay internal constructor(
         coordinateImage.clear()
         currentTarget = null
         openedTarget = null
-        lastScreenId = null
-        lastElements = emptyList()
+        latest = null
         previousLabels = emptySet()
-        lastRuntime = null
-        lastRuntimeResponse = null
         clearNativeScreens()
         return true
     }
@@ -1073,11 +1063,8 @@ class BackgroundDisplay internal constructor(
         coordinateOcrEpoch = null
         coordinateImage.invalidateScope()
         coordinateImage.clear()
-        lastScreenId = null
-        lastElements = emptyList()
+        latest = null
         previousLabels = emptySet()
-        lastRuntime = null
-        lastRuntimeResponse = null
         clearNativeScreens()
     }
 
@@ -1202,14 +1189,14 @@ class BackgroundDisplay internal constructor(
         val appLabel = response.getString(Proto.APP_LABEL)?.let { BackgroundTree.cap(it) }
         val switched = shownNote(target, appLabel, response.getString(Proto.SHOWN_NOTE))
         if (response.getBoolean(Proto.SECURE)) {
-            lastScreenId = id; lastElements = emptyList(); previousLabels = emptySet()
+            previousLabels = emptySet()
             // l10n:keep agent screen protocol
             val text = "屏幕 $id · 后台屏 · 应用隐藏了无障碍内容，已交还用户" + switched
             return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, hidden = true, readPackages = setOf(pkg))
                 .also { rememberRuntime(it, response, emptyList(), target) }
         }
         if (response.getBoolean(Proto.FRAME_NOT_READY)) {
-            lastScreenId = id; lastElements = emptyList(); previousLabels = emptySet()
+            previousLabels = emptySet()
             // l10n:keep agent screen protocol
             val text = "屏幕 $id · 后台屏\n" + Reasons.of("frameNotReady") + switched
             return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = false, poorTree = true, readPackages = setOf(pkg))
@@ -1225,8 +1212,6 @@ class BackgroundDisplay internal constructor(
         // Preparation matches native bounds, but only for rows present in this public result.
         val targetElements = if (compactRuntime && runtimeWaits.current()?.request?.preparingInput == true)
             decoded.take(elements.size) else elements
-        lastElements = targetElements
-        lastScreenId = id
         val poor = response.getBoolean(Proto.POOR)
         val portrait = response.getBoolean(Proto.PORTRAIT, true)
         val keyboardUp = response.getBoolean(Proto.KEYBOARD_UP, false)
@@ -1428,9 +1413,9 @@ class BackgroundDisplay internal constructor(
             val retained = NativeScreen(native, elements, target)
             currentNativeScreen = retained
         }
-        lastRuntime = native.copy(snapshot = snapshot,
+        val frame = native.copy(snapshot = snapshot,
             formatted = if (ocr != null) ocr.appendTo(native.formatted, snapshot.text) else native.formatted)
-        lastRuntimeResponse = response
+        latest = Observation(frame, elements, response)
     }
 
     private fun runtimeMetadata(snapshot: ScreenSnapshot, response: Bundle, elements: List<Element>): RuntimeFrame {
@@ -1496,7 +1481,7 @@ class BackgroundDisplay internal constructor(
         coordinateImage.clear()
         coordinateOcrEpoch = null
         val id = "b${++counter}"
-        lastScreenId = id; lastElements = emptyList(); previousLabels = emptySet()
+        previousLabels = emptySet()
         // l10n:keep agent target identity
         ScreenSnapshot(id, "屏幕 $id · 后台屏 · 现在没有应用界面" + placementNote(response.getString(Proto.SHOWN_NOTE)) +
             // l10n:keep agent target identity
@@ -1508,11 +1493,9 @@ class BackgroundDisplay internal constructor(
         coordinateImage.invalidateScope()
         coordinateImage.clear()
         val id = "b${++counter}"
-        lastScreenId = id; lastElements = emptyList()
         // l10n:keep agent screen protocol
         return ScreenSnapshot(id, "屏幕 $id · 后台屏 · 空闲，用 open 打开应用", null, null).also {
-            lastRuntime = BackgroundRuntime.frame(it, emptyList(), false, 0, null, null)
-            lastRuntimeResponse = null
+            latest = Observation(BackgroundRuntime.frame(it, emptyList(), false, 0, null, null), emptyList(), null)
         }
     }
     companion object {

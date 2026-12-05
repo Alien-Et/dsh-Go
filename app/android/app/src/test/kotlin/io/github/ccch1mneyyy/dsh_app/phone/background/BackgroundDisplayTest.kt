@@ -184,23 +184,54 @@ class BackgroundDisplayTest {
         assertNotNull(second.target("b7", 1))
     }
 
+    @Test fun aNumberedLookupKeepsItsScreenWhileANewerScreenTakesItsRowNumber() {
+        val display = withLastElement()
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        // Hold the lookup after it has selected the retained screen, before it reads row 1.
+        val original = object : AbstractList<Element>() {
+            override val size = 1
+            override fun get(index: Int): Element {
+                require(index == 0)
+                entered.countDown()
+                check(resume.await(5, TimeUnit.SECONDS))
+                return Element(1, "按钮", "original", Region.MIDDLE)
+            }
+        }
+        setNativeScreens(display, "b7", rows = { original })
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val lookup = pool.submit<String?> { display.target("b7", 1)?.label }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            setNativeScreens(display, "b8", "b7", rows = { id ->
+                listOf(Element(1, "按钮", if (id == "b8") "replacement" else "original", Region.MIDDLE))
+            })
+            resume.countDown()
+            assertEquals("original", lookup.get(5, TimeUnit.SECONDS))
+            assertEquals("replacement", display.target("b8", 1)?.label)
+            assertEquals("original", display.target("b7", 1)?.label)
+        } finally { resume.countDown(); pool.shutdownNow() }
+    }
+
     /** Seed already-published native facts; these cases exercise real lookup/revocation, not Bundle decoding. */
-    private fun setNativeScreens(display: BackgroundDisplay, vararg ids: String) {
+    private fun setNativeScreens(display: BackgroundDisplay, vararg ids: String,
+                                 rows: (String) -> List<Element> = { listOf(Element(1, "按钮", "确定", Region.MIDDLE,
+                                     packageName = "example.opened")) }) {
         val app = PhoneAppIdentity("example.opened", 10123)
-        val elements = listOf(Element(1, "按钮", "确定", Region.MIDDLE, packageName = app.packageName))
+        val fact = BackgroundRuntime.Fact(Element(1, "按钮", "确定", Region.MIDDLE, packageName = app.packageName),
+            clickable = true, longClickable = false, focused = false)
         val frames = ids.map { id -> BackgroundRuntime.frame(ScreenSnapshot(id, "screen $id", null, app.packageName),
-            elements.map { BackgroundRuntime.Fact(it, clickable = true, longClickable = false, focused = false) },
-            complete = true, hidden = 0, portrait = true, keyboardUp = false) }
+            listOf(fact), complete = true, hidden = 0, portrait = true, keyboardUp = false) }
         fun set(name: String, value: Any?) = BackgroundDisplay::class.java.getDeclaredField(name).apply {
             isAccessible = true
             set(display, value)
         }
-        val constructor = BackgroundDisplay::class.java.declaredClasses.single { it.simpleName == "NativeScreen" }
+        fun constructor(name: String) = BackgroundDisplay::class.java.declaredClasses.single { it.simpleName == name }
             .declaredConstructors.single().apply { isAccessible = true }
-        set("numberedScreens", frames.map { constructor.newInstance(it, elements, app) })
-        set("lastScreenId", ids.first())
-        set("lastElements", elements)
-        set("lastRuntime", frames.first())
+        val native = constructor("NativeScreen")
+        val elements = ids.map(rows)
+        set("numberedScreens", frames.mapIndexed { i, frame -> native.newInstance(frame, elements[i], app) })
+        set("latest", constructor("Observation").newInstance(frames.first(), elements.first(), null))
         set("currentTarget", app)
     }
 
