@@ -163,6 +163,8 @@ class PhoneTaskSessions(
 
     private class Parked(val launch: Long, val domain: CompanionDomain?, val session: String, val taskId: Long, var lastRun: String, var lastTurnAt: Long) {
         var releasing = false
+        var takingOver = false
+        var cleanupRequested = false
         var cleanupFailed = false
     }
     // The only physical identifier here is the retired task ID, used for cleanup. No driver or grant.
@@ -282,7 +284,7 @@ class PhoneTaskSessions(
                 lastAdmitted[task.sessionId] = task
                 if (caller != null) parked.values.firstOrNull {
                     it.launch == callerLaunch && it.domain === companionDomain && it.session == caller.sessionId &&
-                        !it.releasing && !it.cleanupFailed && startedAt - it.lastTurnAt < PARK_IDLE_MS
+                        !it.releasing && !it.takingOver && !it.cleanupRequested && !it.cleanupFailed && startedAt - it.lastTurnAt < PARK_IDLE_MS
                 }?.let { screen ->
                     if (screen.lastRun != caller.runId) {
                         screen.lastRun = caller.runId
@@ -840,7 +842,7 @@ class PhoneTaskSessions(
     /** Only passive metadata leaves the registry, including after an old run has retired. */
     private fun Parked.status(): Map<String, Any?> = mapOf("taskId" to taskId, "sessionId" to session,
         "launch" to launch, "source" to if (domain == null) "engine" else "companion",
-        "cleanupFailed" to cleanupFailed, "releasing" to releasing)
+        "cleanupFailed" to cleanupFailed, "releasing" to releasing, "takingOver" to takingOver)
 
     fun parkedDisplay(taskId: Long): Map<String, Any?>? = synchronized(lock) { parked[taskId]?.status() }
 
@@ -854,6 +856,7 @@ class PhoneTaskSessions(
             if (current.isNotEmpty()) removedHostSessions += session
             current.forEach { it.sessionClosed = true }
             current to parked.values.filter { it.launch == launch && it.domain == null && it.session == session }
+                .onEach { it.cleanupRequested = true }
         }
         tasks.forEach { task -> task.tasks.activeOwner()?.let { stop(task, it, PhoneTasks.STOPPED_MESSAGE) } }
         screens.forEach(::releaseParked)
@@ -864,7 +867,7 @@ class PhoneTaskSessions(
         val screens = synchronized(lock) {
             domain.closed = true
             entries.values.filter { it.companionDomain === domain }.forEach { it.sessionClosed = true }
-            parked.values.filter { it.domain === domain }
+            parked.values.filter { it.domain === domain }.onEach { it.cleanupRequested = true }
         }
         screens.forEach(::releaseParked)
     }
@@ -874,7 +877,7 @@ class PhoneTaskSessions(
         if (launch != callerLaunch) return false
         val now = clock()
         val screen = parked.values.firstOrNull { it.launch == launch && it.domain == null && it.session == session &&
-            !it.releasing && !it.cleanupFailed && now - it.lastTurnAt < PARK_IDLE_MS } ?: return false
+            !it.releasing && !it.takingOver && !it.cleanupRequested && !it.cleanupFailed && now - it.lastTurnAt < PARK_IDLE_MS } ?: return false
         screen.lastTurnAt = now
         true
     }
@@ -887,8 +890,44 @@ class PhoneTaskSessions(
         due.forEach { releaseParked(it, idleOnly = true, dispatch = dispatch) }
     }
 
+    internal enum class ParkedTakeover { ABSENT, BUSY, FINISHED }
+
+    private fun Parked.handoffAvailable() = !cleanupFailed && clock() - lastTurnAt < PARK_IDLE_MS
+
+    /** Runs only the local user's handoff. A queued close wins until the physical move commits. */
+    internal fun takeOverParked(taskId: Long, expectedLaunch: Long, move: (current: () -> Boolean) -> Boolean): ParkedTakeover {
+        val claimEpoch: Long
+        val screen = synchronized(lock) {
+            val original = parked[taskId] ?: return ParkedTakeover.ABSENT
+            if (original.launch != expectedLaunch || expectedLaunch != callerLaunch || !original.handoffAvailable())
+                return ParkedTakeover.ABSENT
+            claimEpoch = epoch
+            if (original.takingOver || original.releasing || original.cleanupRequested) return ParkedTakeover.BUSY
+            original.takingOver = true
+            original
+        }
+        var moved = false
+        try {
+            moved = move {
+                synchronized(lock) {
+                    parked[taskId] === screen && screen.launch == callerLaunch && epoch == claimEpoch &&
+                        screen.takingOver && !screen.cleanupRequested && !screen.releasing && screen.handoffAvailable()
+                }
+            }
+        } finally {
+            val cleanup = synchronized(lock) {
+                screen.takingOver = false
+                if (moved) screen.cleanupRequested = true
+                screen.cleanupRequested
+            }
+            if (cleanup) releaseParked(screen)
+            changed()
+        }
+        return ParkedTakeover.FINISHED
+    }
+
     internal fun stopParked(taskId: Long): Boolean {
-        val screen = synchronized(lock) { parked[taskId] } ?: return false
+        val screen = synchronized(lock) { parked[taskId]?.also { it.cleanupRequested = true } } ?: return false
         releaseParked(screen)
         return true
     }
@@ -897,6 +936,11 @@ class PhoneTaskSessions(
         synchronized(lock) {
             if (parked[screen.taskId] !== screen || screen.releasing ||
                 idleOnly && (screen.cleanupFailed || clock() - screen.lastTurnAt < PARK_IDLE_MS)) return false
+            if (screen.takingOver) {
+                screen.cleanupRequested = true
+                return false
+            }
+            screen.cleanupRequested = false
             screen.releasing = true
         }
         dispatch {
@@ -904,6 +948,7 @@ class PhoneTaskSessions(
             synchronized(lock) {
                 if (parked[screen.taskId] === screen) {
                     if (confirmed) parked.remove(screen.taskId) else screen.cleanupFailed = true
+                    screen.cleanupRequested = false
                     screen.releasing = false
                     lock.notifyAll()
                 }
@@ -957,6 +1002,7 @@ class PhoneTaskSessions(
             task.parkEpoch = null
             claimCancellation(task, committed.snapshot)
             committed to parked.values.filter { it.launch == callerLaunch && it.domain === task.companionDomain && it.session == task.sessionId }
+                .onEach { it.cleanupRequested = true }
         }
         try {
             cancelScope(task, change.snapshot)
@@ -1111,7 +1157,7 @@ class PhoneTaskSessions(
         data class PendingStop(val task: Task, val change: PhoneTasks.Change, val ownsCancellation: Boolean)
         val oldScreens: List<Parked>
         val pending = synchronized(lock) {
-            oldScreens = parked.values.toList()
+            oldScreens = parked.values.toList().onEach { it.cleanupRequested = true }
             epoch++
             selfCheck?.sealed = true
             entries.values.map { task ->
@@ -1150,7 +1196,7 @@ class PhoneTaskSessions(
         val workers: List<SerialWorker>
         val oldScreens: List<Parked>
         val old = synchronized(lock) {
-            oldScreens = parked.values.toList()
+            oldScreens = parked.values.toList().onEach { it.cleanupRequested = true }
             resetting = true
             selfCheck?.sealed = true
             epoch++

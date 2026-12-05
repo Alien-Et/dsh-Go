@@ -45,7 +45,10 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     private var previewSink: EventChannel.EventSink? = null
     private val previewLifecycle = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityPaused(host: Activity) {
-            if (activity?.activity === host) control.preview.removeConsumer(previewOwner)
+            if (activity?.activity === host) {
+                parkedUiLifetime = Any()
+                control.preview.removeConsumer(previewOwner)
+            }
         }
         override fun onActivityResumed(host: Activity) {
             if (activity?.activity === host) attachPreviewConsumer()
@@ -67,6 +70,9 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-plugin").apply { isDaemon = true } }
     private val controlIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-control").apply { isDaemon = true } }
     @Volatile private var promptOwner = Any()
+    @Volatile private var parkedUiLifetime = Any()
+    // Flutter invokes methods and receives their completions on main. Coalesce double taps before queueing.
+    private val pendingParkedTakeovers = mutableMapOf<Long, Any>()
     @Volatile private var attached = false
     @Volatile private var skillClient: PhoneSkillDrafts.Client? = null
     private class SkillInspection(val client: PhoneSkillDrafts.Client, val epoch: Long,
@@ -117,6 +123,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         control.stopSelfChecks(promptOwner)
         attached = false
+        parkedUiLifetime = Any()
         control.operatorBridge.detach(operatorClient)
         operatorChannel.setMethodCallHandler(null)
         companion.detach()
@@ -154,6 +161,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = onAttachedToActivity(binding)
 
     override fun onDetachedFromActivity() {
+        parkedUiLifetime = Any()
         control.traceSelfCheck.stop(promptOwner)
         control.preview.removeConsumer(previewOwner)
         activity?.removeOnNewIntentListener(this)
@@ -261,6 +269,34 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         if (companion.handle(call, result)) return
+        if (call.method == "takeOverBackgroundTask") {
+            val id = taskId(call)
+            val launch = id?.let(control::parkedDisplay)?.get("launch") as? Long
+            if (id != null && launch != null) {
+                val owner = promptOwner
+                val host = activity?.activity
+                val lifetime = parkedUiLifetime
+                val live = { attached && promptOwner === owner && parkedUiLifetime === lifetime && host != null &&
+                    activity?.activity === host && AppVisibility.isResumed(host) }
+                if (!live()) {
+                    result.success(mapOf("taskId" to id, "state" to "notMoved", "foregroundConfirmed" to false,
+                        "packageName" to null, "reason" to "userRequestUnavailable"))
+                } else if (pendingParkedTakeovers[id] === lifetime) {
+                    result.success(mapOf("taskId" to id, "state" to "pending", "foregroundConfirmed" to false,
+                        "packageName" to null, "reason" to "takeoverPending"))
+                } else {
+                    pendingParkedTakeovers[id] = lifetime
+                    controlIo.execute {
+                        val response = runCatching { control.takeOverParkedDisplay(id, launch, live) }
+                        main.post {
+                            if (pendingParkedTakeovers[id] === lifetime) pendingParkedTakeovers.remove(id)
+                            response.fold({ result.success(it) }, { result.error("phone_failed", it.message, null) })
+                        }
+                    }
+                }
+                return
+            }
+        }
         when (call.method) {
             "companionScreenState" -> {
                 val args = call.arguments as? Map<*, *>

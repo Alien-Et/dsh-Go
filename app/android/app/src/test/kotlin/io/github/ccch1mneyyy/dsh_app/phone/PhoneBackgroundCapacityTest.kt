@@ -524,6 +524,102 @@ class PhoneBackgroundCapacityTest {
         }
     }
 
+    @Test fun userTakeoverAndStopShareOneParkedScreenAndAQueuedCloseWinsBeforeMove() {
+        Fixture(park = { true }).use { f ->
+            assertFalse(f.open("chat").isError)
+            val id = f.task("chat").tasks.snapshot().id
+            f.end("chat")
+            val releases = mutableListOf<Long>()
+            f.cleanup = { releases += it }
+            assertEquals(PhoneTaskSessions.ParkedTakeover.ABSENT, f.sessions.takeOverParked(id, 1) { error("old UI") })
+            val entered = CountDownLatch(1)
+            val resume = CountDownLatch(1)
+            val attempt = f.pool.submit<PhoneTaskSessions.ParkedTakeover> {
+                f.sessions.takeOverParked(id, 0) { allowed ->
+                    assertTrue(allowed())
+                    entered.countDown()
+                    check(resume.await(5, TimeUnit.SECONDS))
+                    assertFalse(allowed())
+                    false
+                }
+            }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                assertEquals(true, f.sessions.parkedDisplay(id)?.get("takingOver"))
+                assertEquals(PhoneTaskSessions.ParkedTakeover.BUSY, f.sessions.takeOverParked(id, 0) { error("duplicate") })
+                assertTrue(f.sessions.stopParked(id))
+                assertEquals(1, f.sessions.backgroundHeldSlots())
+                assertTrue(releases.isEmpty())
+                resume.countDown()
+                assertEquals(PhoneTaskSessions.ParkedTakeover.FINISHED, attempt.get(5, TimeUnit.SECONDS))
+                assertEquals(listOf(id), releases)
+                assertEquals(0, f.sessions.backgroundHeldSlots())
+            } finally { resume.countDown() }
+        }
+    }
+
+    @Test fun aManualMoveNeverFreesCapacityWithoutADistinctOriginalReleaseReceipt() {
+        Fixture(park = { true }).use { f ->
+            val releases = mutableListOf<Long>()
+            assertFalse(f.open("chat").isError)
+            val id = f.task("chat").tasks.snapshot().id
+            f.end("chat")
+            f.cleanup = { releases += it; error("release unknown") }
+            assertEquals(PhoneTaskSessions.ParkedTakeover.FINISHED, f.sessions.takeOverParked(id, 0) { false })
+            assertTrue(releases.isEmpty())
+            assertEquals(1, f.sessions.backgroundHeldSlots())
+            assertEquals(PhoneTaskSessions.ParkedTakeover.FINISHED, f.sessions.takeOverParked(id, 0) { current -> current() })
+            assertEquals(listOf(id), releases)
+            assertEquals(true, f.sessions.parkedDisplay(id)?.get("cleanupFailed"))
+            assertEquals(1, f.sessions.backgroundHeldSlots())
+            f.cleanup = { releases += it }
+            assertTrue(f.sessions.retryCleanup(id))
+            assertEquals(listOf(id, id), releases)
+            assertEquals(PhoneTaskSessions.ParkedTakeover.ABSENT, f.sessions.takeOverParked(id, 0) { error("gone") })
+        }
+    }
+
+    @Test fun cleanupFailureKeepsOnlyTheOriginalCleanupPathAfterStopDeleteOrTimeout() {
+        for (event in listOf("stop", "delete", "screenOff", "timeout")) Fixture(park = { true }).use { f ->
+            assertFalse(f.open("chat").isError)
+            val id = f.task("chat").tasks.snapshot().id
+            f.end("chat")
+            f.cleanup = { error("no physical receipt") }
+            when (event) {
+                "stop" -> assertTrue(f.sessions.stopParked(id))
+                "delete" -> assertTrue(f.sessions.sessionRemoved(0, "chat"))
+                "screenOff" -> f.sessions.stopAll("screen off", PhoneTasks.StopSource.SCREEN_OFF)
+                else -> { f.time.addAndGet(PhoneTaskSessions.PARK_IDLE_MS); f.sessions.expireParkedDisplays() }
+            }
+            assertEquals(true, f.sessions.parkedDisplay(id)?.get("cleanupFailed"))
+            assertEquals(1, f.sessions.backgroundHeldSlots())
+            assertEquals(PhoneTaskSessions.ParkedTakeover.ABSENT, f.sessions.takeOverParked(id, 0) { error("closed") })
+            val released = mutableListOf<Long>()
+            f.cleanup = { released += it }
+            assertTrue(f.sessions.retryCleanup(id))
+            assertEquals(listOf(id), released)
+        }
+    }
+
+    @Test fun parkedHandoffExpiresAtTheDeadlineEvenBeforeTheCleanupPoll() {
+        Fixture(park = { true }).use { f ->
+            assertFalse(f.open("chat").isError)
+            val id = f.task("chat").tasks.snapshot().id
+            f.end("chat")
+            f.time.addAndGet(PhoneTaskSessions.PARK_IDLE_MS - 1)
+            assertEquals(PhoneTaskSessions.ParkedTakeover.FINISHED, f.sessions.takeOverParked(id, 0) { current ->
+                assertTrue(current())
+                f.time.incrementAndGet()
+                assertFalse(current())
+                false
+            })
+            assertEquals(PhoneTaskSessions.ParkedTakeover.ABSENT, f.sessions.takeOverParked(id, 0) { error("expired") })
+            assertEquals(1, f.sessions.backgroundHeldSlots())
+            f.sessions.expireParkedDisplays()
+            assertEquals(0, f.sessions.backgroundHeldSlots())
+        }
+    }
+
     private fun awaitUninterruptibly(latch: CountDownLatch) {
         var interrupted = false
         try {

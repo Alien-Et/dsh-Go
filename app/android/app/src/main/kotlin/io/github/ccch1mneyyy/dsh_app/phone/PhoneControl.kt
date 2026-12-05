@@ -26,6 +26,7 @@ import io.github.ccch1mneyyy.dsh_app.notify.LiveActivity
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yKeeper
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.MlKitLocalOcr
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService
+import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundControl
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundPreview
 import io.github.ccch1mneyyy.dsh_app.phone.background.SecureSettingsGrant
@@ -752,6 +753,38 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         val record = sessions.task(owner.taskId)?.takeIf { it.tasks === task } ?: return false
         return sessions.stop(record, owner, reason)
     }
+    /** The caller supplies a live, explicit UI selection; this operation never admits a phone task. */
+    internal fun takeOverParkedDisplay(taskId: Long, launch: Long, currentUserRequest: () -> Boolean): Map<String, Any?> {
+        fun result(state: String, pkg: String? = null, reason: String? = null): Map<String, Any?> = mapOf(
+            "taskId" to taskId, "state" to state, "packageName" to pkg,
+            "foregroundConfirmed" to (state == "moved" && pkg != null), "reason" to reason,
+        )
+        if (!currentUserRequest() || isLocked()) return result("notMoved", reason = "userRequestUnavailable")
+        var answer = result("notMoved", reason = "userRequestUnavailable")
+        val state = sessions.takeOverParked(taskId, launch) { current ->
+            fun allowed() = current() && currentUserRequest() && !isLocked()
+            if (!allowed()) return@takeOverParked false
+            val receipt = try { background.handoffParkedToMain(taskId, ::allowed) }
+                catch (_: Exception) {
+                    answer = result("unconfirmed", reason = "handoffUnavailable")
+                    return@takeOverParked false
+                }
+            val moved = receipt.state == HandoffMoveState.MOVED
+            if (moved && receipt.packageName.isNullOrBlank()) {
+                answer = result("unconfirmed", reason = "handoffUnavailable")
+                false
+            } else {
+                answer = result(receipt.state.wire, receipt.packageName.takeIf { moved }, receipt.reason)
+                moved
+            }
+        }
+        return when (state) {
+            PhoneTaskSessions.ParkedTakeover.ABSENT -> result("notMoved", reason = "taskUnavailable")
+            PhoneTaskSessions.ParkedTakeover.BUSY -> result("pending", reason = "takeoverPending")
+            PhoneTaskSessions.ParkedTakeover.FINISHED -> answer
+        }
+    }
+
     internal fun parkedDisplay(taskId: Long): Map<String, Any?>? = sessions.parkedDisplay(taskId)
     internal fun localTurnStarted(launch: Long, session: String): Boolean = sessions.localTurnStarted(launch, session)
     internal fun localSessionRemoved(launch: Long, session: String): Boolean = sessions.sessionRemoved(launch, session)

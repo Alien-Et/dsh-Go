@@ -752,6 +752,15 @@ class BackgroundControl private constructor(context: Context) {
         taskResource.cleanupCandidates().singleOrNull { it.owner.taskId == taskId }?.driver?.parkSealed() == true
     }
 
+    /** A local user's foreground handoff uses only the originally selected sealed record. */
+    internal fun handoffParkedToMain(taskId: Long, allowed: () -> Boolean): BackgroundTaskHandoff {
+        val original = taskResource.cleanupCandidates().singleOrNull { it.owner.taskId == taskId }
+            ?: return BackgroundTaskHandoff(HandoffMoveState.NOT_MOVED, reason = "displayUnavailable")
+        return original.driver.handoffToMain {
+            allowed() && taskResource.cleanupCandidates().any { it === original }
+        }
+    }
+
     /**
      * Seal the whole batch before releasing any member. Every record leaves its slot: a release
      * that is not confirmed disconnects that channel instead of keeping the slot (and the switch,
