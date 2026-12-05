@@ -594,6 +594,57 @@ void main() {
     expect(calls, 2);
   });
 
+  test('a Host preflight rejected before dispatch releases its original reservation after a blocked write', () async {
+    final directory = Directory.systemTemp.createTempSync('companion-host-preflight-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final db = sqlite3.open(path);
+    final store = _ClosingStore(db);
+    final owner = _owner(store);
+    final writer = sqlite3.open(path);
+    db.execute('PRAGMA busy_timeout=0');
+    final host = await NotesPeer.open();
+    addTearDown(() async {
+      writer.close();
+      owner.dispose();
+      await store.closed.future;
+      await host.close();
+    });
+    var requests = 0;
+    host.respond = (request, body) async {
+      if (request.method == 'GET') {
+        await NotesPeer.json(request, HostModelRoute().capability);
+        return;
+      }
+      requests++;
+      writer.execute('BEGIN IMMEDIATE');
+      await NotesPeer.json(request, {
+        'error': {'code': 'companion/auxiliary-busy'}, 'dispatched': false,
+      }, status: 409);
+    };
+    final route = CompanionHostMemoryTransport(
+      client: host.client,
+      capability: (await host.client.readCompanionAuxiliaryCapability('room'))!,
+    );
+    final room = Object();
+    var connected = true;
+    _source(store);
+    owner.enter(room, transport: () => connected ? route : null, estimateTokens: estimateCompanionMemoryTokens);
+    try {
+      await expectLater(owner.extract(room, forceTail: true), throwsA(isA<SqliteException>()));
+    } finally {
+      writer.execute('ROLLBACK');
+    }
+    connected = false;
+    expect(await owner.extract(room, forceTail: true), CompanionMemoryWork.configuration);
+    final original = store.requests().single;
+    expect(original['terminal'], 'not_sent');
+    expect(original['state'], 'released');
+    expect(original['sent_at_ms'], isNull);
+    expect(original['uncertain_at_ms'], isNotNull);
+    expect(requests, 1);
+  });
+
   test('changing rooms never starts a second worker until the first has settled', () async {
     final store = _ClosingStore();
     final owner = _owner(store);
