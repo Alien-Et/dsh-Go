@@ -216,6 +216,12 @@ class PromptTicket internal constructor(
         return finish(outcome, expected = p)
     }
 
+    /** Activity replacement retires only the unfinished dialog that was actually shown. */
+    internal fun activityDetached() {
+        val dialog = synchronized(lock) { presentation?.takeIf { it.shown && it.surface == PromptSurface.APP } } ?: return
+        finish(PromptOutcome.STOPPED, "stale", expected = dialog)
+    }
+
     fun unavailable() = finish(PromptOutcome.UNAVAILABLE, "unavailable")
     fun stop(reason: String = "stale") = revoked.retire(reason)
     internal fun dismiss(p: PromptPresentation): Boolean =
