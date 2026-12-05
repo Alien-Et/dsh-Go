@@ -3378,8 +3378,8 @@ class CompanionMemoryStore {
   // Usage and the final state are committed separately. A completed stream can
   // survive a process exit between those commits, even without token counts.
   String? _completedRequestTerminal(Row row) {
-    final raw = row['raw_usage'] as String?;
-    if (raw == null) return null;
+    final raw = row['raw_usage'];
+    if (raw is! String) return null;
     try {
       final usage = jsonDecode(raw);
       if (usage is Map &&
