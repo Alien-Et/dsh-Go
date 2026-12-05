@@ -100,6 +100,9 @@ class PhonePrompts(
     override fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?): HandoffResult =
         handoffFor(tasks, null, reason, timeoutMs, cause, tasks.activeOwner())
 
+    override fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?, owner: PhoneTasks.Owner): HandoffResult =
+        handoff(reason, timeoutMs, cause, owner, null)
+
     override fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?, owner: PhoneTasks.Owner, takeover: HandoffTakeover?): HandoffResult =
         handoffFor(tasks, null, reason, timeoutMs, cause, owner, takeover = takeover)
 
@@ -133,6 +136,9 @@ class PhonePrompts(
         override fun confirm(request: ConfirmRequest): Decision = confirmFor(task, sessionId, request, enabled)
         override fun handoff(reason: String, timeoutMs: Long): HandoffResult =
             handoffFor(task, sessionId, reason, timeoutMs, null, task.activeOwner(), enabled)
+        override fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?, owner: PhoneTasks.Owner): HandoffResult =
+            handoff(reason, timeoutMs, cause, owner, null)
+
         override fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?, owner: PhoneTasks.Owner, takeover: HandoffTakeover?): HandoffResult =
             handoffFor(task, sessionId, reason, timeoutMs, cause, owner, enabled, takeover)
         override fun status(text: String?) = status(text, displaySelection.currentGuard(task))

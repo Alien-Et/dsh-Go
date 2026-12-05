@@ -417,8 +417,11 @@ interface UserGate {
     /** [handoff] with the rule behind it, for the card's title; gates that can't show it ignore it. */
     fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?): HandoffResult = handoff(reason, timeoutMs)
 
-    fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?, owner: PhoneTasks.Owner, takeover: HandoffTakeover? = null): HandoffResult =
+    fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?, owner: PhoneTasks.Owner): HandoffResult =
         handoff(reason, timeoutMs, cause)
+
+    fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?, owner: PhoneTasks.Owner, takeover: HandoffTakeover?): HandoffResult =
+        handoff(reason, timeoutMs, cause, owner)
 
     /** The one-line "DSH 正在操作 · 点「路线」" status; null clears it. */
     fun status(text: String?)

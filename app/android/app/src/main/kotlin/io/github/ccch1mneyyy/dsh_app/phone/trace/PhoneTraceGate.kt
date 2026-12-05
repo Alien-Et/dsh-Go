@@ -19,6 +19,9 @@ class PhoneTraceGate(private val trace: PhoneTrace, private val tasks: PhoneTask
     override fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?): HandoffResult =
         trace.wait(tasks, "handoff") { gate.handoff(reason, timeoutMs, cause) }
 
+    override fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?, owner: PhoneTasks.Owner): HandoffResult =
+        trace.wait(tasks, "handoff") { gate.handoff(reason, timeoutMs, cause, owner) }
+
     override fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?, owner: PhoneTasks.Owner, takeover: HandoffTakeover?): HandoffResult =
         trace.wait(tasks, "handoff") { gate.handoff(reason, timeoutMs, cause, owner, takeover) }
 }
