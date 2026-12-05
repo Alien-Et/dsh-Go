@@ -214,6 +214,31 @@ class PhoneBackgroundCapacityTest {
         }
     }
 
+    @Test fun closeDuringAnUnconfirmedIdleReleaseUsesTheSamePhysicalSlotForOneRetry() {
+        for (retrySucceeds in listOf(false, true)) Fixture(park = { true }).use { f ->
+            assertFalse(f.open("chat").isError)
+            val id = f.task("chat").tasks.snapshot().id
+            f.end("chat")
+            f.time.addAndGet(PhoneTaskSessions.PARK_IDLE_MS)
+            val releases = mutableListOf<Long>()
+            f.cleanup = { physicalId ->
+                releases += physicalId
+                assertEquals(1, f.sessions.backgroundHeldSlots())
+                assertEquals(true, f.sessions.parkedDisplay(id)?.get("releasing"))
+                // Another close during the follow-up must not start a third attempt.
+                f.sessions.sessionRemoved(0, "chat")
+                if (releases.size == 1 || !retrySucceeds) error("unconfirmed")
+            }
+            f.sessions.expireParkedDisplays()
+            assertEquals(listOf(id, id), releases)
+            if (retrySucceeds) assertNull(f.sessions.parkedDisplay(id))
+            else assertEquals(true, f.sessions.parkedDisplay(id)?.get("cleanupFailed"))
+            f.sessions.expireParkedDisplays()
+            assertEquals(2, releases.size)
+            assertEquals(if (retrySucceeds) 0 else 1, f.sessions.backgroundHeldSlots())
+        }
+    }
+
     @Test fun parkedLocalAndCompanionScreensOnlyRespondToTheirOwnHostCloseOrGlobalStop() {
         Fixture(park = { true }).use { f ->
             f.capacity(3)
