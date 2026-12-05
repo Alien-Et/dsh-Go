@@ -496,7 +496,7 @@ class BackgroundDisplay internal constructor(
         finally { if (previous == null) collecting.remove() else collecting.set(previous) }
         val scope = runtimeWaits.current()
         if (previous == true || scope?.request?.condition == null || !allowed() ||
-            result.stopReason !in setOf("listEnd", "pageLimit", "untilMatched", SafetyRules.OWN_APP_NO_PAGING)) return result
+            !BackgroundCollect.mayAwaitCondition(result.stopReason)) return result
         val observed = if (result.screen == null) runtimePostRead(null)?.let(::publishRuntimeResponse)
             else awaitRuntime(scope.request).frame?.snapshot
         if (observed == null) return result

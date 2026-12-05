@@ -5,11 +5,19 @@ import io.github.ccch1mneyyy.dsh_app.phone.CollectRejection
 import io.github.ccch1mneyyy.dsh_app.phone.CollectResult
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAppIdentity
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
+import io.github.ccch1mneyyy.dsh_app.phone.SafetyRules
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWait
 
 /** The background collect loop, including its first read's native target receipt. */
 internal object BackgroundCollect {
+    private const val INCOMPLETE_PAGE = "页面只读了一部分，无法确认列表是否到底" // l10n:keep agent collect result
+
+    fun mayAwaitCondition(stopReason: String) = when (stopReason) {
+        "listEnd", "pageLimit", "untilMatched", INCOMPLETE_PAGE, SafetyRules.OWN_APP_NO_PAGING -> true
+        else -> false
+    }
+
     data class Page(val snapshot: ScreenSnapshot, val elements: List<Element>, val value: (String) -> Any?)
 
     class ReadStopped(val reason: String, val rejection: CollectRejection? = null, val deadline: Boolean = false) : RuntimeException(reason)
@@ -110,7 +118,7 @@ internal object BackgroundCollect {
             val repeated = limit > 1 && seen.size == before
             if (repeated || pages >= limit) {
                 stop = when {
-                    incompletePage -> "页面只读了一部分，无法确认列表是否到底" // l10n:keep agent collect result
+                    incompletePage -> INCOMPLETE_PAGE
                     repeated -> "listEnd"
                     else -> "pageLimit"
                 }

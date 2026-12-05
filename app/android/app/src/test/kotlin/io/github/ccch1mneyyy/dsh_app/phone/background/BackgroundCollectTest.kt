@@ -349,6 +349,21 @@ class BackgroundCollectTest {
         }
     }
 
+    @Test fun normalPartialCollectionCanAwaitItsConditionWhileRefusedOrFailedReadsCannot() {
+        val first = Capture(listOf(list(), row(2, "order-17")))
+        val partial = Capture(listOf(list(), row(2, "order-17")), complete = false)
+        for (limit in listOf(1, 2)) {
+            val h = if (limit == 1) Harness(partial) else Harness(first, partial)
+            val result = h.run(pages = limit)
+            assertEquals("页面只读了一部分，无法确认列表是否到底", result.stopReason)
+            assertTrue(BackgroundCollect.mayAwaitCondition(result.stopReason))
+        }
+        assertFalse(BackgroundCollect.mayAwaitCondition(Harness(first).run(canRead = { false }).stopReason))
+        val failed = Harness(first)
+        failed.scrollResult = ActionResult(false, "deadline", deadlineReached = true)
+        assertFalse(BackgroundCollect.mayAwaitCondition(failed.run(pages = 2).stopReason))
+    }
+
     @Test fun untilAndDeadlineStopsRetainTheirActualReadAndActionCounts() {
         val found = Harness(Capture(listOf(list(), row(2, "finish"))))
         assertEquals("untilMatched", found.run(pages = 3, until = "finish").stopReason)
