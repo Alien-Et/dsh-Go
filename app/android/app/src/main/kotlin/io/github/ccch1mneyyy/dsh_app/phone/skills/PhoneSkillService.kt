@@ -37,7 +37,16 @@ internal class PhoneSkillService(
             store.renameScriptParameter(args.string("name"), args.string("parameter"), args.string("newName"), target).toMap()
         }
         "skills.setEnabled" -> store.setEnabled(args.string("name"), args["on"] as? Boolean ?: invalidSkill("on")).toMap()
-        "skills.restore" -> store.restore(args.string("name")).toMap()
+        "skills.restore" -> {
+            val expected = if ("expectedVersion" in args) {
+                when (val at = args["expectedVersion"]) {
+                    is Int -> at.toLong()
+                    is Long -> at
+                    else -> invalidSkill("expectedVersion")
+                }.takeIf { it >= 0 } ?: invalidSkill("expectedVersion")
+            } else null
+            store.restore(args.string("name"), expected).toMap()
+        }
         "skills.delete" -> { store.delete(args.string("name")); emptyMap() }
         else -> invalidSkill("Unknown skill method.")
     }

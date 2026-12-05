@@ -104,7 +104,8 @@ class PhoneSkillsController extends AsyncNotifier<PhoneSkillListing> {
 
   Future<PhoneSkill> setEnabled(String name, bool on) => _then(_channel.setSkillEnabled(name, on));
 
-  Future<PhoneSkill> restore(String name) => _then(_channel.restoreSkill(name));
+  Future<PhoneSkill> restore(String name, {int? expectedVersion}) =>
+      _then(_channel.restoreSkill(name, expectedVersion: expectedVersion));
 
   Future<PhoneSkill> removeScript(String name) => _then(_channel.removeScript(name));
 
