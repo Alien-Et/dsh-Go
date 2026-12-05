@@ -63,10 +63,9 @@ internal class BackgroundTaskSlot<D : Any, P : Any>(private val lock: Any) {
     }
 
     /** A refused or unconfirmed release retains the sealed record and its capacity slot for retry. */
-    fun releaseSealed(records: List<TaskResource<D, P>>, resourcesGone: (P) -> Boolean = { false },
-                      release: (D) -> Boolean): Boolean {
+    fun releaseSealed(records: List<TaskResource<D, P>>, release: (D) -> Boolean): Boolean {
         for (record in records) {
-            if (resourcesGone(record.peer) || release(record.driver)) complete(record)
+            if (release(record.driver)) complete(record)
         }
         return synchronized(lock) { records.none { it in resources } }
     }

@@ -173,7 +173,7 @@ class PhoneBackgroundCapacityTest {
         var sends = 0
         Fixture(park = { id -> slot.seal(id).isNotEmpty() }).use { f ->
             f.cleanup = { id ->
-                check(slot.releaseSealed(slot.seal(id), { it === peer && gone }) { sends++; false })
+                check(slot.releaseSealed(slot.seal(id)) { gone || run { sends++; false } })
             }
             assertFalse(f.open("A").isError)
             val owner = checkNotNull(f.task("A").tasks.activeOwner())

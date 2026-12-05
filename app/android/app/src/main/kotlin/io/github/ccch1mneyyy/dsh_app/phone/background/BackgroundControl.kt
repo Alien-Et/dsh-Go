@@ -773,7 +773,7 @@ class BackgroundControl private constructor(context: Context) {
             }
         }
         if (previewChanged) onPreviewChanged()
-        val released = taskResource.releaseSealed(captured, { it.resourcesGone }) { it.release() }
+        val released = taskResource.releaseSealed(captured) { it.release() }
         if (captured.isNotEmpty()) notifyChanged()
         finishInterrupt()
         return released

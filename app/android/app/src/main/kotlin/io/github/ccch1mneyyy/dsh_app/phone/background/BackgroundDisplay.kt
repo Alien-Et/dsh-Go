@@ -1112,7 +1112,9 @@ class BackgroundDisplay internal constructor(
     /** False: the screen may still exist on [peer]; the sealed screen remains available for a cleanup retry. */
     fun release(): Boolean {
         val acknowledged = try {
-            resourceIo.release { pinned -> OwnerScopeProtocol.release(pinned, ownerToken, displayObserved) }
+            resourceIo.release { pinned ->
+                pinned.resourcesGone || OwnerScopeProtocol.release(pinned, ownerToken, displayObserved)
+            }
         } catch (_: Exception) { false }
         // Once release starts no further observation can be committed, even if the screen still exists.
         clearSnapshot()
