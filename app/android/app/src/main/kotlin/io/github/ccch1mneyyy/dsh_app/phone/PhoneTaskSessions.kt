@@ -290,11 +290,8 @@ class PhoneTaskSessions(
                 startedAt = startedAt, caller = attribution, parentDeadlineMs = parentDeadlineMs)
             if (!blocked(task) && !task.closing) {
                 lastAdmitted[task.sessionId] = task
-                if (caller != null) parked.values.firstOrNull {
-                    it.launch == callerLaunch && it.domain === companionDomain && it.session == caller.sessionId &&
-                        !it.releasing && !it.cleanupFailed && startedAt - it.lastTurnAt < PARK_IDLE_MS
-                }?.let { screen ->
-                    if (screen.lastRun != caller.runId) {
+                if (caller != null) for (screen in parked.values) {
+                    if (screen.canRenew(caller.sessionId, companionDomain, startedAt) && screen.lastRun != caller.runId) {
                         screen.lastRun = caller.runId
                         screen.lastTurnAt = startedAt
                     }
@@ -899,15 +896,14 @@ class PhoneTaskSessions(
     private fun releasePhysical(task: Task, taskId: Long, tryPark: Boolean = false) {
         val session = task.sessionId
         val run = task.runId
-        fun eligible() = task in backgroundHolders && registered(task) && task.parkEpoch == epoch &&
-            !task.sessionClosed && !hasParkedScreen(task)
+        // Concurrent runs can already own separate slots. Retire each screen under its physical task ID.
+        fun eligible() = task in backgroundHolders && registered(task) && task.parkEpoch == epoch && !task.sessionClosed
         val retained = if (tryPark && session != null && run != null && parkScreen != null &&
             synchronized(lock) { eligible() } && parkScreen.invoke(taskId)) {
             synchronized(lock) {
                 // A real delete, stop or retirement may have arrived while the original resource was sealing.
                 if (!eligible()) false else {
-                    val last = lastAdmitted[session]?.takeIf { it.companionDomain === task.companionDomain }?.runId ?: run
-                    parked[taskId] = Parked(callerLaunch, task.companionDomain, session, taskId, last, clock())
+                    parked[taskId] = Parked(callerLaunch, task.companionDomain, session, taskId, run, clock())
                     backgroundHolders.remove(task)
                     true
                 }
@@ -962,14 +958,20 @@ class PhoneTaskSessions(
         screens.forEach(::releaseParked)
     }
 
+    private fun Parked.canRenew(sessionId: String, source: CompanionDomain?, now: Long) =
+        launch == callerLaunch && domain === source && session == sessionId &&
+            !releasing && !cleanupFailed && now - lastTurnAt < PARK_IDLE_MS
+
     /** One receipt for the start of a local host turn, including a text-only turn. */
     fun localTurnStarted(launch: Long, session: String): Boolean = synchronized(lock) {
         if (launch != callerLaunch) return false
         val now = clock()
-        val screen = parked.values.firstOrNull { it.launch == launch && it.domain == null && it.session == session &&
-            !it.releasing && !it.cleanupFailed && now - it.lastTurnAt < PARK_IDLE_MS } ?: return false
-        screen.lastTurnAt = now
-        true
+        var renewed = false
+        for (screen in parked.values) if (screen.canRenew(session, null, now)) {
+            screen.lastTurnAt = now
+            renewed = true
+        }
+        renewed
     }
 
     fun expireParkedDisplays(dispatch: (() -> Unit) -> Unit = { it() }) {

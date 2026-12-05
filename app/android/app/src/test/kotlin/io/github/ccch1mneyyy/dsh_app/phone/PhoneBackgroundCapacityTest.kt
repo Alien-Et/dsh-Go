@@ -122,6 +122,47 @@ class PhoneBackgroundCapacityTest {
         }
     }
 
+    @Test fun independentlyOwnedScreensSurviveBothEndOrdersAndRenewWithTheirSession() {
+        for (first in listOf("a", "b")) Fixture(park = { true }).use { f ->
+            f.capacity(2)
+            val releases = mutableListOf<Long>()
+            f.cleanup = { releases += it }
+            fun call(run: String, tool: String, args: Map<String, Any?>) = f.sessions.run(
+                f.sessions.admit(PhoneCaller("chat", run, "call", 1)), tool, args)
+            for ((run, app) in listOf("a" to f.a, "b" to f.b)) {
+                assertFalse(call(run, PhoneToolCatalog.OPEN, mapOf("app" to app.packageName, "background" to true)).isError)
+            }
+            val ids = f.sessions.all().filter { it.sessionId == "chat" }.map { it.tasks.snapshot().id }.toSet()
+            assertEquals(2, ids.size)
+            val second = if (first == "a") "b" else "a"
+            fun end(run: String) = f.sessions.settleEnd(checkNotNull(f.sessions.admitEnd("chat", run)))
+            end(first)
+            f.time.addAndGet(PhoneTaskSessions.PARK_IDLE_MS - 1)
+            // The surviving run counts as fresh activity for the other run's parked display.
+            assertFalse(call(second, PhoneToolCatalog.SCREEN, mapOf("background" to true)).isError)
+            f.time.incrementAndGet()
+            f.sessions.expireParkedDisplays()
+            assertTrue(releases.isEmpty())
+            end(second)
+            assertEquals(ids, f.sessions.parkedDisplays().map { it["taskId"] }.toSet())
+            assertEquals(2, f.sessions.backgroundHeldSlots())
+            // Both a later phone turn and a text-only turn renew all surviving screens.
+            f.time.addAndGet(PhoneTaskSessions.PARK_IDLE_MS - 2)
+            assertFalse(call("next", PhoneToolCatalog.APPS, emptyMap()).isError)
+            f.time.addAndGet(2)
+            f.sessions.expireParkedDisplays()
+            assertTrue(releases.isEmpty())
+            f.time.addAndGet(PhoneTaskSessions.PARK_IDLE_MS - 3)
+            assertTrue(f.sessions.localTurnStarted(0, "chat"))
+            f.time.incrementAndGet()
+            f.sessions.expireParkedDisplays()
+            assertTrue(releases.isEmpty())
+            assertTrue(f.sessions.sessionRemoved(0, "chat"))
+            assertTrue(releases.containsAll(ids))
+            assertEquals(0, f.sessions.backgroundHeldSlots())
+        }
+    }
+
     @Test fun parkedScreenHasNoRunAuthorityAndStaysInCapacityUntilItsOriginalCleanupReceipt() {
         Fixture(park = { true }).use { f ->
             f.capacity(2)
