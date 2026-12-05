@@ -69,15 +69,16 @@ internal class Capture(
     val driverGeneration: Long? = null,
     /** A content window could be missing entirely, independently of child traversal limits. */
     val mayOmitTargetWindows: Boolean = !targetComplete,
+    /** IDs from the unfiltered window enumeration, including windows currently outside the display. */
+    val allWindowIds: IntArray? = null,
 ) {
     val imagePackages: Set<String>? = if (imageWindows.any { it.packageName.isNullOrBlank() }) null
         else imageWindows.mapNotNull { it.packageName }.toSet() + windows.mapNotNull { it.packageName }
 
     fun checkListSource(original: ScreenElement, complete: Boolean, onWindowGone: (() -> Unit)?): Boolean {
         if (ScreenFormat.hasListSource(windows, original)) return true
-        // The whole enumeration still sees a window omitted from the content tree, e.g. a shrinking system shade.
         if (onWindowGone != null && complete && original.dispatchCaptureComplete && !original.packageName.isNullOrBlank() &&
-            imageWindows.none { it.id == original.windowId }) onWindowGone()
+            allWindowIds != null && original.windowId !in allWindowIds) onWindowGone()
         return false
     }
 
@@ -123,6 +124,7 @@ internal object TreeCapture {
                 typedEvents: Long? = null, imageTransitions: Long? = null, driverGeneration: Long? = null): Capture {
         val st = State(SystemClock.uptimeMillis() + budgetMs, typedTransitions, typedEvents, (service as? PhoneA11yService)?.eventTexts)
         val all = try { service.windows } catch (_: Throwable) { null }
+        val allWindowIds = all?.let { windows -> IntArray(windows.size) { windows[it].id } }
         val sorted = all.orEmpty().sortedByDescending { it.layer }
         // Scan every window before the content loop can stop at an opaque app window.
         val keyboard = WindowContent.keyboardShown(all?.map { it.type }, AccessibilityWindowInfo.TYPE_INPUT_METHOD)
@@ -247,6 +249,7 @@ internal object TreeCapture {
             targetComplete = allTargetWindowsRead &&
                 !st.truncated && !st.partial && hidden == null && unreadable == null,
             mayOmitTargetWindows = !allTargetWindowsRead,
+            allWindowIds = allWindowIds,
         )
     }
 

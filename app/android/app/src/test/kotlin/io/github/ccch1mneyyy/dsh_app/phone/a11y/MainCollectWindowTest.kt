@@ -14,9 +14,11 @@ class MainCollectWindowTest {
         ScreenInput("s1", "Example", pkg, 400, 800, false, listOf(window(7, pkg)), captureComplete = complete)
     ).elements.single { it.kind == ElementKind.LIST }
 
-    private fun capture(vararg windows: UiWindow, alsoShown: List<Int> = emptyList()) = Capture(
+    private fun capture(vararg windows: UiWindow, alsoShown: List<Int> = emptyList(),
+                        offscreen: List<Int> = emptyList()) = Capture(
         windows.toList(), emptyList(), false, area, "two.app", false, false, false, takenAt = 0,
         imageWindows = (windows.map { it.id } + alsoShown).map { CapturedImageWindow(it, 1, null) },
+        allWindowIds = (windows.map { it.id } + alsoShown + offscreen).toIntArray(),
     )
 
     @Test fun aClosedWindowReportsAbsenceToAnOptionalNumberedCollect() {
@@ -34,6 +36,7 @@ class MainCollectWindowTest {
         assertFalse(current.checkListSource(list(complete = false), true) { missing++ })
         assertFalse(current.checkListSource(list(pkg = null), true) { missing++ })
         assertFalse(capture(window(9, "two.app"), alsoShown = listOf(7)).checkListSource(list(), true) { missing++ })
+        assertFalse(capture(window(9, "two.app"), offscreen = listOf(7)).checkListSource(list(), true) { missing++ })
         assertFalse(capture(window(7, "two.app")).checkListSource(list(), true) { missing++ })
         assertFalse(capture(window(7, null)).checkListSource(list(), true) { missing++ })
         assertTrue(capture(window(7, "one.app")).checkListSource(list(), true) { missing++ })
