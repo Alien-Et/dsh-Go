@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.phone
 
+import io.github.ccch1mneyyy.dsh_app.phone.background.Reasons
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.name
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.planWarningText
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillReplaySelections
@@ -873,6 +874,14 @@ class PhoneTaskSessions(
         skill.settled = true
     }
 
+    internal fun backgroundPeerDied(owner: PhoneTasks.Owner) {
+        val record = task(owner.taskId)
+        if (record != null && stopCommitted(record) {
+                record.tasks.stopForOwner(owner, Reasons.of("deviceUnavailable"), PhoneTasks.StopSource.ENVIRONMENT)
+            }) return
+        if (!stopParked(owner.taskId, peerGone = true)) retryCleanup(owner.taskId)
+    }
+
     /** A user retry only repeats cleanup for the original physical task; it never resumes work. */
     fun retryCleanup(taskId: Long): Boolean {
         val pending = synchronized(lock) { parked[taskId]?.takeIf { it.cleanupFailed } }
@@ -971,8 +980,14 @@ class PhoneTaskSessions(
         due.forEach { releaseParked(it, idleOnly = true, dispatch = dispatch) }
     }
 
-    internal fun stopParked(taskId: Long): Boolean {
-        val screen = synchronized(lock) { parked[taskId] } ?: return false
+    internal fun stopParked(taskId: Long): Boolean = stopParked(taskId, peerGone = false)
+
+    private fun stopParked(taskId: Long, peerGone: Boolean): Boolean {
+        val screen = synchronized(lock) {
+            // The closing owner can have sealed its driver without publishing its parked record yet.
+            if (peerGone) backgroundHolders.firstOrNull { it.resourceTaskId == taskId }?.parkEpoch = null
+            parked[taskId]
+        } ?: return false
         releaseParked(screen)
         return true
     }

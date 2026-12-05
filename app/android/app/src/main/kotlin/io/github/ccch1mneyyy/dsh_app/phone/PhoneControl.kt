@@ -74,6 +74,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     @Volatile private var companionRunEpoch = 0L
     private val companionSessions = CompanionEngineSessions()
     private val handoffIo = Executors.newCachedThreadPool { r -> Thread(r, "dsh-phone-handoff").apply { isDaemon = true } }
+    private val checkingDeadPeer = java.util.concurrent.atomic.AtomicBoolean()
     private val cleanupIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-cleanup").apply { isDaemon = true } }
     internal val traceIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-trace").apply { isDaemon = true } }
     private val traceStore = PhoneTraceStore(
@@ -1256,6 +1257,11 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         try {
             sessions.all().forEach { it.tasks.expireIdle() }
             sessions.expireParkedDisplays { cleanup -> cleanupIo.execute(cleanup) }
+            val lost = background.deadPeerOwners()
+            if (lost.isNotEmpty() && checkingDeadPeer.compareAndSet(false, true)) cleanupIo.execute {
+                try { lost.forEach(sessions::backgroundPeerDied) }
+                finally { checkingDeadPeer.set(false) }
+            }
             A11yKeeper.check(app)
             pushIfChanged(force = false)
         } catch (_: Exception) {
