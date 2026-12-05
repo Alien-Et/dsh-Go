@@ -931,6 +931,7 @@ class PhoneCore(
                 val frame = references[selector.screen] ?: continue
                 val target = frame.formatted.element(selector.id) ?: continue
                 if (target.password && !env.policies().unlocks.secretFields) continue
+                if (step.action is PlanAction.Type && target.coordinate != null) continue
                 val pkg = target.packageName ?: continue
                 apps.putIfAbsent(pkg, frame.snapshot.appLabel.takeIf { pkg == frame.snapshot.packageName })
             }
