@@ -35,7 +35,11 @@ void main() {
   setUp(() {
     serial = 0;
     database = sqlite3.openInMemory();
-    store = CompanionMemoryStore(database, nowMilliseconds: () => 1796140800000, createId: () => 'history-${++serial}');
+    store = CompanionMemoryStore(
+      database,
+      nowMilliseconds: () => 1796140800000,
+      createId: () => 'history-${++serial}',
+    );
     character = store.ensureCompanionCharacter(sourceKey: 'local:history')['id']! as String;
   });
   tearDown(() => store.close());
@@ -69,7 +73,9 @@ void main() {
     say(line, sessionId: 'light:previous');
     say('screen:屋🚀X%:22222222-2222-4222-8222-222222222222');
     say('screen:屋🚀_Z:33333333-3333-4333-8333-333333333333');
-    final log = store.screenMessagesForLog(hostSessionId: host, phoneSessionId: session, characterId: character);
+    final log = store.screenMessagesForLog(
+      hostSessionId: host, phoneSessionId: session, characterId: character,
+    );
     expect(ids(log), [line]);
     expect(ids(store.modelMessages(characterId: character, idPrefix: 'screen:$host:')), [line]);
   });
