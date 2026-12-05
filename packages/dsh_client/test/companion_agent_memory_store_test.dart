@@ -200,7 +200,7 @@ void main() {
         }
 
         String? show() {
-          final ticket = store.nextFollowup(nowMs: now);
+          final ticket = store.nextAgentFollowup(nowMs: now, characterId: null);
           if (ticket == null) return null;
           final spend = store.reserveInitiative(
             kind: 'followup', nowMs: now, maxPerDay: 2, gapMs: 6 * Duration.millisecondsPerHour,
@@ -212,10 +212,11 @@ void main() {
         }
 
         final first = schedule('ask', source['id'] as String, due);
+        expect(first.applied, isTrue);
         now = due - 1;
         expect(show(), isNull);
         now = due;
-        expect(show(), first.targetId);
+        expect(show(), first.targetId!);
         now -= Duration.millisecondsPerMinute;
         reopen();
         final nextSource = retry == 'new utterance' ? say('fresh', '我还想让你再问一次。') : source;
@@ -225,6 +226,7 @@ void main() {
         now++;
         if (retry == 'same invitation') {
           expect(show(), isNull);
+          expect(next.targetId, first.targetId);
           expect(store.followups().map((row) => row['id']), [first.targetId]);
         } else {
           expect(next.applied, isTrue);
