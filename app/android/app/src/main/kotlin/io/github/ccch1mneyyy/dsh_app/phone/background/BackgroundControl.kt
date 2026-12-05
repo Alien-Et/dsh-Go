@@ -163,6 +163,16 @@ class BackgroundControl private constructor(context: Context) {
         return driver.handoffToMain(allowed)
     }
 
+    // Settings can only inspect the originally sealed resource; looking it up must never seal or acquire a driver.
+    private fun sealedHandoffDriver(taskId: Long): BackgroundDisplay? =
+        taskResource.cleanupCandidates().singleOrNull { it.owner.taskId == taskId }?.driver
+
+    internal fun handoffChoices(taskId: Long, allowed: () -> Boolean): List<BackgroundHandoffChoice>? =
+        sealedHandoffDriver(taskId)?.handoffChoices(allowed)
+
+    internal fun handoffChoice(taskId: Long, choice: String, allowed: () -> Boolean): BackgroundTaskHandoff =
+        sealedHandoffDriver(taskId)?.handoffChoice(choice, allowed) ?: BackgroundTaskHandoff(HandoffMoveState.UNCONFIRMED)
+
     fun previewTarget(taskId: Long): BackgroundPreviewTarget? = previewTargets[taskId]
 
     /** Memory publication only; callers notify after releasing controller locks. */

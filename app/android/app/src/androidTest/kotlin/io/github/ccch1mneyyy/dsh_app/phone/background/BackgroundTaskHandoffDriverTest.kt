@@ -116,6 +116,112 @@ class BackgroundTaskHandoffDriverTest : AndroidTestCase() {
         }
     }
 
+    fun testOnlyTheOriginalSealedDriverCanListAndSubmitAnExplicitChoiceAfterFailedRelease() {
+        val a = "00000000-0000-4000-8000-000000000001"
+        val b = "00000000-0000-4000-8000-000000000002"
+        val ops = mutableListOf<String>()
+        val submitted = mutableListOf<String>()
+        var dropReply = true
+        var gone = false
+        var tweak: (Bundle) -> Unit = {}
+        var permit = true
+        var beforeDispatch = {}
+        val peer = object : PrivilegedChannel {
+            override val backgroundLimit = 1
+            override fun alive() = true
+            override fun close() {}
+            override fun execute(request: Bundle, beforeSend: () -> Unit): Bundle {
+                beforeDispatch()
+                beforeSend()
+                val op = checkNotNull(request.getString(Proto.OP))
+                ops += op
+                return Bundle().apply {
+                    putInt(Proto.OWNER_SCOPE_VERSION, 1)
+                    putString(Proto.OWNER, request.getString(Proto.OWNER))
+                    putBoolean(Proto.OK, true)
+                    when (op) {
+                        Proto.OP_LIST_HANDOFF_TASKS -> {
+                            assertEquals(setOf(Proto.OP, Proto.OWNER, Proto.OWNER_SCOPE_VERSION), request.keySet())
+                            putStringArray(Proto.HANDOFF_TOKENS, arrayOf(a, b))
+                            putStringArray(Proto.HANDOFF_PACKAGES, arrayOf("example.same", "example.same"))
+                            putIntArray(Proto.HANDOFF_TASK_IDS, intArrayOf(11, 22))
+                        }
+                        Proto.OP_HANDOFF_TASK -> {
+                            assertEquals(setOf(Proto.OP, Proto.OWNER, Proto.OWNER_SCOPE_VERSION, Proto.HANDOFF_TOKEN), request.keySet())
+                            val choice = checkNotNull(request.getString(Proto.HANDOFF_TOKEN))
+                            submitted += choice
+                            if (dropReply) { dropReply = false; error("response was lost") }
+                            putString(Proto.HANDOFF_STATE, "moved")
+                            putString(Proto.HANDOFF_TOKEN, choice)
+                            putString(Proto.FG_PKG, "example.same")
+                        }
+                        Proto.OP_RELEASE -> {
+                            putBoolean(Proto.OK, gone)
+                            if (gone) {
+                                putInt(Proto.RELEASE_RECEIPT, 1)
+                                putBoolean(Proto.TASK_SCOPE_EMPTY, true)
+                                putBoolean("released", true)
+                            } else putString(Proto.ERROR, "taskScreenRetained")
+                        }
+                        else -> error("unexpected operation $op")
+                    }
+                    tweak(this)
+                }
+            }
+        }
+        val driver = BackgroundDisplay({ error("must not reacquire a peer") }, { false }, { false })
+        @Suppress("UNCHECKED_CAST")
+        val io = BackgroundDisplay::class.java.getDeclaredField("resourceIo").run {
+            isAccessible = true; get(driver) as BackgroundDisplayIo<PrivilegedChannel>
+        }
+        io.call { io.startResource(peer, { send -> send() }) { true } }
+        assertNull(driver.handoffChoices { true })
+        assertEquals(HandoffMoveState.UNCONFIRMED, driver.handoffChoice(a) { true }.state)
+        assertFalse(io.previewClosed()); assertTrue(ops.isEmpty())
+        driver.seal()
+        try {
+            assertFalse(driver.release())
+            assertEquals(listOf(BackgroundHandoffChoice(a, 11, "example.same"), BackgroundHandoffChoice(b, 22, "example.same")),
+                driver.handoffChoices { true })
+            assertEquals(listOf(Proto.OP_RELEASE, Proto.OP_LIST_HANDOFF_TASKS), ops)
+            assertEquals(HandoffMoveState.NOT_MOVED, driver.handoffChoice("not-a-choice") { true }.state)
+            assertEquals(HandoffMoveState.UNCONFIRMED, driver.handoffChoice(b) { true }.state)
+            assertEquals(listOf(b), submitted)
+            beforeDispatch = { permit = false }
+            assertNull(driver.handoffChoices { permit })
+            permit = true
+            assertEquals(HandoffMoveState.UNCONFIRMED, driver.handoffChoice(b) { permit }.state)
+            assertEquals(listOf(b), submitted)
+            beforeDispatch = {}
+            assertEquals(BackgroundTaskHandoff(HandoffMoveState.MOVED, "example.same"), driver.handoffChoice(b) { true })
+            assertEquals(listOf(b, b), submitted) // The server only receives the same option for its readback.
+            for (malformed in listOf<(Bundle) -> Unit>(
+                { it.putString(Proto.OWNER, "wrong") }, { it.putString(Proto.ERROR, "oldPeer") },
+                { it.putString(Proto.HANDOFF_TOKENS, "wrong type") },
+                { it.putStringArray(Proto.HANDOFF_TOKENS, arrayOf(b, b)) },
+                { it.putStringArray(Proto.HANDOFF_PACKAGES, arrayOf("example.same")) },
+                { it.putIntArray(Proto.HANDOFF_TASK_IDS, intArrayOf(11, 11)) },
+                { it.putIntArray(Proto.HANDOFF_TASK_IDS, intArrayOf(-1, 22)) },
+            )) { tweak = malformed; assertNull(driver.handoffChoices { true }) }
+            tweak = { it.putString(Proto.HANDOFF_TOKEN, a) }
+            assertEquals(HandoffMoveState.UNCONFIRMED, driver.handoffChoice(b) { true }.state)
+            tweak = { it.putString(Proto.OWNER, "other") }
+            assertEquals(HandoffMoveState.UNCONFIRMED, driver.handoffChoice(b) { true }.state)
+            tweak = { it.putString(Proto.HANDOFF_STATE, "notMoved") } // Contradictory foreground package.
+            assertEquals(HandoffMoveState.UNCONFIRMED, driver.handoffChoice(b) { true }.state)
+            tweak = { it.remove(Proto.FG_PKG) }
+            assertEquals(BackgroundTaskHandoff(HandoffMoveState.MOVED), driver.handoffChoice(b) { true })
+            tweak = {
+                it.putStringArray(Proto.HANDOFF_TOKENS, emptyArray())
+                it.putStringArray(Proto.HANDOFF_PACKAGES, emptyArray())
+                it.putIntArray(Proto.HANDOFF_TASK_IDS, intArrayOf())
+            }
+            assertEquals(emptyList<BackgroundHandoffChoice>(), driver.handoffChoices { true })
+            assertEquals(1, ops.count { it == Proto.OP_RELEASE })
+            assertFalse(ops.contains(Proto.OP_HANDOFF_TO_MAIN))
+        } finally { tweak = {}; gone = true; assertTrue(driver.release()) }
+    }
+
     fun testNoPinnedOwnerDoesNotAcquireAnAvailablePeer() {
         val driver = BackgroundDisplay({ error("handoff must not create a resource") }, { false }, { false })
         assertEquals(HandoffMoveState.NOT_MOVED, driver.handoffToMain { true }.state)
