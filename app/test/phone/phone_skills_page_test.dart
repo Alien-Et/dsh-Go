@@ -410,6 +410,26 @@ void main() {
     });
   }
 
+  testWidgets('an old delete confirmation keeps the newly accepted skill with the same name', (tester) async {
+    final old = {..._skill(), 'initialDraftId': 'first-draft'};
+    final name = old['name']! as String;
+    final native = FakePhoneNative()..skills[name] = old;
+    await pumpPhone(tester, PhoneSkillDetailPage(name: name), native: native);
+    await tester.tap(find.byKey(const ValueKey('phone-skill-delete')));
+    await tester.pumpAndSettle();
+
+    native.skills[name] = {...old, 'display': '新书架', 'initialDraftId': 'next-draft'};
+    native.results['skills.delete'] = {'error': 'changed', 'detail': 'Skill changed.'};
+    final reads = native.callsOf('skills.list').length;
+    await tester.tap(find.widgetWithText(TextButton, '删除'));
+    await tester.pumpAndSettle();
+
+    expect(native.callsOf('skills.delete').single.arguments, {'name': name, 'expectedInitialDraftId': 'first-draft'});
+    expect(native.callsOf('skills.list').length, greaterThan(reads));
+    expect(find.byType(PhoneSkillDetailPage), findsOneWidget);
+    expect(find.text('新书架'), findsOneWidget);
+  });
+
   testWidgets('a malformed skill event refreshes the listing and later outcomes still reach the banner', (tester) async {
     final native = FakePhoneNative();
     await pumpPhone(

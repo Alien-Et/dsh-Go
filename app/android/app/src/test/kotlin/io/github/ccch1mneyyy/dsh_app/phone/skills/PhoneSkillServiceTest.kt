@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.phone.skills
 
+import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
@@ -52,6 +53,55 @@ class PhoneSkillServiceTest {
 
     private fun assertSkipped(reason: String, reply: Map<String, Any?>) =
         assertEquals(mapOf("draftSkipped" to reason), reply)
+
+    private fun detailIdentity() = service.ui("skills.get", mapOf("name" to document.name), store())["initialDraftId"]
+    private fun deleteDisplayed(identity: String) = service.ui("skills.delete",
+        mapOf("name" to document.name, "expectedInitialDraftId" to identity), store())
+
+    @Test fun detailDeleteKeepsAnUpdateAndAReusedNameDistinctAcrossRestarts() {
+        val from = PhoneSkillOrigin(key.session, owner.taskId)
+        val first = store().putDraft(document, from)
+        store().accept(first.id)
+        assertEquals(first.id, detailIdentity())
+
+        val update = store().putDraft(document.copy(display = "New title"), from, store().get(document.name).targetSnapshot())
+        store().accept(update.id)
+        store().save(document.name, description = "Another description")
+        store().record(document.name, "ok")
+        store().setEnabled(document.name, false)
+        store().restore(document.name)
+        assertEquals(first.id, detailIdentity())
+        deleteDisplayed(first.id)
+        deleteDisplayed(first.id)
+        store().restore(document.name)
+        assertEquals(first.id, detailIdentity())
+
+        val previous = store().get(document.name).document
+        store().delete(document.name)
+        val replacement = store().putDraft(previous, from)
+        store().accept(replacement.id)
+        assertEquals(replacement.id, detailIdentity())
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) { deleteDisplayed(first.id) }.code)
+        assertEquals(previous, store().get(document.name).document)
+        store().delete(document.name)
+        assertEquals(listOf(document.name), store().list().archived)
+    }
+
+    @Test fun unstampedSkillKeepsItsIdentityUntilAnotherSkillIsCreated() {
+        install(store())
+        val from = PhoneSkillOrigin(key.session, owner.taskId)
+        val record = File(folder.root, "native/records/" + document.name + ".json")
+        val older = (Json.parseStrict(record.readText()) as Map<*, *>).filterKeys { it != "initialDraftId" }
+        record.writeText(Json.write(older))
+        val update = store().putDraft(document, from, store().get(document.name).targetSnapshot())
+        store().accept(update.id)
+        assertEquals("", detailIdentity())
+        assertFalse((Json.parseStrict(record.readText()) as Map<*, *>).containsKey("initialDraftId"))
+        deleteDisplayed("")
+        val current = install(store())
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) { deleteDisplayed("") }.code)
+        assertEquals(current, store().get(document.name))
+    }
 
     @Test fun earlierReadThenMatchingActionPromotesExactlyOnceEvenWithLearningOff() {
         val s = store()
