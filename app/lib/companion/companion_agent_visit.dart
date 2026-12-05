@@ -382,8 +382,6 @@ class _CompanionAgentVisit {
   Future<void> vitalsQueue = Future.value();
   ({int epoch, HostRef host, DshClient client, String session})? screenLineScope;
   Future<void> screenLineTail = Future.value();
-  final _pendingShownLines = <bool Function()>[];
-  bool _flushingShownLines = false;
   DateTime? lastSpokenAt;
   DateTime? lastClockAt;
   List<CompanionContextEvent> events = const [];
@@ -437,7 +435,7 @@ class _CompanionAgentVisit {
     final factor = _reducedPower ? 2 : 1;
     idleTimer = Timer.periodic(Duration(minutes: factor), (_) {
       if (active) {
-        flushShownScreenLines();
+        memory?.flushShownScreenLines();
         notices?.tick();
         observe(ui.initiativeView);
         unawaited(consolidate());
@@ -458,7 +456,7 @@ class _CompanionAgentVisit {
 
   void detachWindow(_CompanionAgentWindow captured, {bool replacing = false}) {
     if (!captured.attached) return;
-    if (identical(window, captured) && residentUi == null) flushShownScreenLines();
+    if (identical(window, captured) && residentUi == null) memory?.flushShownScreenLines();
     captured.attached = false;
     captured.mapHandoff.close();
     captured.ui.detached();
@@ -573,7 +571,7 @@ class _CompanionAgentVisit {
   }
 
   Future<CompanionMemoryOwner> openMemory() {
-    flushShownScreenLines();
+    memory?.flushShownScreenLines();
     final current = opening;
     if (current != null) return current;
     late final Future<CompanionMemoryOwner> next;
@@ -799,6 +797,8 @@ class _CompanionAgentVisit {
         }
       }
       if (!current()) return;
+      // Nothing may insert a newer source before an earlier confirmed screen line.
+      if (!reuse) owner.flushShownScreenLines(beforeUserMessage: true);
       final source = retrySource = reuse
           ? previous
           : owner.store.submitMessage(
@@ -1162,12 +1162,12 @@ class _CompanionAgentVisit {
     changed();
   }
 
-  void remember(String kind, String? note, {String? id}) {
+  void remember(String kind, String? note, {String? id, DateTime? at}) {
     if (!active || note == null) return;
     final now = DateTime.now();
     events = companionRecentEvents([
       ...events,
-      CompanionContextEvent(id: id ?? 'e-${now.microsecondsSinceEpoch}-${++eventSerial}', kind: kind, at: now, detail: note),
+      CompanionContextEvent(id: id ?? 'e-${now.microsecondsSinceEpoch}-${++eventSerial}', kind: kind, at: at ?? now, detail: note),
     ], now: now);
   }
 
@@ -1184,7 +1184,7 @@ class _CompanionAgentVisit {
   /// over may move either meanwhile.
   CompanionScreenLinePlace get screenLinePlace => screenLineOrigin.place;
 
-  ({CompanionScreenLinePlace place, int? cutoff}) get screenLineOrigin {
+  _ShownScreenOrigin get screenLineOrigin {
     final archive = memory?.store.archive;
     final host = light
         ? null
@@ -1194,28 +1194,11 @@ class _CompanionAgentVisit {
               ?.sessionId;
     return (
       place: (phone: archive?['light_session_id'] as String?, host: host),
-      cutoff: archive?['history_after_seq'] as int?,
+      history: archive == null ? null : (id: archive['id']! as String, cutoff: archive['history_after_seq']! as int),
+      light: light,
+      host: host == null ? null : boundHost,
+      client: host == null ? null : boundClient,
     );
-  }
-
-  void flushShownScreenLines() {
-    if (_flushingShownLines || _pendingShownLines.isEmpty) return;
-    _flushingShownLines = true;
-    try {
-      while (_pendingShownLines.isNotEmpty) {
-        final save = _pendingShownLines.removeAt(0);
-        try {
-          if (!save()) {
-            _pendingShownLines.insert(0, save);
-            return;
-          }
-        } on Object catch (error) {
-          debugPrint('Companion could not finish saving its shown line (${error.runtimeType})');
-        }
-      }
-    } finally {
-      _flushingShownLines = false;
-    }
   }
 
   /// Keep her spoken line on the phone for the floating chat and repeat
@@ -1224,7 +1207,7 @@ class _CompanionAgentVisit {
   /// [origin] captures her room and its forgetting boundary before presentation.
   Future<void> rememberScreenLine(
     String line, {
-    required ({CompanionScreenLinePlace place, int? cutoff}) origin,
+    required _ShownScreenOrigin origin,
     required ModelSelection source,
     String? app,
     String? scene,
@@ -1238,99 +1221,83 @@ class _CompanionAgentVisit {
     final id = companionScreenLineId(place.host);
     final now = screenClock;
     final role = characterId;
-    final current = captureCurrent();
-    void kept(MemoryRow? saved) {
-      if (owner != null && saved != null) {
-        final client = boundClient;
-        final hostSession = place.host;
-        if (!light && hostSession != null) {
-          ref.read(companionSessionsProvider.notifier).screenOrigins.record(
-            archive: owner.store.archive['id'] as String, role: characterId, session: hostSession,
-            host: companionHostKey(boundHost), source: id,
-          );
-        }
-        if (!light && client != null && hostSession != null) {
-          final host = boundHost;
-          final current = captureCurrent();
-          bool bound() => current() && !light && boundHost == host &&
-              identical(boundClient, client) && screenLinePlace.host == hostSession;
-          final scope = (epoch: epoch, host: host, client: client, session: hostSession);
-          // The next host delivery waits for this one's receipt, not the UI or
-          // a user turn. A different binding never waits for the old connection.
-          if (screenLineScope != scope) {
-            screenLineScope = scope;
-            screenLineTail = Future.value();
-          }
-          screenLineTail = screenLineTail
-              .then((_) async {
-                if (!bound()) {
-                  debugPrint('Companion screen line $id deferred: session changed');
-                  return;
-                }
-                // Maintenance can forget this history while the visit stays current.
-                if ((saved['first_seq'] as int) <= (owner.store.archive['history_after_seq'] as int)) return;
-                await client.appendCompanionScreenLine(
-                  sessionId: hostSession,
-                  id: id,
-                  text: said,
-                  saidAtUtc: now.wallMs,
-                  source: source,
-                  saw: saved['screen_saw'] as String?,
-                  canRetry: () => bound() &&
-                      (saved['first_seq']! as int) > (owner.store.archive['history_after_seq']! as int),
-                );
-              })
-              .catchError((Object error) {
-                debugPrint('Companion screen line $id was not delivered to $hostSession: $error');
-              });
-          unawaited(screenLineTail);
-        } else if (!light) {
-          debugPrint('Companion screen line $id kept on phone: ${hostSession == null ? 'no bound session' : 'host unavailable'}');
-        }
-        owner.changed();
-        queueExtraction();
-      }
-      if (!light) return;
+    final displayedAt = DateTime.now();
+    final archiveAtDisplay = origin.history == null ? owner?.store.archive : null;
+    final phoneSession = place.phone ?? archiveAtDisplay?['light_session_id'] as String?;
+    final history = origin.history ?? (archiveAtDisplay == null ? null : (
+      id: archiveAtDisplay['id']! as String, cutoff: archiveAtDisplay['history_after_seq']! as int,
+    ));
+    final host = origin.host;
+    final client = origin.client;
+    final hostSession = place.host;
+    final origins = host == null ? null : ref.read(companionSessionsProvider.notifier).screenOrigins;
+
+    void keepEvent() {
+      if (!active || !origin.light || !light || characterId != role || memory?.store.lightSessionId != phoneSession) return;
       final earlier = [for (final event in events) if (event.kind == 'screen') event];
       if (earlier.length > 2) {
         final dropped = earlier.sublist(0, earlier.length - 2).toSet();
         events = [for (final event in events) if (!dropped.contains(event)) event];
       }
-      remember('screen', companionScreenNote(said, app: label, scene: scene, saw: detail), id: id);
+      remember('screen', companionScreenNote(said, app: label, scene: scene, saw: detail), id: id, at: displayedAt);
     }
 
-    bool save({required bool retry}) {
-      if (retry && (!current() || !identical(memory, owner) || characterId != role)) return true;
-      MemoryRow? saved;
-      if (owner != null && said.isNotEmpty) {
-        try {
-          if (retry && owner.store.archive['history_after_seq'] != origin.cutoff) return true;
-          saved = owner.store.submitMessage(
-            id: id,
-            sessionId: place.phone ?? owner.store.lightSessionId,
-            sourceHostKey: place.host == null ? null : companionHostKey(boundHost),
-            role: 'assistant',
-            text: said,
-            saidAtUtc: now.wallMs,
-            offsetMinutes: now.offsetMinutes,
-            characterId: role,
-            screenSaw: detail.isEmpty ? null : detail,
-            screenAppLabel: label == null || label.isEmpty ? null : label,
-          );
-        } on SqliteException catch (error) {
-          if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) return false;
-          rethrow;
+    if (owner == null || phoneSession == null || history == null || said.isEmpty) {
+      keepEvent();
+      return;
+    }
+    await owner.saveShownScreenLine(() {
+      if (characterId != role || !identical(memory, owner)) return;
+      late final MemoryRow saved;
+      try {
+        saved = owner.store.submitMessage(
+          id: id,
+          sessionId: phoneSession,
+          sourceHostKey: host == null ? null : companionHostKey(host),
+          expectedScreenHistory: history,
+          role: 'assistant',
+          text: said,
+          saidAtUtc: now.wallMs,
+          offsetMinutes: now.offsetMinutes,
+          characterId: role,
+          screenSaw: detail.isEmpty ? null : detail,
+          screenAppLabel: label == null || label.isEmpty ? null : label,
+        );
+      } on DshRemoteException {
+        final archive = owner.store.archive;
+        if (archive['id'] != history.id || archive['history_after_seq'] != history.cutoff) return;
+        rethrow;
+      }
+      if (host != null && hostSession != null) {
+        origins!.record(archive: history.id, role: role, session: hostSession, host: companionHostKey(host), source: id);
+      }
+      if (active && host != null && client != null && hostSession != null) {
+        final current = captureCurrent();
+        bool bound() => current() && !light && boundHost == host &&
+            identical(boundClient, client) && screenLinePlace.host == hostSession;
+        if (bound()) {
+          final scope = (epoch: epoch, host: host, client: client, session: hostSession);
+          if (screenLineScope != scope) {
+            screenLineScope = scope;
+            screenLineTail = Future.value();
+          }
+          screenLineTail = screenLineTail.then((_) async {
+            bool canSend() => bound() && (saved['first_seq']! as int) > (owner.store.archive['history_after_seq']! as int);
+            if (!canSend()) return;
+            await client.appendCompanionScreenLine(
+              sessionId: hostSession, id: id, text: said, saidAtUtc: now.wallMs, source: source,
+              saw: saved['screen_saw'] as String?, canRetry: canSend,
+            );
+          }).catchError((Object error) {
+            debugPrint('Companion screen line $id was not delivered to $hostSession: $error');
+          });
+          unawaited(screenLineTail);
         }
       }
-      kept(saved);
-      return true;
-    }
-
-    if (_pendingShownLines.isEmpty && save(retry: false)) return;
-    _pendingShownLines.add(() => save(retry: true));
-    // The next screen or chat can also drain this queue if the writer still owns the file.
-    await Future<void>.delayed(Duration.zero);
-    flushShownScreenLines();
+      keepEvent();
+      owner.changed();
+      queueExtraction();
+    });
   }
 
   Future<CompanionSnapshot?> refreshKeeper() async {
@@ -1998,7 +1965,7 @@ class _CompanionAgentVisit {
 
   void close() {
     if (closed) return;
-    flushShownScreenLines();
+    memory?.flushShownScreenLines();
     finishPresence();
     final oldWindow = window;
     final oldUi = oldWindow?.ui ?? residentUi;
@@ -2008,7 +1975,6 @@ class _CompanionAgentVisit {
     notices?.close();
     notices = null;
     closed = true;
-    _pendingShownLines.clear();
     stop(discard: true);
     fullSession?.close();
     fullSession = null;

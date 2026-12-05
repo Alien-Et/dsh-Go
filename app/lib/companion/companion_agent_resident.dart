@@ -5,6 +5,13 @@ const companionScreenLinePrefix = 'screen:';
 
 /// The conversations a screen line of hers belongs to (see `screenLinePlace`).
 typedef CompanionScreenLinePlace = ({String? phone, String? host});
+typedef _ShownScreenOrigin = ({
+  CompanionScreenLinePlace place,
+  bool light,
+  ({String id, int cutoff})? history,
+  HostRef? host,
+  DshClient? client,
+});
 
 /// A new screen line's id. It names the host session she was in (full mode;
 /// empty in light), so a full-mode log shows only its own, not those from
@@ -91,7 +98,7 @@ extension CompanionAgentAmbient on CompanionAgent {
     final visit = _visit;
     final owner = visit?.memory;
     if (visit == null || owner == null) return false;
-    visit.flushShownScreenLines();
+    owner.flushShownScreenLines();
     return companionScreenLineRepeats(
       companionScreenLineWords(text),
       companionScreenLinesLately(owner, visit.characterId, now: visit.screenClock.wallMs, limit: null),
