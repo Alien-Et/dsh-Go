@@ -253,6 +253,8 @@ class PhoneTaskTrace {
         if (entry.steps.any { it.receipt == Receipt.CALLED }) entry.noteGap(Gap.UNCERTAIN_RESULT)
     }
 
+    @Synchronized internal fun actionCount(owner: PhoneTasks.Owner): Int? = entries[key(owner)]?.steps?.size
+
     @Synchronized fun snapshot(owner: PhoneTasks.Owner): Snapshot? = snapshot(key(owner))
     @Synchronized fun snapshot(owner: OwnerKey): Snapshot? = entries[owner]?.let {
         Snapshot(owner, it.steps.toList(), it.ended, it.eligible, it.gap, it.userIntervened, it.confirmationUnresolved, it.handoff)
