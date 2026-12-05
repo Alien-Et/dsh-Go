@@ -27,6 +27,7 @@ class PhoneBackgroundCapacityTest {
         @Volatile var apps: List<AppEntry> = listOf(AppEntry("A", a), AppEntry("B", b), AppEntry("C", c), AppEntry("D", d))
         @Volatile var open: (PhoneAppIdentity) -> ActionResult = { ActionResult(true, "opened", backgroundOpenConfirmed = true) }
         @Volatile var changed: () -> Unit = {}
+        @Volatile var onCancel: (PhoneTaskSessions.Task) -> Unit = {}
         @Volatile var cleanup: (Long) -> Unit = {}
         private fun core(tasks: PhoneTasks): PhoneCore {
             val ledger = PhoneTaskObservations(tasks)
@@ -69,6 +70,10 @@ class PhoneBackgroundCapacityTest {
         val sessions = PhoneTaskSessions(time::get, ids::incrementAndGet,
             { tasks, _ -> core(tasks) }, legacy, core(legacy), { changed() }, settleResources = { cleanup(it) },
             createBackgroundWorker = { SerialWorker("capacity-background", time::get) { false }.also { backgroundWorkers += it } },
+            cancelScope = { task, state ->
+                if (state.stopped) task.activeWorker?.interruptCurrent(task.tasks)
+                onCancel(task)
+            },
             backgroundCapacity = { limit }, parkScreen = park, prepareBackground = { task, owner -> prepare(task, owner) })
         fun task(session: String) = sessions.all().single { it.sessionId == session }
         fun open(session: String, target: PhoneAppIdentity = a): ToolOutput = sessions.run(
@@ -241,6 +246,63 @@ class PhoneBackgroundCapacityTest {
             f.cleanup = { attempts += it }
             assertTrue(f.sessions.retryCleanup(parked))
             assertEquals(listOf(parked, parked), attempts)
+            assertEquals(0, f.sessions.backgroundHeldSlots())
+        }
+    }
+
+    @Test fun deletingASessionInvalidatesEveryActiveOwnerBeforeCallingTheirCancellationHooks() {
+        Fixture(park = { true }).use { f ->
+            assertFalse(f.open("chat").isError)
+            val parked = f.task("chat").tasks.snapshot().id
+            f.end("chat")
+            val active = listOf("one", "two").map { run ->
+                val task = checkNotNull(f.sessions.admit(PhoneCaller("chat", run, "call", 1)).task)
+                check(task.tasks.begin() is PhoneTasks.Begin.Go)
+                task to checkNotNull(task.tasks.activeOwner())
+            }
+            val released = mutableListOf<Long>()
+            val cancelled = mutableListOf<PhoneTaskSessions.Task>()
+            val commits = mutableListOf<Boolean>()
+            val firstFailure = IllegalStateException("first cancellation")
+            f.cleanup = { released += it }
+            f.onCancel = { task ->
+                cancelled += task
+                val (sibling, owner) = active.last()
+                commits += sibling.tasks.systemDispatch(owner).commitStart()
+                throw if (task === active.first().first) firstFailure else IllegalStateException("second cancellation")
+            }
+            // A later notification failure must not hide the original cancellation error.
+            f.changed = { if (f.sessions.parkedDisplay(parked) == null) error("after physical cleanup") }
+
+            val error = runCatching { f.sessions.sessionRemoved(0, "chat") }.exceptionOrNull()
+            assertSame(firstFailure, error)
+            assertEquals(active.map { it.first }, cancelled)
+            assertEquals(listOf(false, false), commits)
+            assertTrue(active.none { (task, owner) -> task.tasks.isCurrent(owner) })
+            assertEquals(listOf(parked), released)
+            assertNull(f.sessions.parkedDisplay(parked))
+        }
+    }
+
+    @Test fun oneParkedNotificationFailureDoesNotPreventAnotherClaimedCleanup() {
+        Fixture(park = { true }).use { f ->
+            f.capacity(2)
+            val parked = listOf("A", "B").map { session ->
+                assertFalse(f.open(session).isError)
+                val id = f.task(session).tasks.snapshot().id
+                f.end(session)
+                id
+            }
+            val released = mutableListOf<Long>()
+            val firstFailure = IllegalStateException("first parked notification")
+            f.cleanup = { released += it }
+            f.changed = {
+                if (released.isNotEmpty()) throw if (released.size == 1) firstFailure else IllegalStateException("next")
+            }
+
+            val error = runCatching { f.sessions.stopAll("screen off") }.exceptionOrNull()
+            assertSame(firstFailure, error)
+            assertEquals(parked, released)
             assertEquals(0, f.sessions.backgroundHeldSlots())
         }
     }

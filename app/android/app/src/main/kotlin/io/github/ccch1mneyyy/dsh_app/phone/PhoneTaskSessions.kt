@@ -932,17 +932,22 @@ class PhoneTaskSessions(
 
     /** Actual local host deletion. A stale host generation cannot close a later session. */
     fun sessionRemoved(launch: Long, session: String): Boolean {
-        val (tasks, screens) = synchronized(lock) {
+        val (pending, screens) = synchronized(lock) {
             if (launch != callerLaunch) return false
             val current = entries.values.filter { it.sessionId == session && it.companionDomain == null }
             if (current.isNotEmpty()) removedHostSessions += session
-            current.forEach { it.sessionClosed = true }
-            current to parked.values.filter { it.launch == launch && it.domain == null && it.session == session }
+            val stops = current.mapNotNull { task ->
+                task.sessionClosed = true
+                val owner = task.tasks.activeOwner() ?: return@mapNotNull null
+                if (task.cancelling) return@mapNotNull null
+                val change = task.tasks.stopForOwner(owner, PhoneTasks.STOPPED_MESSAGE) ?: return@mapNotNull null
+                task.parkEpoch = null
+                claimCancellation(task, change.snapshot)
+                PendingStop(task, change, ownsCancellation = true)
+            }
+            stops to parked.values.filter { it.launch == launch && it.domain == null && it.session == session }
         }
-        for (task in tasks) task.tasks.activeOwner()?.let { owner ->
-            stopCommitted(task, releaseParkedScreens = false) { task.tasks.stopForOwner(owner, PhoneTasks.STOPPED_MESSAGE) }
-        }
-        screens.forEach(::releaseParked)
+        completeStops(pending, screens)
         return true
     }
 
@@ -1036,17 +1041,13 @@ class PhoneTaskSessions(
 
     fun stop(task: Task, reason: String): Boolean = stop(task, task.tasks.snapshot(), reason)
 
-    private fun stopCommitted(task: Task, releaseParkedScreens: Boolean = true, commit: () -> PhoneTasks.Change?): Boolean {
+    private fun stopCommitted(task: Task, commit: () -> PhoneTasks.Change?): Boolean {
         val (change, oldScreens) = synchronized(lock) {
             if (!registered(task) || task.cancelling) return false
             val committed = commit() ?: return false
             task.parkEpoch = null
             claimCancellation(task, committed.snapshot)
-            // Host deletion releases its captured screens once after stopping the active runs.
-            val screens = if (!releaseParkedScreens) emptyList() else parked.values.filter {
-                it.launch == callerLaunch && it.domain === task.companionDomain && it.session == task.sessionId
-            }
-            committed to screens
+            committed to parked.values.filter { it.launch == callerLaunch && it.domain === task.companionDomain && it.session == task.sessionId }
         }
         try {
             cancelScope(task, change.snapshot)
@@ -1197,8 +1198,9 @@ class PhoneTaskSessions(
         return synchronized(lock) { lastAdmitted[task.sessionId] === task } && task.tasks.isCurrent(owner)
     }
 
+    private data class PendingStop(val task: Task, val change: PhoneTasks.Change, val ownsCancellation: Boolean)
+
     fun stopAll(reason: String, source: PhoneTasks.StopSource = PhoneTasks.StopSource.ENVIRONMENT) {
-        data class PendingStop(val task: Task, val change: PhoneTasks.Change, val ownsCancellation: Boolean)
         val oldScreens: List<Parked>
         val pending = synchronized(lock) {
             oldScreens = parked.values.toList()
@@ -1216,26 +1218,28 @@ class PhoneTaskSessions(
         }
         // Every pre-existing owner/admission is invalid before the first external callback.
         // A new record admitted after the batch unlocks is a separate, later admission.
+        completeStops(pending, oldScreens)
+    }
+
+    private fun completeStops(pending: List<PendingStop>, screens: List<Parked>) {
         var failure: Throwable? = null
-        for ((task, change, ownsCancellation) in pending) {
+        fun attempt(action: () -> Unit) {
             try {
-                if (ownsCancellation) {
-                    try { cancelScope(task, change.snapshot) }
-                    finally {
-                        try { task.tasks.publish(change) }
-                        finally { cancellationFinished(task) }
-                    }
-                } else {
-                    task.tasks.publish(change)
-                }
+                action()
             } catch (error: Throwable) {
-                // One callback must not strand the other already-claimed cancellations.
                 if (failure == null) failure = error
             }
         }
-        oldScreens.forEach(::releaseParked)
+        // All changes are committed. A callback failure must not strand another owner or screen.
+        for ((task, change, ownsCancellation) in pending) {
+            if (ownsCancellation) attempt { cancelScope(task, change.snapshot) }
+            attempt { task.tasks.publish(change) }
+            if (ownsCancellation) attempt { cancellationFinished(task) }
+        }
+        for (screen in screens) attempt { releaseParked(screen) }
         failure?.let { throw it }
     }
+
     fun retire() {
         val workers: List<SerialWorker>
         val oldScreens: List<Parked>
