@@ -97,21 +97,32 @@
  				replayState: toPiReplayState(event.message, requestedModel)
  			};
  			return;
-@@ -2172,8 +2242,12 @@
+@@ -2172,8 +2242,23 @@
  					} else if (message.role === "toolResult" && message.toolName === "") message.toolName = "unknown";
  				}
  				const usageEvidence = {};
 +				const empty = { clean: model.api === "openai-completions" || model.api === "openai-responses" || model.api === "anthropic-messages", stop: null };
++				const observe = event => {
++					observedPiUsage(event, usageEvidence);
++					observeEmptyStop(event, empty, model.api);
++				};
++				if (model.api === "anthropic-messages") observe[Symbol.for("dsh-go.unverifiedAnthropicFrame")] = (title, data) => {
++					if (!empty.clean) return;
++					if (title === "ping") {
++						try {
++							const ping = JSON.parse(data);
++							if (ping?.type === "ping" && Object.keys(ping).length === 1) return;
++						} catch {}
++					}
++					empty.clean = false;
++				};
  				const iterator = toStreamChunks(snapshot.models.streamSimple(model, context, {
 -					onProviderStreamEvent: event => observedPiUsage(event, usageEvidence),
-+					onProviderStreamEvent: event => {
-+						observedPiUsage(event, usageEvidence);
-+						observeEmptyStop(event, empty, model.api);
-+					},
++					onProviderStreamEvent: observe,
  					...auxiliary === void 0 ? {} : { fetch: (input, init) => companionScreenFetch(auxiliary, input, init) },
  					...profileOptions(profile, reasoning, apiKey),
  					...options.temperature === void 0 ? {} : { temperature: options.temperature },
-@@ -2181,7 +2255,7 @@
+@@ -2181,7 +2266,7 @@
  					...options.sessionId === void 0 ? {} : { sessionId: String(options.sessionId) },
  					signal: watchdog.signal,
  					headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders)
@@ -120,3 +131,37 @@
  				let exhausted = false;
  				try {
  					while (true) {
+--- a/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
++++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
+@@ -344,7 +344,7 @@
+         reader.releaseLock();
+     }
+ }
+-async function* iterateAnthropicEvents(response, signal) {
++async function* iterateAnthropicEvents(response, signal, unverifiedFrame) {
+     if (!response.body) {
+         throw new Error("Attempted to iterate over an Anthropic response with no body");
+     }
+@@ -355,10 +355,13 @@
+             throw new Error(sse.data);
+         }
+         if (!ANTHROPIC_MESSAGE_EVENTS.has(sse.event ?? "")) {
++            // A skipped frame can invalidate an empty-response receipt even though it produces no model event.
++            unverifiedFrame?.(sse.event, sse.data);
+             continue;
+         }
+         try {
+             const event = parseJsonWithRepair(sse.data);
++            if (event.type !== sse.event) unverifiedFrame?.();
+             if (event.type === "message_start") {
+                 sawMessageStart = true;
+             }
+@@ -479,7 +482,7 @@
+                 const open = openBlocks.get(anthropicIndex);
+                 return open === undefined ? undefined : { ...open, block: output.content[open.contentIndex] };
+             };
+-            for await (const event of iterateAnthropicEvents(response, options?.signal)) {
++            for await (const event of iterateAnthropicEvents(response, options?.signal, options?.onProviderStreamEvent?.[Symbol.for("dsh-go.unverifiedAnthropicFrame")])) {
+                 await options?.onProviderStreamEvent?.(event, model);
+                 if (event.type === "message_start") {
+                     output.responseId = event.message.id;
