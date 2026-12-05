@@ -136,9 +136,9 @@ extension CompanionNoticeStore on CompanionMemoryStore {
       '''
       SELECT n.*,${CompanionMemoryStore._initiativeSpendAt} AS at
       FROM memory_notice_spends n JOIN memory_initiative_spends s ON s.id=n.spend_id
-      WHERE s.state!='released' AND ${CompanionMemoryStore._initiativeSpendAt}>?
+      WHERE s.state!='released' AND ${CompanionMemoryStore._initiativeSpendAt}>?2
     ''',
-      [nowMs - 86400000],
+      [nowMs, nowMs - 86400000],
     );
     if (spent.length >= 6) return false;
     return !spent.any((row) => nowMs - (row['at'] as int) < 7200000 && row['person_id'] == personId);
