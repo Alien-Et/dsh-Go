@@ -7,7 +7,6 @@ import math
 import os
 from pathlib import Path
 import re
-import statistics
 import sys
 import tempfile
 import uuid
@@ -315,10 +314,14 @@ def verdict(run, case):
 
 def stats(values, unknown, na, excluded):
     ordered = sorted(values)
-    return {"known_runs": len(values), "unknown_runs": unknown, "not_applicable_runs": na, "excluded_runs": excluded,
-            "sum": sum(values) if values else None, "min": min(values) if values else None,
-            "median": statistics.median(values) if values else None,
-            "p95": ordered[math.ceil(len(values) * .95) - 1] if values else None}
+    count = len(ordered)
+    median = None
+    if count:
+        mid = count // 2
+        median = ordered[mid] if count % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+    return {"known_runs": count, "unknown_runs": unknown, "not_applicable_runs": na, "excluded_runs": excluded,
+            "sum": sum(values) if count else None, "min": ordered[0] if count else None,
+            "median": median, "p95": ordered[math.ceil(count * .95) - 1] if count else None}
 
 
 def coordinate_stats(rows):
