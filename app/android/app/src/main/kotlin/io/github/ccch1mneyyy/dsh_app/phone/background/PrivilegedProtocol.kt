@@ -19,7 +19,7 @@ object Proto {
     const val OP_REPLAY_NAVIGATION = "replayNavigation"
     const val NAVIGATION = "navigation"
     // A running service whose revision differs is refused at connect and replaced (see the starters).
-    const val REVISION = "dsh-vdisplay-11"
+    const val REVISION = "dsh-vdisplay-12"
 
     // request keys
     const val OP = "op"
@@ -181,6 +181,8 @@ object Proto {
     const val RELEASE_RECEIPT = "releaseReceipt"
     const val TASK_SCOPE_EMPTY = "taskScopeEmpty"
     const val OP_RELEASE = "release"
+    const val OP_HANDOFF_TO_MAIN = "handoffToMain"
+    const val HANDOFF_STATE = "handoffState"
     const val OP_DESTROY = "destroy"
     const val OP_COLLECT_SYSTEM_IME = "collectSystemIme"
     const val IME_PID = "imePid"
@@ -326,6 +328,8 @@ object Reasons {
         // l10n:keep privileged protocol
         "displayUnsupported" -> "此系统不支持所需的独立焦点虚拟屏，未改用主屏"
         // l10n:keep privileged protocol
+        // l10n:keep agent screen protocol
+        "taskScreenRetained" -> "后台屏已保留，尚未释放；用户可以在主屏接手。"
         "displayReleaseFailed" -> "未收到后台屏资源释放的完整回执"
         // l10n:keep privileged protocol
         "displayMissing" -> "本次任务还没有后台屏，请先启动目标应用"

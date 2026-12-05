@@ -115,6 +115,7 @@ class PrivilegedDisplayCore internal constructor(
     private var height = 0
     private val released = AtomicBoolean(false)
     private var strictOwner = hosted != null
+    private val handoff = OwnedTaskHandoff()
     private var targetSequence: SelfCheckTargetSequence? = hosted?.target?.let { SelfCheckTargetSequence(it.owner, it.run, it.c2) }
     private var targetSnapshot: TargetSnapshot? = null
     private var targetMain: SelfCheckMainSamples? = if (hosted?.target?.c2 == true) SelfCheckMainSamples(::readMainVector, ::readGlobalFocus) else null
@@ -134,17 +135,17 @@ class PrivilegedDisplayCore internal constructor(
     }
     private val rootTaskInfoType by lazy { Class.forName("android.app.ActivityTaskManager\$RootTaskInfo") }
 
-    private fun rootTaskInfos(displayId: Int): List<Any> {
+    private fun rootTaskInfos(displayId: Int, allowRemoved: Boolean = true): List<Any> {
         val result = try {
             rootTasksMethod.invoke(taskManager, displayId) as? List<*> ?: throw Fault("releaseQueryFailed")
         } catch (error: InvocationTargetException) {
             // A virtual display ATMS has already forgotten is an empty task scope, not a failed
             // query. The default display must stay readable, and permission/transport failures
             // keep their stable releaseQueryFailed code.
-            if (displayId != Display.DEFAULT_DISPLAY && error.cause is IllegalArgumentException) return emptyList()
+            if (allowRemoved && displayId != Display.DEFAULT_DISPLAY && error.cause is IllegalArgumentException) return emptyList()
             throw Fault("releaseQueryFailed")
         } catch (_: IllegalArgumentException) {
-            if (displayId != Display.DEFAULT_DISPLAY) return emptyList()
+            if (allowRemoved && displayId != Display.DEFAULT_DISPLAY) return emptyList()
             throw Fault("releaseQueryFailed")
         }
         if (result.any { !rootTaskInfoType.isInstance(it) }) throw Fault("releaseQueryFailed")
@@ -336,6 +337,12 @@ class PrivilegedDisplayCore internal constructor(
                 if (owner == ownerId) releaseAll()
                 response.putBoolean("released", true)
             }
+            return
+        }
+        if (op == Proto.OP_HANDOFF_TO_MAIN) {
+            if (hosted == null || hosted.maintenance || owner != ownerId ||
+                request.keySet() != setOf(Proto.OP, Proto.OWNER)) throw Fault("invalidArguments")
+            handoffToMain(response)
             return
         }
         requireTreeReady()
@@ -540,6 +547,58 @@ class PrivilegedDisplayCore internal constructor(
             SelfCheckTargetRequest.Step.CAPTURE, SelfCheckTargetRequest.Step.CONTINUITY -> targetFrame(parsed.run, sequence.framePhase, response)
         }
         sequence.complete(parsed.step)
+    }
+
+    private fun handoffToMain(response: Bundle) {
+        val source = display?.display
+        val result = if (source == null || source.displayId <= Display.DEFAULT_DISPLAY || !source.isValid ||
+            displayApiReleased || Build.VERSION.SDK_INT < 34 || isKeyguardLocked())
+            handoff.unavailable()
+        else handoff.transfer(
+            current = { handoffRoot(source.displayId) },
+            move = { task ->
+                try {
+                    Class.forName("android.app.IActivityTaskManager")
+                        .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                        .invoke(taskManager, task.id, Display.DEFAULT_DISPLAY)
+                    true
+                } catch (e: InvocationTargetException) {
+                    if (e.cause is SecurityException) false else throw e
+                } catch (_: ReflectiveOperationException) { false }
+                catch (_: SecurityException) { false }
+            },
+            onMain = { task ->
+                val match = rootTaskInfos(Display.DEFAULT_DISPLAY, allowRemoved = false).singleOrNull { row ->
+                    rootTaskInfoType.getField("displayId").getInt(row) == Display.DEFAULT_DISPLAY &&
+                        rootTaskInfoType.getField("taskId").getInt(row) == task.id &&
+                        rootTaskInfoType.getField("userId").getInt(row) == task.user &&
+                        rootTaskInfoType.getField("token").get(row) == task.token
+                }
+                if (match == null) null else {
+                    val focused = runCatching { readGlobalFocus() }.getOrNull()
+                    val pkg = (rootTaskInfoType.getField("topActivity").get(match) as? ComponentName)?.packageName
+                    val onTop = focused?.display == Display.DEFAULT_DISPLAY && focused.task == task.id &&
+                        rootTaskInfoType.getField("isVisible").getBoolean(match) &&
+                        rootTaskInfoType.getField("isFocused").getBoolean(match)
+                    BackgroundTaskHandoff(HandoffMoveState.MOVED, pkg?.takeIf { onTop && it == task.packageName })
+                }
+            })
+        response.putString(Proto.HANDOFF_STATE, result.state.wire)
+        result.packageName?.let { response.putString(Proto.FG_PKG, it) }
+    }
+
+    private fun handoffRoot(id: Int): OwnedTaskHandoff.Root? {
+        val rows = rootTaskInfos(id, allowRemoved = false)
+        val row = rows.singleOrNull { rootTaskInfoType.getField("isFocused").getBoolean(it) } ?: return null
+        if (rootTaskInfoType.getField("displayId").getInt(row) != id ||
+            !rootTaskInfoType.getField("isVisible").getBoolean(row)) return null
+        val task = rootTaskInfoType.getField("taskId").getInt(row)
+        val user = rootTaskInfoType.getField("userId").getInt(row)
+        val pkg = (rootTaskInfoType.getField("topActivity").get(row) as? ComponentName)?.packageName
+        if (task < 0 || user < 0 || pkg == null || !PACKAGE.matches(pkg)) return null
+        // WindowContainerToken equality uses the actual Binder identity, including across queries.
+        val token = rootTaskInfoType.getField("token").get(row) ?: return null
+        return OwnedTaskHandoff.Root(task, user, pkg, token)
     }
 
     private fun readMainVector(): List<SelfCheckMainSamples.Task>? {
@@ -998,6 +1057,15 @@ class PrivilegedDisplayCore internal constructor(
             val displayId = releasingDisplayId ?: throw Fault("releaseUnconfirmed")
             if (!displayApiReleased) {
                 val original = display ?: throw Fault("releaseUnconfirmed")
+                // The two-argument platform move is always ON_TOP. Ordinary teardown keeps a
+                // nonempty/unreadable task display owned, so releasing cannot steal focus or lose work.
+                if (!probeDisplay && !selfCheckOwner && targetSequence == null) {
+                    val empty = runCatching {
+                        original.display.isValid && original.display.displayId == displayId &&
+                            displayId > Display.DEFAULT_DISPLAY && rootTaskInfos(displayId, allowRemoved = false).isEmpty()
+                    }.getOrDefault(false)
+                    if (!empty) throw Fault("taskScreenRetained")
+                }
                 original.release()
                 displayApiReleased = true
             }

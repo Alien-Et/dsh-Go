@@ -1019,7 +1019,30 @@ class BackgroundDisplay internal constructor(
 
     override fun foregroundPackage(): String? = currentTarget?.packageName
 
-    /** False: the screen may still exist on [peer]; the caller then disconnects that channel. */
+    /** Explicit human handoff. Only the originally pinned owner/peer may answer after sealing. */
+    internal fun handoffToMain(): BackgroundTaskHandoff {
+        var result = BackgroundTaskHandoff(HandoffMoveState.NOT_MOVED, reason = "displayUnavailable")
+        try {
+            // Shares the ordered teardown lane after closing business admission. Returning false
+            // keeps the peer and capacity pinned until a separate physical RELEASE is confirmed.
+            resourceIo.release { peer ->
+                result = BackgroundTaskHandoff(HandoffMoveState.UNCONFIRMED, reason = "handoffUnconfirmed")
+                val reply = OwnerScopeProtocol.execute(peer, ownerToken, Bundle().apply {
+                    putString(Proto.OP, Proto.OP_HANDOFF_TO_MAIN)
+                    putString(Proto.OWNER, ownerToken)
+                })
+                if (reply.get(Proto.OK) == true) {
+                    val state = HandoffMoveState.entries.find { it.wire == reply.get(Proto.HANDOFF_STATE) }
+                    if (state != null) result = BackgroundTaskHandoff(state,
+                        reply.getString(Proto.FG_PKG)?.takeIf { state == HandoffMoveState.MOVED && it.isNotBlank() })
+                }
+                false
+            }
+        } catch (_: Exception) { /* Preserve uncertainty after a transport write. */ }
+        return result
+    }
+
+    /** False means that this owner's screen has not been confirmed released. */
     fun release(): Boolean {
         val acknowledged = try {
             resourceIo.release { pinned -> OwnerScopeProtocol.release(pinned, ownerToken) }
