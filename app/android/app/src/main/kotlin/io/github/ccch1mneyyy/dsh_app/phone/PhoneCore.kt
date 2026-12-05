@@ -96,7 +96,7 @@ class PhoneCore(
     /** The screen of the last screen-based call, for `handoff`. */
     @Volatile private var lastScreen: PhoneScreen = PhoneScreen.MAIN
     private val handoffLock = Any()
-    private class HandoffWait(val owner: PhoneTasks.Owner, var userTookOver: Boolean = false)
+    private class HandoffWait(val owner: PhoneTasks.Owner, val takeover: HandoffTakeover?, var userTookOver: Boolean = false)
     private var handoffWait: HandoffWait? = null
 
     internal fun mayTakeOver(owner: PhoneTasks.Owner): Boolean =
@@ -104,17 +104,18 @@ class PhoneCore(
 
     /** A click while the card is open joins its existing MAIN lease. A concurrent Continue
      * cannot take its main-screen observation until this transfer has returned. */
-    internal fun duringHandoff(owner: PhoneTasks.Owner, transfer: () -> Boolean): Boolean = synchronized(handoffLock) {
+    internal fun duringHandoff(owner: PhoneTasks.Owner, takeover: HandoffTakeover? = null, transfer: () -> Boolean): Boolean = synchronized(handoffLock) {
         val waiting = handoffWait ?: return false
+        if (takeover != null && waiting.takeover !== takeover) return false
         if (waiting.owner.taskId != owner.taskId || waiting.owner.lifecycle != owner.lifecycle || !tasks.isCurrent(owner)) return false
         if (transfer()) waiting.userTookOver = true
         true
     }
 
-    private fun awaitHandoff(owner: PhoneTasks.Owner, ask: () -> HandoffResult): Pair<HandoffResult, Boolean> {
-        val wait = HandoffWait(owner)
+    private fun awaitHandoff(owner: PhoneTasks.Owner, background: Boolean, ask: (HandoffTakeover?) -> HandoffResult): Pair<HandoffResult, Boolean> {
+        val wait = HandoffWait(owner, if (background) HandoffTakeover(owner) else null)
         synchronized(handoffLock) { handoffWait = wait }
-        val result = try { ask() } finally {
+        val result = try { ask(wait.takeover) } finally {
             synchronized(handoffLock) { if (handoffWait === wait) handoffWait = null }
         }
         return result to wait.userTookOver
@@ -1937,11 +1938,12 @@ class PhoneCore(
             val gate = env.gate() ?: return Out(r.message + "\n" + unavailable,
                 error = true, app = r.appLabel, summary = summary, decision = "review-unavailable")
             val result = try {
-                val note = env.beforeHandoff(lastScreen, owner)
+                val screen = lastScreen
+                val note = env.beforeHandoff(screen, owner)
                 if (!current(owner)) return stoppedAfterSystem(r, summary)
                 val reason = r.message + "\n" + (note?.let { "$it\n" } ?: "") + ui.get("phone_system_review_notice",
                     "请先核对原操作是否已完成；如未完成，请自行完成后点「继续」。DSH 不会再次发送原请求。") // l10n:keep test default
-                scope.userWait { awaitHandoff(owner) { gate.handoff(reason, HANDOFF_MS, null, owner) } }
+                scope.userWait { awaitHandoff(owner, screen == PhoneScreen.BACKGROUND) { gate.handoff(reason, HANDOFF_MS, null, owner, it) } }
                     .let { (choice, moved) -> userTookOver = moved; choice }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
@@ -3077,10 +3079,13 @@ class PhoneCore(
             refusal = null
         }) return stoppedOut("handoff")
         skillTrace.handoffRequested(owner)
-        val note = if (userTakeover != null) userTakeover() else env.beforeHandoff(lastScreen, owner)
+        val screen = lastScreen
+        val note = if (userTakeover != null) userTakeover() else env.beforeHandoff(screen, owner)
         if (!tasks.isCurrent(owner)) return stoppedOut("handoff")
         val prompt = note?.let { "$it\n$reason" } ?: reason
-        val (result, joined) = scope.userWait { awaitHandoff(owner) { gate.handoff(prompt, HANDOFF_MS, cause, owner) } }
+        val (result, joined) = scope.userWait {
+            awaitHandoff(owner, userTakeover == null && screen == PhoneScreen.BACKGROUND) { gate.handoff(prompt, HANDOFF_MS, cause, owner, it) }
+        }
         val explicit = userTakeover != null || joined
         if (!tasks.isCurrent(owner) || Thread.currentThread().isInterrupted) return stoppedOut("handoff")
         if (explicit && result != HandoffResult.CONTINUE && result != HandoffResult.STOP)
