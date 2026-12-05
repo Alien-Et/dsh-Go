@@ -109,12 +109,13 @@ def validate(events, cases):
         require(isinstance(kind, str) and kind in FIELDS, "unknown_event_kind")
         require(set(event) == COMMON | FIELDS[kind], "invalid_event_fields")
         require(type(event["v"]) is int and event["v"] == 1, "invalid_version")
-        require(opaque_id(event["run_id"]) and integer(event["seq"]), "invalid_identity")
+        key = event["run_id"]
+        run = runs.get(key) if isinstance(key, str) else None
+        require((run is not None or opaque_id(key)) and integer(event["seq"]), "invalid_identity")
         at = event["at_ms"]
         require(at is None or integer(at), "invalid_time")
-        key = event["run_id"]
         if kind == "start":
-            require(key not in runs and event["seq"] == 0, "duplicate_or_invalid_start")
+            require(run is None and event["seq"] == 0, "duplicate_or_invalid_start")
             require(isinstance(event["case_id"], str) and event["case_id"] in cases, "unknown_case")
             require(event["mode"] in ("simulated", "device"), "invalid_mode")
             require(isinstance(event["build_sha"], str) and re.fullmatch(r"[a-f0-9]{40}", event["build_sha"]), "invalid_build")
@@ -123,8 +124,7 @@ def validate(events, cases):
             require(event["backend"] in ("accessibility", "shizuku", "adb", "root", "sui") and event["screen"] in ("main", "background"), "invalid_backend")
             runs[key] = {"start": event, "checks": {}, "metrics": {}, "coordinates": [], "end": None, "seq": 0, "last_at": at}
             continue
-        require(key in runs, "missing_start")
-        run = runs[key]
+        require(run is not None, "missing_start")
         require(run["end"] is None and event["seq"] == run["seq"] + 1, "invalid_event_order")
         require(at is None or run["last_at"] is None or at >= run["last_at"], "time_went_backwards")
         case = cases[run["start"]["case_id"]]
