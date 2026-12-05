@@ -4472,6 +4472,7 @@ final _hanCharacter = RegExp(r'\p{Script=Han}', unicode: true);
 final _asciiWord = RegExp(r'[a-z0-9_]');
 final _decimalDigit = RegExp(r'\p{Nd}', unicode: true);
 final _endsInDecimalDigit = RegExp(r'\p{Nd}$', unicode: true);
+final _endsInDecimalPoint = RegExp(r'(?:\.|\p{Nd}[．٫])$', unicode: true);
 
 bool _anchorWord(String word) =>
     _wordCharacter.hasMatch(word) && (!_hanCharacter.hasMatch(word) || word.runes.length >= 2);
@@ -4480,11 +4481,12 @@ bool _anchorWord(String word) =>
 bool _continuesNumber(String word, String text, int end) =>
     _endsInDecimalDigit.hasMatch(word) &&
     end + 1 < text.length &&
-    text[end] == '.' &&
+    const {'.', '．', '٫'}.contains(text[end]) &&
     _decimalDigit.matchAsPrefix(text, end + 1) != null;
 
 bool _atAnchorBoundary(String text, String word, int start, int end, {required bool terminalPunctuation}) {
-  final decimal = (terminalPunctuation && word.endsWith('.') && end < text.length && _decimalDigit.matchAsPrefix(text, end) != null) ||
+  final decimal = (terminalPunctuation && end < text.length && _endsInDecimalPoint.hasMatch(word) &&
+          _decimalDigit.matchAsPrefix(text, end) != null) ||
       _continuesNumber(word, text, end);
   return !decimal &&
       (!_asciiWord.hasMatch(word[0]) || start == 0 || !_asciiWord.hasMatch(text[start - 1])) &&
