@@ -1014,7 +1014,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     final id = _createId();
     final write = _agentPrepareEntry(turn, id, null, {...input, 'collection': collection}, const {}, const {});
     if (turn['origin_kind'] == 'extract' && inputDigest != null &&
-        (_appliedScreenExtraction(turn, write, input, inputDigest) || _appliedOrdinaryExtraction(turn, write, input))) {
+        (_appliedScreenExtraction(turn, write, input, inputDigest) || _appliedOrdinaryExtraction(turn, write, input, inputDigest))) {
       // The original receipt committed with the card. Do not grant an old
       // target or mark the source done: the turn may still discover other facts.
       return (changed: <String>{}, target: null);
@@ -1102,10 +1102,10 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         _sameScreenCreation(receipt['target_id'] as String, write));
   }
 
-  bool _appliedOrdinaryExtraction(Row turn, _AgentEntryWrite write, MemoryRow input) {
+  bool _appliedOrdinaryExtraction(Row turn, _AgentEntryWrite write, MemoryRow input, String inputDigest) {
     if (turn['character_id'] != null || write.collection != 'about_you' || write.references.isNotEmpty ||
         write.proofSources.length != 1 ||
-        input.keys.any((key) => !const {'collection', 'kind', 'source', 'sources', 'text'}.contains(key))) {
+        input.keys.any((key) => !const {'collection', 'kind', 'keywords', 'source', 'sources', 'text'}.contains(key))) {
       return false;
     }
     final source = write.proofSources.single;
@@ -1119,11 +1119,14 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     final event = _agentRevisions(claim['event_sequences'] as String)[id];
     if (event == null || event != source['event_seq']) return false;
     // Compare what was created even if the owner has since pinned or edited it.
-    final digests = <String>[];
+    final digests = [inputDigest];
     for (final proof in [{'source': id}, {'sources': [id]}]) {
       for (final collection in [null, 'about_you']) {
-        for (final kind in [if (write.kind == 'fact') null, write.kind]) {
-          final spelling = {...proof, 'text': write.text, 'collection': ?collection, 'kind': ?kind};
+        for (final kind in [
+          if (write.kind == 'fact') ...[const <String, Object?>{}, {'kind': null}],
+          {'kind': write.kind},
+        ]) {
+          final spelling = {...proof, ...kind, 'text': write.text, 'collection': ?collection, 'keywords': ?input['keywords']};
           digests.add(sha256.convert(utf8.encode(_canonicalJson(spelling))).toString());
         }
       }
