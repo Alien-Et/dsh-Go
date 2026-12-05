@@ -852,6 +852,25 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
         }
     }
 
+    fun testActionDisplayReceiptCannotBeDiscardedByANeverCreatedRelease() {
+        val f = Fixture()
+        // Initial replies omit displayId. The first physical ID arrives on the action reply.
+        f.ready()
+        f.respond = { request -> f.ack(request).apply {
+            if (request.getString(Proto.OP) == Proto.OP_KEY) putInt(Proto.DISPLAY_ID, 42)
+        } }
+        f.display.perform(PhoneAction.Key(f.screenId, PhoneAction.GlobalKey.BACK))
+        assertEquals(listOf(Proto.OP_KEY), f.operations())
+        f.respond = { request -> f.ack(request).apply {
+            remove("released")
+            remove(Proto.TASK_SCOPE_EMPTY)
+            putBoolean("neverCreated", true)
+        } }
+        assertFalse(f.display.release())
+        f.respond = f::ack
+        assertTrue(f.display.release())
+        assertEquals(listOf(Proto.OP_KEY, Proto.OP_RELEASE, Proto.OP_RELEASE), f.operations())
+    }
     fun testAnInitialRefusalWithAPositiveDisplayIdKeepsTheOriginalCleanupObligation() {
         val f = Fixture()
         f.respond = { request -> f.ack(request).apply {

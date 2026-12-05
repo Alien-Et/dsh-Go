@@ -814,7 +814,7 @@ class BackgroundDisplay internal constructor(
                         if (action is PhoneAction.Type) admittedRequest.putBoolean(Proto.REQUIRE_SEARCH_SUBMIT,
                             action.requiresSearchSubmit?.invoke() == true)
                     }
-                    OwnerScopeProtocol.response(ownerToken, reply)
+                    recordDisplay(OwnerScopeProtocol.response(ownerToken, reply))
                 }
             } catch (error: Exception) { clearSnapshot(); throw error }
                 ?: return ActionResult(false, PhoneTasks.STOPPED_MESSAGE)
