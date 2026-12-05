@@ -456,6 +456,8 @@ class PhoneTaskSessions(
             // Replay already froze an existing ready driver before acquiring its leases.
             // The ordinary path may bootstrap; replay must never restore/connect/open here.
             if (PhoneScreen.BACKGROUND in call.screens && replay == null) {
+                if (synchronized(lock) { needsBackgroundSlot(task, call.screens) && hasParkedScreen(task) })
+                    return refusalOutput(PARKED_MESSAGE, admission)
                 prepareBackground(task, owner)?.let { return refusalOutput(it, admission) }
                 if (remainingMs(admission) <= 0) return deadlineOutput(admission)
             }
@@ -807,19 +809,22 @@ class PhoneTaskSessions(
     }
 
     private fun releasePhysical(task: Task, taskId: Long, tryPark: Boolean = false) {
-        val sealed = tryPark && parkScreen?.invoke(taskId) == true
-        val retained = synchronized(lock) {
-            val session = task.sessionId
-            val run = task.runId
-            if (sealed && session != null && run != null && task in backgroundHolders &&
-                registered(task) && task.parkEpoch == epoch && !task.sessionClosed &&
-                parked.values.none { it.launch == callerLaunch && it.domain === task.companionDomain && it.session == session }) {
-                val last = lastAdmitted[session]?.runId ?: run
-                parked[taskId] = Parked(callerLaunch, task.companionDomain, session, taskId, last, clock())
-                backgroundHolders.remove(task)
-                true
-            } else false
-        }
+        val session = task.sessionId
+        val run = task.runId
+        fun eligible() = task in backgroundHolders && registered(task) && task.parkEpoch == epoch &&
+            !task.sessionClosed && !hasParkedScreen(task)
+        val retained = if (tryPark && session != null && run != null && parkScreen != null &&
+            synchronized(lock) { eligible() } && parkScreen.invoke(taskId)) {
+            synchronized(lock) {
+                // A real delete, stop or retirement may have arrived while the original resource was sealing.
+                if (!eligible()) false else {
+                    val last = lastAdmitted[session]?.takeIf { it.companionDomain === task.companionDomain }?.runId ?: run
+                    parked[taskId] = Parked(callerLaunch, task.companionDomain, session, taskId, last, clock())
+                    backgroundHolders.remove(task)
+                    true
+                }
+            }
+        } else false
         if (!retained) settleResources(taskId) // Original owner only; may block in platform IPC.
         val retiredWorker = synchronized(lock) {
             task.resourcesReleased = true
