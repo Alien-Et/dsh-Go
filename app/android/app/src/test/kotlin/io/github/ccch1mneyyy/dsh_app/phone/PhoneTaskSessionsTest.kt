@@ -953,6 +953,30 @@ class PhoneTaskSessionsTest {
         assertFalse(legacy.isActive)
     }
 
+    @Test fun removingAReservedSessionBeforeBeginLeavesSelfCheckAvailable() {
+        lateinit var closing: PhoneTaskSessions
+        lateinit var task: PhoneTaskSessions.Task
+        var removeAtNextDeadline = false
+        closing = PhoneTaskSessions({
+            if (removeAtNextDeadline && task.running) {
+                removeAtNextDeadline = false
+                assertNull(task.tasks.activeOwner())
+                assertTrue(closing.sessionRemoved(0, "chat"))
+            }
+            time.get()
+        }, ids::incrementAndGet, { tasks, _ -> PhoneCore(env, tasks, ActionLog(), worker) }, legacy, legacyCore)
+        val admission = closing.admit(PhoneCaller("chat", "run", "call", 1))
+        task = checkNotNull(admission.task)
+        val before = ids.get()
+        removeAtNextDeadline = true
+        assertTrue(closing.run(admission, PhoneToolCatalog.APPS, emptyMap()).isError)
+        assertFalse(removeAtNextDeadline)
+        assertNull(task.tasks.activeOwner())
+        assertEquals(before, ids.get())
+        val lease = checkNotNull(closing.tryReserveSelfCheck())
+        assertTrue(closing.releaseSelfCheck(lease))
+    }
+
     @Test fun oldInactiveNoticeCannotCancelAnAlreadyReservedSuccessorBeforeBegin() {
         assertFalse(invoke(null).isError)
         val record = sessions.all().single { it.sessionId == null }

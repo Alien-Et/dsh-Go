@@ -939,7 +939,7 @@ class PhoneTaskSessions(
             current.forEach { it.sessionClosed = true }
             current to parked.values.filter { it.launch == launch && it.domain == null && it.session == session }
         }
-        tasks.forEach { task -> task.tasks.activeOwner()?.let { stop(task, it, PhoneTasks.STOPPED_MESSAGE) } }
+        tasks.forEach { task -> task.tasks.closeAdmissions()?.let { stop(task, it, PhoneTasks.STOPPED_MESSAGE) } }
         screens.forEach(::releaseParked)
         return true
     }
