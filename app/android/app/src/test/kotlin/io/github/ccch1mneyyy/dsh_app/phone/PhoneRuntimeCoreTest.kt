@@ -1585,6 +1585,57 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun lockedNumberedPasswordDoesNotOfferAnAppGrant() {
+        for (screen in PhoneScreen.entries) for (unlocked in listOf(false, true))
+            for (action in listOf("tap", "type")) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                driver.nodes = listOf(input(secret = true, hint = "Field"))
+                f.policies = f.policies.copy(unlocks = PhoneUnlocks(secretFields = unlocked))
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND)))
+                val frame = checkNotNull(driver.latest)
+                val field = frame.formatted.elements.single { it.password }
+                val step = mutableMapOf<String, Any?>("do" to action,
+                    "on" to mapOf("screen" to frame.snapshot.id, "id" to field.id))
+                if (action == "type") step["text"] = "sample"
+                val result = f.runOn(screen, step)
+                assertEquals(if (unlocked) "done" else "sensitive", result["outcome"])
+                assertEquals(if (unlocked) listOf(setOf("sample.app")) else emptyList(), f.prompts.map { it.appPackages })
+                assertEquals(unlocked, f.tasks.isApproved("sample.app"))
+                assertEquals(if (unlocked) 1 else 0, f.actions.size)
+            }
+    }
+
+    @Test fun ordinaryNumberedStepStillListsItsAppAlongsideALockedPassword() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(button("继续"), input(secret = true, hint = "Field"))
+            f.core.call(PhoneToolCatalog.SCREEN, emptyMap())
+            val frame = checkNotNull(f.main.latest)
+            fun tapId(id: Int) = mapOf("do" to "tap", "on" to mapOf("screen" to frame.snapshot.id, "id" to id))
+            val ordinary = frame.formatted.elements.single { it.label == "继续" }
+            val locked = frame.formatted.elements.single { it.password }
+            val result = f.run(tapId(ordinary.id), tapId(locked.id))
+            assertEquals("sensitive", result["outcome"])
+            assertEquals(listOf(setOf("sample.app")), f.prompts.map { it.appPackages })
+            assertEquals(1, f.actions.size)
+        }
+    }
+
+    @Test fun aChangedNumberedPasswordTargetUsesItsActualFirstWriteCard() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(input(secret = true, hint = "Field"))
+            f.core.call(PhoneToolCatalog.SCREEN, emptyMap())
+            val frame = checkNotNull(f.main.latest)
+            val field = frame.formatted.elements.single { it.password }
+            f.main.resolvedTarget = { it.copy(isPassword = false, isSecretField = false, label = "Field") }
+            val result = f.run(mapOf("do" to "tap", "on" to mapOf("screen" to frame.snapshot.id, "id" to field.id)))
+            assertEquals("done", result["outcome"])
+            assertTrue(f.prompts.single().firstInApp)
+            assertEquals("sample.app", f.prompts.single().packageName)
+            assertFalse(f.tasks.isApproved("sample.app"))
+            assertEquals(1, f.actions.size)
+        }
+    }
+
     @Test fun numberedPlanTargetsUseTheirActualReferencePackageBeforeReadingAgain() {
         Fixture().use { f ->
             f.core.call(PhoneToolCatalog.SCREEN, emptyMap())
