@@ -30,9 +30,7 @@ class PhonePrompts(
 
     fun attachActivity(owner: Any, next: Activity?) {
         if (next == null && activityOwner !== owner) return
-        if (activity !== next && arbiter.current()?.let { it.presentationSurfaceIsApp() } == true) {
-            arbiter.current()?.stop("stale")
-        }
+        if (activity !== next) display?.first?.activityDetached()
         activityOwner = if (next == null) null else owner
         activity = next
     }
@@ -251,10 +249,6 @@ class PhonePrompts(
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
-
-    private fun PromptTicket.presentationSurfaceIsApp(): Boolean = display?.let { (t, _) ->
-        t === this && finalPresentationSurface() == PromptSurface.APP
-    } == true
 
     companion object {
         private const val ACTION_OPEN = "io.github.ccch1mneyyy.dsh_app.phone.OPEN_PROMPT"

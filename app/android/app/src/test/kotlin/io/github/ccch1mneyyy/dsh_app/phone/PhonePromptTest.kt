@@ -256,6 +256,38 @@ class PhonePromptTest {
         var late = 0; t.onFinished { late++ }; assertEquals(1, late)
     }
 
+    @Test fun activityDetachRetiresOnlyTheStillShownAppDialog() {
+        val first = begin("first")
+        val overlay = shown(first)
+        first.activityDetached()
+        assertTrue(overlay.live)
+        val pendingApp = first.attempt(PromptSurface.APP)!!
+        first.activityDetached()
+        assertTrue(pendingApp.markShown())
+        first.activityDetached()
+        assertEquals(PromptResult(PromptOutcome.STOPPED, PromptSurface.APP, "stale"), first.finalResult())
+
+        val second = begin("second")
+        val notice = shown(second, PromptSurface.NOTIFICATION)
+        first.activityDetached()
+        second.activityDetached()
+        assertTrue(notice.live)
+    }
+
+    @Test fun expiredDialogDetachKeepsItsTimeoutAndLeavesTheNextTicketAlone() {
+        val old = begin("old")
+        shown(old, PromptSurface.APP)
+        now = old.deadline
+        val next = begin("new")
+        val dialog = shown(next, PromptSurface.APP)
+        old.activityDetached()
+        assertEquals(PromptResult(PromptOutcome.TIMEOUT, PromptSurface.APP), old.finalResult())
+        assertTrue(dialog.live)
+        now = next.deadline
+        next.activityDetached()
+        assertEquals(PromptResult(PromptOutcome.TIMEOUT, PromptSurface.APP), next.finalResult())
+    }
+
     @Test fun exactPluginOwnerDetachDoesNotCancelAnotherOwner() {
         val t = begin(); arbiter.cancelOwner(Any()); assertTrue(t.live)
         arbiter.cancelOwner(source); assertFalse(t.live)
