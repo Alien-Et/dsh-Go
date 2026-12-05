@@ -1583,6 +1583,22 @@ class PhoneChannel {
 
   Future<bool> stopTask({int? taskId}) => _bool('stopTask', taskId == null ? null : {'taskId': taskId});
 
+  Future<Map<String, Object?>?> parkedBackgroundDisplay(int taskId) async {
+    try {
+      return await _methods.invokeMapMethod<String, Object?>('parkedBackgroundDisplay', {'taskId': taskId});
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<bool> localTurnStarted(int launch, String sessionId) =>
+      _bool('localTurnStarted', {'launch': launch, 'sessionId': sessionId});
+
+  Future<bool> localSessionRemoved(int launch, String sessionId) =>
+      _bool('localSessionRemoved', {'launch': launch, 'sessionId': sessionId});
+
   Future<bool> retryTaskCleanup(int taskId) => _bool('retryTaskCleanup', {'taskId': taskId});
 
   Future<bool> acknowledgeTaskInterruption(String batchToken) =>

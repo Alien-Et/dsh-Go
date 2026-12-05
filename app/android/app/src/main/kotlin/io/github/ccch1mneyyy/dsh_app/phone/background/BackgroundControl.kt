@@ -748,6 +748,10 @@ class BackgroundControl private constructor(context: Context) {
         if (changed) onPreviewChanged()
     }
 
+    internal fun parkSealedTask(taskId: Long): Boolean = synchronized(this) {
+        taskResource.cleanupCandidates().singleOrNull { it.owner.taskId == taskId }?.driver?.parkSealed() == true
+    }
+
     /**
      * Seal the whole batch before releasing any member. Every record leaves its slot: a release
      * that is not confirmed disconnects that channel instead of keeping the slot (and the switch,
