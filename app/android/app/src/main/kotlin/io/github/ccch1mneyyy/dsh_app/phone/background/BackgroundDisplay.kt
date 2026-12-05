@@ -36,8 +36,6 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeStop
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWait
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.DispatchTargetAdmission
 
-internal typealias BackgroundHandoffChoice = OwnedTaskHandoff.Choice
-
 /**
  * BACKGROUND [PhoneDriver] (screen ids `b<n>`): reads and drives the trusted virtual display
  * through its original privileged channel. [BackgroundControl] seals this driver on cleanup
@@ -1103,18 +1101,9 @@ class BackgroundDisplay internal constructor(
     internal fun handoffChoices(allowed: () -> Boolean): List<BackgroundHandoffChoice>? {
         val reply = parkedHandoffRequest(Proto.OP_LIST_HANDOFF_TASKS, null, allowed) ?: return null
         if (!allowed()) return null
-        val tokens = reply.get(Proto.HANDOFF_TOKENS) as? Array<*> ?: return null
-        val packages = reply.get(Proto.HANDOFF_PACKAGES) as? Array<*> ?: return null
-        val ids = reply.get(Proto.HANDOFF_TASK_IDS) as? IntArray ?: return null
-        if (!tokens.isArrayOf<String>() || !packages.isArrayOf<String>() || tokens.size > OwnedTaskHandoff.MAX_ROOTS || tokens.size != packages.size || tokens.size != ids.size ||
-            tokens.toSet().size != tokens.size || ids.toSet().size != ids.size) return null
-        return tokens.indices.map { i ->
-            // An IPC String[] can contain nulls despite its Kotlin platform type.
-            val token = tokens[i] as? String ?: return null
-            val pkg = packages[i] as? String ?: return null
-            if (!OwnedTaskHandoff.validToken(token) || !HANDOFF_PACKAGE.matches(pkg) || ids[i] < 0) return null
-            BackgroundHandoffChoice(token = token, taskId = ids[i], packageName = pkg)
-        }
+        return BackgroundHandoffReply.choices(
+            reply.get(Proto.HANDOFF_TOKENS), reply.get(Proto.HANDOFF_PACKAGES), reply.get(Proto.HANDOFF_TASK_IDS),
+        )
     }
 
     internal fun handoffChoice(choice: String, allowed: () -> Boolean): BackgroundTaskHandoff {
@@ -1122,14 +1111,10 @@ class BackgroundDisplay internal constructor(
         // Even a locally refused readback might follow an earlier unanswered write for this token.
         val unknown = BackgroundTaskHandoff(HandoffMoveState.UNCONFIRMED)
         val reply = parkedHandoffRequest(Proto.OP_HANDOFF_TASK, choice, allowed) ?: return unknown
-        if (reply.get(Proto.HANDOFF_TOKEN) != choice) return unknown
-        val state = HandoffMoveState.entries.find { it.wire == reply.get(Proto.HANDOFF_STATE) } ?: return unknown
-        val pkg = if (reply.containsKey(Proto.FG_PKG)) {
-            val value = reply.get(Proto.FG_PKG) as? String ?: return unknown
-            if (state != HandoffMoveState.MOVED || !HANDOFF_PACKAGE.matches(value)) return unknown
-            value
-        } else null
-        return BackgroundTaskHandoff(state, pkg)
+        return BackgroundHandoffReply.selected(
+            choice, reply.get(Proto.HANDOFF_TOKEN), reply.get(Proto.HANDOFF_STATE),
+            reply.containsKey(Proto.FG_PKG), reply.get(Proto.FG_PKG),
+        )
     }
 
     @Volatile private var handoffPreviouslySent = false
@@ -1648,7 +1633,6 @@ class BackgroundDisplay internal constructor(
         }
     }
     companion object {
-        private val HANDOFF_PACKAGE = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+")
         // l10n:keep agent coordinate protocol
         private const val COORDINATE_UNKNOWN = "后台坐标请求未获得可信回执，可能已产生作用。请用 screen(background:true) 核对后台屏，不要直接重试。"
     }
