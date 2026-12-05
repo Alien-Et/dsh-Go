@@ -64,6 +64,45 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
         }
     }
 
+    fun testOptionalMissingRowPreservesAnotherBoundRowOnlyAfterAReadableSameAppRefusal() {
+        for (scenario in listOf("same", "otherProfile", "otherSourceDenied", "hidden", "noFrame", "attempted", "required")) {
+            val f = Fixture()
+            try {
+                val first = f.openList("first")
+                val source = f.respond
+                f.respond = { request -> source(request).apply { putStringArray(Proto.A_LABEL, arrayOf("second")) } }
+                val second = f.display.observe(detail = true, image = false).id
+                assertTrue(f.display.commitReturnedObservation(second))
+                val firstRef = checkNotNull(f.display.nativeReference(first) { true })
+                val secondRef = checkNotNull(f.display.nativeReference(second) { true })
+                f.requests.clear()
+                var skipped = false
+                f.respond = { request -> f.frameReply(f.ack(request)).apply {
+                    putBoolean(Proto.OK, false)
+                    putString(Proto.ERROR, "targetMatchRefused")
+                    putBoolean(Proto.ACTION_ATTEMPTED, scenario == "attempted")
+                    putBoolean(Proto.DISPATCH_TARGET_MISSING, true)
+                    if (scenario == "otherProfile") putInt(Proto.TARGET_UID, f.target.uid + 1)
+                    if (scenario == "hidden") putBoolean(Proto.SECURE, true)
+                    if (scenario == "noFrame") remove(Proto.COUNT)
+                    if (scenario == "otherSourceDenied") putStringArray(Proto.DISPATCH_READ_PACKAGES, arrayOf("other.app"))
+                } }
+                val failure = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 1000L }, nativeReference = firstRef,
+                    onNativeTargetMissing = if (scenario == "required") null else ({ skipped = true }))) {
+                    f.display.perform(PhoneAction.Tap(first, 1), { true }, null) { "other.app" !in it }
+                }.value
+                assertFalse(scenario, failure.ok)
+                assertEquals(scenario, scenario == "same", skipped)
+                f.respond = f::ack
+                val next = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 1000L }, nativeReference = secondRef)) {
+                    f.display.perform(PhoneAction.Tap(second, 1))
+                }.value
+                assertEquals(scenario, scenario == "same", next.ok)
+                assertEquals(scenario, if (scenario == "same") 2 else 1, f.operations().count { it == Proto.OP_TAP })
+            } finally { f.close() }
+        }
+    }
+
     fun testAnExistingWaitWithoutAnAbsoluteDeadlineKeepsTheOriginalRequestShape() {
         val f = Fixture()
         try {
