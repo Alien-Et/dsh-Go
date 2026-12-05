@@ -1353,15 +1353,19 @@ class PrivilegedDisplayCore internal constructor(
             if (pendingReader != null || readerAllocationUncertain) throw Fault("releasePending")
             val vd = display ?: throw Fault("displayMissing")
             readerAllocationUncertain = true
-            val next = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-            pendingReader = next
-            readerAllocationUncertain = false // Register before setSurface or closing the previous reader can throw.
-            preview.readerChanged()
-            vd.surface = next.surface
-            reader?.close()
-            reader = next
-            pendingReader = null
-            next
+            try {
+                val next = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+                pendingReader = next
+                readerAllocationUncertain = false
+                vd.surface = next.surface
+                reader?.close()
+                reader = next
+                pendingReader = null
+                preview.readerChanged()
+                next
+            } finally {
+                if (pendingReader != null || readerAllocationUncertain) preview.observationUnavailable("captureFailed")
+            }
         }
         try {
             val deadline = SystemClock.uptimeMillis() + BackgroundFrameReadiness.CAPTURE_TIMEOUT_MS
@@ -1461,7 +1465,7 @@ class PrivilegedDisplayCore internal constructor(
             else {
                 preview.configure(true)
                 if (isKeyguardLocked()) preview.protect()
-                else preview.begin(SystemClock.uptimeMillis())?.let { ticket ->
+                else if (pendingReader == null && !readerAllocationUncertain) preview.begin(SystemClock.uptimeMillis())?.let { ticket ->
                     val worker = previewWorker.acquire()
                     if (worker == null) {
                         preview.finish(ticket)
@@ -1522,7 +1526,7 @@ class PrivilegedDisplayCore internal constructor(
             // A preview therefore cannot consume an Image from the reader an Agent is awaiting.
             if (!lock.tryLock()) return
             try {
-                if (!preview.current(ticket)) return
+                if (!preview.current(ticket) || pendingReader != null || readerAllocationUncertain) return
                 if (isKeyguardLocked()) { preview.protect(); return }
                 val image = reader?.acquireLatestImage()
                 if (image != null) try {
