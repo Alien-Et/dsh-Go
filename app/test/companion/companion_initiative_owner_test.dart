@@ -482,7 +482,6 @@ void main() {
 
       clock.wall = reservedAt;
       final restored = CompanionInitiative(clock.call)..pace = pace;
-      addTearDown(restored.dispose);
       await tester.runAsync(() => restored.attachMemory(store));
       expect(restored.fault, isNull);
       expect(reserve('invite'), isNull);
@@ -492,6 +491,7 @@ void main() {
       expect(room.shown, isEmpty);
       await _pass(tester, clock, const Duration(milliseconds: 1));
       expect(room.shown, hasLength(1));
+      restored.dispose();
     });
   }
 
