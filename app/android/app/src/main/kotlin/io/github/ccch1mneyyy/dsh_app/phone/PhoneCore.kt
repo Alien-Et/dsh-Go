@@ -2846,7 +2846,8 @@ class PhoneCore(
         skillTrace.markIncomplete(owner)
         val note = env.beforeHandoff(lastScreen, owner)
         if (!tasks.isCurrent(owner)) return stoppedOut("handoff")
-        val result = scope.userWait { gate.handoff(reason, HANDOFF_MS, cause, owner) }
+        val prompt = note?.let { "$it\n$reason" } ?: reason
+        val result = scope.userWait { gate.handoff(prompt, HANDOFF_MS, cause, owner) }
         if (!tasks.isCurrent(owner) || Thread.currentThread().isInterrupted) return stoppedOut("handoff")
         val prefix = note?.let { "$it\n" } ?: ""
         return when (result) {

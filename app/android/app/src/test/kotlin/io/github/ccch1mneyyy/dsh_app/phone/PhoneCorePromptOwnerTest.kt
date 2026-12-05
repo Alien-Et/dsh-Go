@@ -23,6 +23,8 @@ class PhoneCorePromptOwnerTest {
     private var confirm: () -> Decision = { Decision.ALLOW_ONCE }
     private var handoff: () -> HandoffResult = { HandoffResult.CONTINUE }
     private val handoffCauses = mutableListOf<HandoffCause?>()
+    private var handoffNote: String? = null
+    private var handoffPrompt: String? = null
     private var gateAvailable = true
     private var locked = false
     private var reviewRequired = false
@@ -59,7 +61,7 @@ class PhoneCorePromptOwnerTest {
         override fun isLocked() = locked
         override fun gate() = if (!gateAvailable) null else object : UserGate {
             override fun confirm(request: ConfirmRequest): Decision { focusRequests += request; asked++; confirmedPackages += request.packageName; return confirm() }
-            override fun handoff(reason: String, timeoutMs: Long): HandoffResult { asked++; return handoff() }
+            override fun handoff(reason: String, timeoutMs: Long): HandoffResult { asked++; handoffPrompt = reason; return handoff() }
             override fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?): HandoffResult {
                 handoffCauses += cause
                 return handoff(reason, timeoutMs)
@@ -76,7 +78,7 @@ class PhoneCorePromptOwnerTest {
         override fun backgroundUnavailable() = "unavailable"
         override fun zone() = ZoneId.of("UTC")
         override fun notifyFix(kind: String) {}
-        override fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? { beforeHandoff(owner); return null }
+        override fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? { beforeHandoff(owner); return handoffNote }
         override fun sleep(ms: Long) = error("Launch settling must use the driver wait")
         override fun system() = object : SystemApi {
             override fun apps(): List<AppEntry> { lookup(); return listOf(AppEntry("Example", PhoneAppIdentity("example.app", 10123))) }
@@ -700,6 +702,20 @@ class PhoneCorePromptOwnerTest {
         assertEquals(1, launches)
         assertEquals(1, urls)
         assertEquals(1, intents)
+    }
+
+    @Test fun backgroundTransferReceiptIsVisibleDuringTheHandoffBeforeReadingMain() {
+        assertFalse(core.call(PhoneToolCatalog.SCREEN, mapOf("background" to true)).isError)
+        handoffNote = "已把 Example 搬到主屏。"
+        handoff = {
+            assertEquals("已把 Example 搬到主屏。\nUser input", handoffPrompt)
+            assertEquals(0, main.reads)
+            HandoffResult.CONTINUE
+        }
+        val result = handoffCall()
+        assertFalse(result.text, result.isError)
+        assertTrue(result.text.contains(checkNotNull(handoffNote)))
+        assertEquals(1, main.reads)
     }
 
     @Test fun currentHandoffContinuesAndReadsTheCurrentScreen() {
