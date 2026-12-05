@@ -28,6 +28,7 @@ class BackgroundCollectTest {
                                val published: Int = emitted, val complete: Boolean = true,
                                val packageName: String? = "example.app", val uid: Any? = 12345,
                                val hidden: Boolean = false, val extra: Set<String> = emptySet(),
+                               val resolved: PhoneAppIdentity? = null,
                                val mutate: (MutableMap<String, Any?>) -> Unit = {})
     private inner class Harness(vararg captures: Capture) {
         val remaining = ArrayDeque(captures.toList())
@@ -58,7 +59,9 @@ class BackgroundCollectTest {
                 val snapshot = ScreenSnapshot(id, "screen $id", "Example", captured.packageName,
                     hidden = captured.hidden, readPackages = captured.extra + listOfNotNull(captured.packageName))
                 snapshots += snapshot
-                BackgroundCollect.Page(snapshot, captured.native.take(captured.published), reply::get)
+                val shown = captured.resolved ?: TargetIdentity.shown(captured.packageName, captured.uid)
+                    ?: app.takeIf { captured.packageName == it.packageName && captured.uid == null }
+                BackgroundCollect.Page(snapshot, captured.native.take(captured.published), shown, reply::get)
             },
             scroll = { snapshot -> scrolls += snapshot.id; scrollResult },
             beforeFirst = { page ->
@@ -302,6 +305,30 @@ class BackgroundCollectTest {
             assertEquals(2, h.requests.size)
             assertEquals(listOf("b3"), h.scrolls)
         }
+    }
+
+    @Test fun followingPagesUseThePublishedIdentityWhenTheWireUidIsMissingOrTheScreenIsEmpty() {
+        val first = Capture(listOf(list(), row(2, "order-17")))
+        val otherProfile = PhoneAppIdentity(app.packageName, app.uid + 100_000)
+        for (next in listOf(Capture(listOf(list(), row(2, "foreign-profile")), uid = null, resolved = otherProfile),
+            Capture(emptyList(), packageName = null, uid = null))) {
+            val h = Harness(first, next)
+            val result = h.run(pages = 3)
+            assertEquals(listOf("list", "order-17"), result.items)
+            assertEquals(1, result.pages)
+            assertEquals("无法确认仍是原列表（界面变了）", result.stopReason)
+            assertEquals(setOf(app.packageName), result.readPackages)
+            assertSame(h.snapshots.last(), result.screen)
+            assertEquals(next.packageName, result.screen?.packageName)
+            assertEquals(2, h.requests.size)
+            assertEquals(listOf("b3"), h.scrolls)
+        }
+        val h = Harness(first, Capture(listOf(list(), row(2, "order-18")), uid = null, resolved = app))
+        val original = h.run(pages = 2)
+        assertEquals(listOf("list", "order-17", "order-18"), original.items)
+        assertEquals("pageLimit", original.stopReason)
+        assertEquals(2, original.pages)
+        assertEquals(listOf("b3"), h.scrolls)
     }
 
     @Test fun theOriginalAppCanStillCollectWholePagesWithAdditionalPermittedSources() {

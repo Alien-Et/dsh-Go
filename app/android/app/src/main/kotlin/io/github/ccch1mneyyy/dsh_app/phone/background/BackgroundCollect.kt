@@ -10,7 +10,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWait
 
 /** The background collect loop, including its first read's native target receipt. */
 internal object BackgroundCollect {
-    data class Page(val snapshot: ScreenSnapshot, val elements: List<Element>, val value: (String) -> Any?)
+    data class Page(val snapshot: ScreenSnapshot, val elements: List<Element>, val shown: PhoneAppIdentity?,
+                    val value: (String) -> Any?)
 
     class ReadStopped(val reason: String, val rejection: CollectRejection? = null, val deadline: Boolean = false) : RuntimeException(reason)
 
@@ -66,15 +67,11 @@ internal object BackgroundCollect {
             }
             if (snapshot.hidden || !canRead(snapshot.packageName) || sources.any { !canRead(it) })
                 return refused("本页内容不允许读取", CollectRejection.READ_REFUSED) // l10n:keep agent collect result
-            // A read may legitimately show another app. Paging its screen would address the next
-            // scroll to that app, although the caller selected a list in the original one.
-            val shownPackage = snapshot.packageName
-            if (pages > 0 && shownPackage != null) {
-                val shownUid = (page.value(Proto.TARGET_UID) as? Int)?.takeIf { it >= 0 }
-                if (!TargetIdentity.sameApp(shownPackage, shownUid, target)) {
-                    stop = "无法确认仍是原列表（界面变了）" // l10n:keep agent collect result
-                    break
-                }
+            // Use the identity published with this frame. A missing wire uid can have been resolved
+            // from the preceding scroll's postread, including to another profile of the same app.
+            if (pages > 0 && page.shown != target) {
+                stop = "无法确认仍是原列表（界面变了）" // l10n:keep agent collect result
+                break
             }
             readPackages += sources
             var matched: Element? = null

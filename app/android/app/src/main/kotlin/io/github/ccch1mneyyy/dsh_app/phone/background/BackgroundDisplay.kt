@@ -103,7 +103,8 @@ class BackgroundDisplay internal constructor(
     private data class ActionWait(val before: RuntimeFrame?, val firstMs: Long)
     private val actionWaits = ThreadLocal<ActionWait?>()
     private val collecting = ThreadLocal<Boolean>()
-    private data class Observation(val frame: RuntimeFrame, val elements: List<Element>, val response: Bundle?) {
+    private data class Observation(val frame: RuntimeFrame, val elements: List<Element>, val response: Bundle?,
+                                   val shown: PhoneAppIdentity?) {
         val id get() = frame.snapshot.id
     }
     @Volatile private var latest: Observation? = null
@@ -533,7 +534,7 @@ class BackgroundDisplay internal constructor(
                     throw BackgroundCollect.ReadStopped(Reasons.of("deadlineReached"), deadline = true)
                 }
                 val observed = checkNotNull(latest?.takeIf { it.id == snapshot.id })
-                BackgroundCollect.Page(snapshot, observed.elements, checkNotNull(observed.response)::get)
+                BackgroundCollect.Page(snapshot, observed.elements, observed.shown) { observed.response?.get(it) }
             },
             scroll = { snapshot ->
                 val child = scope?.request?.let(BackgroundCollect::followingWait)
@@ -1506,7 +1507,7 @@ class BackgroundDisplay internal constructor(
         }
         val frame = native.copy(snapshot = snapshot,
             formatted = if (ocr != null) ocr.appendTo(native.formatted, snapshot.text) else native.formatted)
-        latest = Observation(frame, elements, response)
+        latest = Observation(frame, elements, response, target)
     }
 
     private fun runtimeMetadata(snapshot: ScreenSnapshot, response: Bundle, elements: List<Element>): RuntimeFrame {
@@ -1586,7 +1587,7 @@ class BackgroundDisplay internal constructor(
         val id = "b${++counter}"
         // l10n:keep agent screen protocol
         return ScreenSnapshot(id, "屏幕 $id · 后台屏 · 空闲，用 open 打开应用", null, null).also {
-            latest = Observation(BackgroundRuntime.frame(it, emptyList(), false, 0, null, null), emptyList(), null)
+            latest = Observation(BackgroundRuntime.frame(it, emptyList(), false, 0, null, null), emptyList(), null, null)
         }
     }
     companion object {
