@@ -245,6 +245,13 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     var modelAttempted = false;
     var completeReceipt = false;
     var hostTurnEnded = false;
+    Map<String, Object?>? pendingUsage;
+    void settleUsage(Map<String, Object?> usage) {
+      owner.store.recordUsage(id, usage);
+      owner.store.finishRequest(id, terminal: usage['terminal']! as String);
+      request.finalized = true;
+      owner.changed();
+    }
     try {
       // The screen may have changed while the text route was being resolved.
       if (isCurrentObservation != null && (!await isCurrentObservation() || !live())) return null;
@@ -268,12 +275,15 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
           recordScreenObservationCost(owner.store, id);
         },
         onUsage: (usage) {
-          owner.store.recordUsage(id, usage);
-          owner.store.finishRequest(id, terminal: usage['terminal']! as String);
-          request.finalized = true;
+          try {
+            settleUsage(usage);
+          } on SqliteException catch (error) {
+            if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+            // The model already replied. Keep the actual usage while its stream drains.
+            pendingUsage = usage;
+          }
           completeReceipt = usage['terminal'] == 'complete';
           hostTurnEnded = usage['terminal'] == 'provider_error' && usage['stop_reason'] == 'end_turn';
-          owner.changed();
           if (!_disposed) _onUsage?.call(CompanionUsage.fromReceipt(usage));
         },
         onUsageSettled: (usage, {required partial}) {
@@ -314,7 +324,9 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
         await request.drain();
       } finally {
         try {
-          if (request.notSentProven && !request.sent) {
+          if (pendingUsage case final usage?) {
+            settleUsage(usage);
+          } else if (request.notSentProven && !request.sent) {
             owner.store.finishRequest(id, terminal: 'not_sent');
           } else if (!request.finalized) {
             owner.store.finishRequest(id, terminal: request.sent || request.uncertain ? 'cancelled' : 'not_sent');
