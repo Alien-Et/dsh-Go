@@ -416,6 +416,14 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                 async(result) { attached && original === promptOwner && launch >= 0 && session != null &&
                     if (call.method == "localSessionRemoved") control.localSessionRemoved(launch, session) else control.localTurnStarted(launch, session) }
             }
+            "takeOverBackgroundTask" -> {
+                val id = taskId(call)
+                if (id == null || id <= 0L) result.success(mapOf("state" to "notMoved", "reason" to "invalidTaskId"))
+                else controlIo.execute {
+                    try { control.takeOverBackgroundTask(id) { value -> complete(result, Result.success(value)) } }
+                    catch (e: Exception) { complete(result, Result.failure(e)) }
+                }
+            }
             "retryTaskCleanup" -> async(result) { taskId(call)?.let(control::retryTaskCleanup) == true }
             "resumeTask" -> result.success(taskId(call)?.let(control::resumeTask) == true)
             "pauseTask" -> result.success(taskId(call)?.let { control.pauseTask(it, call.argument<Boolean>("paused") == true) } == true)

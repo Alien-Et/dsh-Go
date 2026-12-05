@@ -23,6 +23,8 @@ class PhoneCorePromptOwnerTest {
     private var confirm: () -> Decision = { Decision.ALLOW_ONCE }
     private var handoff: () -> HandoffResult = { HandoffResult.CONTINUE }
     private val handoffCauses = mutableListOf<HandoffCause?>()
+    private var handoffNote: String? = null
+    private var handoffPrompt: String? = null
     private var gateAvailable = true
     private var locked = false
     private var reviewRequired = false
@@ -60,7 +62,7 @@ class PhoneCorePromptOwnerTest {
         override fun isLocked() = locked
         override fun gate() = if (!gateAvailable) null else object : UserGate {
             override fun confirm(request: ConfirmRequest): Decision { focusRequests += request; asked++; confirmedPackages += request.packageName; return confirm() }
-            override fun handoff(reason: String, timeoutMs: Long): HandoffResult { asked++; return handoff() }
+            override fun handoff(reason: String, timeoutMs: Long): HandoffResult { asked++; handoffPrompt = reason; return handoff() }
             override fun handoff(reason: String, timeoutMs: Long, cause: HandoffCause?): HandoffResult {
                 handoffCauses += cause
                 return handoff(reason, timeoutMs)
@@ -77,7 +79,7 @@ class PhoneCorePromptOwnerTest {
         override fun backgroundUnavailable() = "unavailable"
         override fun zone() = ZoneId.of("UTC")
         override fun notifyFix(kind: String) {}
-        override fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? { beforeHandoff(owner); return null }
+        override fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? { beforeHandoff(owner); return handoffNote }
         override fun sleep(ms: Long) = error("Launch settling must use the driver wait")
         override fun system() = object : SystemApi {
             override fun apps(): List<AppEntry> { lookup(); return listOf(AppEntry("Example", PhoneAppIdentity("example.app", 10123))) }
@@ -707,6 +709,75 @@ class PhoneCorePromptOwnerTest {
         assertEquals(1, launches)
         assertEquals(1, urls)
         assertEquals(1, intents)
+    }
+
+    @Test fun backgroundRetentionNoteIsVisibleBeforeTheUserContinues() {
+        assertFalse(core.call(PhoneToolCatalog.SCREEN, mapOf("background" to true)).isError)
+        handoffNote = "后台屏和 Example 保留在原处。"
+        handoff = {
+            assertEquals("后台屏和 Example 保留在原处。\nUser input", handoffPrompt)
+            assertEquals(0, main.reads)
+            HandoffResult.CONTINUE
+        }
+        val result = handoffCall()
+        assertFalse(result.text, result.isError)
+        assertTrue(result.text.contains(checkNotNull(handoffNote)))
+        assertEquals(1, main.reads)
+    }
+
+    @Test fun localTakeoverDuringAnOpenCardSharesTheWaitAndReadsMainAfterTransfer() {
+        val gateEntered = CountDownLatch(1)
+        val personContinues = CountDownLatch(1)
+        val transferEntered = CountDownLatch(1)
+        val transferReturned = CountDownLatch(1)
+        val pool = Executors.newCachedThreadPool()
+        var moves = 0
+        handoff = {
+            gateEntered.countDown()
+            assertTrue(personContinues.await(5, TimeUnit.SECONDS))
+            HandoffResult.CONTINUE
+        }
+        try {
+            val call = pool.submit<ToolOutput> { handoffCall() }
+            assertTrue(gateEntered.await(5, TimeUnit.SECONDS))
+            val owner = checkNotNull(tasks.activeOwner())
+            val move = pool.submit<Boolean> {
+                core.duringHandoff(owner) {
+                    moves++
+                    transferEntered.countDown()
+                    assertTrue(transferReturned.await(5, TimeUnit.SECONDS))
+                    true
+                }
+            }
+            assertTrue(transferEntered.await(5, TimeUnit.SECONDS))
+            personContinues.countDown()
+            assertEquals(0, main.reads)
+            transferReturned.countDown()
+            assertTrue(move.get(5, TimeUnit.SECONDS))
+            assertFalse(call.get(5, TimeUnit.SECONDS).isError)
+            assertFalse(core.duringHandoff(owner) { moves++; true })
+            assertEquals(1, moves)
+            assertEquals(1, asked)
+            assertEquals(1, main.reads)
+        } finally {
+            transferReturned.countDown()
+            personContinues.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun joiningAnExistingCardRequiresAReadableMainAfterContinue() {
+        handoff = {
+            val owner = checkNotNull(tasks.activeOwner())
+            assertTrue(core.duringHandoff(owner) { true })
+            boundMain = object : PhoneDriver by main { override fun availability() = Availability(false) }
+            HandoffResult.CONTINUE
+        }
+        val result = handoffCall()
+        assertTrue(result.text, result.isError)
+        assertTrue(tasks.isPaused)
+        assertFalse(tasks.isStopped())
+        assertEquals("unconfirmed", core.log.last()?.decision)
     }
 
     @Test fun currentHandoffContinuesAndReadsTheCurrentScreen() {

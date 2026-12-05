@@ -147,6 +147,22 @@ class BackgroundControl private constructor(context: Context) {
     @Volatile var onPreviewChanged: () -> Unit = {}
     @Volatile internal var localOcrAllowed: (PhoneAppIdentity) -> Boolean = { false }
 
+    internal fun hasTask(owner: PhoneTasks.Owner): Boolean = taskResource.find(owner) != null
+
+    internal fun ownsTask(owner: PhoneTasks.Owner): Boolean = taskResource.owned(owner) != null
+
+    internal fun handoffToMain(owner: PhoneTasks.Owner, allowed: () -> Boolean): BackgroundTaskHandoff {
+        val (driver, changed) = synchronized(this) {
+            val record = taskResource.owned(owner)
+                ?: return BackgroundTaskHandoff(HandoffMoveState.NOT_MOVED, reason = "displayUnavailable")
+            record.sealed = true
+            record.driver.seal()
+            record.driver to withdrawPreviewTarget(record.driver)
+        }
+        if (changed) onPreviewChanged()
+        return driver.handoffToMain(allowed)
+    }
+
     fun previewTarget(taskId: Long): BackgroundPreviewTarget? = previewTargets[taskId]
 
     /** Memory publication only; callers notify after releasing controller locks. */
