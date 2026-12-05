@@ -950,7 +950,7 @@ class _ScreenClockAgent extends CompanionAgent {
   int get screenElapsedMs => elapsedMilliseconds?.call() ?? super.screenElapsedMs;
 }
 
-enum _PictureUnlock { onRetry, afterReturn, afterClose }
+enum _PictureUnlock { onRetry, afterReturn, afterClose, afterQueuedClose }
 
 class _Visit {
   _Visit(this.root, this.database, this.memory, this.replies, {_RoomUi? roomUi}) : ui = roomUi ?? _RoomUi();
@@ -8645,6 +8645,15 @@ void main() {
           final store = visit.memory.store;
           final writer = sqlite3.open(memoryPath!);
           addTearDown(writer.close);
+          String? earlier;
+          Database? journal;
+          if (pictureUnlock == _PictureUnlock.afterQueuedClose) {
+            earlier = store.reserveRequest(category: 'chat', provider: selection.provider, model: selection.model,
+                inputTokens: 7, outputTokens: 5)!;
+            store.markRequestSent(earlier);
+            journal = sqlite3.open('$memoryPath.screen-usage.sqlite')..execute('BEGIN IMMEDIATE');
+            addTearDown(journal.close);
+          }
           visit.database.execute('PRAGMA busy_timeout=0');
           final route = await visit.agent.prepareScreenVision({
             'vision_enabled': true,
@@ -8687,8 +8696,12 @@ void main() {
             expect(visit.requests, isEmpty, reason: 'the picture model returned a complete, usable classification');
             expect(result?.reading, classification);
             expect(pictureId, visionRequests.single['requestId']);
-            if (pictureUnlock == _PictureUnlock.afterClose) {
-              final original = store.requests().single;
+            if (pictureUnlock == _PictureUnlock.afterClose || pictureUnlock == _PictureUnlock.afterQueuedClose) {
+              final original = store.requests().singleWhere((row) => row['id'] == pictureId);
+              if (earlier case final id?) {
+                visit.memory.settleScreenReceipt(id, () => store.finishRequest(id, terminal: 'complete'));
+                journal!.execute('ROLLBACK');
+              }
               expect(original['raw_usage'], isNull);
               visit.database.trace = null;
               resident.close();
@@ -8697,7 +8710,7 @@ void main() {
               for (var i = 0; i < 2; i++) {
                 final reopened = await _Visit.open([], memoryPath: memoryPath);
                 try {
-                  final row = reopened.memory.store.requests().single;
+                  final row = reopened.memory.store.requests().singleWhere((row) => row['id'] == pictureId);
                   expect([row['id'], row['sent_at_ms'], row['state'], row['terminal'], row['input_uncached'], row['output_tokens']],
                       [pictureId, original['sent_at_ms'], 'finished', 'complete', 7, 5]);
                   expect((row['raw_usage'] as Map)['final_usage'], {'input_tokens': 7, 'output_tokens': 5});
