@@ -816,6 +816,23 @@ void main() {
     });
   }
 
+  for (final (integer, separator, fraction) in [('１', '．', '５'), ('١', '٫', '٥')]) {
+    for (final suffix in ['', separator]) {
+      test('withdrawing a shorter figure preserves $integer$separator$fraction (suffix: "$suffix")', () {
+        final shorter = '版本是 $integer$suffix';
+        final decimal = '版本是 $integer$separator$fraction';
+        final target = seed(shorter);
+        final text = '$decimal；$shorter，周末去爬山。';
+        say('mixed-version', text);
+        store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+        reopen();
+        final source = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!.sources.single;
+        expect(source['quote_parts'], ['$decimal；', '，周末去爬山。']);
+        expect(store.messages().single['text'], text);
+      });
+    }
+  }
+
   for (final equivalent in [false, true]) {
     test('a ${equivalent ? "formatting" : "changed"} edit keeps the forgotten part out of retained pending facts', () {
       const forgottenText = '我喝咖啡不加糖';
