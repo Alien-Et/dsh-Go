@@ -310,12 +310,19 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
     super.dispose();
   }
 
+  String _sectionText(TextEditingController field) {
+    final text = field.text.trim();
+    final normalized = text.replaceAll('\r\n', '\n');
+    // Let native validation see the original malformed field, including CR immediately before CRLF.
+    return normalized.contains('\r') ? text : normalized;
+  }
+
   PhoneSkillSections get _sections => PhoneSkillSections(
-    entry: _entry.text.trim(),
-    steps: _steps.text.trim(),
-    pitfalls: _pitfalls.text.trim(),
-    success: _success.text.trim(),
-    handoff: _handoff.text.trim(),
+    entry: _sectionText(_entry),
+    steps: _sectionText(_steps),
+    pitfalls: _sectionText(_pitfalls),
+    success: _sectionText(_success),
+    handoff: _sectionText(_handoff),
   );
 
   @override
