@@ -1191,14 +1191,14 @@ class _CompanionAgentVisit {
   /// suppression. Full mode also appends the same id to its host conversation;
   /// a later full send retries missing bound lines with the same id.
   /// [place] is where she was before presentation began.
-  void rememberScreenLine(
+  Future<void> rememberScreenLine(
     String line, {
     required CompanionScreenLinePlace place,
     required ModelSelection source,
     String? app,
     String? scene,
     String? saw,
-  }) {
+  }) async {
     final said = companionScreenLineWords(line);
     final detail = companionScreenSaw(saw);
     final label = app?.replaceAll(RegExp(r'[\x00-\x1f\x7f\s]+'), ' ').trim();
@@ -1206,7 +1206,7 @@ class _CompanionAgentVisit {
     final id = companionScreenLineId(place.host);
     if (owner != null && said.isNotEmpty) {
       final now = screenClock;
-      final saved = owner.store.submitMessage(
+      MemoryRow save() => owner.store.submitMessage(
         id: id,
         sessionId: place.phone ?? owner.store.lightSessionId,
         sourceHostKey: place.host == null ? null : companionHostKey(boundHost),
@@ -1218,6 +1218,18 @@ class _CompanionAgentVisit {
         screenSaw: detail.isEmpty ? null : detail,
         screenAppLabel: label == null || label.isEmpty ? null : label,
       );
+      late final MemoryRow saved;
+      try {
+        saved = save();
+      } on SqliteException catch (error) {
+        if (error.resultCode != 5 && error.resultCode != 6) rethrow; // SQLITE_BUSY or SQLITE_LOCKED
+        final current = captureCurrent();
+        final cutoff = owner.store.archive['history_after_seq'];
+        // Let the other writer finish. Keep the original line, clock and room.
+        await Future<void>.delayed(Duration.zero);
+        if (!current() || owner.store.archive['history_after_seq'] != cutoff) return;
+        saved = save();
+      }
       final client = boundClient;
       final hostSession = place.host;
       if (!light && hostSession != null) {

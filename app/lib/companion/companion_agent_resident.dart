@@ -127,7 +127,7 @@ extension CompanionAgentAmbient on CompanionAgent {
     // Her voice may have taken a while: a line said as one character is never kept as another's.
     if (shown && visitCurrent() && visit.characterId == role) {
       try {
-        visit.rememberScreenLine(text, place: place, source: source, app: app, scene: scene, saw: saw);
+        await visit.rememberScreenLine(text, place: place, source: source, app: app, scene: scene, saw: saw);
       } on Object catch (error) {
         debugPrint('Companion screen quip $observedAtMs could not finish saving its shown line (${error.runtimeType})');
       }
@@ -337,7 +337,7 @@ extension CompanionAgentAmbient on CompanionAgent {
       );
       if (shown) onShown?.call(said);
       if (shown && visitCurrent() && visit.characterId == role) {
-        visit.rememberScreenLine(
+        await visit.rememberScreenLine(
           said,
           place: place,
           source: ModelSelection(provider: route.provider, model: route.model),
