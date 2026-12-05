@@ -7,7 +7,7 @@ import 'phone_trace.dart';
 Future<List<PhoneEngineAttempt>?> readPhoneEngineAttempts(DshClient client, PhoneTrace trace) async {
   final session = trace.sessionId;
   final turn = trace.engineTurn;
-  if (session == null || turn == null || trace.entry.taskId == null || !trace.entry.completed || trace.calls.isEmpty) {
+  if (session == null || turn == null || !_hasCompleteCalls(trace)) {
     return null;
   }
   final SessionProjections? cut;
@@ -41,16 +41,15 @@ Future<List<PhoneEngineAttempt>?> readPhoneEngineAttempts(DshClient client, Phon
   return phoneEngineAttempts(trace, events);
 }
 
+bool _hasCompleteCalls(PhoneTrace trace) =>
+    trace.entry.taskId != null && trace.entry.completed && trace.calls.isNotEmpty && !trace.entry.callsTruncated;
+
 /// Reads terminal engine attempts, including retries visible in the log. An
 /// adapter may preflight or retry internally, so these are not physical model
 /// request counters and their reported usage cannot prove complete turn costs.
 List<PhoneEngineAttempt>? phoneEngineAttempts(PhoneTrace trace, Iterable<SessionLogEvent> history) {
   final turn = trace.engineTurn;
-  if (turn == null ||
-      trace.entry.taskId == null ||
-      !trace.entry.completed ||
-      trace.calls.isEmpty ||
-      trace.entry.callsTruncated) {
+  if (turn == null || !_hasCompleteCalls(trace)) {
     return null;
   }
   final events = history.toList()..sort((a, b) => a.seq.compareTo(b.seq));
