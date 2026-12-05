@@ -816,21 +816,28 @@ void main() {
     });
   }
 
-  for (final (integer, separator, fraction) in [('１', '．', '５'), ('١', '٫', '٥')]) {
-    for (final suffix in ['', separator]) {
-      test('withdrawing a shorter figure preserves $integer$separator$fraction (suffix: "$suffix")', () {
-        final shorter = '版本是 $integer$suffix';
-        final decimal = '版本是 $integer$separator$fraction';
-        final target = seed(shorter);
-        final text = '$decimal；$shorter，周末去爬山。';
-        say('mixed-version', text);
-        store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
-        reopen();
-        final source = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!.sources.single;
-        expect(source['quote_parts'], ['$decimal；', '，周末去爬山。']);
-        expect(store.messages().single['text'], text);
-      });
-    }
+  for (final (shorter, longer) in [
+    for (final (integer, separator, fraction) in [('１', '．', '５'), ('١', '٫', '٥')])
+      for (final suffix in ['', separator]) ('版本是 $integer$suffix', '版本是 $integer$separator$fraction'),
+    ('车次是 １８', '车次是 １８７'),
+    ('１７路车站', '１１７路车站'),
+    ('费率是 1.5', '费率是 1.5７'),
+    ('𝟙𝟠路车站', '𝟟𝟙𝟠路车站'),
+    ('车次是 18', '车次是 187'),
+    ('5元', '1.5元'),
+    ('．５元', '１．５元'),
+    ('٥元', '١٫٥元'),
+  ]) {
+    test('withdrawing "$shorter" preserves the distinct number in "$longer"', () {
+      final target = seed(shorter);
+      final text = '$longer；$shorter，周末去爬山。';
+      say('mixed-version', text);
+      store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+      reopen();
+      final source = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!.sources.single;
+      expect(source['quote_parts'], ['$longer；', '，周末去爬山。']);
+      expect(store.messages().single['text'], text);
+    });
   }
 
   for (final equivalent in [false, true]) {
