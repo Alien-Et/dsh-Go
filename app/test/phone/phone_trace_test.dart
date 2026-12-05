@@ -125,6 +125,18 @@ void main() {
       expect(summary['model_engine_ms'], 100);
     });
 
+    test('a user wait spanning two calls accounts for the gap once', () {
+      final native = _native()
+        ..['calls'] = [_call('call-1', 'tap', 120, 200, 20), _call('call-2', 'screen', 300, 360, 30)]
+        ..['user_waits'] = [
+          {'start_ms': 180, 'end_ms': 330, 'kind': 'pause'},
+        ];
+      final summary = PhoneTraceSummary(PhoneTrace.fromMap(native)).toJson();
+      expect(summary['phone_ms'], 90);
+      expect(summary['user_wait_ms'], 150);
+      expect(summary['model_engine_ms'], 160);
+    });
+
     test('a bounded trace never reports a retained prefix as complete timing', () {
       final native = _native()
         ..['call_count'] = 1001
