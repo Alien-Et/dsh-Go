@@ -852,6 +852,72 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
         }
     }
 
+    fun testAnInitialRefusalWithAPositiveDisplayIdKeepsTheOriginalCleanupObligation() {
+        val f = Fixture()
+        f.respond = { request -> f.ack(request).apply {
+            if (request.getString(Proto.OP) == Proto.OP_LAUNCH) {
+                putBoolean(Proto.OK, false)
+                putBoolean(Proto.SCOPE_ACCEPTED, false)
+                putInt(Proto.DISPLAY_ID, 42)
+            }
+        } }
+        assertTrue(runCatching { f.display.open(f.target) }.isFailure)
+        f.respond = { request -> f.ack(request).apply {
+            remove("released"); remove(Proto.TASK_SCOPE_EMPTY)
+            putBoolean("neverCreated", true)
+        } }
+        assertFalse(f.display.release())
+        f.respond = f::ack
+        assertTrue(f.display.release())
+        assertEquals(listOf(Proto.OP_PROBE, Proto.OP_LAUNCH, Proto.OP_RELEASE, Proto.OP_RELEASE), f.operations())
+    }
+
+    fun testReleaseRequiresAnUnambiguousReceiptForTheSameOwnerBeforeFreeingTheDisplay() {
+        val f = Fixture()
+        f.respond = { request -> f.ack(request).apply {
+            if (request.getString(Proto.OP) == Proto.OP_LAUNCH) putInt(Proto.DISPLAY_ID, 42)
+        } }
+        f.ready()
+        val invalid = listOf<Bundle.() -> Unit>(
+            { remove(Proto.RELEASE_RECEIPT) },
+            { putString(Proto.RELEASE_RECEIPT, "1") },
+            { remove("released") },
+            { remove(Proto.TASK_SCOPE_EMPTY) },
+            { putBoolean(Proto.TASK_SCOPE_EMPTY, false) },
+            { putBoolean("neverCreated", true) },
+            { putBoolean("neverCreated", false) },
+            { putString(Proto.OWNER, "a-different-owner") },
+            { putBoolean(Proto.SCOPE_ACCEPTED, false) },
+            { remove("released"); remove(Proto.TASK_SCOPE_EMPTY); putBoolean("neverCreated", true) },
+            { putBoolean(Proto.OK, false) },
+            { putString(Proto.ERROR, "taskScreenRetained") },
+        )
+        for (change in invalid) {
+            f.respond = { request -> f.ack(request).apply(change) }
+            assertFalse(f.display.release())
+            assertNull(f.display.foregroundPackage())
+            assertNull(f.display.runtimeFrame("b7"))
+        }
+        f.respond = f::ack
+        assertTrue(f.display.release())
+        assertEquals(List(invalid.size + 1) { Proto.OP_RELEASE }, f.operations())
+
+        val never = Fixture()
+        never.respond = { request -> never.ack(request).apply {
+            if (request.getString(Proto.OP) == Proto.OP_LAUNCH) {
+                putBoolean(Proto.OK, false)
+                putString(Proto.ERROR, "deviceUnavailable")
+            }
+        } }
+        assertFalse(never.display.open(never.target).ok)
+        never.respond = { request -> never.ack(request).apply {
+            remove("released")
+            remove(Proto.TASK_SCOPE_EMPTY)
+            putBoolean("neverCreated", true)
+        } }
+        assertTrue(never.display.release())
+    }
+
     private fun assertInterrupted(block: () -> Unit) {
         var failure: Throwable? = null
         try { block() } catch (error: Throwable) { failure = error }
@@ -882,6 +948,12 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             putBoolean(Proto.OK, true)
             putInt(Proto.OWNER_SCOPE_VERSION, 1)
             putString(Proto.OWNER, request.getString(Proto.OWNER))
+            if (request.getString(Proto.OP) == Proto.OP_RELEASE) {
+                putInt(Proto.RELEASE_RECEIPT, 1)
+                putBoolean("released", true)
+                putBoolean(Proto.TASK_SCOPE_EMPTY, true)
+                return@apply
+            }
             putBoolean(Proto.SCOPE_ACCEPTED, true)
             putInt(Proto.TARGET_IDENTITY_VERSION, 1)
             putString(Proto.PKG, target.packageName)
