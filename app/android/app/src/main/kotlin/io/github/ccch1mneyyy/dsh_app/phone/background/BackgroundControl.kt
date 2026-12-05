@@ -736,6 +736,22 @@ class BackgroundControl private constructor(context: Context) {
         return acquired.driver
     }
 
+    /** Only the UI's parked-record arbitration calls this path. No new peer/driver is created. */
+    internal fun handoffParkedToMain(taskId: Long, allowed: () -> Boolean): BackgroundTaskHandoff {
+        val record = synchronized(this) { taskResource.cleanupCandidates().singleOrNull { it.owner.taskId == taskId } }
+            ?: return BackgroundTaskHandoff(HandoffMoveState.NOT_MOVED, reason = "displayUnavailable")
+        return record.driver.handoffParkedToMain(allowed)
+    }
+
+    /** Caller holds the passive registry reservation. Platform IO runs outside the controller monitor. */
+    internal fun parkSessionTask(taskId: Long): Boolean {
+        val driver = synchronized(this) { taskResource.cleanupCandidates().singleOrNull { it.owner.taskId == taskId }?.driver }
+            ?: return false
+        if (!driver.parkSealed()) return false
+        driver.confirmParkedSession()
+        return true // Even a missing reply must keep the passive slot.
+    }
+
     /** Immediately seals every selected original; null explicitly means all. */
     fun sealTask(expectedTaskId: Long? = null) {
         var changed = false

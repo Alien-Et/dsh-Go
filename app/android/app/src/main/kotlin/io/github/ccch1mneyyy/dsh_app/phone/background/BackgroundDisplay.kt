@@ -60,6 +60,51 @@ class BackgroundDisplay internal constructor(
     @Volatile private var sessionBinding: SessionDisplayBinding? = null
     @Volatile private var sessionDisplayId = 0
     internal fun seal() { resourceIo.seal(); coordinateImage.invalidateScope() }
+    @Volatile private var parkedAtPeer = false
+    private var parkedHandoffSent = false // Only used on this resource's ordered teardown lane.
+
+    /** The old business lane was sealed and drained by the turn. An uncertain PARK keeps the
+     * original peer, owner and slot; the same idempotent request can be checked again. */
+    internal fun confirmParkedSession(): Boolean {
+        val binding = sessionBinding ?: return false
+        val display = sessionDisplayId
+        if (display <= 0) return false
+        if (parkedAtPeer) return true
+        try {
+            resourceIo.release { peer ->
+                val ack = peer.execute(binding.park(ownerToken))
+                parkedAtPeer = binding.confirms(ack, ownerToken, display)
+                false // Parking never disposes the physical record.
+            }
+        } catch (_: Exception) { /* Original slot stays sealed. */ }
+        return parkedAtPeer
+    }
+
+    internal fun handoffParkedToMain(allowed: () -> Boolean): BackgroundTaskHandoff {
+        val binding = sessionBinding ?: return handoffToMain(allowed)
+        if (!allowed() || !confirmParkedSession())
+            return BackgroundTaskHandoff(HandoffMoveState.UNCONFIRMED, reason = "parkUnconfirmed")
+        var receipt = BackgroundTaskHandoff(HandoffMoveState.UNCONFIRMED, reason = "handoffUnconfirmed")
+        try {
+            resourceIo.release { peer ->
+                if (!parkedHandoffSent) receipt = BackgroundTaskHandoff(HandoffMoveState.NOT_MOVED)
+                if (!allowed()) return@release false
+                val reply = peer.execute(binding.handoff(ownerToken)) {
+                    check(allowed())
+                    parkedHandoffSent = true
+                    receipt = BackgroundTaskHandoff(HandoffMoveState.UNCONFIRMED)
+                }
+                if (binding.confirms(reply, ownerToken, sessionDisplayId)) {
+                    val state = HandoffMoveState.entries.find { it.wire == reply.get(Proto.HANDOFF_STATE) }
+                    if (state != null) receipt = BackgroundTaskHandoff(state, (reply.get(Proto.FG_PKG) as? String)
+                        ?.takeIf { state == HandoffMoveState.MOVED && it.isNotBlank() })
+                }
+                false
+            }
+        } catch (_: Exception) { /* A sent request can have moved the surface. */ }
+        return receipt
+    }
+
     internal fun previewAvailable(peer: PrivilegedChannel): Boolean = resourceIo.previewAvailable(peer)
     internal fun previewClosed(): Boolean = resourceIo.previewClosed()
     internal fun tryPreview(request: Bundle): Bundle? = resourceIo.tryPreview { peer ->
