@@ -6883,7 +6883,18 @@ void main() {
     visit.attachment.observe(foreground);
     visit.attachment.observe(background);
     expect(days(), {'2026-11-17': 110000, '2026-11-18': 10000});
-    expect(visit.memory.store.companionAffinity(characterId: character)?['settled_through_day'], '2026-11-17');
+    final settled = visit.memory.store.companionAffinity(characterId: character)!;
+    expect(settled['settled_through_day'], '2026-11-17');
+
+    final control = CompanionMemoryStore(sqlite3.openInMemory(), nowMilliseconds: () => start);
+    addTearDown(control.close);
+    final controlRole = control.ensureCompanionCharacter(sourceKey: 'local:presence')['id']! as String;
+    control.recordCompanionPresence(
+      characterId: controlRole, segmentId: 'uninterrupted', startedAtMs: start, elapsedMs: 120000, offsetMinutes: 0,
+    );
+    control.settleCompanionAffinity(nowMs: start + elapsed, offsetMinutes: 0);
+    final expected = control.companionAffinity(characterId: controlRole)!;
+    expect([settled['score_milli'], settled['peak_milli']], [expected['score_milli'], expected['peak_milli']]);
     expect(visit.requests, isEmpty);
   });
 
