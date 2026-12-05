@@ -232,6 +232,8 @@ class PhoneController extends Notifier<PhoneState> {
     return ok;
   }
 
+  Future<bool> showRetainedHandoff(int taskId) => _channel.showRetainedHandoff(taskId);
+
   Future<bool> retryTaskCleanup(int taskId) async {
     final ok = await _channel.retryTaskCleanup(taskId);
     unawaited(refreshStatus());

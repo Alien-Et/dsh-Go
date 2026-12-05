@@ -318,6 +318,12 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
     if (!ok && mounted) _toast(context.l10n.phoneCleanupRetryFailed);
   }
 
+  Future<void> _showRetainedHandoff(int taskId) async {
+    if (!mounted) return;
+    final opened = await _phone.showRetainedHandoff(taskId);
+    if (!opened && mounted) _toast(context.l10n.commonFailedTryAgain);
+  }
+
   Future<void> _taskInterruptionAction(String? batchToken) async {
     if (_interruptionBusy) return;
     setState(() => _interruptionBusy = true);
@@ -359,7 +365,7 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
     for (final item in status.tasks) {
       if (item.id == null || !(item.stopped || item.finishing || item.draining)) continue;
       if (item.sessionId == null && !item.finishing && !item.draining && !item.cleanupFailed) continue;
-      final key = item.sessionId ?? #legacyPhoneTask;
+      final key = item.cleanupFailed && item.backgroundSlot == true ? item.id! : item.sessionId ?? #legacyPhoneTask;
       final previous = stoppedSessions[key];
       // A later stopped run must not hide the old resource that still requires cleanup.
       if (previous == null || recoveryPriority(item) >= recoveryPriority(previous)) stoppedSessions[key] = item;
@@ -503,6 +509,15 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
                       : () => _resumeTask(stopped.id!),
                 ),
               ),
+              if (stopped.cleanupFailed && stopped.backgroundSlot == true && !stopped.active && stopped.id! > 0)
+                ListPageRow(
+                  key: ValueKey('phone-retained-handoff-${stopped.id}'),
+                  icon: AppIcons.phoneControl,
+                  title: l10n.botsTerminalTakeOver,
+                  onTap: ready && !stopped.settling && !stopped.draining && stopped.pendingCalls == 0
+                      ? () => _showRetainedHandoff(stopped.id!)
+                      : null,
+                ),
             ],
           ),
         ],

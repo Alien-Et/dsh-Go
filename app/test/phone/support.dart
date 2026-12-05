@@ -279,6 +279,8 @@ class FakePhoneNative {
         return accept;
       case 'openAccessibilitySettings' || 'openAppDetails' || 'stopTask' || 'resumeTask' || 'retryTaskCleanup':
         return true;
+      case 'showRetainedHandoff':
+        return true;
       case 'acknowledgeTaskInterruption':
         return onAcknowledgeInterruption?.call(args['batchToken'] as String) ?? false;
       case 'retryTaskInterruptionStorage':

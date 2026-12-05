@@ -1601,6 +1601,8 @@ class PhoneChannel {
   Future<bool> localSessionRemoved(int launch, String sessionId) =>
       _bool('localSessionRemoved', {'launch': launch, 'sessionId': sessionId});
 
+  Future<bool> showRetainedHandoff(int taskId) => _bool('showRetainedHandoff', {'taskId': taskId});
+
   Future<bool> retryTaskCleanup(int taskId) => _bool('retryTaskCleanup', {'taskId': taskId});
 
   Future<bool> acknowledgeTaskInterruption(String batchToken) =>

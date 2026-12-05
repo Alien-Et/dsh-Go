@@ -4,6 +4,7 @@ import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
 import io.github.ccch1mneyyy.dsh_app.R
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundPreview
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Display
+import android.widget.Toast
+import io.github.ccch1mneyyy.dsh_app.phone.background.HandoffMoveState
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillDrafts
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillReplaySelections
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillReplayApps
@@ -45,7 +49,10 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     private var previewSink: EventChannel.EventSink? = null
     private val previewLifecycle = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityPaused(host: Activity) {
-            if (activity?.activity === host) control.preview.removeConsumer(previewOwner)
+            if (activity?.activity === host) {
+                retainedPicker.close()
+                control.preview.removeConsumer(previewOwner)
+            }
         }
         override fun onActivityResumed(host: Activity) {
             if (activity?.activity === host) attachPreviewConsumer()
@@ -54,7 +61,9 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
         override fun onActivityStarted(host: Activity) {}
         override fun onActivityStopped(host: Activity) {}
         override fun onActivitySaveInstanceState(host: Activity, state: Bundle) {}
-        override fun onActivityDestroyed(host: Activity) {}
+        override fun onActivityDestroyed(host: Activity) {
+            if (activity?.activity === host) retainedPicker.close()
+        }
     }
     private lateinit var appContext: Context
     private lateinit var control: PhoneControl
@@ -66,6 +75,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-plugin").apply { isDaemon = true } }
     private val controlIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-control").apply { isDaemon = true } }
+    private val retainedPicker = RetainedHandoffPicker({ controlIo.execute(it) }, { main.post(it) })
     @Volatile private var promptOwner = Any()
     @Volatile private var attached = false
     @Volatile private var skillClient: PhoneSkillDrafts.Client? = null
@@ -117,6 +127,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         control.stopSelfChecks(promptOwner)
         attached = false
+        retainedPicker.close()
         control.operatorBridge.detach(operatorClient)
         operatorChannel.setMethodCallHandler(null)
         companion.detach()
@@ -154,6 +165,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = onAttachedToActivity(binding)
 
     override fun onDetachedFromActivity() {
+        retainedPicker.close()
         control.traceSelfCheck.stop(promptOwner)
         control.preview.removeConsumer(previewOwner)
         activity?.removeOnNewIntentListener(this)
@@ -424,6 +436,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                     catch (e: Exception) { complete(result, Result.failure(e)) }
                 }
             }
+            "showRetainedHandoff" -> result.success(showRetainedHandoff(call))
             "retryTaskCleanup" -> async(result) { taskId(call)?.let(control::retryTaskCleanup) == true }
             "resumeTask" -> result.success(taskId(call)?.let(control::resumeTask) == true)
             "pauseTask" -> result.success(taskId(call)?.let { control.pauseTask(it, call.argument<Boolean>("paused") == true) } == true)
@@ -598,6 +611,39 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                 }
             }
         }
+    }
+
+    private fun showRetainedHandoff(call: MethodCall): Boolean {
+        if ((call.arguments as? Map<*, *>)?.keys != setOf("taskId")) return false
+        val id = taskId(call) ?: return false
+        val host = activity?.activity ?: return false
+        val owner = promptOwner
+        val source = control.retainedHandoffSource(id) ?: return false
+        val present = { attached && promptOwner === owner && activity?.activity === host &&
+            !host.isFinishing && !host.isDestroyed && AppVisibility.isResumed(host) &&
+            host.window.decorView.display?.displayId == Display.DEFAULT_DISPLAY && source() }
+        return retainedPicker.open(present,
+            list = { live -> control.retainedHandoffChoices(id, live)?.map { choice ->
+                val pkg = choice.packageName
+                val label = control.label(pkg)?.takeIf { it.isNotBlank() && it != pkg }
+                val title = if (label == null) "#${choice.taskId}  $pkg" else "#${choice.taskId}  $pkg\n$label"
+                RetainedHandoffPicker.Item(title, choice.token)
+            } },
+            show = { titles, pick, dismissed ->
+                val dialog = AlertDialog.Builder(host)
+                    .setTitle(AppStrings.get(host, R.string.overlay_take_over))
+                    .setItems(titles.toTypedArray()) { _, index -> pick(index) }
+                    .setNegativeButton(AppStrings.context(host).getString(android.R.string.cancel), null)
+                    .setOnDismissListener { dismissed() }
+                    .show()
+                dialog.listView.filterTouchesWhenObscured = true
+                dialog::dismiss
+            },
+            move = { token, live -> control.takeOverRetainedChoice(id, token, live).state },
+            notice = { state ->
+                val message = if (state == HandoffMoveState.UNCONFIRMED) R.string.phone_tap_open else R.string.overlay_take_over_failed
+                Toast.makeText(host, AppStrings.get(host, message), Toast.LENGTH_SHORT).show()
+            })
     }
 
     private fun taskId(call: MethodCall): Long? = when (val id = call.argument<Any>("taskId")) {

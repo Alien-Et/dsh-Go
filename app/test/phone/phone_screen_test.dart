@@ -582,6 +582,40 @@ void main() {
     expect(h.native!.callsOf('resumeTask'), isEmpty);
   });
 
+  testWidgets('only failed retained background tasks offer their exact native handoff menu', (tester) async {
+    final native = FakePhoneNative(status: {
+      ...phoneStatus(a11y: true),
+      'taskProtocol': 1,
+      'tasks': [
+        for (final id in [11, 12])
+          {'id': id, 'sessionId': 'chat', 'finishing': true, 'cleanupFailed': true, 'backgroundSlot': true},
+        {'id': 13, 'sessionId': 'main', 'finishing': true, 'cleanupFailed': true, 'backgroundSlot': false},
+        {'id': 14, 'sessionId': 'legacy', 'finishing': true, 'cleanupFailed': true},
+        {'id': 15, 'sessionId': 'busy', 'finishing': true, 'cleanupFailed': true, 'backgroundSlot': true, 'settling': true},
+        {'id': 16, 'sessionId': 'live', 'active': true, 'backgroundSlot': true},
+      ],
+    });
+    await pumpPhone(tester, const PhoneControlScreen(), native: native);
+    Finder entry(int id) => find.byKey(ValueKey('phone-retained-handoff-$id'));
+    for (final id in [13, 14, 16]) {
+      expect(entry(id), findsNothing);
+    }
+    expect(tester.widget<ListPageRow>(entry(15)).onTap, isNull);
+    expect(entry(11), findsOneWidget);
+    await tester.ensureVisible(entry(12));
+    await tester.tap(entry(12));
+    await settlePhone(tester);
+    expect(native.callsOf('showRetainedHandoff').single.arguments, {'taskId': 12});
+    expect(native.callsOf('retryTaskCleanup'), isEmpty);
+    expect(native.callsOf('takeOverBackgroundTask'), isEmpty);
+    final retry = find.byKey(const ValueKey('phone-resume-11'));
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await settlePhone(tester);
+    expect(native.callsOf('retryTaskCleanup').single.arguments, {'taskId': 11});
+    expect(native.callsOf('showRetainedHandoff'), hasLength(1));
+  });
+
   testWidgets('cleanup retry is a separate exact action and never implicitly resumes', (tester) async {
     Map<String, Object?> status(bool failed) => {
       ...phoneStatus(a11y: true),
