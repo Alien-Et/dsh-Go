@@ -14,6 +14,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.PhoneDriver
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneRegistry
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
+import io.github.ccch1mneyyy.dsh_app.phone.SafetyRules
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
 import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
 import io.github.ccch1mneyyy.dsh_app.phone.VisualScope
@@ -49,6 +50,7 @@ class BackgroundDisplay internal constructor(
     private val onResourceReady: (PrivilegedChannel) -> Unit = {},
     private val localOcr: MlKitLocalOcr? = null,
     private val localOcrAllowed: (PhoneAppIdentity) -> Boolean = { false },
+    private val installedPackage: String = SafetyRules.OWN_PACKAGE,
     private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime,
 ) : PhoneDriver {
 
@@ -397,7 +399,7 @@ class BackgroundDisplay internal constructor(
         finally { if (previous == null) collecting.remove() else collecting.set(previous) }
         val scope = runtimeWaits.current()
         if (previous == true || scope?.request?.condition == null || !allowed() ||
-            result.stopReason !in setOf("listEnd", "pageLimit", "untilMatched")) return result
+            result.stopReason !in setOf("listEnd", "pageLimit", "untilMatched", SafetyRules.OWN_APP_NO_PAGING)) return result
         val observed = if (result.screen == null) runtimePostRead(null)?.let(::publishRuntimeResponse)
             else awaitRuntime(scope.request).frame?.snapshot
         if (observed == null) return result
@@ -600,6 +602,10 @@ class BackgroundDisplay internal constructor(
         // Explicit element ids are checked by PhoneCore before perform; collect owns its internal scrolls.
         if (action is PhoneAction.Scroll && action.elementId == null && action.screenId != lastScreenId) {
             return ActionResult(false, Reasons.of("staleSnapshot"), staleSnapshot = true)
+        }
+        if (action is PhoneAction.Scroll && collecting.get() == true &&
+            SafetyRules.isOwnCollectPackage(target.packageName, installedPackage)) {
+            return ActionResult(false, if (allowed()) SafetyRules.OWN_APP_NO_PAGING else PhoneTasks.STOPPED_MESSAGE).beforeWrite()
         }
         val after = AfterRead(started, epoch, target, afterVisualSupported && epoch != null && localReadAllowed(target))
         val request = Bundle().apply {
