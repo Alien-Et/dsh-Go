@@ -1,4 +1,5 @@
 import 'package:dsh_client/companion.dart' show companionScalarText;
+import 'package:flutter/widgets.dart' show StringCharacters;
 
 import 'companion_reply.dart' show companionEmotionName, companionWithoutMarks;
 
@@ -248,7 +249,17 @@ String companionScreenSaw(Object? value) {
     if (clean == words) break;
     words = clean;
   }
-  return String.fromCharCodes(words.runes.take(20)).trim();
+  // The storage budget counts Unicode scalars. Keep each visible character whole.
+  var remaining = 20;
+  var end = 0;
+  for (final grapheme in words.characters) {
+    final size = grapheme.runes.length;
+    if (size > remaining) break;
+    end += grapheme.length;
+    remaining -= size;
+    if (remaining == 0) break;
+  }
+  return words.substring(0, end).trim();
 }
 
 String _screenQuip(String raw) {
