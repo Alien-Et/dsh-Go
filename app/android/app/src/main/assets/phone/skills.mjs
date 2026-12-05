@@ -110,11 +110,14 @@ function userHint(messages) {
   return user ? plainText(user).toLowerCase() : '';
 }
 
+let wordSegmenter;
+
 export function selectSkills(skills, hint) {
   const available = skills.filter(skill => skill.state !== 'suspended');
   if (available.length < 2) return available;
   const tokens = new Set();
-  for (const { segment, isWordLike } of new Intl.Segmenter(undefined, { granularity: 'word' }).segment(hint)) {
+  wordSegmenter ??= new Intl.Segmenter(undefined, { granularity: 'word' });
+  for (const { segment, isWordLike } of wordSegmenter.segment(hint)) {
     if (isWordLike && segment.length > 1) tokens.add(segment);
   }
   const score = skill => {
