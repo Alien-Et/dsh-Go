@@ -2121,14 +2121,15 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val limit = scope?.limit(if (expected != null) RuntimeDriverWait.DEFAULT_CONDITION_MS else timeoutMs) ?: timeoutMs
         val extra = if (scope == null) unfinishedMs else if (scope.request.timeoutMs != null) 0L
             else minOf(unfinishedMs, (scope.request.remainingMs() - limit).coerceAtLeast(0))
-        val end = clock.nowMs() + limit + extra
+        val start = clock.nowMs()
+        val end = start + limit + extra
         val localAction = scope?.request?.onLocalAction?.takeIf { runtimeCondition }
         fun frame(observed: ScreenObservation): RuntimeFrame =
             privateFrame ?: runtimeCapture(cap!!, observed).also { privateFrame = it }
         val waitStartedAtEvent = clock.count
         try {
             val waited = RuntimeWaiter(clock).await(
-                since = before, firstMs = firstMs, quietMs = quietMs, timeoutMs = limit,
+                since = before, firstMs = firstMs, quietMs = quietMs, timeoutMs = limit, start = start,
                 cancelled = { waitCancelled(gen, scope) },
                 read = {
                     val readBudget = if (scope == null) CAPTURE_MS
