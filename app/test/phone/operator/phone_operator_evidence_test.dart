@@ -255,6 +255,46 @@ void main() {
     expect([names.length, variants.length, collisions, supported, rejected], [184, 33636, 36, 108, 150]);
   });
 
+  test('completion requires more than layout controls in the cited text or whole row', () {
+    for (final header in ['屏幕 s1 · App（歧义原文加引号）', '屏幕 b1 · 后台屏 · App']) {
+      for (final label in ['\u2067\u2069', '\u061c \u202b\u202c', '\ufe0f', '\u{e0100}']) {
+        final row = '[1] 按钮 $label';
+        final screen = PhoneOperatorScreen('$header\n$row');
+        expect(screen.verifyEvidence([label]), isNull);
+        expect(screen.verifyEvidence([row]), isNull);
+        expect(screen.verifyEvidenceRows([row.replaceFirst('[1]', '[7]')]), isNull);
+      }
+      for (final (label, mark) in [('\u2067تم الحفظ\u2069', '\u2067'), ('❤️', '\ufe0f')]) {
+        final row = '[1] 按钮 $label';
+        final screen = PhoneOperatorScreen('$header\n$row');
+        expect(screen.verifyEvidence([mark]), isNull);
+        expect(screen.verifyEvidence([label]), [row]);
+        expect(screen.verifyEvidenceRows([row.replaceFirst('[1]', '[7]')]), [row]);
+      }
+    }
+    for (final label in ['क्\u200dष', '👩\u200d💻', '\u0600', '\u0301']) {
+      final row = '[1] 按钮 $label';
+      final screen = PhoneOperatorScreen('屏幕 b1 · 后台屏 · App\n$row');
+      expect(screen.verifyEvidence(['\u200d']), isNull);
+      expect(screen.verifyEvidence([label]), [row]);
+    }
+  });
+
+  test('legacy ambiguous inputs and quoted fields use the visible part of the decoded text', () {
+    final oldRow = '[1] 输入框 \u2067账单 "123"';
+    final old = PhoneOperatorScreen('屏幕 s1 · App\n$oldRow');
+    expect(old.verifyEvidence(['\u2067']), isNull);
+    expect(old.verifyEvidence([oldRow]), [oldRow]);
+    expect(old.verifyEvidenceRows([oldRow.replaceFirst('[1]', '[7]')]), [oldRow]);
+
+    const ocr = r'[1] 文字区域 "\tOK"';
+    const literal = r'[2] 文字区域 "\\t"';
+    final quoted = PhoneOperatorScreen('屏幕 s1 · App\n$ocr\n$literal');
+    expect(PhoneOperatorScreen('屏幕 s1 · App\n$ocr').verifyEvidence([r'\t']), isNull);
+    expect(quoted.verifyEvidence([r'\tOK']), [ocr]);
+    expect(quoted.verifyEvidence([r'\t']), [literal]);
+  });
+
   test('the printed spelling belongs to the same quoted native label or input value', () {
     const header = '屏幕 s1 · App（歧义原文加引号）';
     const label = r'[1] 文本 "Saved \"Trip\""';
