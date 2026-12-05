@@ -312,10 +312,16 @@ object ScreenFormat {
     }
 
     /** Masked content/state for observation comparison, including elements outside the text budget. */
-    internal fun observationKeys(windows: List<UiWindow>): List<String> {
-        val out = mutableListOf<String>()
+    internal fun observationKeys(windows: List<UiWindow>) =
+        observationFields(windows) { it.observationKey() }
+
+    internal fun observationBounds(windows: List<UiWindow>) =
+        observationFields(windows) { it.window.id to it.node.bounds }
+
+    private fun <T> observationFields(windows: List<UiWindow>, field: (Item) -> T): List<T> {
+        val out = mutableListOf<T>()
         fun walk(items: List<Item>) {
-            for (item in items) { out += item.observationKey(); walk(item.subs) }
+            for (item in items) { out += field(item); walk(item.subs) }
         }
         for (window in windows) window.root?.let { walk(flatten(it, window, null)) }
         return out

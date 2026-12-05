@@ -20,13 +20,13 @@ internal class ScreenObservation(
     val readableTree = !unavailable && !incomplete && elements.isNotEmpty()
     private data class Window(val id: Int, val kind: WindowKind, val packageName: String?, val title: String?, val bounds: Box)
     // The index and observation keys use the same flatten order. Retain masked keys/bounds, not the raw tree.
-    private val indexed = ScreenFormat.index(windows)
-    private val coordinateElements = indexed.map { it.bounds }.zip(elements)
+    private val indexed = ScreenFormat.observationBounds(windows)
+    private val coordinateElements = indexed.map { it.second }.zip(elements)
     private data class CoordinateDescription(val windowId: Int, val bounds: Box, val description: String)
     // Description is an independent identity field even when the displayed text takes precedence.
     // These private values are never returned as model text or included in an observation key.
     private val coordinateDescriptions = buildList {
-        val indexedBounds = indexed.map { it.windowId to it.bounds }.toSet()
+        val indexedBounds = indexed.toSet()
         fun visit(node: UiNode, windowId: Int) {
             if ((windowId to node.bounds) in indexedBounds)
                 node.desc?.let { add(CoordinateDescription(windowId, node.bounds, it)) }
