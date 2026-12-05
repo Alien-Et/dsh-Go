@@ -270,6 +270,12 @@ integration('a single empty Gemini candidate paces the next screen observation',
     ['empty', [empty], 'provider_error', 'EMPTY_RESPONSE'],
     ['reported usage', [packet([candidate([])], { usageMetadata: usage })], 'provider_error', 'EMPTY_RESPONSE'],
     ['open then stop', [packet([candidate([], null)]), empty], 'provider_error', 'EMPTY_RESPONSE'],
+    ['final usage only', [empty, packet([], { usageMetadata: usage })], 'provider_error', 'EMPTY_RESPONSE'],
+    ['switched response', [packet([candidate([], null)], { responseId: 'original' }),
+      packet([candidate([])], { responseId: 'different' })], 'provider_error', 'EMPTY_RESPONSE'],
+    ['blocked prompt', [packet([candidate([])], { promptFeedback: { blockReason: 'SAFETY' } })], 'provider_error', 'EMPTY_RESPONSE'],
+    ['candidate blocked', [packet([{ ...candidate([]), safetyRatings: [{ category: 'HARM_CATEGORY_HARASSMENT', blocked: true }] }])], 'provider_error', 'EMPTY_RESPONSE'],
+    ['prior media', [packet([candidate([{ inlineData: { mimeType: 'audio/wav', data: 'AA==' } }], null)]), empty], 'provider_error', 'EMPTY_RESPONSE'],
     ['binary', [packet([candidate([{ inlineData: { mimeType: 'audio/wav', data: 'AA==' } }])])], 'provider_error', 'EMPTY_RESPONSE'],
     ['second candidate', [packet([candidate([]), { ...candidate([{ text: 'The page turned.' }]), index: 1 }])], 'provider_error', 'EMPTY_RESPONSE'],
     ['no content', [packet([{ index: 0, finishReason: 'STOP' }])], 'provider_error', 'EMPTY_RESPONSE'],
@@ -293,5 +299,5 @@ integration('a single empty Gemini candidate paces the next screen observation',
     assert.equal(finish.error?.code, code, name);
     if (finish.emptyResponseCompleted === true) marked.push(name);
   }
-  assert.deepEqual(marked, ['empty', 'reported usage', 'open then stop']);
+  assert.deepEqual(marked, ['empty', 'reported usage', 'open then stop', 'final usage only']);
 });
