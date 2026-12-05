@@ -1535,11 +1535,15 @@ void main() {
   });
 
 
-  for (final elapsedAvailable in [true, false]) {
-    test('periodic organization uses the local day at claim with elapsed time $elapsedAvailable', () async {
-      // Santiago repeats 23:00 on April 4. In Kiritimati 10:00 UTC begins April 6.
-      final claimed = DateTime.utc(2026, 4, 5, elapsedAvailable ? 3 : 10, 0, 0, 100).toLocal();
+  for (final (scenario, hour) in [('offset transition', 3), ('unavailable elapsed clock', 10), ('zone change', 11)]) {
+    test('periodic organization uses the local day at claim after $scenario', () async {
+      // At 03:00 UTC Santiago repeats 23:00. At 10:00 UTC Kiritimati begins April 6.
+      final claimed = DateTime.utc(2026, 4, 5, hour, 0, 0, 100).toLocal();
       var wall = claimed.subtract(const Duration(milliseconds: 200));
+      // At 11:00 UTC either UTC+14 or UTC has a different date from this runner.
+      final beforeOffset = scenario == 'zone change'
+          ? (claimed.day == 5 ? 840 : 0)
+          : wall.timeZoneOffset.inMinutes;
       var armed = false;
       final inputs = <Map>[];
       final route = CompanionLightMemoryTransport(apiKey: () => armed ? 'test' : '', client: () => MockClient((r) async {
@@ -1550,9 +1554,9 @@ void main() {
       late void Function() tick;
       final visit = await runZoned(() => _Visit.open([], roomUi: _FollowupUi()..visible = true,
         memoryWallMilliseconds: () => wall.millisecondsSinceEpoch,
-        clock: () => elapsedAvailable
+        clock: () => scenario != 'unavailable elapsed clock'
             ? CompanionInitiativeClock(wallMs: wall.millisecondsSinceEpoch, monoMs: 100,
-                offsetMinutes: wall.timeZoneOffset.inMinutes)
+                offsetMinutes: wall == claimed ? wall.timeZoneOffset.inMinutes : beforeOffset)
             : const CompanionInitiativeClock(wallMs: 0, monoMs: -1),
         memoryTransport: () {
           if (armed) wall = claimed;
@@ -1578,6 +1582,7 @@ void main() {
       tick();
       await done.future;
       final yesterday = DateTime.utc(claimed.year, claimed.month, claimed.day - 1);
+      expect(inputs, hasLength(1));
       expect(inputs.single['local_day'], yesterday.toIso8601String().substring(0, 10));
       expect(inputs.single['zone_id'], 'offset:${claimed.timeZoneOffset.inMinutes}');
       expect((inputs.single['sources'] as List).map((s) => (s as Map)['id']), ['day-1']);
