@@ -36,9 +36,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.DispatchTargetAdmission
 
 /**
  * BACKGROUND [PhoneDriver] (screen ids `b<n>`): reads and drives the trusted virtual display
- * through its original privileged channel. [BackgroundControl] releases it when the task ends,
- * and disconnects that channel if the release is not confirmed; UI selection never routes this
- * driver's operations.
+ * through its original privileged channel. [BackgroundControl] seals this driver on cleanup
+ * and retains its resource until release is confirmed. UI selection never routes operations.
  * All calls are serialised by the bridge; this class never retries a dispatched action.
  */
 class BackgroundDisplay internal constructor(
@@ -905,22 +904,16 @@ class BackgroundDisplay internal constructor(
 
     override fun foregroundPackage(): String? = currentTarget?.packageName
 
-    /** False: the screen may still exist on [peer]; the caller then disconnects that channel. */
+    /** False: the screen may still exist on [peer]; the sealed screen remains available for a cleanup retry. */
     fun release(): Boolean {
         val acknowledged = try {
             resourceIo.release { pinned -> OwnerScopeProtocol.release(pinned, ownerToken) }
         } catch (_: Exception) { false }
-        coordinateImage.invalidateScope()
-        if (!acknowledged) return false
-        coordinateImage.clear()
+        // Once release starts no further observation can be committed, even if the screen still exists.
+        clearSnapshot()
         currentTarget = null
         openedTarget = null
-        lastScreenId = null
-        lastElements = emptyList()
-        previousLabels = emptySet()
-        lastRuntime = null
-        lastRuntimeResponse = null
-        return true
+        return acknowledged
     }
 
     private fun fingerprint(elementId: Int, request: Bundle) {
