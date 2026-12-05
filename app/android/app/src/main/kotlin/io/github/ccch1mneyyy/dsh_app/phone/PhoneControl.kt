@@ -1100,7 +1100,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             val draft = event["draft"] as? Map<*, *> ?: return@post
             val from = draft["from"] as? Map<*, *> ?: return@post
             if (!AppVisibility.visible) notificationGate.notifyDraft(from["taskId"] as Long, from["sessionId"] as String,
-                draft["display"] as String)
+                draft["display"] as String, draft["id"] as String)
         }
     }
 
