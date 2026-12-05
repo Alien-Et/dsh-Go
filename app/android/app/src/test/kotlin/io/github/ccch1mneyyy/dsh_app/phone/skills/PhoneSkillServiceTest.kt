@@ -46,10 +46,10 @@ class PhoneSkillServiceTest {
     }
     private fun install(store: PhoneSkillStore): PhoneSkillSaved =
         store.accept(store.putDraft(document, PhoneSkillOrigin(key.session, owner.taskId)).id)
-    private fun follow(s: PhoneSkillStore, vararg skills: PhoneSkillSaved) {
+    private fun follow(s: PhoneSkillStore, vararg skills: PhoneSkillSaved) =
         service.engine(mapOf("op" to "read", "runLifecycle" to 1L, "sessionId" to key.session, "runId" to key.run,
             "reads" to skills.map { mapOf("name" to it.document.name, "fingerprint" to it.readFingerprint) }), s, runs.epoch(), null)
-    }
+
     private fun assertSkipped(reason: String, reply: Map<String, Any?>) =
         assertEquals(mapOf("draftSkipped" to reason), reply)
 
@@ -143,6 +143,29 @@ class PhoneSkillServiceTest {
         assertEquals(0L, s.get(notes.document.name).status.uses)
         assertTrue(events.isEmpty())
         assertTrue(s.list().drafts.isEmpty())
+    }
+
+    @Test fun revalidatedReadsUseOnlyTheActionsInTheirEnabledInterval() {
+        val s = store()
+        val notes = install(s)
+        fun exercise(before: String, after: String, expected: Long) {
+            s.setEnabled(notes.document.name, false)
+            assertEquals(mapOf("suspended" to listOf(notes.document.name)), follow(s, notes))
+            val epoch = start()
+            action(before)
+            s.setEnabled(notes.document.name, true)
+            assertTrue(follow(s, notes).isEmpty())
+            action(after)
+            val uses = s.get(notes.document.name).status.uses
+            val reply = service.engine(mapOf("op" to "finish", "draft" to true, "observationComplete" to true),
+                s, epoch, finish(epoch))
+            assertSkipped(if (expected == 0L) "observationIncomplete" else "followed", reply)
+            assertEquals(uses + expected, s.get(notes.document.name).status.uses)
+            assertTrue(s.list().drafts.isEmpty())
+        }
+        exercise("example.other", traceApp, 1)
+        exercise(traceApp, "example.other", 0)
+        exercise(traceApp, traceApp, 1)
     }
 
     @Test fun anEditedOrDeletedBodyStillRefusesTheWholeBatch() {

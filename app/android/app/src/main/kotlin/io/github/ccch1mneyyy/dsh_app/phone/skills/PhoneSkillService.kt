@@ -69,14 +69,16 @@ internal class PhoneSkillService(
             "read" -> {
                 val key = runKey(args)
                 val reads = args["reads"] as? List<*> ?: invalidSkill("reads")
+                val suspended = mutableListOf<String>()
                 val docs = reads.map { value ->
                     val ref = value as? Map<*, *> ?: invalidSkill("reads")
                     val skill = store.get(ref.string("name"))
                     if (skill.readFingerprint != ref.string("fingerprint")) changedSkill()
+                    if (skill.status.state == "suspended") suspended += skill.document.name
                     skill
                 }
                 runs.readSaved(key, docs, epoch)
-                emptyMap()
+                if (suspended.isEmpty()) emptyMap() else mapOf("suspended" to suspended)
             }
             "finish" -> {
                 if (args["observationComplete"] != true || drained?.incompleteRead == true) return skippedDraft("observationIncomplete")

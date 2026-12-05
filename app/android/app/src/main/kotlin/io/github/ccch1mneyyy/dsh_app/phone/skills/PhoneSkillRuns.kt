@@ -14,7 +14,8 @@ internal data class PhoneSkillReadStamp(val name: String, val fingerprint: Strin
 /** Run-bound memory only. Registry callbacks never perform file IO or wait for the host. */
 internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
     data class Key(val session: String, val run: String)
-    private data class Read(val document: PhoneSkillDocument, val cursor: Int, val fingerprint: String, val suspended: Boolean)
+    private class Read(val document: PhoneSkillDocument, val cursor: Int, val fingerprint: String, val suspended: Boolean,
+        var end: Int? = null)
     data class Drained(val from: PhoneSkillOrigin, val trace: PhoneTaskTrace.Snapshot,
         val followed: PhoneSkillDocument?, val ambiguous: Boolean, val outcome: String, val hasNaturalUse: Boolean,
         val followedFingerprint: String? = null, val replayOnly: Boolean = false,
@@ -81,8 +82,11 @@ internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
         for (skill in skills) {
             val fingerprint = skill.readFingerprint
             val suspended = skill.status.state == "suspended"
-            if (run.reads.none { it.fingerprint == fingerprint && it.suspended == suspended })
+            val previous = run.reads.lastOrNull { it.fingerprint == fingerprint }
+            if (previous?.suspended != suspended) {
+                previous?.end = cursor
                 run.reads += Read(skill.document, cursor, fingerprint, suspended)
+            }
         }
     }
 
@@ -248,7 +252,7 @@ internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
         val snapshot = trace.snapshot(owner)
         trace.discard(PhoneTaskTrace.key(owner))
         val result = snapshot?.let {
-            fun relevant(read: Read, index: Int, step: PhoneTaskTrace.Step) = index >= read.cursor &&
+            fun relevant(read: Read, index: Int, step: PhoneTaskTrace.Step) = index >= read.cursor && index < (read.end ?: it.steps.size) &&
                     step.action != PhoneTaskTrace.Action.OPEN_APP && step.receipt == PhoneTaskTrace.Receipt.RETURNED_OK &&
                         step.packageName in read.document.apps
             fun covered(index: Int) = run.covered.filter { range -> index >= range.use.start && index < range.end }
@@ -261,7 +265,9 @@ internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
                     range.use.read.name == read.document.name && range.use.read.fingerprint == read.fingerprint
                 } }
             } else natural
-            val followed = used.singleOrNull()?.takeUnless { read -> read.suspended }
+            val first = used.firstOrNull()?.fingerprint
+            val ambiguous = used.any { read -> read.fingerprint != first }
+            val followed = if (ambiguous) null else used.firstOrNull { read -> !read.suspended }
             // A suspended body can still explain a matching action, but cannot earn credit or seed a draft.
             val sawSuspended = run.reads.any { read -> read.suspended }
             val replayOnly = checkReplays && it.steps.withIndex().all { (index, step) ->
@@ -284,7 +290,7 @@ internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
                         .all { pkg -> pkg != null && pkg in candidate.apps }
             }?.let { candidate -> Repair(candidate.use, candidate.original, candidate.apps,
                 candidate.plans.map { plan -> plan.record }) }
-            Drained(PhoneSkillOrigin(key.session, owner.taskId), it, followed?.document, used.size > 1, outcome, natural.isNotEmpty(),
+            Drained(PhoneSkillOrigin(key.session, owner.taskId), it, followed?.document, ambiguous, outcome, natural.isNotEmpty(),
                 followed?.fingerprint, replayOnly, run.plans.map { prepared -> prepared.record },
                 coveredPlans, repair, incompleteRead = sawSuspended && (followed == null || natural.isEmpty()))
         }
