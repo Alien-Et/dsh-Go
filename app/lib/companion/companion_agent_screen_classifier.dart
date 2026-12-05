@@ -108,6 +108,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     final role = visit.characterId;
     final originalUserTime = visit.lastUserInteractionAt;
     final owner = await visit.openMemory();
+    owner.retryScreenReceipts();
     final revision = owner.store.archive['control_revision']! as int;
     bool current() =>
         !_disposed &&
@@ -370,6 +371,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     required String question,
     required bool Function() isCurrent,
   }) async {
+    owner.retryScreenReceipts();
     // Stop on this turn must reach the picture request too.
     final turn = _run;
     Object? state;
@@ -452,6 +454,14 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
 
     owner.retainReceipt(request.settled.future);
     var terminal = 'not_sent';
+    Map<String, Object?>? pendingUsage;
+    void writeUsage() {
+      if (pendingUsage case final raw?) {
+        owner.store.recordUsage(id, raw);
+        pendingUsage = null;
+        owner.changed();
+      }
+    }
     try {
       if (!await live()) return null;
       onAttempt?.call();
@@ -478,10 +488,10 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
           if (!current()) abort.abort();
         },
         onUsage: (raw) {
-          owner.store.recordUsage(id, raw);
+          pendingUsage = raw;
           terminal = raw['terminal'] as String? ?? terminal;
+          owner.settleScreenReceipt(id, writeUsage);
           final usage = _screenImageUsage(raw, vision.selection);
-          owner.changed();
           if (!_disposed) {
             _onUsage?.call(usage);
             _onUsageSettled?.call(usage.telemetry, partial: !usage.complete);
@@ -499,8 +509,11 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     } finally {
       abort.abort();
       try {
-        owner.store.finishRequest(id, terminal: terminal);
-        cost();
+        owner.settleScreenReceipt(id, () {
+          writeUsage();
+          owner.store.finishRequest(id, terminal: terminal);
+          cost();
+        });
       } finally {
         request.settled.complete();
         turn?.aborts.remove(abort);
