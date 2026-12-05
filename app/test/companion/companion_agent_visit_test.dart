@@ -8436,7 +8436,7 @@ void main() {
     }, _Loopback()),
   );
 
-  Future<void> screenVisit({bool? holdPictureLock}) => HttpOverrides.runWithHttpOverrides(() async {
+  Future<void> screenVisit({bool? holdPictureLock, bool lockBeforeDispatch = false}) => HttpOverrides.runWithHttpOverrides(() async {
       const selection = ModelSelection(provider: 'screen-provider', model: 'screen-model');
       const catalog = ModelCatalog(
         defaultSelection: selection,
@@ -8602,9 +8602,11 @@ void main() {
       if (directory != null) addTearDown(() => directory.deleteSync(recursive: true));
       final memoryPath = directory == null ? null : '${directory.path}/memory.sqlite';
       final elapsed = Stopwatch()..start();
+      var wallMs = _now;
       final visit = await _Visit.open(
         [_message(words: '第一句观察。'), _message(words: '第二句观察。')],
         memoryPath: memoryPath,
+        clock: () => CompanionInitiativeClock(wallMs: wallMs, monoMs: 0, offsetMinutes: 480),
         screenElapsedMilliseconds: () => elapsed.elapsedMilliseconds,
         connection: HostConnection(client: client, isLocal: true),
         catalog: catalog,
@@ -8662,19 +8664,31 @@ void main() {
             if (locked) writer.execute('ROLLBACK');
             locked = false;
           }
-          visit.agent.onScreenCost = (id, atMs, estimatedCny) {
-            if (pictureId != null || store.localRequestCost(id)?['sent_at_ms'] == null) return;
+          void lockReceipt(String id) {
             pictureId = id;
             writer.execute('BEGIN IMMEDIATE');
             locked = true;
             visit.database.trace = SqliteTraceCallback((event) {
               if (locked && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
                 attempts++;
+                if (lockBeforeDispatch) wallMs = _now + Duration.millisecondsPerHour;
                 if (!holdPictureLock) scheduleMicrotask(unlock);
               }
               return 0;
             }, row: false, profile: false);
-          };
+          }
+          if (lockBeforeDispatch) {
+            beforeVisionResponse = () async {
+              final reserved = store.requests().single;
+              expect(reserved['uncertain_at_ms'], isNotNull);
+              expect(reserved['sent_at_ms'], isNull);
+              lockReceipt(reserved['id'] as String);
+            };
+          } else {
+            visit.agent.onScreenCost = (id, atMs, estimatedCny) {
+              if (pictureId == null && store.localRequestCost(id)?['sent_at_ms'] != null) lockReceipt(id);
+            };
+          }
           Future<CompanionScreenClassification?> read(bool current) => visit.agent.classifyScreen(
             context: context, image: image, vision: route, isCurrentObservation: () async => current,
           );
@@ -8694,6 +8708,7 @@ void main() {
             final row = store.requests().single;
             expect([row['id'], row['provider'], row['state'], row['terminal'], row['input_uncached'], row['output_tokens']],
                 [pictureId, selection.provider, 'finished', 'complete', 7, 5]);
+            if (lockBeforeDispatch) expect(row['sent_at_ms'], _now);
             final raw = row['raw_usage']! as Map;
             expect(raw['start_usage'], {'input_tokens': 7});
             expect(raw['final_usage'], {'input_tokens': 7, 'output_tokens': 5});
@@ -9356,6 +9371,8 @@ void main() {
   for (final hold in [false, true]) {
     test('a completed image classification survives a local receipt lock (through return: $hold)',
         () => screenVisit(holdPictureLock: hold));
+    test('a locked picture dispatch keeps reading the confirmed response (through return: $hold)',
+        () => screenVisit(holdPictureLock: hold, lockBeforeDispatch: true));
   }
 
   for (final forget in [true, false]) {
