@@ -704,11 +704,11 @@ class PhoneCorePromptOwnerTest {
         assertEquals(1, intents)
     }
 
-    @Test fun backgroundTransferReceiptIsVisibleDuringTheHandoffBeforeReadingMain() {
+    @Test fun backgroundRetentionNoteIsVisibleBeforeTheUserContinues() {
         assertFalse(core.call(PhoneToolCatalog.SCREEN, mapOf("background" to true)).isError)
-        handoffNote = "已把 Example 搬到主屏。"
+        handoffNote = "后台屏和 Example 保留在原处。"
         handoff = {
-            assertEquals("已把 Example 搬到主屏。\nUser input", handoffPrompt)
+            assertEquals("后台屏和 Example 保留在原处。\nUser input", handoffPrompt)
             assertEquals(0, main.reads)
             HandoffResult.CONTINUE
         }

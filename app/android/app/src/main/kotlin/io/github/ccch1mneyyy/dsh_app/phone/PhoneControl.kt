@@ -379,11 +379,6 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                     ?.let { observations.bind(it, owner) }
             // She is talking with the person right now: put the system page in front of them.
             override fun notifyFix(kind: String) = notifyFixFor(task, kind, open = companion() && kind == "a11y")
-            override fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? {
-                if (screen != PhoneScreen.BACKGROUND) return null
-                background.endTask(owner.taskId)
-                return "后台屏已释放。请用户在主屏完成操作，继续前先重新读取主屏。" // l10n:keep agent handoff result
-            }
         }
         task.addListener { state -> onSessionTask(task, state) }
         return PhoneCore(env, task, log, core.worker, skillTrace = skillTrace,
@@ -1236,9 +1231,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
 
     override fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? {
         if (screen != PhoneScreen.BACKGROUND) return null
-        background.endTask(owner.taskId)
-        // l10n:keep agent stop reason
-        return "后台屏已释放。请用户在主屏完成操作，继续前先重新读取主屏（s 开头的屏幕号）。"
+        check(background.hasTask(owner)) { "原后台屏当前不可用，请核对任务状态。" } // l10n:keep agent handoff result
+        return "后台屏和应用已保留，停在刚才的页面。需要亲自操作时可点「在主屏接手」。操作完点「继续」，将先重新读取主屏。" // l10n:keep agent handoff result
     }
 
     override fun a11yState(): A11yState = when {

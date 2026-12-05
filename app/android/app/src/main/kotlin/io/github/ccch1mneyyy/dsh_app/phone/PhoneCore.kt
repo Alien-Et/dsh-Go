@@ -1850,7 +1850,7 @@ class PhoneCore(
                 Thread.currentThread().interrupt()
                 return stoppedAfterSystem(r, summary)
             } catch (_: IllegalStateException) {
-                // beforeHandoff refuses when strict background release is not confirmed.
+                // The original background resource can disappear before a review is offered.
                 return Out(r.message + "\n" + unavailable,
                     error = true, app = r.appLabel, summary = summary, decision = "review-unavailable")
             }

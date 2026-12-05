@@ -147,6 +147,8 @@ class BackgroundControl private constructor(context: Context) {
     @Volatile var onPreviewChanged: () -> Unit = {}
     @Volatile internal var localOcrAllowed: (PhoneAppIdentity) -> Boolean = { false }
 
+    internal fun hasTask(owner: PhoneTasks.Owner): Boolean = taskResource.find(owner) != null
+
     fun previewTarget(taskId: Long): BackgroundPreviewTarget? = previewTargets[taskId]
 
     /** Memory publication only; callers notify after releasing controller locks. */
