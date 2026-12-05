@@ -1102,12 +1102,22 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     final claim = _agentClaim(turn['claim_id'] as String);
     final event = _agentRevisions(claim['event_sequences'] as String)[id];
     if (event == null || event != source['event_seq']) return false;
+    // Compare what was created even if the owner has since pinned or edited it.
+    final digests = <String>[];
+    for (final proof in [{'source': id}, {'sources': [id]}]) {
+      for (final collection in [null, 'about_you']) {
+        for (final kind in [if (write.kind == 'fact') null, write.kind]) {
+          final spelling = {...proof, 'text': write.text, 'collection': ?collection, 'kind': ?kind};
+          digests.add(sha256.convert(utf8.encode(_canonicalJson(spelling))).toString());
+        }
+      }
+    }
     // Both claims must own this exact queued revision. Another pending member
     // of either claim cannot make completed context an interrupted creation.
     // A failed continuation can close the parent as finished with this event
     // still pending. A successful extraction would have marked it done.
-    final receipts = _db.select('''
-      SELECT c.input_sha256 FROM memory_agent_calls c
+    return _db.select('''
+      SELECT 1 FROM memory_agent_calls c
       JOIN memory_agent_turns t ON t.id=c.turn_id
       JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
       JOIN json_each(p.event_sequences) old ON old.key=? AND old.value=?
@@ -1115,19 +1125,8 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       WHERE t.origin_kind='extract' AND t.closed=1 AND t.character_id IS NULL
         AND t.archive_id=? AND p.state IN ('interrupted','finished') AND e.state='pending' AND e.source_rev=?
         AND c.tool_name='remember' AND c.state='applied' AND c.changed_cards!='[]' AND c.target_id IS NOT NULL
-    ''', [id, event, turn['archive_id'], source['source_rev']]);
-    if (receipts.isEmpty) return false;
-    final original = receipts.map((row) => row['input_sha256']).toSet();
-    // Compare what was created even if the owner has since pinned or edited it.
-    for (final proof in [{'source': id}, {'sources': [id]}]) {
-      for (final collection in [null, 'about_you']) {
-        for (final kind in [if (write.kind == 'fact') null, write.kind]) {
-          final spelling = {...proof, 'text': write.text, 'collection': ?collection, 'kind': ?kind};
-          if (original.contains(sha256.convert(utf8.encode(_canonicalJson(spelling))).toString())) return true;
-        }
-      }
-    }
-    return false;
+        AND c.input_sha256 IN (SELECT value FROM json_each(?)) LIMIT 1
+    ''', [id, event, turn['archive_id'], source['source_rev'], jsonEncode(digests)]).isNotEmpty;
   }
 
   // Alternate source spellings, argument defaults and evidence ordering can
