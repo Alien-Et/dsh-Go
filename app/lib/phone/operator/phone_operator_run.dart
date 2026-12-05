@@ -272,11 +272,21 @@ Future<PhoneOperatorStepResult> _runOne(
         outcome == PhoneOperatorOutcome.sensitive ||
         outcome == PhoneOperatorOutcome.denied) {
       final message = plan['message'];
+      // Type receipts may contain the input. Only these fixed SafetyGate reasons have public summaries.
+      const confirmationDetails = {
+        '这一条手机动作已取消，没有执行；本轮其他手机操作不受影响。': '本条输入已取消，未执行。',
+        '确认等待已超时，用户尚未回应；这条手机动作没有执行。请先告知用户，等待其回应后再继续。': '确认已超时，用户尚未回应，本条输入未执行。',
+      };
+      final typeDetail = step.action == 'type' && outcome == PhoneOperatorOutcome.denied &&
+              acknowledged && row['skipped'] == false && !reply.postScreenConfirmed
+          ? confirmationDetails[message]
+          : null;
       return PhoneOperatorStepResult(
         outcome,
         screen,
         detail: [
           if (step.action != 'type' && message is String) message,
+          if (typeDetail != null) typeDetail,
           if (after == null && handoffText.isNotEmpty) handoffText,
           if (actionConfirmed && risk) effectNotice,
         ].join('\n'),

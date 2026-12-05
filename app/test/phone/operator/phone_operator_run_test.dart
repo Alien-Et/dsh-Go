@@ -311,6 +311,64 @@ void main() {
     }
   });
 
+  test('a denied type exposes only fixed summaries of exact confirmation receipts', () async {
+    const cancelled = '这一条手机动作已取消，没有执行；本轮其他手机操作不受影响。';
+    const expired = '确认等待已超时，用户尚未回应；这条手机动作没有执行。请先告知用户，等待其回应后再继续。';
+    const draft = 'ordinary sample draft';
+    final command = step({'do': 'type', 'on': {'screen': 's1', 'id': 1}, 'text': draft});
+    for (final (message, expected) in <(Object?, String)>[
+      (cancelled, '本条输入已取消，未执行。'),
+      (expired, '确认已超时，用户尚未回应，本条输入未执行。'),
+      (cancelled.substring(0, cancelled.length - 1), ''),
+      ('$draft$expired', ''),
+      ('$cancelled$draft', ''),
+      ('$expired\n', ''),
+      (cancelled.replaceFirst('手机', draft), ''),
+      (draft, ''),
+      (null, ''),
+    ]) {
+      final calls = <String>[];
+      final native = PhoneOperatorLegacy(supportsRun: true, call: (name, _) async {
+        calls.add(name);
+        final reply = result('type', start, outcome: 'denied', postScreenConfirmed: false);
+        if (message != null) reply.planResult!['message'] = message;
+        return reply;
+      });
+      final observed = await native.execute(command, PhoneOperatorScreen(start), PhoneOperatorCancellation());
+      expect(calls, ['run']);
+      expect(observed.outcome, PhoneOperatorOutcome.denied);
+      expect(observed.detail, expected);
+      expect(observed.actionConfirmed, isFalse);
+      expect(observed.verifyBeforeWrite, isFalse);
+    }
+  });
+
+  test('type confirmation summaries require a matching unskipped singleton denial', () async {
+    const cancelled = '这一条手机动作已取消，没有执行；本轮其他手机操作不受影响。';
+    final typed = step({'do': 'type', 'on': {'screen': 's1', 'id': 1}, 'text': 'ordinary draft'});
+    for (final (reply, expectedOutcome) in [
+      (result('type', start, outcome: 'stopped', postScreenConfirmed: false), PhoneOperatorOutcome.stopped),
+      (result('type', start, outcome: 'sensitive', postScreenConfirmed: false), PhoneOperatorOutcome.sensitive),
+      (result('type', start, outcome: 'denied', rows: [], postScreenConfirmed: false), PhoneOperatorOutcome.denied),
+      (result('type', start, outcome: 'denied', completed: false, postScreenConfirmed: false), PhoneOperatorOutcome.denied),
+      (result('type', start, outcome: 'denied', skipped: true, postScreenConfirmed: false), PhoneOperatorOutcome.denied),
+      (result('type', start, outcome: 'denied', postScreenConfirmed: true), PhoneOperatorOutcome.denied),
+      (const PhoneOperatorToolOutput(cancelled, isError: true), PhoneOperatorOutcome.unknown),
+      (result('tap', start, outcome: 'denied', postScreenConfirmed: false), PhoneOperatorOutcome.unknown),
+    ]) {
+      reply.planResult?['message'] = cancelled;
+      final calls = <String>[];
+      final native = PhoneOperatorLegacy(supportsRun: true, call: (name, _) async {
+        calls.add(name);
+        return reply;
+      });
+      final observed = await native.execute(typed, PhoneOperatorScreen(start), PhoneOperatorCancellation());
+      expect(calls, ['run']);
+      expect(observed.outcome, expectedOutcome);
+      expect(observed.detail, isNot(contains('输入已取消')));
+    }
+  });
+
   test('an incomplete write row cannot authorize recovery from a native refusal', () async {
     for (final state in ['denied', 'sensitive', 'stopped']) {
       final calls = <String>[];
