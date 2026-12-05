@@ -847,7 +847,10 @@ class BackgroundDisplay internal constructor(
             response.getString(Proto.ERROR) in setOf("targetMatchRefused", "dispatchTargetRecheck")
         val optionalMissing = passive?.onNativeTargetMissing?.takeIf {
             reference != null && currentTarget == target && BackgroundDispatchTarget.missing(response::get) &&
-                BackgroundObserveTarget.sourceMatches(target, response::get)
+                TargetIdentity.receipt(target, response.get(Proto.TARGET_IDENTITY_VERSION), response.get(Proto.PKG),
+                    response.get(Proto.TARGET_UID)) &&
+                response.get(Proto.TREE_COMPLETE) == true && response.get(Proto.SECURE) == false &&
+                response.get(Proto.FRAME_NOT_READY) == false && BackgroundDispatchObservation.readableTree(target.packageName, response::get)
         }
         val result = toResult(response, target, "已在后台屏执行", textAction = action is PhoneAction.Type,
             after = after.takeUnless { noInputFrame }, keepBoundReferences = optionalMissing != null)
@@ -856,7 +859,7 @@ class BackgroundDisplay internal constructor(
             try {
                 val screen = result.screen
                 if (screen != null && !screen.hidden && currentTarget == target && activeAllowed() &&
-                    actionSourcesAllowed(screen.readPackages + target.packageName)) {
+                    actionSourcesAllowed(screen.readPackages)) {
                     optionalMissing()
                     skipped = true
                 }

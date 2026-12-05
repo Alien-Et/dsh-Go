@@ -65,7 +65,9 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
     }
 
     fun testOptionalMissingRowPreservesAnotherBoundRowOnlyAfterAReadableSameAppRefusal() {
-        for (scenario in listOf("same", "otherProfile", "otherSourceDenied", "policyError", "hidden", "noFrame", "attempted", "required")) {
+        for (scenario in listOf("same", "boundedReadable", "otherProfile", "unknownProfile", "otherSourceDenied", "missingSources", "invalidSources",
+                "incomplete", "badFlags", "notReady", "policyError", "hidden", "noFrame", "attempted", "required")) {
+            val preserves = scenario == "same" || scenario == "boundedReadable"
             val f = Fixture()
             try {
                 val first = f.openList("first")
@@ -85,6 +87,21 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                     putString(Proto.ERROR, "targetMatchRefused")
                     putBoolean(Proto.ACTION_ATTEMPTED, scenario == "attempted")
                     putBoolean(Proto.DISPATCH_TARGET_MISSING, true)
+                    putIntArray(Proto.A_BOUNDS, intArrayOf(0, 0, 100, 100))
+                    putInt(Proto.ELEMENT_OVERFLOW, if (scenario == "boundedReadable") 1 else 0)
+                    putIntArray(Proto.A_REGION, intArrayOf(0))
+                    putStringArray(Proto.A_STATES, arrayOf(""))
+                    putStringArray(Proto.A_VIEW_ID, arrayOfNulls<String>(1))
+                    putStringArray(Proto.A_INPUT_LABEL, arrayOfNulls<String>(1))
+                    putBoolean(Proto.SECURE, false)
+                    putBoolean(Proto.FRAME_NOT_READY, false)
+                    putBoolean(Proto.TREE_COMPLETE, scenario != "incomplete")
+                    putStringArray(Proto.DISPATCH_READ_PACKAGES, arrayOf(f.target.packageName))
+                    if (scenario == "badFlags") remove(Proto.A_FLAGS)
+                    if (scenario == "notReady") putBoolean(Proto.FRAME_NOT_READY, true)
+                    if (scenario == "missingSources") remove(Proto.DISPATCH_READ_PACKAGES)
+                    if (scenario == "invalidSources") putStringArray(Proto.DISPATCH_READ_PACKAGES, arrayOf("other.app"))
+                    if (scenario == "unknownProfile") remove(Proto.TARGET_UID)
                     if (scenario == "otherProfile") putInt(Proto.TARGET_UID, f.target.uid + 1)
                     if (scenario == "hidden") putBoolean(Proto.SECURE, true)
                     if (scenario == "noFrame") remove(Proto.COUNT)
@@ -102,14 +119,14 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
                 if (scenario == "policyError") assertEquals("policy unavailable", failure.exceptionOrNull()?.message)
                 else assertFalse(scenario, failure.getOrThrow().ok)
                 assertNull(scenario, f.display.nativeReference(second) { true })
-                assertEquals(scenario, scenario == "same", skipped)
+                assertEquals(scenario, preserves, skipped)
                 f.respond = f::ack
                 val next = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 1000L }, nativeReference = secondRef)) {
                     f.display.perform(PhoneAction.Tap(second, 1))
                 }.value
-                assertEquals(scenario, scenario == "same", next.ok)
+                assertEquals(scenario, preserves, next.ok)
                 val sent = f.requests.filter { it.getString(Proto.OP) == Proto.OP_TAP }
-                assertEquals(scenario, if (scenario == "same") listOf("first", "second") else listOf("first"),
+                assertEquals(scenario, if (preserves) listOf("first", "second") else listOf("first"),
                     sent.map { it.getString(Proto.EXPECT_LABEL) })
                 assertEquals(scenario, sent.size, f.operations().size)
             } finally { f.close() }
