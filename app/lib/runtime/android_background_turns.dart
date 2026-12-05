@@ -8,13 +8,15 @@ import '../state/android_features.dart';
 import '../state/connection_state.dart';
 import '../state/hosts_state.dart';
 import '../state/phone_state.dart';
-import 'runtime_state.dart';
 import 'phone_session_lifecycle.dart';
+import 'runtime_state.dart';
 
 /// Follow the local engine in both shells, but only after an opt-in.
 final androidBackgroundTurnsProvider = Provider.autoDispose<void>((ref) {
-  if (ref.watch(operatingSystemProvider) != 'android' || !ref.watch(activeHostProvider).isLocal) return;
+  if (ref.watch(operatingSystemProvider) != 'android') return;
+  // A local parked screen can outlive the user's selection of a different host in the shell.
   ref.watch(_phoneSessionLifecycleProvider);
+  if (!ref.watch(activeHostProvider).isLocal) return;
   final enabled = ref.watch(
     backgroundProtectionProvider.select((value) {
       final protection = value.value;
