@@ -105,6 +105,7 @@ class PhoneOperatorScreen {
   }
 
   bool _supportsQuote(String row, String? quote) {
+    if (quote != null && !PhoneOperatorElement.hasEvidenceText(quote)) return false;
     final quotedFields = quote != null && (quote.contains('\\') || (_quoted && quote.contains('"')))
         ? <(String, String)>[]
         : null;
@@ -127,7 +128,7 @@ class PhoneOperatorScreen {
         quotedFields!.any((field) => field.$2.contains(decoded) && _containsQuotedFragment(field.$1, printed)) &&
         supportsStatus(printed, _quoted ? decoded : printed);
 
-    if (fields.any((field) => field.isNotEmpty && (quote == null || field.contains(quote)))) {
+    if (fields.any((field) => quote == null ? PhoneOperatorElement.hasEvidenceText(field) : field.contains(quote))) {
       if (supportsStatus(quote, quote)) return true;
       if (_quoted && quote != null && quotedFields != null) {
         final token = jsonEncode(quote);
@@ -138,7 +139,7 @@ class PhoneOperatorScreen {
     if (quote == null || quotedFields == null || quotedFields.isEmpty) return false;
     try {
       final decoded = jsonDecode('"$quote"') as String;
-      return decoded.isNotEmpty && supportsSpelling(quote, decoded);
+      return PhoneOperatorElement.hasEvidenceText(decoded) && supportsSpelling(quote, decoded);
     } on FormatException {
       return false;
     }
