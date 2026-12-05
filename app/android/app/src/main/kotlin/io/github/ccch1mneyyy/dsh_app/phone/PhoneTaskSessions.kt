@@ -259,9 +259,11 @@ class PhoneTaskSessions(
 
     internal fun admitFrom(attribution: PhoneCaller?, parentDeadlineMs: Long? = null, companionDomain: CompanionDomain?): Admission {
         val startedAt = clock()
-        // Platform state reads may use Binder; bind their result to the current stop epoch.
-        val readinessEpoch = synchronized(lock) { epoch }
-        val ambientReady = attribution?.runLifecycle == 1 && recoveryReady()
+        // Only ambient recovery needs platform state. Bind the out-of-lock read to its stop epoch.
+        val readinessEpoch = synchronized(lock) {
+            epoch.takeIf { attribution?.runLifecycle == 1 && attribution.sessionId in recoverableStoppedSessions }
+        }
+        val ambientReady = readinessEpoch != null && recoveryReady()
         return synchronized(lock) {
             if (attribution?.runLifecycle == 1) modernCallerSeen = true
             // l10n:keep agent resource admission

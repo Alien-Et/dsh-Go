@@ -378,8 +378,27 @@ class PhoneTaskSessionsTest {
         assertTrue(invoke("A").isError)
     }
 
+    @Test fun normalAdmissionsReadRecoveryStateOnlyWhenTryingToClearAnAmbientStop() {
+        var readinessReads = 0
+        beforeRecoveryRead = { readinessReads++ }
+        assertFalse(invoke("A").isError)
+        assertFalse(invoke("A").isError)
+        assertEquals(0, readinessReads)
+
+        sessions.stopAll("screen off", PhoneTasks.StopSource.SCREEN_OFF)
+        locked = true
+        assertTrue(invoke("A", "2").isError)
+        assertEquals(1, readinessReads)
+        locked = false
+        assertFalse(invoke("A", "2").isError)
+        assertEquals(2, readinessReads)
+        assertFalse(invoke("A", "2").isError)
+        assertEquals(2, readinessReads)
+    }
+
     @Test fun aReadySampleFromBeforeScreenOffCannotClearTheNewStopFence() {
         assertFalse(invoke("A").isError)
+        sessions.stopAll("service disconnected")
         val sampled = CountDownLatch(1)
         val release = CountDownLatch(1)
         beforeRecoveryRead = {
