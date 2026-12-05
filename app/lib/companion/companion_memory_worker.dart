@@ -261,9 +261,19 @@ class CompanionMemoryWorker {
         store.isAgentTurnCurrent(turn);
   }
 
-  Future<void> stop() {
+  Future<void> stop() async {
     cancel();
-    return _finished?.future ?? Future<void>.value();
+    await _finished?.future;
+    try {
+      _settleDrainedReceipt();
+    } on SqliteException {
+      // The owner is closing. A still-locked file keeps its cold-open recovery.
+    }
+  }
+
+  void _settleDrainedReceipt() {
+    _retryDrainedReceipt?.call();
+    _retryDrainedReceipt = null;
   }
 
   /// One selected opportunity, with the same lane and usage journal as
@@ -456,8 +466,7 @@ class CompanionMemoryWorker {
     bool forceTail = false,
   }) async {
     if (busy) return CompanionMemoryWork.idle;
-    _retryDrainedReceipt?.call();
-    _retryDrainedReceipt = null;
+    _settleDrainedReceipt();
     if (kind == 'organize' && store.mergeAgentExactDuplicates() > 0) {
       onLocalMerge?.call();
       return CompanionMemoryWork.committed;
