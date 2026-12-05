@@ -127,7 +127,8 @@ class PhoneTaskTrace {
         val old = entry.steps[ticket.index]
         if (old.action == Action.TAP_XY) return
         val pkg = safePackage(packageName)
-        if (reservedBytes() - (old.packageName?.length ?: 0) + (pkg?.length ?: 0) > MAX_BYTES) {
+        val growth = (pkg?.length ?: 0) - (old.packageName?.length ?: 0)
+        if (growth > 0 && reservedBytes() + growth > MAX_BYTES) {
             entry.noteGap(Gap.LIMIT)
             return
         }
