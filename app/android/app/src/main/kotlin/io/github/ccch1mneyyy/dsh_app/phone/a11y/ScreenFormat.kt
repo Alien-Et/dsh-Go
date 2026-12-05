@@ -324,6 +324,10 @@ object ScreenFormat {
         return out
     }
 
+    /** A prior list number is local to the package and window that supplied its row. */
+    internal fun hasListSource(windows: List<UiWindow>, original: ScreenElement): Boolean =
+        !original.packageName.isNullOrBlank() && windows.singleOrNull { it.id == original.windowId }?.packageName == original.packageName
+
     /** Follow the last verified container across collection pages, including peers hidden by the text budget. */
     internal class ListFollower(first: IndexedElement, index: List<IndexedElement>, complete: Boolean) {
         private var previous = first

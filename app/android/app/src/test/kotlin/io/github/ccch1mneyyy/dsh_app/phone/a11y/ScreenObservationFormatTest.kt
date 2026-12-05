@@ -17,6 +17,23 @@ class ScreenObservationFormatTest {
     private fun format(windows: List<UiWindow>, id: String, keyboard: Boolean? = false) =
         ScreenFormat.format(ScreenInput(id, "Example", "example.app", 400, 800, keyboard, windows))
 
+    @Test fun originalListNeedsItsOwnWindowAndPackageOnTheFreshFirstPage() {
+        val box = Box(0, 0, 320, 640)
+        fun window(id: Int, pkg: String?) = UiWindow(id, WindowKind.APP, pkg, null, box,
+            UiNode(className = "ScrollView", viewId = "list", scrollable = true, bounds = box,
+                children = listOf(UiNode(text = "row", bounds = box))))
+        fun original(pkg: String?) = ScreenFormat.index(listOf(window(7, pkg))).first().element
+        val list = original("one.app")
+        assertTrue(ScreenFormat.hasListSource(listOf(window(9, "two.app"), window(7, "one.app")), list))
+        assertFalse(ScreenFormat.hasListSource(listOf(window(9, "one.app"), window(7, "two.app")), list))
+        assertFalse(ScreenFormat.hasListSource(listOf(window(7, "one.app"), window(7, "two.app")), list))
+        assertFalse(ScreenFormat.hasListSource(listOf(window(7, null)), list))
+        for (pkg in listOf(null, "")) {
+            assertFalse(ScreenFormat.hasListSource(listOf(window(7, pkg)), original(pkg)))
+            assertFalse(ScreenFormat.hasListSource(listOf(window(7, "one.app")), original(pkg)))
+        }
+    }
+
     @Test fun inputTextChangesTheObservationButNotTheTargetIdentity() {
         val beforeWindows = windows("old value")
         val afterWindows = windows("new value")
