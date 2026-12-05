@@ -304,7 +304,7 @@ void main() {
       };
       final original = {
         ...story, 'sources': timed ? [screen, reply] : [reply, screen],
-        if (originalKind != null) 'kind': originalKind,
+        'kind': ?originalKind,
       };
       CompanionAgentMemoryResult apply(String turn, String call, MemoryRow input) =>
           store.applyAgentMemoryTool(turnId: turn, callId: call, toolName: 'remember', input: input);
@@ -320,7 +320,7 @@ void main() {
       reopen();
       final retry = start(character);
       final after = {
-        ...story, if (retryKind != null) 'kind': retryKind,
+        ...story, 'kind': ?retryKind,
         'sources': switch (replay) {
           'reverse' => [screen, reply],
           'repeat' => [reply, screen, reply],
