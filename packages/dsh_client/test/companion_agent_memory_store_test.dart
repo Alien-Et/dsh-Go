@@ -7961,6 +7961,72 @@ void main() {
       });
     }
 
+    test('a v22 archive with earlier creations reuses the last fact with bounded receipt reads', () {
+      // Use small pages so this file exercises more than a single cache page.
+      database.execute('PRAGMA page_size=512');
+      database.execute('VACUUM');
+      final facts = List.generate(96, (i) => '我读过书架上的第 ${i + 1} 本书。');
+      say('reading', '我读过书架上从第一本到第九十六本的全部书。');
+      const indexes = "SELECT x.name FROM pragma_index_list('memory_agent_calls') x, pragma_index_info(x.name) i "
+          "WHERE x.origin='c' AND i.seqno=0 AND i.name='input_sha256'";
+      var count = 0;
+      String claim() {
+        final parent = store.nextAgentMaintenance(
+          kind: 'extract', offsetMinutes: 0, forceTail: true, estimateTokens: (_) => 1,
+          estimateContextTokens: (context) => (context['cards'] as List).isEmpty ? 1 : 6001,
+        )!;
+        return store.beginAgentMaintenance(kind: 'extract', claimId: parent['id']! as String)['id']! as String;
+      }
+      ({int pages, int rows}) measure(int size) {
+        String? saved;
+        while (count < size) {
+          final turn = claim();
+          for (var i = 0; i < 3 && count < size; i++) {
+            final result = call(turn, 'save-$count', 'remember', {'source': 'reading', 'text': facts[count++]});
+            expect(result.applied, isTrue, reason: result.code);
+            saved = result.targetId;
+          }
+          store.finishAgentMaintenance(turnId: turn, complete: false);
+        }
+        // These receipts already exist when a released v22 database first opens.
+        for (final index in database.select(indexes)) {
+          final name = (index['name'] as String).replaceAll('"', '""');
+          database.execute('DROP INDEX "$name"');
+        }
+        reopen();
+        expect(database.userVersion, 22);
+        final retry = claim();
+        database.execute('PRAGMA cache_size=8');
+        database.execute('PRAGMA shrink_memory');
+        int pageReads() =>
+            database.status(StatusParameter.cacheHit).current + database.status(StatusParameter.cacheMiss).current;
+        var rows = 0;
+        final before = pageReads();
+        database.trace = SqliteTraceCallback((event) {
+          if (event is SqliteTraceRow) rows++;
+          return 0;
+        }, statement: false, profile: false);
+        late CompanionAgentMemoryResult repeated;
+        try {
+          repeated = call(retry, 'resumed', 'remember', {'source': 'reading', 'text': facts[size - 1]});
+        } finally {
+          database.trace = null;
+        }
+        final pages = pageReads() - before;
+        database.execute('PRAGMA cache_size=-2000');
+        expect(repeated.applied, isTrue, reason: repeated.code);
+        expect(repeated.changedCardIds, isEmpty);
+        expect(actualCard(saved!)['text'], facts[size - 1]);
+        store.finishAgentMaintenance(turnId: retry, complete: false);
+        return (pages: pages, rows: rows);
+      }
+      final short = measure(8);
+      final long = measure(facts.length);
+      expect(long.pages, lessThanOrEqualTo(short.pages * 2));
+      expect(long.rows, lessThanOrEqualTo(short.rows * 2));
+      expect(database.select(indexes), isNotEmpty);
+    });
+
     test('a failed continuation closes the claim while the shared event still needs extraction', () {
       say('reading', message);
       final first = extract();
