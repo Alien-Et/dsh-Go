@@ -14,6 +14,7 @@ import '../features/feature_kit.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'phone_skill_chat.dart';
 import 'phone_skill_script_page.dart';
 import 'phone_skills_page.dart';
 import 'phone_widgets.dart';
@@ -145,8 +146,9 @@ class PhoneSkillDetailPage extends ConsumerWidget {
               title: l10n.phoneSkillUseInChat,
               onTap: () {
                 Feel.tick();
-                Navigator.of(context).popUntil((route) => route.isFirst);
-                ref.read(composerInsertProvider.notifier).request(ComposerInsert.skill(skill.name, sessionId: null));
+                openLocalPhoneSkillChat(context, (container) {
+                  container.read(composerInsertProvider.notifier).request(ComposerInsert.skill(skill.name, sessionId: null));
+                });
               },
             ),
             if (skill.history.isNotEmpty)
