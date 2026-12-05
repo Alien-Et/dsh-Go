@@ -2026,7 +2026,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         progressed = allowEarlyStable && baseline?.let { !current.sameState(it) } == true
                     }
                 },
-                ready = { !cap!!.partial && !cap!!.truncated && !looksUnfinished(cap!!, previousPoorTree) },
+                ready = { !cap!!.partial && !cap!!.truncated && !looksUnfinished(cap!!, it, previousPoorTree) },
                 same = { a, b -> a.sameState(b) },
                 changed = { progressed },
                 expect = if (expect == null && expected == null) null else { observed: ScreenObservation ->
@@ -2108,9 +2108,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             mayOmitTargetWindows = snap.mayOmitTargetWindows)
     }
 
-    private fun looksUnfinished(cap: Capture, previousPoorTree: Boolean): Boolean =
+    private fun looksUnfinished(cap: Capture, observed: ScreenObservation, previousPoorTree: Boolean): Boolean =
         cap.hiddenWindowTitle == null &&
-            (cap.windows.isEmpty() || (ScreenFormat.textCount(cap.windows) < ScreenFormat.POOR_TREE && !previousPoorTree))
+            (cap.windows.isEmpty() || (observed.poorTree && !previousPoorTree))
 
     /** Classifies the current native node's metadata without another platform read. */
     private fun isSecretField(node: AccessibilityNodeInfo): Boolean {
