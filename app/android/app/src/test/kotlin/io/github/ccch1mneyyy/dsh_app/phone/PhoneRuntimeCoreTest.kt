@@ -1084,6 +1084,34 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun numberedOcrTypeDoesNotOfferAnAppGrantWhileNumberedTapsStillDo() {
+        for (screen in PhoneScreen.entries) for (kind in listOf("type", "tap", "long")) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.localOcr = LocalOcrVisual.Output("", false, true, regions =
+                listOf(LocalOcrVisual.Region("Caption", false, "", 50 to 350, Box(10, 300, 110, 400))))
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND)))
+            val frame = checkNotNull(driver.latest)
+            val row = frame.formatted.elements.single { it.coordinate != null }
+            val on = mapOf("screen" to frame.snapshot.id, "id" to row.id)
+            val step = if (kind == "type") mapOf("do" to "type", "on" to on, "text" to "sample")
+                else mapOf("do" to "tap", "on" to on, "long" to (kind == "long"))
+            val result = f.runOn(screen, step)
+            if (kind == "type") {
+                assertEquals("stopped", result["outcome"])
+                assertTrue(checkNotNull(f.lastOutput).text.contains("文字区域只支持"))
+                assertTrue(f.prompts.isEmpty())
+                assertFalse(f.tasks.isApproved("sample.app"))
+                assertTrue(f.actions.isEmpty())
+            } else {
+                assertEquals("done", result["outcome"])
+                assertEquals(setOf("sample.app"), f.prompts.first().appPackages)
+                val point = f.actions.single() as PhoneAction.TapXY
+                assertEquals(if (kind == "long") PhoneAction.CoordinateGesture.LONG else PhoneAction.CoordinateGesture.TAP,
+                    point.gesture)
+            }
+        }
+    }
+
     @Test fun ocrElementTapUsesTheExistingCoordinateConfirmationAndDispatch() {
         for (background in listOf(false, true)) Fixture().use { f ->
             val driver = if (background) f.background else f.main
