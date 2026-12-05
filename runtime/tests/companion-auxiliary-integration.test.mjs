@@ -114,7 +114,7 @@ integration('full engine permits a selected pi-ai route and returns unknown phys
   const provider = 'AUXILIARY_PIAI', modelId = 'AUXILIARY_PIAI_MODEL';
   const f = await fixture(t, { async configureLlm({ ctx, engine }) {
     const { PiAiAdapter } = await engine.load('dsh-llm-pi-ai');
-    const model = { id: modelId, name: 'Synthetic pi-ai', provider, api: 'openai-completions',
+    const model = { id: modelId, name: 'Synthetic pi-ai', provider, get api() { return terminal?.api ?? 'openai-completions'; },
       baseUrl: 'https://synthetic-piai.invalid/v1', input: ['text'], contextWindow: 8192 };
     const profiles = new Map([[provider, { modelErrors: new Map(), configuredMaxTokens: new Map(), streamIdleTimeoutMs: 5000 }]]);
     const adapter = new PiAiAdapter({ profiles: () => profiles, resolveApiKey: async () => 'synthetic-test-only' });
@@ -123,10 +123,7 @@ integration('full engine permits a selected pi-ai route and returns unknown phys
         calls.push({ model: actualModel, context, options });
         return (async function* () {
           if (terminal) {
-            for (const choice of terminal.choices) {
-              await options.onProviderStreamEvent({ id: 'chat-blank', object: 'chat.completion.chunk',
-                model: modelId, choices: [{ index: 0, ...choice }] }, actualModel);
-            }
+            for (const event of terminal.events) await options.onProviderStreamEvent(event, actualModel);
             yield { type: 'done', message: { provider, model: modelId, api: model.api, content: [], ...terminal.message,
               usage: { input: 0, output: 0, totalTokens: 0, cacheRead: 0, cacheWrite: 0 } } };
             return;
@@ -157,15 +154,29 @@ integration('full engine permits a selected pi-ai route and returns unknown phys
   const role = { delta: { role: 'assistant' }, finish_reason: null };
   const stop = { delta: {}, finish_reason: 'stop' };
   const stopped = { stopReason: 'stop', rawStopReason: 'stop' };
-  for (const [name, choices, message, proved] of [
-    ['explicit stop', [role, stop], stopped, true],
-    ['refusal', [role, { delta: { refusal: 'Declined' }, finish_reason: null }, stop], stopped, false],
-    ['audio', [role, { delta: { audio: { data: 'AA==' } }, finish_reason: null }, stop], stopped, false],
-    ['inferred stop', [role], { stopReason: 'stop' }, false],
-    ['length', [role, { delta: {}, finish_reason: 'length' }], { stopReason: 'length', rawStopReason: 'length' }, false],
+  const chunk = choice => ({ id: 'chat-blank', object: 'chat.completion.chunk', model: modelId, choices: [{ index: 0, ...choice }] });
+  const response = (status, output = []) => ({ type: 'response.' + status, response: { id: 'resp-blank', object: 'response', status, output } });
+  const created = { type: 'response.created', response: { id: 'resp-blank', object: 'response', status: 'in_progress', output: [] } };
+  const completed = { stopReason: 'stop', rawStopReason: 'completed' };
+  for (const [name, events, message, proved, api = 'openai-completions'] of [
+    ['explicit stop', [role, stop].map(chunk), stopped, true],
+    ['refusal', [role, { delta: { refusal: 'Declined' }, finish_reason: null }, stop].map(chunk), stopped, false],
+    ['audio', [role, { delta: { audio: { data: 'AA==' } }, finish_reason: null }, stop].map(chunk), stopped, false],
+    ['inferred stop', [chunk(role)], { stopReason: 'stop' }, false],
+    ['length', [role, { delta: {}, finish_reason: 'length' }].map(chunk), { stopReason: 'length', rawStopReason: 'length' }, false],
+    ['empty response snapshot', [created, response('completed')], completed, true, 'openai-responses'],
+    ['standalone empty response snapshot', [response('completed')], completed, true, 'openai-responses'],
+    ['conflicting response identity', [{ ...created, response: { ...created.response, id: 'resp-other' } },
+      response('completed')], completed, false, 'openai-responses'],
+    ['missing output snapshot', [{ type: 'response.completed', response: { id: 'resp-blank', object: 'response', status: 'completed' } }],
+      completed, false, 'openai-responses'],
+    ['text only in the final snapshot', [created, response('completed', [{ type: 'message', role: 'assistant',
+      content: [{ type: 'output_text', text: 'A line in the final snapshot.' }] }])], completed, false, 'openai-responses'],
+    ['earlier response output', [created, { type: 'response.output_text.delta', delta: 'A line already arrived.' },
+      response('completed')], completed, false, 'openai-responses'],
   ]) {
     await t.test(`empty Agent completion with ${name}`, async () => {
-      terminal = { choices, message };
+      terminal = { events, message, api };
       const before = calls.length;
       const result = await f.http('POST', { ...base, provider, model: modelId, kind: 'agent',
         requestId: `pi-empty-${name.replace(' ', '-')}`, messages: [{ role: 'user', content: input }], tools: [] });
