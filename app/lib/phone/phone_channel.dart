@@ -1423,8 +1423,10 @@ class PhoneChannel {
 
   Future<bool> setSkillLearning(bool on) => _skill('skills.setLearn', (reply) => reply['learn'] as bool, {'on': on});
 
-  Future<PhoneSkill> acceptSkill(String draftId, {PhoneSkillSections? edited}) =>
-      _skill('skills.accept', PhoneSkill.fromMap, {'draftId': draftId, 'edited': ?edited?.toMap()});
+  Future<PhoneSkill> acceptSkill(String draftId, {PhoneSkillSections? edited, String? acceptedFingerprint}) =>
+      _skill('skills.accept', PhoneSkill.fromMap, {
+        'draftId': draftId, 'edited': ?edited?.toMap(), 'acceptedFingerprint': ?acceptedFingerprint,
+      });
 
   Future<void> discardSkill(String draftId) => _skill<void>('skills.discard', (_) {}, {'draftId': draftId});
 
@@ -1454,7 +1456,10 @@ class PhoneChannel {
     try {
       final reply = await _methods.invokeMapMethod<Object?, Object?>(method, args);
       if (reply == null) throw const PhoneSkillException('unavailable', 'Empty native response.');
-      if (reply['error'] case final String code) throw PhoneSkillException(code, reply['detail'] as String? ?? '');
+      if (reply['error'] case final String code) {
+        throw PhoneSkillException(code, reply['detail'] as String? ?? '',
+            acceptedFingerprint: reply['acceptedFingerprint'] as String?);
+      }
       return parse(reply);
     } on MissingPluginException {
       throw const PhoneSkillException('unavailable', 'Phone skills are unavailable.');

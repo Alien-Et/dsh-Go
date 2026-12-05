@@ -292,6 +292,7 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
   late final _handoff = TextEditingController(text: _from.handoff);
   bool _saving = false;
   String? _acceptedName;
+  String? _acceptedFingerprint;
   late Map<String, String> _baseline;
 
   Map<String, String> get _fields => {
@@ -381,7 +382,8 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
         await notifier.save(name, display: display, description: description, whenToUse: whenToUse,
           sectionEdits: edits.isEmpty ? null : edits);
       } else {
-        accepted = await notifier.accept(widget.draft!.id, edited: PhoneSkillSections.fromMap(submitted));
+        accepted = await notifier.accept(widget.draft!.id, edited: PhoneSkillSections.fromMap(submitted),
+            acceptedFingerprint: _acceptedFingerprint);
       }
       if (!mounted) return;
       if (accepted != null) _acceptedName = accepted.name;
@@ -391,6 +393,7 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
       showBriefNotice(context, accepted == null ? context.l10n.phoneSkillSaved : context.l10n.phoneSkillAccepted(accepted.display));
       Navigator.of(context).pop();
     } on PhoneSkillException catch (e) {
+      if (e.acceptedFingerprint != null) _acceptedFingerprint = e.acceptedFingerprint;
       if (mounted && route?.isCurrent != false) showBriefNotice(context, skillErrorText(context, e));
     } finally {
       if (mounted) setState(() => _saving = false);
