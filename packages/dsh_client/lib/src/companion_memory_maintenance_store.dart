@@ -733,7 +733,26 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       AND prior.archive_id=current.archive_id AND prior.character_id IS current.character_id
     WHERE current.id=? AND current.origin_kind='extract'
     LIMIT 1
-  ''', [turnId, turnId]).isNotEmpty;
+  ''', [turnId, turnId]).isNotEmpty || _previousExtractionInvitations(turnId).isNotEmpty;
+
+  // Earlier v23 receipts still identify the actual invitation. Consult them
+  // on a full-store retry, even if that opportunity has since been closed.
+  Set<String> _previousExtractionInvitations(String turnId) => {
+    for (final row in _db.select('''
+    SELECT m.id FROM memory_agent_turns active
+    JOIN memory_agent_maintenance_claims current ON current.id=active.claim_id
+    JOIN json_each(current.event_sequences) event
+    CROSS JOIN memory_events e ON e.seq=event.value AND e.message_id=event.key AND e.state='pending'
+    JOIN memory_messages m ON m.id=e.message_id AND m.event_seq=e.seq AND m.character_id IS active.character_id
+    JOIN memory_followups f ON f.message_id=m.id AND f.source_rev=m.source_rev AND f.agent_origin=1
+    JOIN memory_agent_calls c ON c.target_id=f.id AND c.state='applied' AND c.tool_name='ask_later'
+    JOIN memory_agent_turns t ON t.id=c.turn_id AND t.origin_kind='extract'
+      AND t.archive_id=active.archive_id AND t.character_id IS active.character_id
+    JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
+    WHERE active.id=? AND active.origin_kind='extract' AND e.applied_extraction_turn IS NULL
+      AND EXISTS (SELECT 1 FROM json_each(p.event_sequences) old WHERE old.key=m.id AND old.value=e.seq)
+    ''', [turnId])) row['id']! as String,
+  };
 
   void _recordExtractionWrites(Row turn, String eventSequences, Set<String> cards, [MemoryRow? invitationSource]) {
     final events = _agentRevisions(eventSequences);
@@ -825,6 +844,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       final events = _agentRevisions(claim['event_sequences'] as String);
       final sources = _agentMaintenanceSources(claim, turn['character_id'] as String?);
       final failed = _fullWriteSources(turnId, storageFullWrites, sources);
+      if (failed.isNotEmpty) failed.removeAll(_previousExtractionInvitations(turnId));
       for (final source in sources) {
         final seq = events[source['id']];
         if (seq == null) continue;
