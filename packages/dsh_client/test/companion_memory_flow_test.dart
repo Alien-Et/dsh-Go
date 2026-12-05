@@ -2973,6 +2973,35 @@ void main() {
       expect(reserve(), isNotNull, reason: 'an explicit dispatched=false acknowledgement releases the unknown attempt');
     });
 
+    for (final (label, finished, sent, expected) in [
+      ('complete', true, true, 'complete'),
+      ('max_tokens', true, true, 'max_tokens'),
+      ('refusal', true, true, 'refusal'),
+      ('incomplete', false, true, 'interrupted'),
+      ('complete', true, false, 'dispatch_unknown'),
+    ]) {
+      test('cold open respects the stored final outcome $label (sent: $sent)', () {
+        final request = reserve(category: 'chat')!;
+        if (sent) {
+          store.markRequestSent(request);
+        } else {
+          store.markRequestUncertain(request);
+        }
+        final raw = {...usage(input: 12, read: 0, write: 0, output: 8, complete: finished),
+          'terminal': label, 'stop_reason': label == 'complete' ? 'end_turn' : label};
+        store.recordUsage(request, raw);
+        final original = store.requests().single;
+        // The process stopped after committing the usage, before finishing the request.
+        for (var i = 0; i < 2; i++) {
+          reopen();
+          final row = store.requests().single;
+          expect(row, {...original,
+            'state': finished && sent ? 'finished' : 'interrupted', 'terminal': expected,
+          });
+        }
+      });
+    }
+
     test('unknown dispatch can gain observed-send evidence without inventing an earlier send time', () {
       final request = reserve()!;
       store.markRequestUncertain(request);
