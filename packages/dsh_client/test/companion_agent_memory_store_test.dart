@@ -5255,7 +5255,7 @@ void main() {
     final before = store.archive;
     restoreOldMemorySchema(database, 14);
     reopen();
-    expect(database.select('PRAGMA user_version').single['user_version'], 22);
+    expect(database.select('PRAGMA user_version').single['user_version'], 23);
     expect(store.cards(), [card]);
     expect(store.archive, before);
     expect(database.select('SELECT * FROM memory_agent_turns'), isEmpty);
@@ -6955,7 +6955,7 @@ void main() {
       if (correction == 'years') {
         restoreOldMemorySchema(database, 20);
         reopen();
-        expect(database.select('PRAGMA user_version').single['user_version'], 22);
+        expect(database.select('PRAGMA user_version').single['user_version'], 23);
       }
       now = corrected - day;
       say('corrected-yesterday', '昨天一起练了吉他。');
@@ -7846,7 +7846,7 @@ void main() {
       expect(database.select('PRAGMA user_version').single['user_version'], 15);
       expect(database.select('PRAGMA foreign_key_check'), isEmpty);
       reopen();
-      expect(database.select('PRAGMA user_version').single['user_version'], 22);
+      expect(database.select('PRAGMA user_version').single['user_version'], 23);
       expect(database.select('PRAGMA foreign_key_check'), isEmpty);
       expect(store.archive, archive);
       expect(store.cards(), beforeCard);
@@ -8105,8 +8105,9 @@ void main() {
           final name = (index['name'] as String).replaceAll('"', '""');
           database.execute('DROP INDEX "$name"');
         }
+        restoreOldMemorySchema(database, 22);
         reopen();
-        expect(database.userVersion, 22);
+        expect(database.userVersion, 23);
         final retry = claim();
         database.execute('PRAGMA cache_size=8');
         database.execute('PRAGMA shrink_memory');
