@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:dsh_app/phone/phone_skill.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/phone_skill_draft_target.dart';
 import 'package:dsh_app/state/phone_skills_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/widgets/phone_skill_banner.dart';
@@ -291,6 +292,61 @@ void main() {
     );
     expect(find.text('微信发语音'), findsOneWidget);
     expect(find.byType(PhoneSkillDraftCard), findsOneWidget);
+  });
+
+  testWidgets('a notified draft is exact until handled, including a second tap in the same chat', (tester) async {
+    const older = '11111111-1111-4111-8111-111111111111';
+    const newer = '22222222-2222-4222-8222-222222222222';
+    final native = FakePhoneNative()
+      ..drafts[older] = {..._draft(), 'id': older}
+      ..drafts[newer] = {..._draft(), 'id': newer, 'name': 'phone-send-note', 'createdAt': 2000}
+      ..results['skills.accept'] = _skill();
+    await pumpPhone(tester, const Scaffold(body: PhoneSkillBanner(sessionId: 'session-A')), native: native);
+    final selected = containerOf(tester).read(phoneSkillDraftTargetProvider.notifier);
+    final card = find.byType(PhoneSkillDraftCard);
+    String shown() => tester.widget<PhoneSkillDraftCard>(card).draft.id;
+    expect(shown(), newer);
+    selected.open('session-A', newer);
+    await settlePhone(tester);
+    selected.open('session-A', older);
+    await settlePhone(tester);
+    expect(shown(), older);
+    expect(native.callsOf('skills.accept'), isEmpty);
+    await tester.tap(find.byKey(const ValueKey('phone-skill-draft-accept')));
+    await settlePhone(tester);
+    expect(native.callsOf('skills.accept').single.arguments, {'draftId': older});
+    expect(shown(), newer);
+    selected.open('session-A', older);
+    await settlePhone(tester);
+    expect(card, findsNothing);
+    selected.open('session-A', null);
+    await settlePhone(tester);
+    expect(shown(), newer);
+  });
+
+  testWidgets('replacing a visible notified draft waits for another opening', (tester) async {
+    const older = '11111111-1111-4111-8111-111111111111';
+    const newer = '22222222-2222-4222-8222-222222222222';
+    final native = FakePhoneNative()..drafts[older] = {..._draft(), 'id': older};
+    await pumpPhone(tester, const Scaffold(body: PhoneSkillBanner(sessionId: 'session-A')), native: native);
+    final scope = containerOf(tester);
+    final selected = scope.read(phoneSkillDraftTargetProvider.notifier);
+    selected.open('session-A', older);
+    await settlePhone(tester);
+    final card = find.byType(PhoneSkillDraftCard);
+    expect(tester.widget<PhoneSkillDraftCard>(card).draft.id, older);
+
+    native.drafts.remove(older);
+    native.drafts[newer] = {..._draft(), 'id': newer};
+    await scope.read(phoneSkillsProvider.notifier).reload();
+    await settlePhone(tester);
+    expect(card, findsNothing);
+    expect(native.callsOf('skills.accept'), isEmpty);
+    expect(native.callsOf('skills.discard'), isEmpty);
+
+    selected.open('session-A', null);
+    await settlePhone(tester);
+    expect(tester.widget<PhoneSkillDraftCard>(card).draft.id, newer);
   });
 
   testWidgets('above the keyboard the chat draft keeps its name and buttons and drops the details', (tester) async {
