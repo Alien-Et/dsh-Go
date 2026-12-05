@@ -165,7 +165,9 @@ class _PhoneSkillsPageState extends ConsumerState<PhoneSkillsPage> {
       PhoneSkillState.suspended => 2,
     };
     final byRank = rank(a).compareTo(rank(b));
-    return byRank != 0 ? byRank : b.uses.compareTo(a.uses);
+    if (byRank != 0) return byRank;
+    final byUses = b.uses.compareTo(a.uses);
+    return byUses != 0 ? byUses : a.name.compareTo(b.name);
   }
 
   Future<void> _setLearn(bool on) async {

@@ -7,6 +7,7 @@ import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/phone_skills_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/widgets/phone_skill_banner.dart';
+import 'package:dsh_app/ui/common/list_page_row.dart';
 import 'package:dsh_app/ui/phone/phone_skill_detail_page.dart';
 import 'package:dsh_app/ui/phone/phone_skills_page.dart';
 import 'package:flutter/material.dart';
@@ -173,6 +174,44 @@ void main() {
     await settlePhone(tester);
     expect(native.learn, isFalse);
     expect(find.text('关着时不再起草新技能，已收下的照常用'), findsOneWidget);
+  });
+
+  testWidgets('adding a tied skill leaves the other rows in place', (tester) async {
+    String name(int index) => 'phone-reader-${String.fromCharCodes([97 + index ~/ 26, 97 + index % 26])}';
+    Map<String, Object?> row(int index) => {
+      ..._skill(), 'name': name(index), 'display': name(index), 'apps': <String>[],
+    };
+    final native = FakePhoneNative();
+    for (var index = 0; index < 33; index++) {
+      native.skills[name(index)] = row(index);
+    }
+    native.drafts['draft-new'] = {..._draft(), 'id': 'draft-new', 'name': name(33), 'display': name(33)};
+    await pumpPhone(tester, const PhoneSkillsPage(), native: native);
+    List<String> shown() => [
+      for (final item in tester.widgetList<ListPageRow>(find.byType(ListPageRow)))
+        if (item.title case final String title when title.startsWith('phone-reader-')) title,
+    ];
+    final before = shown();
+    expect(before, hasLength(33));
+
+    native.results['skills.accept'] = row(33);
+    await containerOf(tester).read(phoneSkillsProvider.notifier).accept('draft-new');
+    await settlePhone(tester);
+    expect(shown(), hasLength(34));
+    expect(shown().where((entry) => entry != name(33)), orderedEquals(before));
+
+    final first = native.skills[name(0)]!;
+    native.skills[name(0)] = {...first, 'state': 'active', 'uses': 1};
+    native.skills[name(5)] = {...native.skills[name(5)]!, 'state': 'active', 'uses': 4};
+    native.skills[name(1)] = {...native.skills[name(1)]!, 'state': 'suspended', 'uses': 8};
+    await containerOf(tester).read(phoneSkillsProvider.notifier).reload();
+    await settlePhone(tester);
+    final ranked = shown();
+    expect(ranked.take(2), orderedEquals([name(5), name(0)]));
+    expect(ranked.last, name(1));
+    final changed = {name(0), name(1), name(5), name(33)};
+    expect(ranked.where((entry) => !changed.contains(entry)),
+        orderedEquals(before.where((entry) => !changed.contains(entry))));
   });
 
   testWidgets('a switch rereads the saved state when writing its native mirror reports IO', (tester) async {
