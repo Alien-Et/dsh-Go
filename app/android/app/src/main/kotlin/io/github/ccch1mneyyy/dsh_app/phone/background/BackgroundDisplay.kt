@@ -52,10 +52,13 @@ class BackgroundDisplay internal constructor(
     private val localOcrAllowed: (PhoneAppIdentity) -> Boolean = { false },
     private val installedPackage: String = SafetyRules.OWN_PACKAGE,
     private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime,
+    private val sessionOwned: Boolean = false,
 ) : PhoneDriver {
 
     private val resourceIo = BackgroundDisplayIo<PrivilegedChannel>()
     internal val ownerToken: String get() = resourceIo.owner
+    @Volatile private var sessionBinding: SessionDisplayBinding? = null
+    @Volatile private var sessionDisplayId = 0
     internal fun seal() { resourceIo.seal(); coordinateImage.invalidateScope() }
     internal fun previewAvailable(peer: PrivilegedChannel): Boolean = resourceIo.previewAvailable(peer)
     internal fun previewClosed(): Boolean = resourceIo.previewClosed()
@@ -204,6 +207,7 @@ class BackgroundDisplay internal constructor(
                 val response = if (resourceIo.peer() == null) {
                     // Optional features only: a missing field turns that feature off, never the screen.
                     val probe = active.execute(Bundle().apply { putString(Proto.OP, Proto.OP_PROBE) })
+                    if (sessionOwned) sessionBinding = SessionDisplayBinding.fromProbe(probe)?.also { it.bind(request) }
                     coordinateSupported = probe.get(Proto.BACKGROUND_COORDINATES) is Int &&
                         probe.getInt(Proto.BACKGROUND_COORDINATES) == 1
                     afterVisualSupported = BackgroundAfterVisual.supported(probe.get(Proto.AFTER_LOCAL_VISUAL))
@@ -222,6 +226,9 @@ class BackgroundDisplay internal constructor(
                         if (!allowed()) throw NotAdmitted()
                         resourceIo.checkDispatch()
                     }) { Reasons.of("deviceUnavailable") }
+                }
+                if (sessionBinding != null && sessionDisplayId == 0) {
+                    (response.get(Proto.DISPLAY_ID) as? Int)?.takeIf { it > 0 }?.let { sessionDisplayId = it }
                 }
                 onResourceReady(active)
                 response
