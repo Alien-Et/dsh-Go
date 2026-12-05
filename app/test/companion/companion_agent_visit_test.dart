@@ -2678,6 +2678,52 @@ void main() {
     });
   }
 
+  for (final aside in [false, true]) {
+    test('a confirmed ${aside ? 'aside' : 'quip'} stays on the phone when its route changes before acknowledgement', () async {
+      final directory = await Directory.systemTemp.createTemp('shown-ack-route-');
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      const line = '船舱里的红灯又亮起来了。';
+      final original = DshClient.withCarrier(_RestartRpc());
+      addTearDown(original.close);
+      final connections = {HostRef.local: HostConnection(client: original, isLocal: true)};
+      final visit = await _Visit.open([if (aside) _message(words: line)],
+        memoryPath: path, connections: connections, sessions: _ScreenSession());
+      final ambient = _AmbientUi()..entered = Completer<void>()..acknowledgement = Completer<bool>();
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      if (!aside) await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+      final pending = aside
+          ? visit.agent.observeScreen(context: {
+              'type': 'screen_observation', 'observed_at_ms': _now, 'capture_method': 'tree', 'text': '船尾亮着红灯',
+            }, isCurrentObservation: () async => true)
+          : visit.agent.presentScreenQuip(text: line, emotion: 'calm', observedAtMs: _now,
+              source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'));
+      await ambient.entered!.future.timeout(const Duration(seconds: 5));
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      if (aside) {
+        await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+      } else {
+        writer.execute('BEGIN IMMEDIATE');
+        final replacement = DshClient.withCarrier(_RestartRpc());
+        addTearDown(replacement.close);
+        connections[HostRef.local] = HostConnection(client: replacement, isLocal: true);
+        visit.container.invalidate(activeConnectionProvider);
+        await pumpEventQueue();
+      }
+      ambient.acknowledgement!.complete(true);
+      expect(await pending, isTrue);
+      if (!aside) writer.execute('COMMIT');
+      await resident.openMemory();
+      expect(ambient.presented.map((entry) => entry.text), [line]);
+      final row = visit.memory.store.messages().single;
+      expect(row['text'], line);
+      expect(row['id'], startsWith(aside ? 'screen::' : 'screen:bound-screen-session:'));
+    });
+  }
+
   for (final boundary in ['user clock', 'new conversation', 'visit closed', 'old display', 'new client']) {
     test('a confirmed quip keeps its original place across a write lock: $boundary', () async {
       final directory = await Directory.systemTemp.createTemp('confirmed-quip-');
@@ -7315,7 +7361,11 @@ void main() {
         visit.container.read(activeHostProvider.notifier).select(const HostRef.ssh('other-host'));
         ambient.acknowledgement!.complete(true);
         expect(await pending, isTrue);
-        expect(visit.memory.store.messages(), hasLength(2));
+        final phoneLines = visit.memory.store.messages();
+        expect(phoneLines, hasLength(3));
+        expect(phoneLines.last['id'], startsWith('screen:bound-screen-session:'));
+        expect(visit.database.select('SELECT host_key FROM memory_message_hosts WHERE message_id=?', [phoneLines.last['id']])
+            .single['host_key'], companionHostKey(HostRef.local));
         expect(writes, hasLength(2));
 
         ambient.acknowledgement = null;
