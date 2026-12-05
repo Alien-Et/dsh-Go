@@ -425,7 +425,7 @@ class PrivilegedDisplayCore internal constructor(
                     visualObservation?.changeFrom(previousVisual, SystemClock.uptimeMillis()) ?: "unavailable")
             }
             Proto.OP_KEY -> {
-                requireShown(pkg, expected?.uid)
+                requireShown(pkg, expected?.uid, beforeKeyReply = response)
                 globalKey(request.getString(Proto.DIR), actionDeadline)
                 waitAfterAction(request)
                 observeAfterAction(pkg, request, response)
@@ -919,12 +919,16 @@ class PrivilegedDisplayCore internal constructor(
      * the model has not seen it yet: refused this once, naming what is there; a fresh read continues.
      * A uid that cannot be read is not compared.
      */
-    private fun requireShown(pkg: String, uid: Int?, reportIdentity: Boolean = false): PhoneAppIdentity? {
+    private fun requireShown(pkg: String, uid: Int?, reportIdentity: Boolean = false,
+                             beforeKeyReply: Bundle? = null): PhoneAppIdentity? {
         val task = foregroundTask()
         val shownPackage = task?.topActivity?.packageName
         val shownUid = if (uid == null || task == null) null else taskUid(task)
-        if (task == null || !TargetIdentity.sameApp(shownPackage, shownUid, PhoneAppIdentity(pkg, uid ?: 0)))
+        if (task == null || !TargetIdentity.sameApp(shownPackage, shownUid, PhoneAppIdentity(pkg, uid ?: 0))) {
+            // Only the standalone key preflight can prove no key event was injected.
+            beforeKeyReply?.putBoolean(Proto.ACTION_ATTEMPTED, false)
             throw Fault("foregroundChanged", shownPackage)
+        }
         return if (reportIdentity) TargetIdentity.shown(shownPackage, shownUid) else null
     }
 
