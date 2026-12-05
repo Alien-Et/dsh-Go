@@ -283,8 +283,13 @@ void main() {
     });
   }
 
-  for (final replay in ['reverse', 'repeat', 'invalid time anchor', 'different time anchor']) {
-    test('retry preserves an edited screen story across a source list change: $replay', () {
+  for (final (replay, originalKind, retryKind) in [
+    for (final shape in ['reverse', 'repeat']) ...[
+      (shape, null, null), (shape, 'fact', null), (shape, null, 'fact'),
+    ],
+    ('invalid time anchor', null, null), ('different time anchor', null, null),
+  ]) {
+    test('retry preserves an edited screen story: $replay, kind $originalKind to $retryKind', () {
       final screen = show('screen:host:raincoat', character);
       final reply = companionUserMessageId('host', 'raincoat');
       store.submitMessage(
@@ -293,10 +298,13 @@ void main() {
         saidAtUtc: now + 1, offsetMinutes: 480, characterId: character,
       );
       final timed = replay.endsWith('time anchor');
-      final original = {
-        'sources': timed ? [screen, reply] : [reply, screen],
+      final story = {
         'collection': 'our_story', 'text': '我们都喜欢企鹅的黄色雨衣。', 'keywords': ['雨衣'],
         if (timed) 'event_time': {'local_date': null, 'precision': 'unspecified', 'wording': '企鹅'},
+      };
+      final original = {
+        ...story, 'sources': timed ? [screen, reply] : [reply, screen],
+        if (originalKind != null) 'kind': originalKind,
       };
       CompanionAgentMemoryResult apply(String turn, String call, MemoryRow input) =>
           store.applyAgentMemoryTool(turnId: turn, callId: call, toolName: 'remember', input: input);
@@ -312,7 +320,7 @@ void main() {
       reopen();
       final retry = start(character);
       final after = {
-        ...original,
+        ...story, if (retryKind != null) 'kind': retryKind,
         'sources': switch (replay) {
           'reverse' => [screen, reply],
           'repeat' => [reply, screen, reply],
