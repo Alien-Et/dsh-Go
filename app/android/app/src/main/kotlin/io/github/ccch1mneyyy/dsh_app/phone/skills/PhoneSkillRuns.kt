@@ -182,11 +182,12 @@ internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
                                 actual.repairRegionAtDispatch != null && actual.repairRegionAtDispatch == originalTarget.within &&
                                 actual.resolved?.let { matchesRepairTarget(originalTarget, it) } == true
                         }.map { it.step }.toSet()
-                        // Only this repair's compilation view drops observed extra region fields.
-                        // The execution receipt and ordinary run keep their actual bound selector.
+                        // Keep the declared region and expectation in the repair. Labels from inside
+                        // that region can change on replay; ordinary recording keeps the full receipt.
                         val repaired = if (replacements.isEmpty()) prepared else PhoneSkillScriptCompiler.prepareRun(plan,
                             result.copy(steps = result.steps.map { actual -> if (actual.step !in replacements) actual else
-                                actual.copy(resolved = checkNotNull(actual.resolved).copy(within = originalTarget.within)) }))
+                                actual.copy(resolved = checkNotNull(actual.resolved).copy(within = originalTarget.within),
+                                    observedPostconditions = PhoneSkillScriptCompiler.repairPostconditions(actual)) }))
                         candidate.plans = PhoneSkillScriptCompiler.appendPrepared(candidate.plans, repaired)
                         val tapped = replacements.isNotEmpty()
                         if (tapped && !candidate.hasReplacementTap) {
