@@ -7917,6 +7917,82 @@ void main() {
     expect(database.select('SELECT COUNT(*) AS n FROM memory_affinity_days').single['n'], 1);
   });
 
+  group('interrupted ordinary extraction', () {
+    const message = '我把读书笔记写在右侧，也会标上日期。';
+    const fact = '我把读书笔记写在右侧。';
+
+    String extract() {
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      )!;
+      return store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
+    }
+
+    for (final pinned in [false, true]) {
+      test('a shared pending original keeps its committed creation after reopening (pinned: $pinned)', () {
+        say('reading', message);
+        final first = extract();
+        final saved = call(first, 'first-response', 'remember', {'sources': ['reading'], 'text': fact});
+        expect(saved.applied, isTrue);
+        expect(store.messages().single['extraction_state'], 'pending');
+        reopen();
+        if (pinned) store.setPinned(id: saved.targetId!, expectedRowRev: 1, pinned: true);
+        final retry = extract();
+        expect(retry, isNot(first));
+        final before = store.archive;
+        final repeated = call(retry, 'second-response', 'remember', {
+          if (pinned) ...{'source': 'reading', 'kind': 'fact', 'collection': 'about_you'} else 'sources': ['reading'],
+          'text': fact,
+        });
+        expect(repeated.applied, isTrue, reason: repeated.code);
+        expect(repeated.changedCardIds, isEmpty);
+        expect(repeated.targetId, isNull);
+        expect(store.archive['memory_revision'], before['memory_revision']);
+        expect(store.archive['control_revision'], before['control_revision']);
+        expect(store.cards().single['id'], saved.targetId);
+        expect(store.cards().single['pinned'], pinned);
+        expect(store.messages().single['extraction_state'], 'pending');
+        const other = '我会给读书笔记标上日期。';
+        expect(call(retry, 'another-fact', 'remember', {'source': 'reading', 'text': other}).applied, isTrue);
+        store.finishAgentMaintenance(turnId: retry, complete: true);
+        reopen();
+        expect(store.messages().single['extraction_state'], 'done');
+        expect(store.cards().map((row) => row['text']), unorderedEquals([fact, other]));
+      });
+    }
+
+    test('an identical sentence from another original and a different kind retain their own writes', () {
+      say('reading', message);
+      final first = extract();
+      final saved = call(first, 'first-response', 'remember', {'source': 'reading', 'text': fact});
+      expect(saved.applied, isTrue);
+      reopen();
+      say('independent', message);
+      final retry = extract();
+      final other = call(retry, 'same-words', 'remember', {'source': 'independent', 'text': fact});
+      expect(other.targetId, isNotNull);
+      final otherKind = call(retry, 'other-kind', 'remember', {'source': 'reading', 'kind': 'preference', 'text': fact});
+      expect(otherKind.targetId, isNotNull);
+      store.finishAgentMaintenance(turnId: retry, complete: true);
+      expect(store.cards(), hasLength(3));
+      expect((actualCard(other.targetId!)['evidence'] as List).single['message_id'], 'independent');
+      expect(actualCard(otherKind.targetId!)['kind'], 'preference');
+    });
+
+    test('a new source revision can substantiate the same wording after a cold restart', () {
+      say('reading', message);
+      final first = extract();
+      expect(call(first, 'first-response', 'remember', {'source': 'reading', 'text': fact}).applied, isTrue);
+      reopen();
+      store.editMessage(id: 'reading', expectedSourceRev: 1, text: '我的笔记还是写在右侧，也另外抄下了目录。');
+      final retry = extract();
+      final changed = call(retry, 'new-revision', 'remember', {'source': 'reading', 'text': fact});
+      expect(changed.targetId, isNotNull);
+      expect((actualCard(changed.targetId!)['evidence'] as List).single['source_rev'], 2);
+      store.finishAgentMaintenance(turnId: retry, complete: true);
+    });
+  });
+
   test(
     'incomplete maintenance keeps user and screen events pending across dispatch failure and cold open',
     () {
