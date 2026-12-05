@@ -77,6 +77,36 @@ void main() {
     });
   }
 
+  for (final draft in [false, true]) {
+    testWidgets('only paired line endings are normalized in edited sections (draft: $draft)', (tester) async {
+      final initial = _skill();
+      final native = FakePhoneNative()..results[draft ? 'skills.accept' : 'skills.save'] = {'error': 'invalid', 'detail': 'steps'};
+      final page = draft
+          ? PhoneSkillEditPage.draft(draft: PhoneSkillDraft.fromMap(_draft()))
+          : PhoneSkillEditPage.skill(skill: PhoneSkill.fromMap(initial));
+      await pumpPhone(tester, page, native: native);
+      final fields = find.byType(TextField);
+      const examples = {
+        'entry': ('First\r\nSecond\nLast', 'First\nSecond\nLast'),
+        'steps': ('First\r\r\nLast', 'First\r\r\nLast'),
+        'pitfalls': ('Lone\rreturn', 'Lone\rreturn'),
+        'success': ('One\nline', 'One\nline'),
+        'handoff': ('Open\r\nBook', 'Open\nBook'),
+      };
+      for (final (i, example) in examples.values.indexed) {
+        final field = fields.at((draft ? 0 : 3) + i);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, example.$1);
+      }
+      await tester.tap(find.byKey(const ValueKey('phone-skill-save')));
+      await settlePhone(tester);
+      final call = native.callsOf(draft ? 'skills.accept' : 'skills.save').single;
+      expect((call.arguments as Map)[draft ? 'edited' : 'sectionEdits'], {
+        for (final entry in examples.entries) entry.key: entry.value.$2,
+      });
+    });
+  }
+
   testWidgets('draft editing still submits all five sections when accepted', (tester) async {
     final native = FakePhoneNative()..results['skills.accept'] = _skill();
     await pumpPhone(tester, PhoneSkillEditPage.draft(draft: PhoneSkillDraft.fromMap(_draft())), native: native);
