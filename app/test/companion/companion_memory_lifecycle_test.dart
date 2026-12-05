@@ -538,6 +538,45 @@ void main() {
     expect(receipts.every((row) => row['terminal'] != null), isTrue);
   });
 
+  for (final releaseBeforeClose in [true, false]) {
+    test('closing memory after a drained receipt with the writer released: $releaseBeforeClose', () async {
+      final directory = Directory.systemTemp.createTempSync('companion-memory-close-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final db = sqlite3.open(path);
+      final store = _ClosingStore(db);
+      final owner = _owner(store);
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      db.execute('PRAGMA busy_timeout=0');
+      final route = _DelayedRoute();
+      final room = Object();
+      _source(store);
+      owner.enter(room, transport: () => route.transport, estimateTokens: estimateCompanionMemoryTokens);
+      final active = owner.extract(room, forceTail: true);
+      await route.started.future;
+      final sent = store.requests().single;
+      writer.execute('BEGIN IMMEDIATE');
+      final blocked = expectLater(active, throwsA(isA<SqliteException>()));
+      await route.finish();
+      await blocked;
+      if (releaseBeforeClose) writer.execute('ROLLBACK');
+      owner.dispose();
+      await store.closed.future;
+      if (!releaseBeforeClose) writer.execute('ROLLBACK');
+
+      final reopened = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at);
+      addTearDown(reopened.close);
+      final original = reopened.requests().single;
+      expect(original['id'], sent['id']);
+      expect(original['sent_at_ms'], sent['sent_at_ms']);
+      expect(original['terminal'], releaseBeforeClose ? 'complete' : 'interrupted');
+      expect(original['output_tokens'], releaseBeforeClose ? 3 : isNull);
+      expect(reopened.messages().single['extraction_state'], 'pending');
+      expect(route.calls, 1);
+    });
+  }
+
   test('a confirmed Host dispatch keeps its observation time and final usage across a blocked write', () async {
     final directory = Directory.systemTemp.createTempSync('companion-host-receipt-');
     addTearDown(() => directory.deleteSync(recursive: true));
