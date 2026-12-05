@@ -469,6 +469,7 @@ class _PhoneSkillDraftCardState extends ConsumerState<PhoneSkillDraftCard> {
 
   /// Gone at once; 「撤销」 keeps it for five seconds before the native side forgets it.
   Future<void> _discard() async {
+    if (_busy) return;
     final notifier = ref.read(phoneSkillsProvider.notifier);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final l10n = context.l10n;
