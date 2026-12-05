@@ -56,11 +56,10 @@ class BackgroundDisplay internal constructor(
 
     private val resourceIo = BackgroundDisplayIo<PrivilegedChannel>()
     internal val ownerToken: String get() = resourceIo.owner
-    @Volatile private var displayObserved = false
 
     private fun recordDisplay(reply: Bundle): Bundle {
         // CREATE writes this ID immediately after allocation, even if launching the app later fails.
-        if ((reply.get(Proto.DISPLAY_ID) as? Int)?.let { it > 0 } == true) displayObserved = true
+        resourceIo.recordDisplayId(reply.get(Proto.DISPLAY_ID))
         return reply
     }
 
@@ -1112,7 +1111,7 @@ class BackgroundDisplay internal constructor(
     /** False: the screen may still exist on [peer]; the sealed screen remains available for a cleanup retry. */
     fun release(): Boolean {
         val acknowledged = try {
-            resourceIo.release { pinned -> OwnerScopeProtocol.release(pinned, ownerToken, displayObserved) }
+            resourceIo.release { pinned -> OwnerScopeProtocol.release(pinned, ownerToken, resourceIo.displayObserved) }
         } catch (_: Exception) { false }
         // Once release starts no further observation can be committed, even if the screen still exists.
         clearSnapshot()

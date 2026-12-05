@@ -9,6 +9,13 @@ import java.util.concurrent.Future
 /** One resource's ordered physical I/O. Cancellation closes admission, never a half-read frame. */
 internal class BackgroundDisplayIo<C : Any> {
     val owner: String = UUID.randomUUID().toString()
+    @Volatile var displayObserved = false
+        private set
+
+    fun recordDisplayId(id: Any?) {
+        if (id is Int && id > 0) displayObserved = true
+    }
+
     private val lock = Any()
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-display-io").apply { isDaemon = true } }
     private var activeCalls = 0

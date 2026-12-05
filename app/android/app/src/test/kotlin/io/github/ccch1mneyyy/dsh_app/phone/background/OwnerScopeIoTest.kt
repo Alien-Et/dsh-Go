@@ -7,6 +7,22 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class OwnerScopeIoTest {
+    @Test fun laterRepliesCannotWithdrawAnObservedPhysicalDisplay() {
+        val io = BackgroundDisplayIo<Any>()
+        val peer = Any()
+        io.call { io.startResource(peer, { send -> send() }) { true } }
+        listOf(null, -1, 0, "4", 4L).forEach(io::recordDisplayId)
+        assertFalse(io.displayObserved)
+        io.recordDisplayId(4)
+        io.recordDisplayId(null)
+        io.recordDisplayId(0)
+        assertTrue(io.displayObserved)
+        assertFalse(io.release { !io.displayObserved })
+        assertSame(peer, io.peer())
+        assertTrue(io.release { true })
+        assertTrue(io.release { error("already released") })
+    }
+
     @Test fun exactRefusalDischargesOnlyAfterTheActualFirstCallReturns() {
         val io = BackgroundDisplayIo<Any>(); val peer = Any()
         val reply = CountDownLatch(1); val leave = CountDownLatch(1); val pool = Executors.newSingleThreadExecutor()
