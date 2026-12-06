@@ -169,6 +169,13 @@ void main() {
       expect(lines.read('西。前后。', steps: 2, running: true), (line: '前后。', say: '前后。'));
     });
 
+    test('a retained ending moves an unpunctuated corrected step', () {
+      final lines = CompanionPhoneLines();
+      lines.read('去老家', steps: 1, running: true);
+      lines.read('去到新家', steps: 1, running: true);
+      expect(lines.read('去到新家呀', steps: 1, running: true), (line: '呀', say: ''));
+    });
+
     test('a repeated ending does not move the step boundary to its first occurrence', () {
       final lines = CompanionPhoneLines();
       lines.read('甲乙丙', steps: 1, running: true);
