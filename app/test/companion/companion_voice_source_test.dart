@@ -556,7 +556,7 @@ void main() {
     for (final character in ['か\u3099', '👩‍🔬', '🇸🇬', '。\uFE00']) {
       test('system speech keeps a written character together at the input limit ($character)', () {
         final prefix = '甲' * (3999 - String.fromCharCode(character.runes.first).length);
-        expect(companionSystemSpeechParts('$prefix${character}后文'), [prefix, '${character}后文']);
+        expect(companionSystemSpeechParts('$prefix$character后文'), [prefix, '$character后文']);
       });
     }
 
