@@ -246,6 +246,9 @@ void main() {
             if (++intervals == (lateUnlock ? 14 : 1)) observed.complete();
             return parent.createTimer(zone, const Duration(milliseconds: 10), callback);
           }
+          if (duration == const Duration(seconds: 15)) {
+            return parent.createTimer(zone, const Duration(milliseconds: 30), callback);
+          }
           return parent.createTimer(zone, duration, callback);
         }));
         expect(f.queries, hasLength(1));
