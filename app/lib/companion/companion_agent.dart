@@ -666,6 +666,13 @@ class CompanionAgent extends ChangeNotifier {
       run.memory.retainReceipt(request.settled.future);
       final priorText = run.text;
       var answered = false;
+      Map<String, Object?>? pendingUsage;
+      void recordUsage(Map<String, Object?> usage) {
+        run.memory.store.recordUsage(requestId, usage);
+        run.memory.store.finishRequest(requestId, terminal: usage['terminal']! as String);
+        request.finalized = true;
+        run.memory.changed();
+      }
       CompanionLightMemoryTransport? fallback;
       try {
         if (route is CompanionHostMemoryTransport) {
@@ -706,10 +713,20 @@ class CompanionAgent extends ChangeNotifier {
           },
           onUsage: (usage) {
             // These identities never come from current UI/turn fields.
-            run.memory.store.recordUsage(requestId, usage);
-            run.memory.store.finishRequest(requestId, terminal: usage['terminal']! as String);
-            request.finalized = true;
-            run.memory.changed();
+            try {
+              recordUsage(usage);
+            } on SqliteException catch (error) {
+              if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+              // The provider already answered. Let its stream and the reply finish.
+              pendingUsage = usage;
+              run.memory.store.deferScreenUsage(
+                archiveId: run.memory.store.archive['id']! as String,
+                requestId: requestId,
+                provider: route.provider,
+                model: route.model,
+                usage: usage,
+              );
+            }
             if (!_disposed) _onUsage?.call(CompanionUsage.fromReceipt(usage));
           },
           onUsageSettled: (usage, {required partial}) {
@@ -742,7 +759,9 @@ class CompanionAgent extends ChangeNotifier {
           await request.drain();
         } finally {
           try {
-            if (request.notSentProven && !request.sent) {
+            if (pendingUsage case final usage?) {
+              run.memory.settleScreenReceipt(requestId, () => recordUsage(usage));
+            } else if (request.notSentProven && !request.sent) {
               run.memory.store.finishRequest(requestId, terminal: 'not_sent');
             } else if (!request.finalized) {
               run.memory.store.finishRequest(
