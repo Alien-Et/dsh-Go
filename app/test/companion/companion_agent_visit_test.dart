@@ -1382,6 +1382,43 @@ void main() {
     () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
   );
 
+  test('a completed screen classification keeps its receipt across a short SQLite write lock', () async {
+    final directory = Directory.systemTemp.createTempSync('screen-usage-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final writer = sqlite3.open(path);
+    addTearDown(writer.close);
+    var locked = false;
+    void unlock() {
+      if (locked) writer.execute('ROLLBACK');
+      locked = false;
+    }
+    late _Visit visit;
+    visit = await _Visit.open(
+      [_message(words: '{"scene":"reading"}')],
+      memoryPath: path,
+      beforeReply: (_) async {
+        writer.execute('BEGIN IMMEDIATE');
+        locked = true;
+        visit.database.trace = SqliteTraceCallback((event) {
+          if (event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+            scheduleMicrotask(unlock);
+          }
+          return 0;
+        }, row: false, profile: false);
+      },
+    );
+    addTearDown(unlock);
+    visit.database.execute('PRAGMA busy_timeout=0');
+    _screenStoryResident(visit, _AmbientUi());
+    final result = await visit.agent.classifyScreen(context: {'type': 'screen_observation', 'text': '正在读第八章。'});
+    expect(visit.requests, hasLength(1));
+    final receipt = visit.memory.store.requests().single;
+    expect([receipt['state'], receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']],
+        ['finished', 'complete', 12, 8]);
+    expect(result?.reading['scene'], 'reading');
+  });
+
   for (final change in ['keep', 'correct', 'delete']) {
     test('a cold chat restores only a completed reply that still has its original source ($change)', () async {
       final room = Directory.systemTemp.createTempSync('completed-chat-');
@@ -1447,43 +1484,6 @@ void main() {
       }
     });
   }
-
-  test('a completed screen classification keeps its receipt across a short SQLite write lock', () async {
-    final directory = Directory.systemTemp.createTempSync('screen-usage-');
-    addTearDown(() => directory.deleteSync(recursive: true));
-    final path = '${directory.path}/memory.sqlite';
-    final writer = sqlite3.open(path);
-    addTearDown(writer.close);
-    var locked = false;
-    void unlock() {
-      if (locked) writer.execute('ROLLBACK');
-      locked = false;
-    }
-    late _Visit visit;
-    visit = await _Visit.open(
-      [_message(words: '{"scene":"reading"}')],
-      memoryPath: path,
-      beforeReply: (_) async {
-        writer.execute('BEGIN IMMEDIATE');
-        locked = true;
-        visit.database.trace = SqliteTraceCallback((event) {
-          if (event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
-            scheduleMicrotask(unlock);
-          }
-          return 0;
-        }, row: false, profile: false);
-      },
-    );
-    addTearDown(unlock);
-    visit.database.execute('PRAGMA busy_timeout=0');
-    _screenStoryResident(visit, _AmbientUi());
-    final result = await visit.agent.classifyScreen(context: {'type': 'screen_observation', 'text': '正在读第八章。'});
-    expect(visit.requests, hasLength(1));
-    final receipt = visit.memory.store.requests().single;
-    expect([receipt['state'], receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']],
-        ['finished', 'complete', 12, 8]);
-    expect(result?.reading['scene'], 'reading');
-  });
 
   test('a completed screen receipt survives a write lock held until after closing its archive', () async {
     final directory = Directory.systemTemp.createTempSync('screen-receipt-reopen-');

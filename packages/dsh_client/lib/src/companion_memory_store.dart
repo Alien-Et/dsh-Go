@@ -26,6 +26,7 @@ part 'companion_affinity_store.dart';
 part 'companion_memory_embedding_store.dart';
 part 'companion_notice_store.dart';
 part 'companion_screen_usage_store.dart';
+part 'companion_chat_reply_store.dart';
 
 const _memoryEvidenceSelect = '''
   SELECT s.*, m.role, m.scope, m.first_seq, m.said_at_utc, m.offset_minutes, m.edited_at_utc
@@ -488,6 +489,7 @@ class CompanionMemoryStore {
       });
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       retryDeferredScreenUsage();
+      _retryCompletedChatReplies();
     } catch (_) {
       _db.close();
       rethrow;
@@ -904,6 +906,7 @@ class CompanionMemoryStore {
     String? zoneId,
     int? offsetSeconds,
     String? characterId,
+    int? expectedControlRevision,
     String? screenSaw,
     String? screenAppLabel,
     String? sourceHostKey,
@@ -928,6 +931,7 @@ class CompanionMemoryStore {
     }
     return _transaction(() {
       _checkMemoryCharacter(characterId);
+      if (expectedControlRevision != null && !hasControlRevision(expectedControlRevision)) throw _conflict;
       if (_db.select('SELECT 1 FROM memory_deleted_messages WHERE id=?', [id]).isNotEmpty) {
         throw const DshRemoteException('companion/deleted-source', 'This original companion message was deleted', {
           'status': 410,

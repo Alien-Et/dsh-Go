@@ -706,8 +706,26 @@ class CompanionAgent extends ChangeNotifier {
           },
           onUsage: (usage) {
             // These identities never come from current UI/turn fields.
-            run.memory.store.recordUsage(requestId, usage);
-            run.memory.store.finishRequest(requestId, terminal: usage['terminal']! as String);
+            try {
+              run.memory.store.recordUsage(requestId, usage);
+              run.memory.store.finishRequest(requestId, terminal: usage['terminal']! as String);
+            } on SqliteException catch (error) {
+              if ((error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) &&
+                  route is CompanionLightMemoryTransport && request.sent && usage['complete'] == true && usage['terminal'] == 'complete' &&
+                  usage['stop_reason'] == 'end_turn' && request.text.trim().isNotEmpty &&
+                  !run.externalNoticeContent && _current(run)) {
+                final at = request.completedAt = DateTime.now();
+                run.memory.store.deferScreenUsage(
+                  archiveId: run.memory.store.archive['id']! as String, requestId: requestId,
+                  provider: route.provider, model: route.model, usage: usage,
+                );
+                run.memory.store.deferCompletedChatReply(
+                  source: run.source, requestId: requestId, controlRevision: run.controlRevision,
+                  text: request.text, saidAt: at,
+                );
+              }
+              rethrow;
+            }
             request.finalized = true;
             run.memory.changed();
             if (!_disposed) _onUsage?.call(CompanionUsage.fromReceipt(usage));
@@ -780,18 +798,19 @@ class CompanionAgent extends ChangeNotifier {
       return;
     }
     final id = 'reply:${run.source['id']}:${request.id}';
-    _save(run, id, request.text);
+    _save(run, id, request.text, saidAt: request.completedAt, expectedControlRevision: run.controlRevision);
     request.saved = true;
     run.unpresentedReplies[id] = (start: run.text.length - request.text.length, end: run.text.length);
   }
 
-  void _save(_CompanionAgentRun run, String id, String words) {
-    final now = DateTime.now();
+  void _save(_CompanionAgentRun run, String id, String words, {DateTime? saidAt, int? expectedControlRevision}) {
+    final now = saidAt ?? DateTime.now();
     run.memory.store.submitMessage(
       id: id,
       sessionId: run.source['session_id'] as String,
       role: 'assistant',
       text: words,
+      expectedControlRevision: expectedControlRevision,
       saidAtUtc: now.toUtc().millisecondsSinceEpoch,
       offsetMinutes: now.timeZoneOffset.inMinutes,
       characterId: run.source['character_id'] as String?,
@@ -950,5 +969,6 @@ class _CompanionAgentRun {
 class _CompanionAgentRequest extends CompanionAgentModelRequest {
   _CompanionAgentRequest(super.id);
 
+  DateTime? completedAt;
   bool saved = false;
 }
