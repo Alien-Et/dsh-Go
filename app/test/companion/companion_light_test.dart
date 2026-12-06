@@ -493,8 +493,8 @@ void main() {
         // All completed receipts and the overlong event can share one HTTP chunk.
         // The last data field is left open, with neither a line break nor a blank event terminator.
         final excess = multiple
-            ? 'data:\n' * (limit ~/ 6) + 'data: '
-            : 'data:' + '界' * ((limit - 5) ~/ 3 + 1);
+            ? '${'data:\n' * (limit ~/ 6)}data: '
+            : 'data:${'界' * ((limit - 5) ~/ 3 + 1)}';
         body.add(utf8.encode('$observed$excess'));
         await Future<void>.delayed(Duration.zero);
         final stoppedBeforeEof = cancelled.isCompleted;
