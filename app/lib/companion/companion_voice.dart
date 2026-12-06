@@ -554,6 +554,7 @@ final speechSpeakerProvider = Provider<CompanionSpeaker>((ref) {
 const _systemSpeechLimit = 3999;
 final companionSentenceEnd = RegExp(r'[。！？!?…~～]');
 final _speechBreaks = RegExp(r'[。！？!?…~～\n]+');
+final _clausePause = RegExp(r'[,，;；:：、]');
 
 /// Lossless, bounded text for the phone synthesizer. Keep a written character
 /// in one utterance when it fits, preferring complete sentences.
@@ -600,12 +601,23 @@ class CompanionPhoneLines {
   int _lineFrom = 0;
   String _words = '';
 
-  int _mappedLineStart(String words, int same) {
-    if (same == words.length) return same;
-    final fixed = min(_lineFrom, words.length);
-    final last = CharacterRange.at(_words, _lineFrom)..moveBack();
+  ({String text, int cut})? _beforeEdit;
+
+  int _commonPrefix(String previous, String words, int limit) {
+    var same = 0;
+    while (same < limit && previous.codeUnitAt(same) == words.codeUnitAt(same)) {
+      same++;
+    }
+    return min(CharacterRange.at(previous, same).stringBeforeLength, CharacterRange.at(words, same).stringBeforeLength);
+  }
+
+  int _mappedLineStart(String previous, int cut, String words) {
+    final same = _commonPrefix(previous, words, min(cut, words.length));
+    if (same == cut || same == words.length) return same;
+    final fixed = min(cut, words.length);
+    final last = CharacterRange.at(previous, cut)..moveBack();
     final closed = _speechBreaks.matchAsPrefix(last.current) != null;
-    final tail = _words.substring(_lineFrom);
+    final tail = previous.substring(cut);
     final tailAt = tail.isEmpty ? -1 : words.indexOf(tail, same);
     final foundTail = tailAt >= 0 && words.indexOf(tail, tailAt + 1) < 0;
     final replacement = CharacterRange.at(words, same)..moveNext();
@@ -613,7 +625,7 @@ class CompanionPhoneLines {
     if (closed) {
       // If the last completed sentence survived, it still locates the split
       // after prefix edits, with or without an already observed tail.
-      final beforeStop = _words.substring(0, last.stringBeforeLength);
+      final beforeStop = previous.substring(0, last.stringBeforeLength);
       // A unique tail still abutting the word before the old stop anchors both sides.
       // If text was inserted before that tail, it may belong to the current step.
       final lastWord = beforeStop.characters.lastOrNull;
@@ -622,7 +634,7 @@ class CompanionPhoneLines {
       }
       final sentence = _speechBreaks.allMatches(beforeStop).lastOrNull?.end ?? 0;
       if (sentence >= same && sentence < beforeStop.length) {
-        final ending = _words.substring(sentence, _lineFrom);
+        final ending = previous.substring(sentence, cut);
         final at = words.indexOf(ending, same);
         if (at >= 0 && words.indexOf(ending, at + 1) < 0) {
           final opening = _speechBreaks.allMatches(words.substring(0, at)).lastOrNull?.end ?? 0;
@@ -638,12 +650,12 @@ class CompanionPhoneLines {
       final next = _speechBreaks.firstMatch(words.substring(same));
       if (end == null && next != null) {
         final stop = same + next.end;
-        // A distant stop can be in following speech. For a wholly replaced
-        // step, a separate complete sentence supplies a second boundary.
+        // A changed stop can mark the end of a wholly rewritten step. A pause
+        // before it can separate later speech, so keep the existing split there.
         final prefix = words.substring(0, same + next.start);
-        final replaced = lastWord == null || !prefix.contains(lastWord);
-        final followedBySentence = replaced && _speechBreaks.hasMatch(words.substring(stop));
-        if (stop <= fixed || same + next.start <= firstEnd || followedBySentence) {
+        final replacedEnd = next.group(0) != _speechBreaks.matchAsPrefix(last.current)?.group(0) &&
+            lastWord != null && !prefix.contains(lastWord) && !_clausePause.hasMatch(prefix);
+        if (stop <= fixed || same + next.start <= firstEnd || replacedEnd) {
           end = stop;
         }
       }
@@ -653,16 +665,16 @@ class CompanionPhoneLines {
     } else {
       // A retained ending can move an unpunctuated step. Repeated text is
       // ambiguous, so keep its previous position instead of the first match.
-      var old = _words.length;
+      var old = previous.length;
       var next = words.length;
-      while (old > same && next > same && _words.codeUnitAt(old - 1) == words.codeUnitAt(next - 1)) {
+      while (old > same && next > same && previous.codeUnitAt(old - 1) == words.codeUnitAt(next - 1)) {
         old--;
         next--;
       }
-      if (old < _lineFrom) {
-        final suffix = _words.substring(old);
+      if (old < cut) {
+        final suffix = previous.substring(old);
         if (words.indexOf(suffix, same) == next && words.indexOf(suffix, next + 1) < 0) {
-          return CharacterRange.at(words, next + _lineFrom - old).stringBeforeLength;
+          return CharacterRange.at(words, next + cut - old).stringBeforeLength;
         }
       }
     }
@@ -676,21 +688,23 @@ class CompanionPhoneLines {
     // back, and what was said stays said; the Host's saved reply can rewrite
     // them ("东。" saved as "西。"), and that is read again from the change.
     final read = min(max(_said, _lineFrom), min(words.length, _words.length));
-    var same = 0;
-    while (same < read && words.codeUnitAt(same) == _words.codeUnitAt(same)) {
-      same++;
-    }
-    // Both versions must be at a grapheme boundary before speech or display resumes.
-    same = min(CharacterRange.at(_words, same).stringBeforeLength, CharacterRange.at(words, same).stringBeforeLength);
-    final lineStart = CharacterRange.at(words, min(_lineFrom, same)).stringBeforeLength;
-    // A temporary prefix can end inside the completed step. Keep the intact
-    // reference until the stream restores it, genuinely edits it, or steps.
+    final same = _commonPrefix(_words, words, read);
+    var lineStart = CharacterRange.at(words, min(_lineFrom, same)).stringBeforeLength;
+    // A prefix rollback can end inside the finished step. Its intact text
+    // still identifies that step when the stream restores or edits it.
     final rolledBack = !stepped && words.length < _lineFrom && _words.startsWith(words);
     if (!rolledBack) {
+      final extendingEdit = _beforeEdit != null && words.startsWith(_words);
+      if (!extendingEdit && same < _lineFrom) _beforeEdit = (text: _words, cut: _lineFrom);
+      final before = _beforeEdit;
+      if (before != null) {
+        _lineFrom = _mappedLineStart(before.text, before.cut, words);
+        // New chunks can supply the missing end of the same correction.
+        if (extendingEdit) lineStart = _lineFrom;
+      }
       if (stepped) {
         _lineFrom = words.length;
-      } else if (same < _lineFrom) {
-        _lineFrom = _mappedLineStart(words, same);
+        _beforeEdit = null;
       }
       _words = words;
     }
