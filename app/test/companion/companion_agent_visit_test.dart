@@ -1557,7 +1557,8 @@ void main() {
         await _screenStoryResident(visit, _AmbientUi()).openMemory();
         if (nextAction == 'submit') {
           await visit.attachment.submit(newer);
-          expect(visit.attachment.error, isNotNull);
+          expect(visit.ui.failures.single.error, isA<SqliteException>().having((e) => e.resultCode, 'busy', SqlError.SQLITE_BUSY));
+          expect(visit.ui.failures.single.retry, newer);
           expect(visit.requests, isEmpty);
         }
         expect(visit.memory.store.messages(), isEmpty);
