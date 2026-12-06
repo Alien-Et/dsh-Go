@@ -368,29 +368,34 @@ void main() {
       }
     }
 
-    for (final failAfterEdit in [false, true]) {
-      test('settlement uses the reference granted at the failed write (after group: $failAfterEdit)', () {
-        final parent = seed('我们昨天去了画展。')['id'] as String;
-        say('exhibit', '我最喜欢的是蓝色的画。');
-        final turn = extract();
-        store.grantAgentCards(turnId: turn, cardRevisions: {parent: 1});
-        final input = {'sources': <String>[], 'references': [parent], 'text': '我们喜欢蓝色的画。'};
-        void fail() => withFullCardWrite('INSERT', () => call(turn, 'full', 'remember', input));
-        if (!failAfterEdit) fail();
-        final child = call(turn, 'saved', 'remember', input).targetId!;
-        final group = call(turn, 'group', 'revise', {
-          'changes': [
-            {'card': parent, 'source': 'exhibit', 'text': '我们看了画展里的蓝色作品。'},
-            {'card': child, 'references': [parent], 'text': '这幅作品是蓝色的。'},
-          ],
+    for (final empty in [false, true]) {
+      for (final failAfterEdit in [false, true]) {
+        test('settlement uses the reference granted at the failed write (after group: $failAfterEdit, empty: $empty)', () {
+          final parent = seed('我们昨天去了画展。')['id'] as String;
+          say('exhibit', '我最喜欢的是蓝色的画。');
+          final turn = extract();
+          store.grantAgentCards(turnId: turn, cardRevisions: {parent: 1});
+          final input = {if (empty) 'sources': <String>[], 'references': [parent], 'text': '我们喜欢蓝色的画。'};
+          void fail() => withFullCardWrite('INSERT', () => call(turn, 'full', 'remember', input));
+          fail();
+          final child = call(turn, 'saved', 'remember', input).targetId!;
+          final group = call(turn, 'group', 'revise', {
+            'changes': [
+              {'card': parent, 'source': 'exhibit', 'text': '我们看了画展里的蓝色作品。'},
+              {'card': child, 'references': [parent], 'text': '这幅作品是蓝色的。'},
+            ],
+          });
+          expect(group.applied, isTrue, reason: group.code);
+          if (failAfterEdit) fail();
+          store.finishAgentMaintenance(turnId: turn, complete: true, storageFullWrites: [
+            (tool: 'remember', input: input),
+            if (failAfterEdit) (tool: 'remember', input: input),
+          ]);
+          reopen();
+          expect(store.messages().single['extraction_state'], failAfterEdit ? 'pending' : 'done');
+          expect(actualCard(child)['text'], '这幅作品是蓝色的。');
         });
-        expect(group.applied, isTrue, reason: group.code);
-        if (failAfterEdit) fail();
-        store.finishAgentMaintenance(turnId: turn, complete: true, storageFullWrites: [(tool: 'remember', input: input)]);
-        reopen();
-        expect(store.messages().single['extraction_state'], failAfterEdit ? 'pending' : 'done');
-        expect(actualCard(child)['text'], '这幅作品是蓝色的。');
-      });
+      }
     }
 
     test('the full write digest lookup can seek the applied call without scanning call history', () {
