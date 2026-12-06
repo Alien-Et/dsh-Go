@@ -1307,6 +1307,7 @@ class _ScreenSendVisit {
   static Future<_ScreenSendVisit> open(
     Future<int> Function(String text) receipt, {
     String otherSession = 'new-screen-session',
+    String? memoryPath,
   }) async {
     SharedPreferences.setMockInitialValues({
       'companion_mode': 'light',
@@ -1354,6 +1355,7 @@ class _ScreenSendVisit {
 
     final visit = await _Visit.open(
       [],
+      memoryPath: memoryPath,
       connections: {
         HostRef.local: HostConnection(client: client('old-client'), isLocal: true),
         const HostRef.ssh('other-host'): HostConnection(client: client('new-client'), isLocal: false),
@@ -10844,6 +10846,40 @@ void main() {
             pictureUnlock: hold ? _PictureUnlock.afterReturn : _PictureUnlock.onRetry, lockBeforeDispatch: true));
   }
 
+  for (final edit in [true, false]) {
+    test('a bound screen append uses the current stored words (edited: $edit)', () => HttpOverrides.runWithHttpOverrides(() async {
+      const original = '灯塔顶上是一只红鲸。', corrected = '灯塔顶上是蓝色海燕。';
+      final folder = await Directory.systemTemp.createTemp('queued-screen-revision-');
+      addTearDown(() => folder.delete(recursive: true));
+      final path = '${folder.path}/memory.sqlite';
+      final held = Completer<int>();
+      final fixture = await _ScreenSendVisit.open((words) => words == '先听这句。' ? held.future : Future.value(200),
+          memoryPath: path);
+      try {
+        expect(await fixture.say('先听这句。'), isTrue);
+        await _until(() => fixture.writes.length == 1);
+        expect(await fixture.say(original, saw: '白色灯塔'), isTrue);
+        final row = fixture.visit.memory.store.messages().last;
+        expect(await fixture.say('后面这句也听见了。'), isTrue);
+        if (edit) {
+          final other = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+          try {
+            other.editMessage(id: row['id']! as String, expectedSourceRev: row['source_rev']! as int, text: corrected);
+          } finally {
+            other.close();
+          }
+        }
+        held.complete(200);
+        await _until(() => fixture.writes.length == 3);
+        expect(fixture.writes.map((line) => line['text']), ['先听这句。', edit ? corrected : original, '后面这句也听见了。']);
+        final sent = fixture.writes[1];
+        expect([sent['id'], sent['saidAtUtc'], sent['saw']], [row['id'], row['said_at_utc'], '白色灯塔']);
+      } finally {
+        if (!held.isCompleted) held.complete(200);
+      }
+    }, _Loopback()));
+  }
+
   for (final forget in [true, false]) {
     test('a queued screen delivery honors the current history cutoff (forget: $forget)',
         () => HttpOverrides.runWithHttpOverrides(() async {
@@ -10958,7 +10994,7 @@ void main() {
     }, _Loopback()),
   );
 
-  for (final change in ['stay', 'stop', 'light', 'other host', 'remove binding', 'forget']) {
+  for (final change in ['stay', 'stop', 'light', 'other host', 'remove binding', 'forget', 'edit']) {
     test('old screen schema rechecks the delivery after $change', () => HttpOverrides.runWithHttpOverrides(() async {
       final first = Completer<int>();
       var attempts = 0;
@@ -11003,6 +11039,9 @@ void main() {
             room.read(activeHostProvider.notifier).select(other);
             await pumpEventQueue();
             expect(sessions.ofCharacter(other, companionBundledCharacterKey)?.sessionId, original['sessionId']);
+          case 'edit':
+            owner.store.editMessage(id: saved['id']! as String, expectedSourceRev: saved['source_rev']! as int,
+                text: '其实是海面上的白灯。');
           case 'remove binding':
             await sessions.forgetCharacter(companionBundledCharacterKey);
           case 'forget':
@@ -11012,10 +11051,11 @@ void main() {
         }
         first.complete(400);
         await finished.future.timeout(const Duration(seconds: 5));
-        final repeats = change == 'stay' || change == 'stop';
+        final repeats = change == 'stay' || change == 'stop' || change == 'edit';
         expect(fixture.writes, [
           original,
-          if (repeats) Map.of(original)..remove('saw'),
+          if (repeats) {for (final entry in original.entries) if (entry.key != 'saw') entry.key: entry.value,
+            if (change == 'edit') 'text': '其实是海面上的白灯。'},
         ]);
         expect(fixture.cookies, everyElement('dsh-auth-screen=old-client'));
         expect(fixture.ambient.presented.map((entry) => entry.text), [spoken]);
