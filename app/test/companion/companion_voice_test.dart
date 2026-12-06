@@ -89,6 +89,16 @@ void main() {
       });
     }
 
+    for (final (before, corrected) in [('🇲🇽。', '甲乙丙丁。'), ('甲乙丙丁。', '🇲🇽。'), ('灯塔。', '灯塔边。')]) {
+      test('the next bubble starts after a rewritten step ($before to $corrected)', () {
+        final lines = CompanionPhoneLines();
+        lines.read(before, steps: 1, running: true);
+        lines.read(corrected, steps: 1, running: true);
+        expect(lines.read('${corrected}还', steps: 1, running: true), (line: '还', say: ''));
+        expect(lines.read('${corrected}还有。', steps: 2, running: true), (line: '还有。', say: '还有。'));
+      });
+    }
+
     test('a rewrite inside an emoji is said and shown again from the whole emoji', () {
       final lines = CompanionPhoneLines();
       expect(lines.read('😀。', steps: 1, running: true), (line: '😀。', say: '😀。'));
