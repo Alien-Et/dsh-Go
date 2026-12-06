@@ -7953,6 +7953,57 @@ void main() {
     },
   );
 
+  for (final duringCommit in [false, true]) {
+    test('daily affinity includes a final checkpoint arriving during settlement (commit: $duringCommit)', () {
+      now = DateTime.utc(2026, 11, 20, 12).millisecondsSinceEpoch;
+      final start = now, baseline = character('local:ordinary'), delayed = character('local:delayed');
+      void checkpoint(CompanionMemoryStore target, String role, int elapsed) {
+        target.recordCompanionPresence(characterId: role, segmentId: 'afternoon', startedAtMs: start,
+          elapsedMs: elapsed, offsetMinutes: 0, finalCheckpoint: true);
+      }
+      checkpoint(store, baseline, 125000);
+      checkpoint(store, delayed, 65000);
+      final peerDb = sqlite3.open('${directory.path}/memory.sqlite');
+      final peer = CompanionMemoryStore(peerDb, nowMilliseconds: () => now);
+      peerDb.execute('PRAGMA busy_timeout=0');
+      now += Duration.millisecondsPerDay;
+      var offered = false;
+      int? errorCode;
+      database.trace = SqliteTraceCallback((event) {
+        if (offered || event is! SqliteTraceStatement) return 0;
+        final sql = event.sql?.trim() ?? '';
+        if (duringCommit ? sql == 'COMMIT' : sql.startsWith('UPDATE memory_affinity SET score_milli')) {
+          offered = true;
+          try {
+            checkpoint(peer, delayed, 125000);
+          } on SqliteException catch (error) {
+            errorCode = error.resultCode;
+          }
+        }
+        return 0;
+      }, row: false, profile: false);
+      try {
+        store.settleCompanionAffinity(nowMs: now, offsetMinutes: 0);
+      } finally {
+        database.trace = null;
+        peer.close();
+      }
+      expect(offered, isTrue);
+      expect(errorCode, SqlError.SQLITE_BUSY);
+      for (var read = 0; read < 2; read++) {
+        reopen();
+        store.settleCompanionAffinity(nowMs: now, offsetMinutes: 0);
+        expect(database.select('SELECT companionship_ms FROM memory_affinity_days ORDER BY character_id')
+          .map((row) => row['companionship_ms']), [125000, 125000]);
+        final ordinary = store.companionAffinity(characterId: baseline)!;
+        final restored = store.companionAffinity(characterId: delayed)!;
+        for (final field in ['score_milli', 'peak_milli', 'tier', 'floor_milli', 'settled_through_day']) {
+          expect(restored[field], ordinary[field], reason: field);
+        }
+      }
+    });
+  }
+
   test('actual presence and source facts settle once, keep today open and recover without bypassing the daily cap', () {
     now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
     final day = now;
