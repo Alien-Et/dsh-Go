@@ -591,7 +591,7 @@ Iterable<String> companionSystemSpeechParts(String text, {int limit = _systemSpe
 class CompanionPhoneLines {
   int _steps = 0;
   int _said = 0;
-  int _stepCharacters = 0;
+  int _lineFrom = 0;
   String _words = '';
 
   ({String line, String say}) read(String words, {required int steps, required bool running}) {
@@ -600,19 +600,35 @@ class CompanionPhoneLines {
     // What was read holds up to the first change. A retry can take words
     // back, and what was said stays said; the Host's saved reply can rewrite
     // them ("东。" saved as "西。"), and that is read again from the change.
-    final lineFrom = words.characters.take(_stepCharacters).string.length;
-    final read = min(max(_said, lineFrom), min(words.length, _words.length));
+    final read = min(max(_said, _lineFrom), min(words.length, _words.length));
     var same = 0;
     while (same < read && words.codeUnitAt(same) == _words.codeUnitAt(same)) {
       same++;
     }
     // A correction may add or remove part of what was one visible character.
     same = min(CharacterRange.at(_words, same).stringBeforeLength, CharacterRange.at(words, same).stringBeforeLength);
+    final lineStart = CharacterRange.at(words, min(_lineFrom, same)).stringBeforeLength;
+    if (stepped) {
+      _lineFrom = words.length;
+    } else if (same < _lineFrom && _lineFrom <= _words.length && _words.length != words.length) {
+      // Map the previous step through the edit. If its closing text also
+      // occurs in a newly appended sentence, the first occurrence closes it.
+      var oldEnd = _words.length, newEnd = words.length;
+      while (oldEnd > same && newEnd > same && _words.codeUnitAt(oldEnd - 1) == words.codeUnitAt(newEnd - 1)) {
+        oldEnd--;
+        newEnd--;
+      }
+      if (oldEnd < _words.length && oldEnd <= _lineFrom) {
+        _lineFrom += words.indexOf(_words.substring(oldEnd), same) - oldEnd;
+      } else if (_lineFrom == _words.length && words.length > same &&
+          _words.characters.last == _words.substring(same) && words.characters.last == words.substring(same)) {
+        _lineFrom = words.length;
+      }
+    }
     _words = words;
     final (say, said) = companionSpeakable(words, min(_said, same), final_: !running || stepped);
     _said = said;
-    final line = words.substring(min(lineFrom, same)).trim();
-    if (stepped) _stepCharacters = words.characters.length;
+    final line = words.substring(lineStart).trim();
     return (line: line, say: say);
   }
 }
