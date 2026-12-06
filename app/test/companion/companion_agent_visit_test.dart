@@ -8001,6 +8001,67 @@ void main() {
     });
   }
 
+  for (final timing in ['both accepted', 'second rejected', 'both rejected']) {
+    test('a new room separates same-clock phone presentations with delayed acknowledgements: $timing', () async {
+      const sharedWords = '岸边有一座绿色灯塔。';
+      final dir = Directory.systemTemp.createTempSync('cold-binding-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path='${dir.path}/record.sqlite';
+      final rpc=_RestartRpc(), arrived=Completer<void>(), receipt=Completer<bool>(), grant=Completer<RpcResult>();
+      final client=DshClient.withCarrier(rpc);addTearDown(client.close);
+      final visit=await _Visit.open([],memoryPath:path,connection:HostConnection(client:client,isLocal:true),
+        extra:[sessionsProvider.overrideWith(_RestartLists.new),workspacePrefsProvider.overrideWith(_RestartSelection.new),
+          localRuntimeProvider.overrideWith(_RestartRuntime.new)]);
+      final ui=_AmbientUi()..entered=Completer<void>()..acknowledgement=receipt;
+      final resident=_screenStoryResident(visit,ui);await resident.openMemory();
+      final role=resident.characterId!,store=visit.memory.store;
+      final bindings=visit.container.read(companionSessionsProvider.notifier);await bindings.ready;
+      await bindings.ensureForCharacter(companionBundledCharacterKey,
+        memoryArchiveId:store.archive['id']! as String,memoryControlRevision:store.archive['control_revision']! as int);
+      final block=sqlite3.open(path);addTearDown(block.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      Future<bool> show(String sample) => visit.agent.presentScreenQuip(
+        text: sharedWords, emotion: 'calm', observedAtMs: _now, sampleId: sample,
+        source: const ModelSelection(provider: 'p', model: 'm'));
+      final first = show('first');
+      await ui.entered!.future;
+      final secondReceipt = Completer<bool>();
+      ui.entered = Completer<void>();
+      ui.acknowledgement = secondReceipt;
+      final second = show('second');
+      await ui.entered!.future;
+      expect(ui.presented.map((line) => line.text), [sharedWords, sharedWords]);
+      block.execute('BEGIN IMMEDIATE');
+      await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+      rpc.held['session/create']=(_){arrived.complete();return grant.future;};
+      final restart=visit.attachment.restart();await arrived.future.timeout(const Duration(seconds:5));
+      grant.complete(const RpcOk({'sessionId':'see-the-lamp'}));await restart.timeout(const Duration(seconds:5));
+      block.execute('COMMIT');
+      const nextId='screen::fresh-light-line';
+      store.submitMessage(id:nextId,sessionId:store.lightSessionId,characterId:role,role:'assistant',
+        text:sharedWords,saidAtUtc:_now,offsetMinutes:0);
+      // The later screen can acknowledge first. Their shared words and clock also match the new source.
+      final secondShown = timing == 'both accepted';
+      secondReceipt.complete(secondShown);
+      expect(await second, secondShown);
+      final firstShown = timing != 'both rejected';
+      receipt.complete(firstShown);
+      expect(await first, firstShown);
+      visit.memory.flushShownScreenLines();
+      final all=store.messages();expect(all.length, 1 + (firstShown ? 1 : 0) + (secondShown ? 1 : 0));
+      expect(all.map((row) => row['id']).toSet(), hasLength(all.length));
+      for(var cold=0;cold<2;cold++){
+        if(cold==1)visit.container.invalidate(companionSessionsProvider);
+        final current=visit.container.read(companionSessionsProvider.notifier);await current.ready;
+        final binding=current.ofCharacter(HostRef.local,companionBundledCharacterKey)!;
+        final rows=store.screenMessagesForLog(hostSessionId:binding.sessionId,phoneSessionId:store.lightSessionId,
+          characterId:role,phoneAfterSeq:binding.phoneScreenAfterSeq);
+        final projected=current.screenSourcesForRoom(host:HostRef.local,sourceKey:companionBundledCharacterKey,
+          store:store,role:role,session:binding.sessionId,rows:rows);
+        expect(projected.map((x)=>x['id']),[nextId],reason:'old IDs stay outside even when words and clocks match');
+      }
+    });
+  }
   test('leaving a restarting role before publication keeps its original room unarchived', () async {
     final rpc = _RestartRpc();
     final client = DshClient.withCarrier(rpc);
