@@ -629,23 +629,21 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       final revisiting = turn['origin_kind'] == 'organize' && turn['closed'] == 0 && _repairingOrganizeTurn == turnId &&
           turn['control_revision'] == archive['control_revision'] && _agentParentCurrent(_agentClaim(turn['claim_id'] as String));
       if (revisiting && !repeated && !const {'recall', 'related'}.contains(toolName)) {
-        // A pre-snapshot receipt is provable when each current revision is
-        // still one, or remains at the original claim's captured revision.
+        // Without a per-call snapshot, revision one proves that the parent
+        // has never changed. The claim's card grants advance over time.
         final applied = _db.select('''
           SELECT c.* FROM memory_agent_calls c
           LEFT JOIN memory_agent_organize_references g ON g.turn_id=c.turn_id AND g.call_id=c.call_id
           WHERE c.turn_id=?1 AND c.tool_name=?2 AND c.input_sha256=?3 AND c.state='applied'
             AND (?4 IS NULL OR ((g.revisions=?4 OR (g.call_id IS NULL AND NOT EXISTS(
-              SELECT 1 FROM json_each(?4) old
-              WHERE old.value IS NOT 1 AND NOT EXISTS(
-                SELECT 1 FROM json_each(?5) captured WHERE captured.key=old.key AND captured.value=old.value))))
+              SELECT 1 FROM json_each(?4) old WHERE old.value IS NOT 1)))
               AND NOT EXISTS(SELECT 1 FROM json_each(?4) proof LEFT JOIN memory_cards m ON m.id=proof.key
                 WHERE proof.value IS NULL OR m.row_rev IS NOT proof.value)))
             AND NOT EXISTS(SELECT 1 FROM memory_agent_calls later,
               json_each(later.changed_cards) x,json_each(c.changed_cards) prior WHERE later.turn_id=c.turn_id
               AND later.item_no>c.item_no AND later.state='applied' AND x.value=prior.value)
           ORDER BY c.item_no DESC LIMIT 1
-        ''', [turnId, toolName, call['input_sha256'], references, _agentClaim(turn['claim_id'] as String)['card_revisions']]);
+        ''', [turnId, toolName, call['input_sha256'], references]);
         if (applied.isNotEmpty) {
           _db.execute("DELETE FROM memory_agent_calls WHERE turn_id=? AND call_id=? AND state='pending'", [turnId, callId]);
           _finishFullOrganizeWrite(turnId, toolName, call['input_sha256'] as String);
