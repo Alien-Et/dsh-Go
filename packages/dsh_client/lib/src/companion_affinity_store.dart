@@ -129,11 +129,10 @@ extension CompanionAffinityStore on CompanionMemoryStore {
           );
         }
         // The main commit comes first. A replay after interruption adds only the same cumulative checkpoint.
-        journal.execute('DELETE FROM checkpoints WHERE archive=? AND character=? AND segment=?', [
-          _presenceArchiveId,
-          role,
-          row['segment'],
-        ]);
+        journal.execute(
+          'DELETE FROM checkpoints WHERE archive=? AND character=? AND segment=? AND start=? AND offset=? AND elapsed=?',
+          [_presenceArchiveId, role, row['segment'], row['start'], row['offset'], row['elapsed']],
+        );
       }
     });
   }

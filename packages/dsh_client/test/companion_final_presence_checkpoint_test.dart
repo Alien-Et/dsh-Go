@@ -14,6 +14,7 @@ void main() {
       final database = sqlite3.open(path);
       final owner = CompanionMemoryStore(database, nowMilliseconds: () => start);
       final role = owner.ensureCompanionCharacter(sourceKey: 'local:clock')['id'] as String;
+      database.execute('PRAGMA busy_timeout=0');
       final writer = sqlite3.open(path);
       writer.execute('BEGIN IMMEDIATE');
       try {
