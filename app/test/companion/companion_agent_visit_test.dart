@@ -2048,54 +2048,90 @@ void main() {
     expect(resident.characterId, isNotNull);
   });
 
-  for (final (stillShown, closeLocked) in [(true, false), (false, false), (false, true)]) {
-    test('a finished screen aside survives a receipt write lock (current: $stillShown, close locked: $closeLocked)', () async {
+  for (final (host, stillShown, closeLocked) in [
+    (false, true, false), (false, false, false), (false, false, true),
+    (true, true, false), (true, false, false), (true, false, true),
+  ]) {
+    test('a finished screen aside survives a receipt write lock (host: $host, current: $stillShown, close locked: $closeLocked)', () async {
       const words = '船长看见了一头鲸。';
       final directory = Directory.systemTemp.createTempSync('screen-aside-usage-');
       addTearDown(() => directory.deleteSync(recursive: true));
       final path = '${directory.path}/memory.sqlite';
       final writer = sqlite3.open(path);
       addTearDown(writer.close);
-      var locked = false, attempts = 0;
+      var locked = false, attempts = 0, posts = 0, wall = _now;
       void unlock() {
         if (locked) writer.execute('ROLLBACK');
         locked = false;
       }
 
       late final _Visit visit;
-      visit = await _Visit.open([_message(words: words)], memoryPath: path, beforeReply: (_) async {
+      void lockReceipt() {
+        posts++;
         writer.execute('BEGIN IMMEDIATE');
         locked = true;
         visit.database.trace = SqliteTraceCallback((event) {
           if (locked && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
             attempts++;
+            if (host) wall = _now + Duration.millisecondsPerHour;
             if (!closeLocked) scheduleMicrotask(unlock);
           }
           return 0;
         }, row: false, profile: false);
-      });
+      }
+      final peer = host ? await NotesPeer.open() : null;
+      final routed = HostModelRoute()..model = () => MockClient((_) async => _message(words: words));
+      if (peer != null) {
+        addTearDown(peer.close);
+        peer.respond = (request, body) async {
+          if (request.uri.path != hostAgentPath || request.uri.queryParameters['kind'] == 'screen') {
+            await NotesPeer.json(request, {}, status: 404);
+            return;
+          }
+          if (request.method == 'POST') lockReceipt();
+          await routed.serve(request, body);
+        };
+        SharedPreferences.setMockInitialValues({
+          'companion_mode': 'full', 'companion_initiative_enabled': false,
+          'companion_sessions': jsonEncode({'local:local': {'id': 'aside-lock-room', 'full': true}}),
+        });
+      }
+      visit = await _Visit.open([if (!host) _message(words: words)],
+        memoryPath: path,
+        clock: () => CompanionInitiativeClock(wallMs: wall, monoMs: 0, offsetMinutes: 480),
+        connection: peer == null ? null : HostConnection(client: peer.client, isLocal: true),
+        apiKey: host ? '' : 'controlled-test-key',
+        beforeReply: (_) async => lockReceipt(),
+      );
       addTearDown(unlock);
       visit.database.execute('PRAGMA busy_timeout=0');
       final ambient = _AmbientUi();
       await _screenStoryResident(visit, ambient).openMemory();
+      if (host) {
+        await visit.container.read(companionSessionsProvider.notifier).ready;
+        await visit.container.read(companionPersonaProvider.notifier).ready;
+        await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+      }
       final shown = <String>[], failures = <String>[];
       try {
         final displayed = await visit.agent.observeScreen(
           context: {'type': 'screen_observation', 'observed_at_ms': _now,
             'package_name': 'test.reader', 'capture_method': 'tree', 'text': '船长出海。'},
-          isCurrentObservation: () async => visit.requests.isEmpty || stillShown,
+          isCurrentObservation: () async => posts == 0 || stillShown,
           onShown: shown.add,
           onFailure: failures.add,
         );
         expect(attempts, greaterThan(0));
-        expect(visit.requests, hasLength(1));
+        expect(posts, 1);
+        expect(visit.requests, hasLength(host ? 0 : 1));
+        expect(routed.requests, hasLength(host ? 1 : 0));
         expect(displayed, stillShown);
         expect(shown, stillShown ? [words] : isEmpty);
         expect(ambient.presented.map((row) => row.text), stillShown ? [words] : isEmpty);
         expect(failures, isEmpty);
         expect(visit.memory.store.messages().map((row) => row['text']), stillShown ? [words] : isEmpty);
         final beforeClose = visit.memory.store.requests().single;
-        expect(beforeClose['sent_at_ms'], isNotNull);
+        expect(beforeClose['sent_at_ms'], host && closeLocked ? isNull : _now);
         visit.database.trace = null;
         await visit.close();
         unlock();
@@ -2104,7 +2140,7 @@ void main() {
         final receipt = reopened.memory.store.requests().single;
         expect([receipt['id'], receipt['sent_at_ms'], receipt['state'], receipt['terminal'],
           receipt['input_uncached'], receipt['output_tokens']], [
-          beforeClose['id'], beforeClose['sent_at_ms'], 'finished', 'complete', 12, 8,
+          beforeClose['id'], _now, 'finished', 'complete', 12, 8,
         ]);
         final raw = receipt['raw_usage']! as Map;
         expect(raw['terminal'], 'complete');
