@@ -699,7 +699,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           [id, kind, claimId, characterId, claim['archive_id'], claim['memory_revision'], claim['control_revision']],
         );
         if (kind == 'organize') {
-          _db.execute("INSERT INTO memory_organize_repair VALUES(?,'idle')", [id]);
+          _db.execute("INSERT INTO memory_organize_write_outcomes VALUES(?,'idle')", [id]);
         }
         return _agentMaintenanceView(_agentTurn(id));
       });
@@ -1033,30 +1033,16 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     return failed;
   }
 
-  String? _armOrganizeWrite(String turnId, String callId) {
-    final rows = _db.select("""
-      SELECT r.phase FROM memory_organize_repair r JOIN memory_agent_turns t ON t.id=r.turn_id
+  bool _pendingOrganizeWrite(String turnId, String callId) => _db.select("""
+      SELECT 1 FROM memory_organize_write_outcomes r JOIN memory_agent_turns t ON t.id=r.turn_id
       WHERE r.turn_id=?1 AND t.closed=0 AND NOT EXISTS(
         SELECT 1 FROM memory_agent_calls c WHERE c.turn_id=?1 AND c.call_id=?2
           AND c.state!='pending' AND COALESCE(c.code,'') NOT IN ('storage_full','storage_full_retry'))
-    """, [turnId, callId]);
-    if (rows.isEmpty) return null;
-    final phase = rows.single['phase'] as String;
-    if (phase != 'full') {
-      _db.execute("UPDATE memory_organize_repair SET phase='full' WHERE turn_id=?", [turnId]);
-    }
-    return phase;
-  }
-
-  void _restoreOrganizePhase(String turnId, String previous) {
-    if (previous != 'full') {
-      _db.execute('UPDATE memory_organize_repair SET phase=? WHERE turn_id=?', [previous, turnId]);
-    }
-  }
+    """, [turnId, callId]).isNotEmpty;
 
   /// A rolled-back tool has no normal receipt. Keep its original identity and
   /// input digest, without copying source or diary text into another queue.
-  void _recordFullOrganizeWrite(String turnId, String callId, String tool, MemoryRow input, String phase) {
+  void _recordFullOrganizeWrite(String turnId, String callId, String tool, MemoryRow input) {
     if (_repairingOrganizeTurn != turnId) _unrecordedOrganizeWrites.clear();
     _repairingOrganizeTurn = turnId;
     try {
@@ -1067,12 +1053,17 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         if (call['state'] != 'pending' && call['code'] != 'storage_full' && call['code'] != 'storage_full_retry') return;
         final revision = archive['control_revision'] as int;
         _finishAgentCall(turnId, callId, state: 'ignored', before: revision, after: revision, code: 'storage_full');
-        _restoreOrganizePhase(turnId, phase);
       });
     } on SqliteException catch (error) {
       if (error.resultCode != SqlError.SQLITE_FULL) rethrow;
-      // The pre-write intent survives a restart. While still live, an exact
-      // retry can clear that intent even if the journal never had a call row.
+      // The small slot was reserved when the turn began. Only a confirmed
+      // FULL may mark it, after the failed tool transaction has rolled back.
+      try {
+        _db.execute("UPDATE memory_organize_write_outcomes SET phase='full' WHERE turn_id=?", [turnId]);
+      } on SqliteException catch (markError) {
+        if (markError.resultCode != SqlError.SQLITE_FULL) rethrow;
+        // Neither receipt fit. Only this live owner witnessed the failure.
+      }
       final digest = sha256.convert(utf8.encode(_canonicalJson(input))).toString();
       _unrecordedOrganizeWrites.add((tool, digest));
     }
@@ -1084,13 +1075,14 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   }
 
   void _discardOrganizeRepair(String turnId) {
-    _db.execute('DELETE FROM memory_organize_repair WHERE turn_id=?', [turnId]);
+    _db.execute('DELETE FROM memory_organize_write_outcomes WHERE turn_id=?', [turnId]);
     _db.execute('DELETE FROM memory_agent_organize_references WHERE turn_id=?', [turnId]);
   }
 
-  bool hasFullOrganizeWrite(String turnId) => _db.select(
+  bool hasFullOrganizeWrite(String turnId) =>
+      (_repairingOrganizeTurn == turnId && _unrecordedOrganizeWrites.isNotEmpty) || _db.select(
     "SELECT 1 FROM memory_agent_calls WHERE turn_id=?1 AND code='storage_full' "
-    "UNION ALL SELECT 1 FROM memory_organize_repair WHERE turn_id=?1 AND phase='full' LIMIT 1", [turnId],
+    "UNION ALL SELECT 1 FROM memory_organize_write_outcomes WHERE turn_id=?1 AND phase='full' LIMIT 1", [turnId],
   ).isNotEmpty;
 
   // A new opportunity can revisit this original date and budget. An ordinary
@@ -1101,7 +1093,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     final rows = _db.select('''
       SELECT p.id AS claim_id,t.id AS turn_id FROM (
         SELECT turn_id FROM memory_agent_calls WHERE code='storage_full'
-        UNION ALL SELECT turn_id FROM memory_organize_repair WHERE phase='full'
+        UNION ALL SELECT turn_id FROM memory_organize_write_outcomes WHERE phase='full'
       ) c JOIN memory_agent_turns t ON t.id=c.turn_id
       JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
       WHERE p.kind='organize' AND p.state='interrupted' AND t.closed=1
@@ -1128,7 +1120,13 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         for (final scope in (jsonDecode(claim['scope_characters'] as String) as List).cast<String?>())
           if (!completed.contains(scope ?? '')) scope,
       ];
-      if (unfinished.isEmpty || unfinished.first != role) continue;
+      if (!unfinished.contains(role)) {
+        final turnId = turn['id'] as String;
+        _discardOrganizeRepair(turnId);
+        _db.execute("UPDATE memory_agent_calls SET code='storage_full_retired' WHERE turn_id=? AND code='storage_full'", [turnId]);
+        continue;
+      }
+      if (unfinished.first != role) continue;
       final day = claim['local_day'] as String;
       final zone = claim['zone_id'] as String;
       final sources = _agentMaintenanceSources(claim, role);
@@ -1158,7 +1156,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       final turnId = row['turn_id'] as String;
       _db.execute("UPDATE memory_agent_turns SET closed=0,control_revision=?,memory_revision=?,shown_cards='{}' WHERE id=?",
           [current['control_revision'], current['memory_revision'], turnId]);
-      _db.execute("INSERT INTO memory_organize_repair VALUES(?,'idle') "
+      _db.execute("INSERT INTO memory_organize_write_outcomes VALUES(?,'idle') "
           "ON CONFLICT(turn_id) DO UPDATE SET phase='redo' WHERE phase='full'", [turnId]);
       _db.execute("UPDATE memory_agent_calls SET code='storage_full_retry' WHERE turn_id=? AND code='storage_full'", [turnId]);
       _unrecordedOrganizeWrites.clear();
@@ -1224,7 +1222,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       // Another actual FULL, or interruption, keeps the old opportunity open.
       final reviewed = successful && !hasFullOrganizeWrite(turnId);
       if (!reviewed) {
-        _db.execute("UPDATE memory_organize_repair SET phase='full' WHERE turn_id=? AND phase='redo'", [turnId]);
+        _db.execute("UPDATE memory_organize_write_outcomes SET phase='full' WHERE turn_id=? AND phase='redo'", [turnId]);
       }
       _db.execute("UPDATE memory_agent_calls SET code=? WHERE turn_id=? AND code='storage_full_retry'",
           [reviewed ? 'storage_full_reviewed' : 'storage_full', turnId]);
@@ -1354,7 +1352,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     for (final turn in _db.select("SELECT * FROM memory_agent_turns WHERE origin_kind!='chat' AND closed=0")) {
       if (turn['origin_kind'] != 'organize') continue;
       final turnId = turn['id'] as String;
-      _db.execute("UPDATE memory_organize_repair SET phase='full' WHERE turn_id=? AND phase='redo'", [turnId]);
+      _db.execute("UPDATE memory_organize_write_outcomes SET phase='full' WHERE turn_id=? AND phase='redo'", [turnId]);
       _db.execute("UPDATE memory_agent_calls SET code='storage_full' WHERE turn_id=? AND code='storage_full_retry'", [turnId]);
       if (!hasFullOrganizeWrite(turnId)) {
         _discardOrganizeRepair(turnId);

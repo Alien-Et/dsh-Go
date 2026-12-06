@@ -478,7 +478,7 @@ class CompanionMemoryStore {
         ''');
         // Reserve the ability to record one genuine FULL before dispatch. An
         // existing four-byte value can change even when a new receipt cannot fit.
-        _db.execute("CREATE TABLE IF NOT EXISTS memory_organize_repair ("
+        _db.execute("CREATE TABLE IF NOT EXISTS memory_organize_write_outcomes ("
             "turn_id TEXT PRIMARY KEY REFERENCES memory_agent_turns(id) ON DELETE CASCADE, "
             "phase TEXT NOT NULL CHECK(phase IN ('idle','full','redo'))) WITHOUT ROWID");
         _db.execute("CREATE TABLE IF NOT EXISTS memory_agent_organize_references ("
@@ -488,6 +488,11 @@ class CompanionMemoryStore {
             "WHERE code='storage_full'");
         // Retire old turns while keeping unfinished sources pending. Original
         // request receipts and committed cards survive the next extraction.
+        // Older writers set their repair slot before entering the tool.
+        // Actual failed calls still have their own receipts in memory_agent_calls.
+        if (_db.select("SELECT 1 FROM sqlite_master WHERE name='memory_organize_repair' AND type='table'").isNotEmpty) {
+          _db.execute('DELETE FROM memory_organize_repair');
+        }
         _retireAgentMaintenanceOnOpen();
         _db.execute('UPDATE memory_agent_turns SET closed=1 WHERE closed=0');
         // Screen replay compares a character's recent speech by wall time.

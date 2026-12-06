@@ -290,7 +290,7 @@ void main() {
   }
 
   for (final blockJournal in [false, true]) {
-    test('a failed diary keeps its original day across an unrelated correction (full journal: $blockJournal)', () {
+    test('only a confirmed full diary resumes across an unrelated correction (full journal: $blockJournal)', () {
       final dir = Directory.systemTemp.createTempSync('organize-unrelated-');
       addTearDown(() => dir.deleteSync(recursive: true));
       final path = '${dir.path}/archive.sqlite';
@@ -563,7 +563,11 @@ void main() {
     final later = next();
     expect(later?['id'], isNot(claim['id']));
     expect(later?['scope_characters'], [null]);
-    expect(db.select('SELECT 1 FROM memory_organize_repair WHERE turn_id=?', [private]), isEmpty);
+    for (final table in ['memory_organize_repair', 'memory_organize_write_outcomes']) {
+      if (db.select("SELECT 1 FROM sqlite_master WHERE name=?", [table]).isNotEmpty) {
+        expect(db.select('SELECT 1 FROM $table WHERE turn_id=?', [private]), isEmpty);
+      }
+    }
   });
 }
 
