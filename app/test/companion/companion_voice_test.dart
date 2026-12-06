@@ -85,7 +85,7 @@ void main() {
         final corrected = lines.read('刚才看到了$after。', steps: 1, running: true);
         expect(corrected, (line: '$after。', say: '$after。'));
         final next = lines.read('刚才看到了$after。还有。', steps: 2, running: true);
-        expect(next.say, '还有。');
+        expect(next, (line: '还有。', say: '还有。'));
       });
     }
 
