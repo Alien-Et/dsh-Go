@@ -4831,12 +4831,13 @@ void main() {
     });
   }
 
-  for (final (asAside, count, modeChanges) in [
-    for (final asAside in [false, true]) for (final count in [18, 1]) (asAside, count, true),
-    (false, 1, false),
+  for (final (asAside, count, modeChanges, addCard) in [
+    for (final asAside in [false, true]) for (final count in [18, 1]) (asAside, count, true, false),
+    (false, 1, false, false),
+    (false, 1, false, true),
   ]) {
     test('a shown unsaved quip decides the next ${asAside ? 'aside' : 'quip'} with $count remaining '
-        'after ${modeChanges ? 'mode changes and storage failure' : 'storage failure'}', () async {
+        'after ${modeChanges ? 'mode changes and storage failure' : 'storage failure'}${addCard ? ' and an unrelated pinned memory' : ''}', () async {
       const first = '这一轮测试还剩18个失败。';
       const unsaved = '这一轮测试还剩1个失败。';
       final next = '这一轮测试还剩$count个失败。';
@@ -4917,6 +4918,14 @@ void main() {
         visit.database.execute('DROP TRIGGER reject_screen_line');
         expect(visit.agent.screenLineRepeats(first), isTrue);
         expect(visit.agent.screenLineRepeats(unsaved), isFalse);
+        if (addCard) {
+          final cutoff = store.archive['history_after_seq'];
+          store.saveManual(const CompanionMemory(id: '65878ac3-81ce-4964-b5fe-75cf9e21e2a7', text: '蓝色雨伞', pinned: true),
+              expectedRowRev: null, currentValueChange: true, realityKnown: true);
+          visit.memory.changed();
+          expect(store.archive['history_after_seq'], cutoff);
+          expect(store.archive['control_revision'], greaterThan(revision));
+        }
 
         elapsed += companionScreenTempos['normal']!.aside;
         final requestCount = asAside ? 4 : 3;
