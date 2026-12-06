@@ -114,10 +114,12 @@ extension CompanionAffinityStore on CompanionMemoryStore {
   void _restoreFinalPresence() {
     _withPresenceJournal((journal) {
       // The first restored measurement sets this character's policy start day.
-      // Use each segment's original offset, including when the device changed zones.
+      // Within one local date, the first physical start supplies the day's offset.
+      // Shifting by one whole day keeps integer division correct just before the Unix epoch.
       for (final row in journal.select(
-        'SELECT * FROM checkpoints WHERE archive=? ORDER BY character,start+offset*60000,start,segment',
-        [_presenceArchiveId],
+        'SELECT * FROM checkpoints WHERE archive=?1 '
+        'ORDER BY character,(start + offset * 60000 + ?2) / ?2,start,segment',
+        [_presenceArchiveId, Duration.millisecondsPerDay],
       )) {
         final role = row['character'] as String;
         if (companionCharacter(role) != null) {
