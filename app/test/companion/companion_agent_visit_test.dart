@@ -1637,7 +1637,7 @@ void main() {
     }
   }
 
-  for (final control in ['keep', 'edit', 'delete']) {
+  for (final control in ['keep', 'edit', 'delete', 'restart', 'next input']) {
     test('a committed Host turn survives a locked projection ($control)', () => HttpOverrides.runWithHttpOverrides(() async {
       final dir = Directory.systemTemp.createTempSync('locked-host-projection-');
       addTearDown(() => dir.deleteSync(recursive: true));
@@ -1655,26 +1655,43 @@ void main() {
       await _until(() => visit.attachment.text == words);
       final source = visit.userSource;
       final request = fixture.peer.prompts.single.requestId;
+      final coldDir = Directory('${dir.path}/cold');
       final writer = sqlite3.open(path)..execute('BEGIN EXCLUSIVE');
       try {
         commit.complete();
         await _until(() => visit.container.read(chatProvider(room)).turns.any((turn) => turn.endReason?.kind == 'completed'));
+        if (control == 'restart') {
+          coldDir.createSync();
+          for (final file in dir.listSync().whereType<File>()) {
+            file.copySync('${coldDir.path}/${file.uri.pathSegments.last}');
+          }
+        }
       } finally {
         writer.close();
       }
       final id = source['id']! as String;
       if (control == 'edit') visit.memory.store.editMessage(id: id, expectedSourceRev: 1, text: '说的是另一座港口。');
       if (control == 'delete') visit.memory.store.deleteMessage(id: id, expectedSourceRev: 1);
+      const nextInput = '你还看到了什么？';
+      if (control == 'next input') {
+        fixture.peer.scriptedWords[nextInput] = '两只海鸥。';
+        await visit.attachment.submit(nextInput);
+      }
       final result = await sent.timeout(const Duration(seconds: 5));
       visit.memory.retryChatWrites();
-      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+      final coldPath = control == 'restart' ? '${coldDir.path}/memory.sqlite' : path;
+      final cold = CompanionMemoryStore(sqlite3.open(coldPath), nowMilliseconds: () => _now);
       try {
         final rows = cold.messages().where((m) => m['id'] == 'reply:$id:$request');
         expect(rows.map((r) => [r['text'], r['session_id'], r['character_id'], r['source_rev']]), [
-          if (control == 'keep') ['$words\n里面有三行。', source['session_id'], source['character_id'], 1],
+          if (control != 'edit' && control != 'delete') ['$words\n里面有三行。', source['session_id'], source['character_id'], 1],
         ]);
         expect(result, isNull);
-        expect(fixture.peer.prompts, hasLength(1));
+        if (control == 'next input') {
+          final later = cold.messages().singleWhere((row) => row['text'] == nextInput);
+          expect(rows.single['first_seq']! as int, lessThan(later['first_seq']! as int));
+        }
+        expect(fixture.peer.prompts, hasLength(control == 'next input' ? 2 : 1));
       } finally {
         cold.close();
       }
