@@ -7817,6 +7817,62 @@ void main() {
   });
 
   for (final rollback in [Duration.zero, const Duration(hours: 1)]) {
+    test('a question frame separates an intervening message from its actual answer across $rollback', () {
+      final role = character('local:scoreboard');
+      final question = sayAs('assistant::question', '这场谁会赢？', role, role: 'assistant');
+      final early = sayAs('user::early', '我先翻一页。', role);
+      now -= rollback.inMilliseconds;
+      store.recordCompanionPresentation(
+        characterId: role, presentationId: 'frame', kind: 'assistant',
+        assistantSourceId: question['id']! as String, presentedAtMs: now,
+      );
+      now -= rollback.inMilliseconds;
+      final late = sayAs('user::answer', '我觉得是客队。', role);
+      reopen();
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      )!;
+      final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String, characterId: role);
+      CompanionAgentMemoryResult classify(MemoryRow source) => call(
+        turn['id']! as String, source['id']! as String, 'relationship',
+        {'kind': 'answered_question', 'source': source['id'], 'presentation': 'frame'},
+      );
+      expect(classify(early).code, 'presentation_not_current');
+      expect(classify(late).applied, isTrue);
+      expect(
+        () => store.recordCompanionInteraction(
+          characterId: role, eventId: 'early', kind: 'answered_question',
+          atMs: early['said_at_utc']! as int, offsetMinutes: 0,
+          sourceId: early['id']! as String, presentationId: 'frame',
+        ),
+        throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', 'companion/conflict')),
+      );
+      expect(database.select("SELECT source_id FROM memory_affinity_events WHERE kind='answered_question'")
+          .map((row) => row['source_id']), [late['id']]);
+    });
+  }
+
+  test('an answer remains in the maintenance turn when its wall time precedes the displayed question', () {
+    final role = character('local:scoreboard');
+    final question = sayAs('question', '这场谁会赢？', role, role: 'assistant');
+    store.recordCompanionPresentation(
+      characterId: role, presentationId: 'frame', kind: 'assistant',
+      assistantSourceId: question['id']! as String, presentedAtMs: now,
+    );
+    now -= const Duration(hours: 1).inMilliseconds;
+    final answer = sayAs('answer', '客队。', role);
+    reopen();
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    )!;
+    final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String, characterId: role);
+    expect((turn['presentations'] as List).single, containsPair('id', 'frame'));
+    expect(call(turn['id']! as String, 'actual-answer', 'relationship', {
+      'kind': 'answered_question', 'source': answer['id'], 'presentation': 'frame',
+    }).applied, isTrue);
+  });
+
+  for (final rollback in [Duration.zero, const Duration(hours: 1)]) {
     test('an earlier utterance cannot answer a later question after a clock change of $rollback', () {
       final role = character('local:dialogue');
       final earlier = sayAs('user::opening', '这场比赛刚开局。', role);
