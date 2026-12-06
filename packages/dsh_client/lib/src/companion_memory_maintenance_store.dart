@@ -811,7 +811,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           ]);
         }
         final unexamined = released || (terminal == 'http_error' && usage['http_status'] == 429);
-        if (row['category'] == 'organize') {
+        if (row['category'] == 'organize' && (unexamined || sentAt != null || terminal != 'preflight_error')) {
           _settlePendingCardReview(saved['turn_id'] as String, unexamined: unexamined);
         }
         if (row['category'] == 'organize' && unexamined) {
@@ -1301,16 +1301,22 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   // Its released reservation cannot establish that this scope was examined.
   // A returned HTTP rate limit also leaves it unexamined, while the sent
   // request still counts toward the original daily budget and cooldown.
+  // The same preflight payload may accompany either an unknown or a proven
+  // negative dispatch verdict. Keep tentative ownership until that verdict arrives.
+  static const _pendingHostPreflight = r'''r.sent_at_ms IS NULL AND CASE WHEN json_valid(r.raw_usage)
+    THEN json_extract(r.raw_usage,'$.terminal') IS 'preflight_error' ELSE 0 END''';
+
   bool _agentMaintenanceEffectPossible(Row turn, {bool includeMissingUsage = true}) =>
       _agentIds(turn['changed_cards'] as String).isNotEmpty ||
       _db
           .select(
-            r'''
+            '''
         SELECT 1 FROM memory_agent_maintenance_requests a JOIN memory_requests r ON r.id=a.request_id
         WHERE a.turn_id=?1 AND r.state!='released' AND (r.sent_at_ms IS NOT NULL OR r.uncertain_at_ms IS NOT NULL)
-          AND (?2 OR r.raw_usage IS NOT NULL OR r.terminal NOT IN ('interrupted','dispatch_unknown'))
+          AND (?2 OR ((r.raw_usage IS NOT NULL OR r.terminal NOT IN ('interrupted','dispatch_unknown'))
+            AND NOT ($_pendingHostPreflight)))
           AND CASE WHEN json_valid(r.raw_usage) THEN
-            json_extract(r.raw_usage,'$.terminal') IS NOT 'http_error' OR json_extract(r.raw_usage,'$.http_status') IS NOT 429
+            json_extract(r.raw_usage,'\$.terminal') IS NOT 'http_error' OR json_extract(r.raw_usage,'\$.http_status') IS NOT 429
             ELSE 1 END LIMIT 1
       ''',
             [turn['id'], includeMissingUsage ? 1 : 0],
@@ -1326,7 +1332,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     for (final turn in _db.select('''SELECT t.* FROM memory_agent_turns t WHERE t.claim_id=?
       AND t.origin_kind='organize' AND EXISTS(
         SELECT 1 FROM memory_agent_maintenance_requests a JOIN memory_requests r ON r.id=a.request_id
-        WHERE a.turn_id=t.id AND r.state!='released' AND r.raw_usage IS NULL
+        WHERE a.turn_id=t.id AND r.state!='released' AND (r.raw_usage IS NULL OR ($_pendingHostPreflight))
           AND (r.terminal IS NULL OR r.terminal IN ('interrupted','dispatch_unknown')))
       ''', [claim['id']])) {
       if (!_agentMaintenanceEffectPossible(turn, includeMissingUsage: false)) {
@@ -1418,7 +1424,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   void _markAgentOrganizeExamined(Row turn, {bool successful = false}) {
     // Only this actually served scope, never the parent's unserved roles.
     final cards = _agentRevisions(turn['shown_cards'] as String);
-    final provisional = !successful && cards.isNotEmpty && turn['character_id'] != null &&
+    final provisional = !successful && cards.isNotEmpty &&
         !_agentMaintenanceEffectPossible(turn, includeMissingUsage: false);
     if (provisional) {
       _db.execute('''CREATE TABLE IF NOT EXISTS memory_agent_pending_card_reviews(
