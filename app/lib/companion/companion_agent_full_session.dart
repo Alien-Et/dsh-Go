@@ -383,8 +383,19 @@ class _CompanionFullSession {
             !run.externalNoticeContent &&
             run.controlRevision == run.memory.store.archive['control_revision']) {
           final source = 'reply:${run.source['id']}:$req';
-          visit.agent._save(run, source, text);
-          run.unpresentedReplies[source] = (start: 0, end: text.length);
+          final saidAt = DateTime.now();
+          try {
+            visit.agent._save(run, source, text, saidAt: saidAt, expectedControlRevision: run.controlRevision);
+            run.unpresentedReplies[source] = (start: 0, end: text.length);
+          } on SqliteException catch (error) {
+            if ((error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) ||
+                trace.endReason?.kind != 'completed' ||
+                !run.memory.store.deferConfirmedHostReply(
+                  source: run.source, requestId: req, controlRevision: run.controlRevision, text: text, saidAt: saidAt,
+                )) {
+              rethrow;
+            }
+          }
         }
         visit.refreshHostUsage();
       }
