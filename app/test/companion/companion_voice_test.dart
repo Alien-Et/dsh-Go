@@ -169,6 +169,13 @@ void main() {
       expect(lines.read('西。前后。', steps: 2, running: true), (line: '前后。', say: '前后。'));
     });
 
+    test('text inside a new sentence cannot stand in for the previous completed sentence', () {
+      final lines = CompanionPhoneLines();
+      lines.read('东。', steps: 1, running: true);
+      lines.read('西！往东。', steps: 1, running: true);
+      expect(lines.read('西！往东。再', steps: 1, running: true), (line: '往东。再', say: ''));
+    });
+
     test('a retained ending moves an unpunctuated corrected step', () {
       final lines = CompanionPhoneLines();
       lines.read('去老家', steps: 1, running: true);
