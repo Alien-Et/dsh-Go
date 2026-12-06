@@ -61,4 +61,41 @@ void main() {
       );
     });
   }
+
+  test('a conflicting older proof stays durable until the original request is settled', () {
+    final directory = Directory.systemTemp.createTempSync('companion-older-conflict-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final store = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => 1800000000000);
+    addTearDown(() => store.close());
+    final request = store.reserveRequest(category: 'chat', provider: 'p', model: 'm', inputTokens: 7, outputTokens: 3)!;
+    store.markRequestUncertain(request);
+    const original = {'terminal': 'provider_error', 'phase': 'first'};
+    const later = {'terminal': 'provider_error', 'phase': 'different'};
+    store.recordUsage(request, original);
+    // An older reader can consume its bare journal row before the later writer.
+    expect(
+      store.deferScreenUsage(
+        archiveId: store.archive['id'] as String,
+        requestId: request,
+        provider: 'p',
+        model: 'm',
+        usage: later,
+        notSent: true,
+      ),
+      isTrue,
+    );
+    final journal = sqlite3.open('$path.screen-usage.sqlite');
+    addTearDown(() => journal.close());
+    for (var attempt = 0; attempt < 2; attempt++) {
+      store.retryDeferredScreenUsage();
+      final row = store.requests().single;
+      expect([row['terminal'], row['raw_usage']], ['dispatch_unknown', original]);
+      expect(journal.select('SELECT raw_usage FROM unsent_receipts').single['raw_usage'], jsonEncode([false, later]));
+    }
+    store.recordUnsentUsage(request, original);
+    store.retryDeferredScreenUsage();
+    expect(store.requests().single['state'], 'released');
+    expect(journal.select('SELECT * FROM unsent_receipts'), isEmpty);
+  });
 }
