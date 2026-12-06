@@ -89,6 +89,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
     retainReceipt: retainReceipt,
   );
   late final hostTasks = CompanionHostTasks(store: store, changed: changed, retainReceipt: retainReceipt);
+  // A newly opened owner can share this exact archive with an older draining one.
+  static final _pendingChatOwners = <Object, CompanionMemoryOwner>{};
+  late final Object _chatArchive = store.databasePath.isEmpty ? this : (store.databasePath, store.archive['id']);
   final _chatWrites = <void Function()>[];
   Future<void>? _chatWriteRetry;
   bool _flushingChatWrites = false;
@@ -380,20 +383,28 @@ class CompanionMemoryOwner extends ChangeNotifier {
 
   /// A completed chat still owns its local writes after the window leaves.
   void finishChatWrite(void Function() write) {
-    _chatWrites.add(write);
-    retryChatWrites();
+    final writer = _pendingChatOwners[_chatArchive] ?? this;
+    writer._chatWrites.add(write);
+    writer._attemptChatWrites();
+    final retry = writer._chatWriteRetry;
+    if (!identical(writer, this) && retry != null) retainReceipt(retry);
   }
 
-  void retryChatWrites() {
+  void retryChatWrites() => (_pendingChatOwners[_chatArchive] ?? this)._attemptChatWrites();
+
+  void _attemptChatWrites() {
     try {
-      flushChatWrites();
+      _flushChatWrites();
     } on SqliteException catch (error) {
       if (!_chatWriteBusy(error)) rethrow;
+      _pendingChatOwners[_chatArchive] = this;
       if (_chatWriteRetry == null) retainReceipt(_chatWriteRetry = _retryChatWrites());
     }
   }
 
-  void flushChatWrites() {
+  void flushChatWrites() => (_pendingChatOwners[_chatArchive] ?? this)._flushChatWrites();
+
+  void _flushChatWrites() {
     if (_flushingChatWrites) return;
     _flushingChatWrites = true;
     try {
@@ -408,6 +419,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
       }
     } finally {
       _flushingChatWrites = false;
+      if (_chatWrites.isEmpty && identical(_pendingChatOwners[_chatArchive], this)) {
+        _pendingChatOwners.remove(_chatArchive);
+      }
     }
   }
 
@@ -417,7 +431,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
       while (_chatWrites.isNotEmpty) {
         await Future<void>.delayed(delay);
         try {
-          flushChatWrites();
+          _flushChatWrites();
         } on SqliteException catch (error) {
           if (!_chatWriteBusy(error)) rethrow;
           delay = Duration(seconds: (delay.inSeconds * 2).clamp(1, 60));

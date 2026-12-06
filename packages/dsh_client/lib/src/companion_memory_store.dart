@@ -518,6 +518,8 @@ class CompanionMemoryStore {
     _db.close();
   }
 
+  String get databasePath => _mainFile;
+
   MemoryRow get archive => Map<String, Object?>.from(_db.select('SELECT * FROM memory_archive').single);
 
   bool hasControlRevision(int revision) {
