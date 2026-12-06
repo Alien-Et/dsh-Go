@@ -1145,6 +1145,7 @@ class _CompanionAgentVisit {
           memoryControlRevision: owner.store.archive['control_revision']! as int,
           memoryHistoryAfterSeq: owner.store.archive['history_after_seq']! as int,
           phoneScreenAfterSeq: (owner.store.archive['next_seq']! as int) - 1,
+          earlierPhoneScreenIds: owner.pendingPhoneScreenIds,
         );
         fresh = true;
       } on DshException {
@@ -1308,7 +1309,7 @@ class _CompanionAgentVisit {
       keepEvent();
       owner.changed();
       queueExtraction();
-    });
+    }, phoneId: hostSession == null ? id : null);
   }
 
   Future<CompanionSnapshot?> refreshKeeper() async {
