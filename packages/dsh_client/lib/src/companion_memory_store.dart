@@ -488,11 +488,27 @@ class CompanionMemoryStore {
             "WHERE code='storage_full'");
         // Retire old turns while keeping unfinished sources pending. Original
         // request receipts and committed cards survive the next extraction.
-        // Older writers set their repair slot before entering the tool.
-        // Actual failed calls still have their own receipts in memory_agent_calls.
-        if (_db.select("SELECT 1 FROM sqlite_master WHERE name='memory_organize_repair' AND type='table'").isNotEmpty) {
-          _db.execute('DELETE FROM memory_organize_repair');
-        }
+        // A previous v24 owner reads and consumes memory_organize_repair.
+        // Mirror confirmed outcomes there, but never import its old pre-write
+        // 'full' flag as evidence that a tool actually failed.
+        _db.execute('''
+          CREATE TABLE IF NOT EXISTS memory_organize_repair (
+            turn_id TEXT PRIMARY KEY REFERENCES memory_agent_turns(id) ON DELETE CASCADE,
+            phase TEXT NOT NULL CHECK(phase IN ('idle','full','redo'))) WITHOUT ROWID;
+          CREATE TRIGGER IF NOT EXISTS memory_organize_reserve_legacy AFTER INSERT ON memory_organize_write_outcomes BEGIN
+            INSERT OR IGNORE INTO memory_organize_repair VALUES(NEW.turn_id,NEW.phase);
+          END;
+          CREATE TRIGGER IF NOT EXISTS memory_organize_update_legacy AFTER UPDATE OF phase ON memory_organize_write_outcomes BEGIN
+            UPDATE memory_organize_repair SET phase=NEW.phase WHERE turn_id=NEW.turn_id;
+          END;
+          CREATE TRIGGER IF NOT EXISTS memory_organize_consume_outcome AFTER DELETE ON memory_organize_repair BEGIN
+            DELETE FROM memory_organize_write_outcomes WHERE turn_id=OLD.turn_id;
+          END;
+          INSERT OR IGNORE INTO memory_organize_repair SELECT turn_id,phase FROM memory_organize_write_outcomes;
+          DELETE FROM memory_organize_repair WHERE NOT EXISTS(
+            SELECT 1 FROM memory_organize_write_outcomes w WHERE w.turn_id=memory_organize_repair.turn_id
+              AND (w.phase!='idle' OR memory_organize_repair.phase='idle'));
+        ''');
         _retireAgentMaintenanceOnOpen();
         _db.execute('UPDATE memory_agent_turns SET closed=1 WHERE closed=0');
         // Screen replay compares a character's recent speech by wall time.

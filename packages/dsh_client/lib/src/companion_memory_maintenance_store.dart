@@ -1075,7 +1075,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   }
 
   void _discardOrganizeRepair(String turnId) {
-    _db.execute('DELETE FROM memory_organize_write_outcomes WHERE turn_id=?', [turnId]);
+    _db.execute('DELETE FROM memory_organize_repair WHERE turn_id=?', [turnId]);
     _db.execute('DELETE FROM memory_agent_organize_references WHERE turn_id=?', [turnId]);
   }
 
