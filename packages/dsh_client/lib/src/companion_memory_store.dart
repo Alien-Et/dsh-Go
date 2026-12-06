@@ -476,6 +476,15 @@ class CompanionMemoryStore {
             turn_id TEXT NOT NULL, call_id TEXT NOT NULL, revisions TEXT NOT NULL, PRIMARY KEY(turn_id,call_id),
             FOREIGN KEY(turn_id,call_id) REFERENCES memory_agent_calls(turn_id,call_id) ON DELETE CASCADE
           );
+          CREATE TABLE IF NOT EXISTS memory_organize_quota_wait (
+            claim_id TEXT PRIMARY KEY REFERENCES memory_agent_maintenance_claims(id) ON DELETE CASCADE,
+            request_id TEXT REFERENCES memory_requests(id) ON DELETE SET NULL
+          ) WITHOUT ROWID;
+          CREATE TABLE IF NOT EXISTS memory_organize_resumed_claims (
+            claim_id TEXT PRIMARY KEY REFERENCES memory_agent_maintenance_claims(id) ON DELETE CASCADE
+          ) WITHOUT ROWID;
+          CREATE INDEX IF NOT EXISTS memory_organize_unsent_claims ON memory_agent_maintenance_claims(archive_id,local_day)
+            WHERE kind='organize' AND state='not_sent';
           CREATE INDEX IF NOT EXISTS memory_agent_invitation_source ON memory_followups(message_id,source_rev)
             WHERE agent_origin=1;
           CREATE INDEX IF NOT EXISTS memory_agent_applied_invitation ON memory_agent_calls(target_id)
@@ -571,7 +580,32 @@ class CompanionMemoryStore {
     }
   }
 
-  void _recoverDeferredOriginals() {
+  // A different writer may have journaled a confirmed line since this owner
+  // opened. Only inspect receipts visible now; an unrelated locked journal or
+  // a redundant copy of an archived line has no bearing on a new opportunity.
+  bool _hasNewTranscriptOriginal() {
+    _retrySettledReceiptCleanup();
+    var found = false;
+    _withScreenUsageJournal(create: false, waitForLock: false, (journal) {
+      final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
+        ('shown_screen_lines','completed_chat_replies','confirmed_host_replies')""");
+      for (final row in tables) {
+        final table = row['name'] as String;
+        final messageId = table == 'shown_screen_lines' ? 'source_id' : "'reply:' || source_id || ':' || request_id";
+        for (final receipt in journal.select('SELECT $messageId AS id FROM $table WHERE archive_id=?', [archiveId])) {
+          final id = receipt['id'];
+          if (_db.select('''SELECT 1 FROM memory_messages WHERE id=?
+            UNION ALL SELECT 1 FROM memory_deleted_messages WHERE id=? LIMIT 1''', [id, id]).isEmpty) {
+            found = true;
+            return;
+          }
+        }
+      }
+    });
+    return found;
+  }
+
+  void _recoverDeferredOriginals({String? throughId, bool deferLockedCleanup = false}) {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
@@ -590,7 +624,8 @@ class CompanionMemoryStore {
       final current = archive;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
       final tracked = tables.contains('original_receipt_order');
-      final pending = <({int sequence, void Function() replay})>[];
+      final legacy = <bool Function()>[];
+      final pending = <({int sequence, bool Function() replay})>[];
       for (final (table, apply) in [
         ('shown_screen_lines', _replayShownScreenLine),
         ('completed_chat_replies', _replayCompletedChatReply),
@@ -603,18 +638,29 @@ class CompanionMemoryStore {
           'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
           [current['id']],
         )) {
-          void replay() => apply(journal, current, row);
+          bool replay() {
+            _replayingTranscript = true;
+            try {
+              apply(journal, current, row, deferLockedCleanup);
+            } finally {
+              _replayingTranscript = false;
+            }
+            // A live callback may be saving this very receipt. Subsequent
+            // confirmations still belong to their own future opportunity.
+            return throughId != null && throughId == (table == 'shown_screen_lines' ? row['source_id']
+                : "reply:${row['source_id']}:${row['request_id']}");
+          }
           if (row['receipt_sequence'] case final int sequence) {
             pending.add((sequence: sequence, replay: replay));
           } else {
             // Older files recorded order within each table only.
-            replay();
+            legacy.add(replay);
           }
         }
       }
       pending.sort((a, b) => a.sequence.compareTo(b.sequence));
-      for (final receipt in pending) {
-        receipt.replay();
+      for (final replay in legacy.followedBy(pending.map((receipt) => receipt.replay))) {
+        if (replay()) break;
       }
       journal.execute('COMMIT');
     });
@@ -636,6 +682,8 @@ class CompanionMemoryStore {
   bool _screenMemoryEnabled;
   late int _lastShownScreenGrant;
   SqliteException? _originalRecoveryFailure;
+  bool _replayingTranscript = false;
+  final _settledReceiptCleanup = <_ReplayedReceipt>{};
   bool _maintenanceRecoveryLocked = false;
   bool _pollingRecoveryJournal = false;
   late CompanionMemoryBudget _requestBudget;
@@ -1073,10 +1121,10 @@ class CompanionMemoryStore {
       throw const DshRemoteException('companion/invalid-request', 'Invalid companion source', {'status': 400});
     }
     // Recover the earlier display or reply before allocating a newer sequence.
-    if (_originalRecoveryFailure != null) {
+    if (!_replayingTranscript && (_originalRecoveryFailure != null || _hasNewTranscriptOriginal())) {
       _pollingRecoveryJournal = true;
       try {
-        retryDeferredScreenUsage();
+        _retryDeferredScreenUsage(recoverOriginals: true, throughId: role == 'assistant' ? id : null);
       } finally {
         _pollingRecoveryJournal = false;
       }
@@ -3574,9 +3622,21 @@ class CompanionMemoryStore {
           return false;
         }
         return true;
-      }).length;
-      if ((category == 'extract' && sameKind >= requestBudget.dailyExtractRequests) ||
-          (category == 'organize' && sameKind >= 1)) {
+      });
+      if (category == 'extract' && sameKind.length >= requestBudget.dailyExtractRequests) return null;
+      if (category == 'organize' && sameKind.isNotEmpty) {
+        if (maintenanceClaimId != null) {
+          // Capture causality while the reservation is denied. A later retry of
+          // the older day can have an earlier wall-clock time after a rollback.
+          for (final held in sameKind) {
+            if (held['batch_id'] == null || held['terminal'] == null) continue;
+            _db.execute('''INSERT OR REPLACE INTO memory_organize_quota_wait(claim_id,request_id)
+              SELECT waiting.id,? FROM memory_agent_maintenance_claims waiting
+              JOIN memory_agent_maintenance_claims older ON older.id=? AND older.archive_id=waiting.archive_id
+              JOIN memory_organize_resumed_claims resumed ON resumed.claim_id=older.id
+              WHERE waiting.id=? AND older.local_day<waiting.local_day''', [held['id'], held['batch_id'], maintenanceClaimId]);
+          }
+        }
         return null;
       }
       final input = daily.fold<int>(inputTokens, (sum, row) => sum + _heldInput(row));
@@ -3598,6 +3658,10 @@ class CompanionMemoryStore {
           if (monthly > monthlyLimit) return null;
         }
       }
+    }
+    if (category == 'organize' && maintenanceClaimId != null) {
+      _db.execute('UPDATE memory_organize_quota_wait SET request_id=NULL WHERE claim_id=? AND request_id IS NOT NULL',
+          [maintenanceClaimId]);
     }
     final id = _createId();
     _db.execute(
@@ -4165,9 +4229,14 @@ class CompanionMemoryStore {
     int? bound;
     for (final event in events) {
       if (event is! Map<String, Object?>) continue;
+      // Older adapters preserved some provider-observed fields only in
+      // reported when a later sparse frame reset the normalized value to zero.
+      final reported = event['reported'];
       for (final key in keys) {
-        final count = _usageCount(event[key]);
-        if (count != null) bound = bound == null ? count : math.max(bound, count);
+        for (final value in [event[key], if (reported is Map<String, Object?>) reported[key]]) {
+          final count = _usageCount(value);
+          if (count != null) bound = bound == null ? count : math.max(bound, count);
+        }
       }
     }
     return bound;
