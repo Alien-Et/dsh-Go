@@ -40,15 +40,17 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   /// The Host proved this request never left preflight. Keep its observed
   /// receipt and release the reservation in one primary transaction.
   void recordUnsentUsage(String id, Map<String, Object?> usage) => _transaction(() {
-    final row = _request(id);
-    if (row['state'] == 'released' && row['terminal'] == 'not_sent' && row['raw_usage'] == jsonEncode(usage)) return;
-    if (row['sent_at_ms'] != null) throw _conflict;
-    _recordUnsentUsage(row, usage);
+    _recordUnsentUsage(_request(id), usage);
   });
 
   void _recordUnsentUsage(Row row, Map<String, Object?> usage) {
-    _recordUsage(row, usage);
-    _db.execute("UPDATE memory_requests SET state='released',terminal='not_sent' WHERE id=?", [row['id']]);
+    if (row['sent_at_ms'] != null || (row['state'] == 'released' && row['terminal'] != 'not_sent')) throw _conflict;
+    // Startup can release an unsent reservation before its journal is read.
+    // The Host proof also owns the usage, with no inferred dispatch timestamp.
+    _storeUsage(row, usage);
+    if (row['state'] != 'released') {
+      _db.execute("UPDATE memory_requests SET state='released',terminal='not_sent' WHERE id=?", [row['id']]);
+    }
   }
 
   void retryDeferredScreenUsage() {
@@ -91,6 +93,12 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         );
         if (rows.isEmpty) return;
         final row = rows.single;
+        if (notSent) {
+          if (row['sent_at_ms'] == null && (row['raw_usage'] == null || row['raw_usage'] == jsonEncode(usage))) {
+            _recordUnsentUsage(row, usage);
+          }
+          return;
+        }
         if (row['state'] == 'released' || (row['sent_at_ms'] == null && row['uncertain_at_ms'] == null)) return;
         if (row['raw_usage'] != null && row['raw_usage'] != jsonEncode(usage)) return;
         final interrupted = row['state'] == 'interrupted' && row['terminal'] == 'interrupted';
@@ -98,10 +106,6 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
             row['terminal'] != terminal &&
             !interrupted &&
             row['terminal'] != 'dispatch_unknown') {
-          return;
-        }
-        if (notSent && row['sent_at_ms'] == null) {
-          _recordUnsentUsage(row, usage);
           return;
         }
         _recordUsage(row, usage);
