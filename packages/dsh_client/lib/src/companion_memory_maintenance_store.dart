@@ -1264,13 +1264,18 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
 
   // A confirmed unsent Host preflight keeps its uncertainty timestamp for audit.
   // Its released reservation cannot establish that this scope was examined.
+  // A returned HTTP rate limit also leaves it unexamined, while the sent
+  // request still counts toward the original daily budget and cooldown.
   bool _agentMaintenanceEffectPossible(Row turn) =>
       _agentIds(turn['changed_cards'] as String).isNotEmpty ||
       _db
           .select(
-            '''
+            r'''
         SELECT 1 FROM memory_agent_maintenance_requests a JOIN memory_requests r ON r.id=a.request_id
-        WHERE a.turn_id=? AND r.state!='released' AND (r.sent_at_ms IS NOT NULL OR r.uncertain_at_ms IS NOT NULL) LIMIT 1
+        WHERE a.turn_id=? AND r.state!='released' AND (r.sent_at_ms IS NOT NULL OR r.uncertain_at_ms IS NOT NULL)
+          AND CASE WHEN json_valid(r.raw_usage) THEN
+            json_extract(r.raw_usage,'$.terminal') IS NOT 'http_error' OR json_extract(r.raw_usage,'$.http_status') IS NOT 429
+            ELSE 1 END LIMIT 1
       ''',
             [turn['id']],
           )
