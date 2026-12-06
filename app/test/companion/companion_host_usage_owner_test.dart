@@ -166,6 +166,66 @@ Map<String, Object?> _unknown(MemoryRow delivery, {String instance = 'new-instan
 };
 
 void main() {
+  for (final legacy in [false, true]) {
+    test('an unreadable usage journal leaves the remaining Host receipts reachable: legacy $legacy', () async {
+      final dir = Directory.systemTemp.createTempSync('unreadable-usage-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final first = f.delivery('first');
+      f.now++;
+      final second = f.delivery('second');
+      // A readable, earlier Host observation behind the unreadable legacy file must still replay.
+      if (legacy) {
+        expect(f.store.deferHostChatUsage(
+          archiveId: first['archive_id'] as String,
+          deliveryId: first['id'] as String,
+          snapshot: _snapshot(first),
+          observedAtMs: _at - 10,
+        ), isTrue);
+      }
+      final broken = File('$path.${legacy ? 'screen' : 'host'}-usage.sqlite');
+      if (legacy) {
+        broken.writeAsBytesSync(List.filled(1024, 0x51));
+      } else {
+        final journal = sqlite3.open(broken.path);
+        journal.execute('CREATE TABLE original_evidence(value TEXT)');
+        journal.close();
+        final bytes = broken.readAsBytesSync()..[100] = 0;
+        broken.writeAsBytesSync(bytes);
+      }
+      final original = broken.readAsBytesSync();
+      final check = sqlite3.open(broken.path);
+      try {
+        expect(() => check.select('SELECT name FROM sqlite_schema'),
+            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'SQLite code',
+                legacy ? SqlError.SQLITE_NOTADB : SqlError.SQLITE_CORRUPT)));
+      } finally {
+        check.close();
+      }
+      f.answer = (query) async => _snapshot(query['requestId'] == 'first' ? first : second);
+      await f.open();
+      try {
+        await f.pull().timeout(const Duration(seconds: 3));
+        expect(f.queries.map((q) => q['requestId']), legacy ? ['second'] : ['first', 'second']);
+        expect(f.store.hostChatDeliveries().map((r) => r['state']), everyElement('settled'));
+        final rows = f.store.requests();
+        expect(rows, hasLength(2));
+        if (legacy) {
+          expect(rows.singleWhere((r) => (r['delivery_ids'] as List).contains(first['id']))['observed_at_ms'], _at - 10);
+        }
+        expect(dir.listSync(recursive: true).whereType<File>().where((file) =>
+            file.path != broken.path && file.lengthSync() == original.length &&
+            orderedEquals(original).matches(file.readAsBytesSync(), {})), hasLength(1));
+        f.disposeOwner();
+        await f.store.closed.future.timeout(const Duration(seconds: 3));
+      } finally {
+        // Let an unfixed owner finish its retry as part of fixture teardown.
+        if (broken.existsSync()) broken.deleteSync();
+      }
+    });
+  }
+
   for (final (locked, coldClockShift) in [
     (false, 0), (true, 0), (false, -86400000), (false, 86400000), (true, -86400000), (true, 86400000),
   ]) {
