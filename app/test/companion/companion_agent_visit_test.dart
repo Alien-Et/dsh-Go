@@ -4831,13 +4831,13 @@ void main() {
     });
   }
 
-  for (final (asAside, count, modeChanges, addCard) in [
-    for (final asAside in [false, true]) for (final count in [18, 1]) (asAside, count, true, false),
-    (false, 1, false, false),
-    (false, 1, false, true),
+  for (final (asAside, count, modeChanges, change) in [
+    for (final asAside in [false, true]) for (final count in [18, 1]) (asAside, count, true, ''),
+    for (final change in ['', 'an unrelated pinned memory', 'a corrected screen source', 'an erased screen source'])
+      (false, 1, false, change),
   ]) {
     test('a shown unsaved quip decides the next ${asAside ? 'aside' : 'quip'} with $count remaining '
-        'after ${modeChanges ? 'mode changes and storage failure' : 'storage failure'}${addCard ? ' and an unrelated pinned memory' : ''}', () async {
+        'after ${modeChanges ? 'mode changes and storage failure' : 'storage failure'}${change.isEmpty ? '' : ' and $change'}', () async {
       const first = '这一轮测试还剩18个失败。';
       const unsaved = '这一轮测试还剩1个失败。';
       final next = '这一轮测试还剩$count个失败。';
@@ -4918,12 +4918,22 @@ void main() {
         visit.database.execute('DROP TRIGGER reject_screen_line');
         expect(visit.agent.screenLineRepeats(first), isTrue);
         expect(visit.agent.screenLineRepeats(unsaved), isFalse);
-        if (addCard) {
+        const corrected = '更正后的画面说明。';
+        if (change.isNotEmpty) {
           final cutoff = store.archive['history_after_seq'];
-          store.saveManual(const CompanionMemory(id: '65878ac3-81ce-4964-b5fe-75cf9e21e2a7', text: '蓝色雨伞', pinned: true),
-              expectedRowRev: null, currentValueChange: true, realityKnown: true);
+          final firstId = store.messages().single['id'] as String;
+          if (change == 'a corrected screen source') {
+            store.editMessage(id: firstId, expectedSourceRev: 1, text: corrected);
+          } else if (change == 'an erased screen source') {
+            store.deleteMessage(id: firstId, expectedSourceRev: 1);
+          } else {
+            store.saveManual(
+              const CompanionMemory(id: '65878ac3-81ce-4964-b5fe-75cf9e21e2a7', text: '蓝色雨伞', pinned: true),
+              expectedRowRev: null, currentValueChange: true, realityKnown: true,
+            );
+          }
           visit.memory.changed();
-          expect(store.archive['history_after_seq'], cutoff);
+          expect(store.archive['history_after_seq'] == cutoff, change != 'an erased screen source');
           expect(store.archive['control_revision'], greaterThan(revision));
         }
 
@@ -4933,9 +4943,13 @@ void main() {
         await pumpEventQueue(times: 100);
         expect(visit.requests, hasLength(requestCount));
         expect(native.samples, 3);
-        expect(ambient.presented.map((line) => line.text), [first, unsaved, if (count == 18) next],
+        final repeat = count == 18 || change == 'a corrected screen source' || change == 'an erased screen source';
+        expect(ambient.presented.map((line) => line.text), [first, unsaved, if (repeat) next],
           reason: 'the latest actual speech decides, even when older SQLite history disagrees');
-        expect(savedLines(), [first, if (count == 18) next]);
+        expect(savedLines(), [
+          if (change != 'an erased screen source') change == 'a corrected screen source' ? corrected : first,
+          if (repeat) next,
+        ]);
       } finally {
         visit.database.execute('DROP TRIGGER IF EXISTS reject_screen_line');
         if (!native.releaseNote.isCompleted) native.releaseNote.complete();
