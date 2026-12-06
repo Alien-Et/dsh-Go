@@ -476,6 +476,8 @@ class CompanionMemoryStore {
             turn_id TEXT NOT NULL, call_id TEXT NOT NULL, revisions TEXT NOT NULL, PRIMARY KEY(turn_id,call_id),
             FOREIGN KEY(turn_id,call_id) REFERENCES memory_agent_calls(turn_id,call_id) ON DELETE CASCADE
           );
+          CREATE INDEX IF NOT EXISTS memory_organize_unsent_claims ON memory_agent_maintenance_claims(archive_id,local_day)
+            WHERE kind='organize' AND state='not_sent';
           CREATE INDEX IF NOT EXISTS memory_agent_invitation_source ON memory_followups(message_id,source_rev)
             WHERE agent_origin=1;
           CREATE INDEX IF NOT EXISTS memory_agent_applied_invitation ON memory_agent_calls(target_id)
