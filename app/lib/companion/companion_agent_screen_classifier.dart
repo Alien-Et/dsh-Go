@@ -502,8 +502,18 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
 
     owner.retainReceipt(request.settled.future);
     var terminal = 'not_sent';
+    final visit = _visit;
+    int? pendingHostSentAt;
+    void recordHostDispatch() {
+      if (pendingHostSentAt case final at?) {
+        owner.store.markRequestSent(id, observedAtMs: at);
+        pendingHostSentAt = null;
+      }
+    }
+
     Map<String, Object?>? pendingUsage;
     void writeUsage() {
+      recordHostDispatch();
       if (pendingUsage case final raw?) {
         owner.store.recordUsage(id, raw);
         pendingUsage = null;
@@ -530,10 +540,20 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
         onSent: () {
           // This is a fact about an already-invoked request, even if its
           // presentation was just revoked. Settle against the captured store.
-          owner.store.markRequestSent(id);
+          pendingHostSentAt = visit?.screenClock.wallMs ?? clocks.clock.now().millisecondsSinceEpoch;
           request.sent = true;
-          cost();
-          if (!current()) abort.abort();
+          try {
+            try {
+              recordHostDispatch();
+            } finally {
+              cost();
+              if (!current()) abort.abort();
+            }
+          } on SqliteException catch (error) {
+            if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+            // Keep draining this physical response. Its usage and final receipt
+            // retry the same dispatch time against the original archive.
+          }
         },
         onUsage: (raw) {
           pendingUsage = raw;
