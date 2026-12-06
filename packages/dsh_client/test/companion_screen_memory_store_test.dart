@@ -728,62 +728,69 @@ void main() {
   });
 
   for (final broken in ['shown_screen_lines', 'confirmed_host_replies']) {
-    test('a damaged $broken and usage page leave an unconfirmed Light reply in the active journal', () {
-      final question = say('user::origin', '河口有什么？', role: 'user', offset: 0);
-      final control = store.archive['control_revision']! as int;
-      final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
-      final light = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
-          inputTokens: 10, outputTokens: 10)!;
-      store.markRequestUncertain(light);
-      expect(store.deferCompletedChatReply(source: question, requestId: light, controlRevision: control,
-          text: '远处有一艘渡船。', saidAt: at, provider: 'local', model: 'model',
-          usage: {'terminal': 'complete'}), isTrue);
-      expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: control,
-          text: '岸边有一盏灯。', saidAt: at), isTrue);
-      deferScreen('screen::river');
-      final path = '${store.databasePath}.screen-usage.sqlite';
-      store.close();
-      for (final table in ['receipts', broken]) {
-        damageOriginalTable(path, table);
-      }
-      final probe = sqlite3.open(path);
-      try {
+    for (final deleted in [false, true]) {
+      test('a damaged $broken and usage page preserve a pending Light reply (deleted: $deleted)', () {
+        final question = say('user::origin', '河口有什么？', role: 'user', offset: 0);
+        final control = store.archive['control_revision']! as int;
+        final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+        final light = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+            inputTokens: 10, outputTokens: 10)!;
+        store.markRequestUncertain(light);
+        expect(store.deferCompletedChatReply(source: question, requestId: light, controlRevision: control,
+            text: '远处有一艘渡船。', saidAt: at, provider: 'local', model: 'model',
+            usage: {'terminal': 'complete'}), isTrue);
+        expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: control,
+            text: '岸边有一盏灯。', saidAt: at), isTrue);
+        deferScreen('screen::river');
+        final path = '${store.databasePath}.screen-usage.sqlite';
+        store.close();
         for (final table in ['receipts', broken]) {
-          expect(() => probe.select('SELECT * FROM $table'), throwsA(isA<SqliteException>().having(
-              (e) => e.resultCode, 'damaged page', SqlError.SQLITE_CORRUPT)));
+          damageOriginalTable(path, table);
         }
-        expect(probe.select('SELECT * FROM original_receipt_order'), hasLength(3));
-      } finally {
-        probe.close();
-      }
-      open();
-      say('user::later', '我也看见了。', role: 'user', offset: 0);
-      final words = ['河口有什么？', broken == 'shown_screen_lines' ? '岸边有一盏灯。' : '灯是蓝色的。', '我也看见了。'];
-      for (var read = 0; read < 2; read++) {
-        expect(store.messages().map((r) => r['text']), words);
-        if (broken != 'shown_screen_lines') expect(store.screenMessageAnswered('screen::river'), isTrue);
-        expect(File(path).existsSync(), isTrue);
-        expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), isEmpty);
-        final reader = sqlite3.open(path, mode: OpenMode.readOnly);
+        final probe = sqlite3.open(path);
         try {
-          final remaining = reader.select('''SELECT r.request_id, r.words FROM completed_chat_replies r
-            JOIN original_receipt_order o ON o.receipt_table='completed_chat_replies' AND o.slot=r.rowid''');
-          expect(remaining.map((r) => [r['request_id'], r['words']]), [[light, '远处有一艘渡船。']]);
+          for (final table in ['receipts', broken]) {
+            expect(() => probe.select('SELECT * FROM $table'), throwsA(isA<SqliteException>().having(
+                (e) => e.resultCode, 'damaged page', SqlError.SQLITE_CORRUPT)));
+          }
+          expect(probe.select('SELECT * FROM original_receipt_order'), hasLength(3));
         } finally {
-          reader.close();
+          probe.close();
         }
-        if (read == 0) {
-          store.close();
-          open();
+        open();
+        say('user::later', '我也看见了。', role: 'user', offset: 0);
+        final words = ['河口有什么？', broken == 'shown_screen_lines' ? '岸边有一盏灯。' : '灯是蓝色的。', '我也看见了。'];
+        for (var read = 0; read < 2; read++) {
+          expect(store.messages().map((r) => r['text']), words);
+          if (broken != 'shown_screen_lines') expect(store.screenMessageAnswered('screen::river'), isTrue);
+          expect(File(path).existsSync(), isTrue);
+          expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), isEmpty);
+          final reader = sqlite3.open(path, mode: OpenMode.readOnly);
+          try {
+            final remaining = reader.select('''SELECT r.request_id, r.words FROM completed_chat_replies r
+              JOIN original_receipt_order o ON o.receipt_table='completed_chat_replies' AND o.slot=r.rowid''');
+            expect(remaining.map((r) => [r['request_id'], r['words']]), [[light, '远处有一艘渡船。']]);
+          } finally {
+            reader.close();
+          }
+          if (read == 0) {
+            store.close();
+            open();
+          }
         }
-      }
-      store.markRequestSent(light, observedAtMs: now);
-      say('user::after', '那边亮了。', role: 'user', offset: 0);
-      store.close();
-      open();
-      expect(store.messages().map((r) => r['text']), [...words, '远处有一艘渡船。', '那边亮了。']);
-      expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), hasLength(1));
-    });
+        if (deleted) {
+          store.deleteMessage(id: 'user::origin', expectedSourceRev: 1);
+        }
+        store.markRequestSent(light, observedAtMs: now);
+        say('user::after', '那边亮了。', role: 'user', offset: 0);
+        store.close();
+        open();
+        expect(store.messages().map((r) => r['text']), [
+          if (!deleted) words.first, ...words.skip(1), if (!deleted) '远处有一艘渡船。', '那边亮了。',
+        ]);
+        expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), hasLength(1));
+      });
+    }
   }
 
   for (final broken in ['shown_screen_lines', 'completed_chat_replies', 'confirmed_host_replies']) {
