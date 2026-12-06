@@ -206,6 +206,11 @@ void main() {
         store.deleteMessage(id: line.id, expectedSourceRev: 1);
         expect(owner.pendingPhoneScreenIds, isEmpty);
         if (locked) {
+          final elapsed = Stopwatch()..start();
+          owner.flushShownScreenLines(beforeUserMessage: true);
+          elapsed.stop();
+          expect(elapsed.elapsed, lessThan(const Duration(seconds: 1)),
+              reason: 'a cleanup-only retry must return before the ordinary SQLite busy timeout');
           expect(side!.select('SELECT words FROM shown_screen_lines').single['words'], line.words);
           side.execute('ROLLBACK');
         }
