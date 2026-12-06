@@ -1008,7 +1008,7 @@ void main() {
     expect(fixture.store.pendingHostChatDeliveries(_host), isEmpty);
   });
 
-  for (final route in ['no reconnect', 'new connection', 'still blocked', 'superseded connection']) {
+  for (final route in ['no reconnect', 'new connection', 'still blocked', 'superseded connection', 'return to first connection', 'same connection']) {
     test('a queued Host usage refresh survives a failed archive read: $route', () async {
       final dir = Directory.systemTemp.createTempSync('usage-reconnect-after-lock-');
       addTearDown(() => dir.deleteSync(recursive: true));
@@ -1035,20 +1035,30 @@ void main() {
           f.database.execute('ALTER TABLE memory_host_chat_deliveries RENAME TO unavailable_deliveries');
           renamed = true;
         }
-        final again = route == 'no reconnect' ? null : owner.refreshHostChatUsage(next.client, _host);
-        final last = route == 'superseded connection' ? owner.refreshHostChatUsage(latest.client, _host) : null;
+        final again = route == 'no reconnect'
+            ? null
+            : owner.refreshHostChatUsage(route == 'same connection' ? f.client : next.client, _host);
+        final last = switch (route) {
+          'superseded connection' => owner.refreshHostChatUsage(latest.client, _host),
+          'return to first connection' => owner.refreshHostChatUsage(f.client, _host),
+          _ => null,
+        };
         final later = route == 'still blocked'
             ? expectLater(again!, throwsA(isA<SqliteException>().having(
                 (error) => error.resultCode, 'second read', SqlError.SQLITE_ERROR,
               )))
-            : again;
+            : route == 'same connection'
+                ? stopped
+                : again;
+        if (route == 'same connection') expect(identical(first, again), isTrue);
         await stopped;
         if (later != null) await later;
         if (last != null) await last;
-        expect(f.queries, isEmpty);
+        expect(f.queries.map((q) => q['requestId']),
+            route == 'same connection' || route == 'return to first connection' ? ['original'] : isEmpty);
         expect(next.queries.map((q) => q['requestId']), route == 'new connection' ? ['original'] : isEmpty);
         expect(latest.queries.map((q) => q['requestId']), route == 'superseded connection' ? ['original'] : isEmpty);
-        if (route == 'new connection' || route == 'superseded connection') {
+        if (route != 'no reconnect' && route != 'still blocked') {
           expect(f.store.requests().single['delivery_ids'], [row['id']]);
         }
         if (renamed) {
