@@ -90,6 +90,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       if (usage == null) continue;
       final terminal = usage['terminal'];
       if (terminal is! String || (usage['usage_semantics'] != null && usage['usage_semantics'] is! String)) continue;
+      var retainUnsentProof = false;
       _transaction(() {
         final rows = _db.select(
           "SELECT * FROM memory_requests WHERE id=? AND category='chat' AND provider=? AND model=?",
@@ -98,7 +99,12 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         if (rows.isEmpty) return;
         final row = rows.single;
         if (row['state'] == 'released' || (row['sent_at_ms'] == null && row['uncertain_at_ms'] == null)) return;
-        if (row['raw_usage'] != null && row['raw_usage'] != jsonEncode(usage)) return;
+        if (row['raw_usage'] != null && row['raw_usage'] != jsonEncode(usage)) {
+          // A legacy reader may already have consumed the bare receipt. Keep
+          // the contradictory proof for an unresolved request.
+          retainUnsentProof = notSent && row['sent_at_ms'] == null;
+          return;
+        }
         final interrupted = row['state'] == 'interrupted' && row['terminal'] == 'interrupted';
         if (row['terminal'] != null &&
             row['terminal'] != terminal &&
@@ -119,6 +125,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
           _db.execute("UPDATE memory_requests SET state='finished',terminal=? WHERE id=?", [terminal, row['id']]);
         }
       });
+      if (retainUnsentProof) continue;
       // A crash between these two commits can only replay the same receipt.
       journal.execute('DELETE FROM $table WHERE archive_id=? AND request_id=? AND raw_usage=?', [
         archiveId,
