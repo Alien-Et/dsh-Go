@@ -724,6 +724,18 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
           'UPDATE memory_agent_turns SET control_revision=?,memory_revision=?,shown_cards=?,changed_cards=? WHERE id=?',
           [after, archive['memory_revision'], _canonicalJson(shown), jsonEncode(changed.toList()..sort()), turnId],
         );
+        if (turn['origin_kind'] == 'extract' && effect.changed.isNotEmpty &&
+            (input.containsKey('references') || input['changes'] is List)) {
+          final claim = _agentClaim(turn['claim_id'] as String);
+          final proofs = _fullWriteProofs(toolName, input, _agentRevisions(claim['source_revisions'] as String).keys.toSet());
+          if (proofs != null && proofs.references.isNotEmpty) {
+            // Capture the grant used by this call before any subsequent group can update it.
+            final granted = _agentRevisions(turn['shown_cards'] as String);
+            _db.execute('INSERT INTO memory_agent_extraction_references(turn_id,call_id,revisions) VALUES(?,?,?)', [
+              turnId, callId, _canonicalJson({for (final id in proofs.references) if (granted.containsKey(id)) id: granted[id]}),
+            ]);
+          }
+        }
         _finishAgentCall(
           turnId,
           callId,
@@ -1052,12 +1064,14 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     final allQueued = proofs.sources.isNotEmpty && proofs.sources.every(events.containsKey);
     final owners = allQueued
         ? proofs.sources
-        : _fullWriteOwners(proofs.sources, events, _agentMaintenanceSources(claim, turn['character_id'] as String?));
+        : _fullWriteOwners(claim, proofs.sources, events, _agentMaintenanceSources(claim, turn['character_id'] as String?));
     // Most new user messages have no earlier extraction to look up.
     if (allQueued && proofs.references.isEmpty && _db.select('''
       SELECT 1 FROM json_each(?) event JOIN memory_events e ON e.seq=event.value
       WHERE e.applied_extraction_turn IS NOT NULL LIMIT 1
-    ''', [jsonEncode([for (final id in owners) events[id]])]).isEmpty) return false;
+    ''', [jsonEncode([for (final id in owners) events[id]])]).isEmpty) {
+      return false;
+    }
     return _priorExtractionCall(turn, tool, call['input_sha256'] as String, revisions, proofs, events, owners,
         sameTurn: _lastFullAgentTurn == turn['id']);
   }
@@ -2393,13 +2407,21 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
   // including older receipts that did not mark the source's extraction event.
   String? _appliedExtractionInvitation(Row turn, MemoryRow source, String card, int when) {
     final rows = _db.select('''
-      SELECT f.id FROM memory_followups f
+      SELECT f.*,EXISTS (SELECT 1 FROM memory_initiative_spends spend
+        WHERE spend.opportunity_id=f.id AND spend.state IN ('reserved','shown','unknown')) AS possible_delivery
+      FROM memory_followups f
       JOIN memory_agent_calls c ON c.target_id=f.id AND c.tool_name='ask_later' AND c.state='applied'
       JOIN memory_agent_turns t ON t.id=c.turn_id AND t.origin_kind='extract' AND t.archive_id=? AND t.character_id IS ?
       WHERE f.agent_origin=1 AND f.message_id=? AND f.source_rev=? AND f.card_id=? AND f.opens_at_ms=?
-      ORDER BY f.presented_at_ms IS NULL,f.presented_at_ms,f.state='closed',f.id LIMIT 1
+      ORDER BY f.presented_at_ms IS NULL,f.presented_at_ms,f.id
     ''', [turn['archive_id'], turn['character_id'], source['id'], source['source_rev'], card, when]);
-    return rows.isEmpty ? null : rows.single['id'] as String;
+    for (final row in rows) {
+      if (row['presented_at_ms'] != null || row['possible_delivery'] == 1 || row['state'] == 'maybe_shown' ||
+          row['reason'] == 'presentation_unknown' || isFollowupCurrent(row, nowMs: math.max(when, _checkedNow()))) {
+        return row['id'] as String;
+      }
+    }
+    return null;
   }
 
   void _closeAgentFollowups(String cardId, String reason) => _db.execute(
