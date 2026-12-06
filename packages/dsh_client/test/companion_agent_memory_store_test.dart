@@ -214,6 +214,70 @@ void main() {
       expect(store.messages().single['extraction_state'], 'done');
     });
 
+    for (final change in ['revise', 'reschedule']) {
+      test('a never shown extraction invitation can be renewed after $change', () {
+        final card = seed('周末去看画展。')['id'] as String;
+        final source = say('ask', '下次问我画展去了没有。');
+        final turn = extract();
+        store.grantAgentCards(turnId: turn, cardRevisions: {card: actualCard(card)['row_rev'] as int});
+        final ask = {'source': source['id'], 'card': card, 'whenMs': now};
+        final old = call(turn, 'first', 'ask_later', ask);
+        expect(old.applied, isTrue);
+        final changed = change == 'revise'
+            ? call(turn, 'different', 'revise', {'changes': [{'card': card, 'text': '周末要看一个新画展。', 'source': 'ask'}]})
+            : call(turn, 'different', 'ask_later', {...ask, 'whenMs': now + 60000});
+        expect(changed.applied, isTrue, reason: changed.code);
+        expect(store.followups().singleWhere((row) => row['id'] == old.targetId)['state'], 'closed');
+        final renewed = call(turn, 'renewed', 'ask_later', ask);
+        expect(renewed.applied, isTrue, reason: renewed.code);
+        expect(renewed.targetId, isNot(old.targetId));
+        expect(store.nextFollowup(nowMs: now)?['id'], renewed.targetId);
+        expect(store.followups().where((row) => row['state']=='pending'), hasLength(1));
+      });
+    }
+
+    for (final changed in [false, true]) {
+      test('extraction uses the reference revision held when each call committed (group changed: $changed)', () {
+        final parent = seed('昨天看到了一座灯塔。')['id'] as String;
+        say('ticket', '我们一起画了灯塔。之后下雨了。');
+        final input = {'text': '我们画了灯塔。', 'source': 'ticket', 'references': [parent]};
+        final turn = extract();
+        void grant(String id) => store.grantAgentCards(turnId: id, cardRevisions: {parent: actualCard(parent)['row_rev'] as int});
+        grant(turn);
+        final old = call(turn, 'create-child', 'remember', input);
+        expect(old.targetId, isNotNull);
+        if (changed) {
+          final revised = call(turn, 'group', 'revise', {'changes': [
+            {'card': parent, 'text': '东边是我们画的那座灯塔。', 'source': 'ticket'},
+            {'card': old.targetId, 'text': '我们画的是东边的灯塔。', 'sources': <String>[], 'references': [parent]},
+          ]});
+          expect(revised.applied, isTrue, reason: revised.code);
+        }
+        const failed = {'source': 'ticket', 'text': '之后下雨了。'};
+        database.execute('CREATE TABLE extra_pressure(data BLOB)');
+        database.execute("CREATE TEMP TRIGGER full_other BEFORE INSERT ON memory_cards WHEN NEW.text='之后下雨了。' "
+            'BEGIN INSERT INTO extra_pressure VALUES(zeroblob(1048576)); END');
+        final pages = database.select('PRAGMA page_count').single.values.single as int;
+        database.execute('PRAGMA max_page_count=${pages + 8}');
+        expect(() => call(turn, 'rain', 'remember', failed),
+            throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_FULL)));
+        store.finishAgentMaintenance(turnId: turn, complete: true, storageFullWrites: [(tool: 'remember', input: failed)]);
+        reopen();
+        final attempt = extract();
+        grant(attempt);
+        final replay = call(attempt, 'again', 'remember', input);
+        expect(replay.applied, isTrue, reason: replay.code);
+        expect(replay.changedCardIds.isNotEmpty, changed);
+        expect(store.cards().where((row) => row['text'] == input['text']), hasLength(1));
+      });
+    }
+
+    test('the full write digest lookup can seek the applied call without scanning call history', () {
+      final plan = database.select("EXPLAIN QUERY PLAN SELECT c.turn_id FROM memory_agent_calls c "
+          "WHERE c.state='applied' AND c.tool_name=? AND c.input_sha256=?", ['person', 'unseen']);
+      expect(plan.map((row)=>row['detail']), contains(predicate<String>((line)=>line.contains('SEARCH c USING INDEX'))));
+    });
+
     for (final includeSource in [false, true]) {
       for (final changed in [false, true]) {
         for (final retryFull in [false, true]) {

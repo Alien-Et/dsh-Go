@@ -106,6 +106,51 @@ void main() {
     });
   }
 
+  for (final presented in [false, true]) {
+    test('only the bounded earlier reply supplies the failed screen proof (presented: $presented)', () {
+      const screen='screen:harbor:frame', older='user:harbor:older', later='user:harbor:later';
+      const middle='reply:user:harbor:older:answer', long='reply:user:harbor:later:answer';
+      say(screen, '我们看见灯塔亮了。');
+      if (presented) store.recordCompanionPresentation(characterId: character, presentationId: 'display-screen',
+          kind: 'assistant', presentedAtMs: now, assistantSourceId: screen);
+      final first = begin(claim(), role: character);
+      store.finishAgentMaintenance(turnId: first['id'] as String, complete: true);
+      now += 1000;
+      say(older, '是同一座。', role:'user');
+      say(middle, '下一个港口还远。');
+      if (presented) store.recordCompanionPresentation(characterId: character,presentationId:'display-answer',
+          kind:'assistant',presentedAtMs:now,assistantSourceId:middle);
+      now += 1000;
+      say(later, '继续看。', role:'user');
+      say(long, '很长的后续回答。' * 3000);
+      MemoryRow limited() => store.nextAgentMaintenance(kind:'extract',offsetMinutes:0,forceTail:true,
+        estimateTokens:(text)=>1,estimateContextTokens:(context) {
+          final ids = (context['sources'] as List).cast<MemoryRow>().map((row)=>row['id']);
+          return ids.contains(long) ? 6001 : 100;
+        })!;
+      final turn = begin(limited(),role:character);
+      final ids = (turn['sources'] as List).cast<MemoryRow>().map((row)=>row['id']);
+      expect(ids,containsAll([screen,older,later]));
+      expect(ids,isNot(contains(long)));
+      const input={'collection':'our_story','source':screen,'text':'我们看见灯塔亮了。'};
+      database.execute('CREATE TABLE storage_pressure(data BLOB)');
+      database.execute('CREATE TEMP TRIGGER full_card BEFORE INSERT ON memory_cards '
+          'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+      final pages=database.select('PRAGMA page_count').single.values.single as int;
+      database.execute('PRAGMA max_page_count=${pages+8}');
+      expect(()=>write(turn,'first','remember',input),throwsA(isA<SqliteException>().having((e)=>e.resultCode,'full',13)));
+      store.finishAgentMaintenance(turnId:turn['id'] as String,complete:true,storageFullWrites:[(tool:'remember',input:input)]);
+      expect({for(final row in store.messages()) if([older,later].contains(row['id'])) row['id']:row['extraction_state']},
+          {older:'pending',later:'done'});
+      store.close();
+      open();
+      final retry=begin(limited(),role:character);
+      expect(write(retry,'again','remember',input).targetId,isNotNull);
+      store.finishAgentMaintenance(turnId:retry['id'] as String,complete:true);
+      expect(store.cards().map((row)=>row['text']),[input['text']]);
+    });
+  }
+
   for (final alreadySaved in [false, true]) {
     test('a full write using completed screen context retains the pending reply (saved: $alreadySaved)', () {
       const screen = 'screen:trip:original', reply = 'user:trip:later';
