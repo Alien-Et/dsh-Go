@@ -145,14 +145,18 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         // archive at the same path from inheriting the previous one's journal.
         File(key.$1).openSync().closeSync();
         main = sqlite3.open(key.$1, mode: OpenMode.readOnly);
-        if (main.select('SELECT id FROM memory_archive WHERE singleton=1').single['id'] != key.$2) return;
-        _accessUsageJournal('${key.$1}.host-usage.sqlite', (journal) {
-          while (queue.isNotEmpty) {
-            final item = queue.keys.first;
-            _writeObservation(journal, key.$2, item.deliveryId, item.snapshot, item.at);
-            queue.remove(item);
-          }
-        }, create: true);
+        final rows = main.select('SELECT id FROM memory_archive WHERE singleton=1');
+        final identity = rows.length == 1 ? rows.first['id'] : null;
+        if (identity is String && identity.isNotEmpty) {
+          if (identity != key.$2) return;
+          _accessUsageJournal('${key.$1}.host-usage.sqlite', (journal) {
+            while (queue.isNotEmpty) {
+              final item = queue.keys.first;
+              _writeObservation(journal, key.$2, item.deliveryId, item.snapshot, item.at);
+              queue.remove(item);
+            }
+          }, create: true);
+        }
       } on SqliteException catch (error) {
         log('Pending Host usage is unavailable (SQLite ${error.extendedResultCode})', name: 'companion.usage');
       } on FileSystemException {
