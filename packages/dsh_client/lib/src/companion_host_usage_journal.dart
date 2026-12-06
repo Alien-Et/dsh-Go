@@ -72,7 +72,13 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
           )
           .map((row) => row['name'])
           .toSet();
-      final archiveId = archive['id'];
+      Object? archiveId;
+      try {
+        archiveId = archive['id'];
+      } on SqliteException {
+        // An unreadable main archive does not say anything about these journal bytes.
+        return;
+      }
       // The first format had no phone observation clock. Old code can read its own entries in either direction.
       for (final table in ['host_chat_snapshots', 'observed_host_usage']) {
         if (!tables.contains(table)) continue;
@@ -89,6 +95,9 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
               )) {
                 changed = true;
               }
+            } on SqliteException {
+              // The main transaction did not finish. Keep the journal row for a later replay.
+              return;
             } on DshRemoteException catch (error) {
               if (error.code != _conflict.code) rethrow;
             }
@@ -104,31 +113,70 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       }
     }
 
-    if (_mainFile.isNotEmpty && File('$_mainFile.screen-usage.sqlite').existsSync()) {
-      // Earlier versions kept Host observations alongside screen accounting. Read those first on upgrade.
+    if (_mainFile.isEmpty) return (changed: false, ready: true);
+    // Earlier versions mixed Host observations with screen accounting. Replay that file first.
+    for (final suffix in ['screen-usage.sqlite', 'host-usage.sqlite']) {
+      final path = '$_mainFile.$suffix';
+      if (!ready || !File(path).existsSync()) continue;
       ready = false;
-      _withScreenUsageJournal(replay, create: false);
-    }
-    if (ready && _mainFile.isNotEmpty && File('$_mainFile.host-usage.sqlite').existsSync()) {
-      ready = false;
-      _withHostUsageJournal(replay, create: false);
+      _withHostUsageJournal(replay, create: false, path: path, onUnreadable: () => ready = true);
     }
     return (changed: changed, ready: ready);
   }
 
-  bool _withHostUsageJournal(void Function(Database) action, {required bool create}) {
+  bool _withHostUsageJournal(void Function(Database) action, {
+    required bool create,
+    String? path,
+    void Function()? onUnreadable,
+  }) {
     if (_mainFile.isEmpty) return false;
-    final path = '$_mainFile.host-usage.sqlite';
+    final file = path ?? '$_mainFile.host-usage.sqlite';
     Database? journal;
     try {
-      journal = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
+      journal = sqlite3.open(file, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
+      if (file.endsWith('.screen-usage.sqlite')) journal.execute('PRAGMA busy_timeout=1000');
       if (create) journal.select('PRAGMA journal_mode=WAL');
       action(journal);
       return true;
-    } on SqliteException {
+    } on SqliteException catch (error) {
+      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) return false;
+      if (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB) {
+        journal?.close();
+        journal = null;
+        _isolateUnreadableUsageJournal(file, error.resultCode);
+        onUnreadable?.call();
+      } else {
+        log('Host usage journal failed with SQLite code ${error.extendedResultCode}', name: 'companion.usage');
+      }
+      // A failed write without a lock is finished. Do not leave the owner retrying that receipt forever.
+      if (create) rethrow;
       return false;
     } finally {
       journal?.close();
+    }
+  }
+
+  void _isolateUnreadableUsageJournal(String path, int code) {
+    final aside = '$path.unreadable-${uuidV4()}';
+    log('Isolating unreadable usage journal (SQLite $code)', name: 'companion.usage');
+    final moved = <String>[];
+    try {
+      // Keep the database and any existing journal companions together, including rollback mode.
+      for (final suffix in ['-journal', '-wal', '-shm', '']) {
+        final member = File('$path$suffix');
+        if (!member.existsSync()) continue;
+        member.renameSync('$aside$suffix');
+        moved.add(suffix);
+      }
+    } on FileSystemException {
+      for (final suffix in moved.reversed) {
+        try {
+          File('$aside$suffix').renameSync('$path$suffix');
+        } on FileSystemException {
+          log('A usage journal companion remains isolated', name: 'companion.usage');
+        }
+      }
+      log('Could not move unreadable usage journal (SQLite $code)', name: 'companion.usage');
     }
   }
 }
