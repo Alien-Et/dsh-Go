@@ -312,6 +312,26 @@ void main() {
     }
   });
 
+  test('the scoreboard keeps word boundaries, spacing and display padding', () {
+    for (final (before, after, repeats) in [
+      ('主队以二比一一度领先，这次轮到客队反击。', '主队以2:1一度领先，这次轮到客队反击。', true),
+      ('主队以十二比十一一举反超。', '主队以12:11一举反超。', true),
+      ('右上角的比分是一比零，观众席一片红色。', '右上角的比分是1 : 0，观众席一片红色。', true),
+      ('右上角的比分是一比零，观众席一片红色。', '右上角的比分是01:00，观众席一片红色。', true),
+      ('记分牌显示十一　比　九，比赛还在继续。', '记分牌显示０１１　：　０９，比赛还在继续。', true),
+      ('记分牌显示十一　比　九，比赛还在继续。', '记分牌显示十二　比　九，比赛还在继续。', false),
+      ('晚上01:00，右上角的比分是一比零。', '晚上01:01，右上角的比分是01:00。', true),
+      ('晚上01:00，右上角的比分是一比零。', '晚上01:01，右上角的比分是01:01。', false),
+      ('倒计时还在走，时间是01:00。', '倒计时还在走，时间是01:01。', false),
+    ]) {
+      for (final (old, next) in [(before, after), (after, before)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats, reason: '$old → $next');
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats, reason: '$old → $next');
+      }
+    }
+  });
+
   test('generic prefixes do not turn scores or ratios into clock times', () {
     for (final (earlier, line) in [
       ('现在1:10，落后不少。', '现在2:10，落后不少。'),
