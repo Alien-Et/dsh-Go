@@ -272,6 +272,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
         provider: route.provider,
         model: route.model,
         usage: usage,
+        observedSentAtMs: pendingHostSentAt,
       );
     }
     try {
