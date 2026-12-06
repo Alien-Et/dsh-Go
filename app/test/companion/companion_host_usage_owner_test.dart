@@ -205,8 +205,10 @@ void main() {
     });
   }
 
-  for (final laterClockShift in [-86400000, 86400000]) {
-    test('a second delivery keeps the first observation of their shared physical receipt: $laterClockShift', () async {
+  for (final (laterClockShift, sideBusy) in [
+    (-86400000, false), (86400000, false), (-86400000, true), (86400000, true),
+  ]) {
+    test('a second delivery keeps the first observation of their shared physical receipt: $laterClockShift, journal busy: $sideBusy', () async {
       final dir = Directory.systemTemp.createTempSync('usage-shared-observation-');
       addTearDown(() => dir.deleteSync(recursive: true));
       final path = '${dir.path}/archive.sqlite';
@@ -215,6 +217,8 @@ void main() {
       f.now++;
       final second = f.delivery('two');
       f.now = _at;
+      Database? journalLock;
+      addTearDown(() => journalLock?.close());
       final lock = sqlite3.open(path);
       addTearDown(lock.close);
       f.database.execute('PRAGMA busy_timeout=0');
@@ -223,6 +227,20 @@ void main() {
         if (original) {
           lock.execute('BEGIN IMMEDIATE');
         } else {
+          if (sideBusy) {
+            // Lock the database that actually contains the first observation in either version.
+            final heldFile = dir.listSync().whereType<File>().where((f) => f.path.endsWith('.sqlite') && f.path != path)
+                .singleWhere((f) {
+                  final db = sqlite3.open(f.path);
+                  try {
+                    return db.select("SELECT name FROM sqlite_schema WHERE name='observed_host_usage'").isNotEmpty &&
+                        db.select('SELECT 1 FROM observed_host_usage').isNotEmpty;
+                  } finally {
+                    db.close();
+                  }
+                });
+            journalLock = sqlite3.open(heldFile.path)..execute('BEGIN EXCLUSIVE');
+          }
           lock.execute('COMMIT');
           f.now = _at + laterClockShift;
         }
@@ -236,6 +254,7 @@ void main() {
       await f.open();
       await f.pull();
       expect(f.queries.map((row) => row['requestId']), ['one', 'two']);
+      journalLock?.execute('COMMIT');
       f.disposeOwner();
       await f.store.closed.future;
       final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at + laterClockShift);
@@ -255,7 +274,7 @@ void main() {
       addTearDown(block.close);
       final delivery = f.delivery();
       f.database.execute('PRAGMA busy_timeout=0');
-      final data = _snapshot(delivery);
+      final data = jsonDecode(jsonEncode(_snapshot(delivery))) as Map<String, Object?>;
       data['prompt'] = 'unrelated-root-field';
       final binding = data['binding'] as Map;
       binding['responseBody'] = 'unrelated-binding-field';
@@ -271,9 +290,12 @@ void main() {
       block.execute('BEGIN IMMEDIATE');
       try {
         await f.pull();
-        final side = File('$path.screen-usage.sqlite');
-        final bytes = side.existsSync() ? utf8.decode(side.readAsBytesSync(), allowMalformed: true) : '';
-        expect(bytes, isNot(contains('unrelated-')));
+        final bytes = [
+          for (final file in dir.listSync().whereType<File>())
+            if (file.path != path && (file.path.endsWith('.sqlite') || file.path.endsWith('-wal')))
+              utf8.decode(file.readAsBytesSync(), allowMalformed: true),
+        ].join();
+        expect(bytes.contains('unrelated-'), isFalse);
         expect(bytes.contains('original-vendor-start'), matching);
         expect(bytes.contains('original-vendor-final'), matching);
       } finally {
