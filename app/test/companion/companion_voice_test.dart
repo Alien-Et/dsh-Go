@@ -137,10 +137,10 @@ void main() {
       test('a corrected step ends before the appended sentence ($before to $revised)', () {
         final lines = CompanionPhoneLines();
         expect(lines.read(before, steps: 1, running: true), (line: before, say: before));
-        final joined = '${revised}先吃饭。';
+        final joined = '$revised先吃饭。';
         expect(lines.read(joined, steps: 1, running: true), (line: joined, say: joined));
-        expect(lines.read('${joined}再', steps: 1, running: true), (line: '先吃饭。再', say: ''));
-        expect(lines.read('${joined}再聊。', steps: 2, running: true), (line: '先吃饭。再聊。', say: '再聊。'));
+        expect(lines.read('$joined再', steps: 1, running: true), (line: '先吃饭。再', say: ''));
+        expect(lines.read('$joined再聊。', steps: 2, running: true), (line: '先吃饭。再聊。', say: '再聊。'));
       });
     }
 
@@ -148,9 +148,9 @@ void main() {
       test('a changed final grapheme owns none of the appended sentence ($before to $revised)', () {
         final lines = CompanionPhoneLines();
         lines.read('听$before', steps: 1, running: true);
-        expect(lines.read('听${revised}先吃饭。', steps: 1, running: true),
-            (line: '${revised}先吃饭。', say: '${revised}先吃饭。'));
-        expect(lines.read('听${revised}先吃饭。再', steps: 1, running: true), (line: '先吃饭。再', say: ''));
+        expect(lines.read('听$revised先吃饭。', steps: 1, running: true),
+            (line: '$revised先吃饭。', say: '$revised先吃饭。'));
+        expect(lines.read('听$revised先吃饭。再', steps: 1, running: true), (line: '先吃饭。再', say: ''));
       });
     }
 
