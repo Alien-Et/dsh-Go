@@ -807,6 +807,9 @@ void main() {
         final role = (parent['scope_characters']! as List).first as String?;
         expect((begin(parent, role: role)['sources']! as List).cast<MemoryRow>().map((r) => r['id']), [healthy, user]);
       }
+      if (view == 'extract') {
+        expect(store.messages().singleWhere((r) => r['id'] == bad)['extraction_reason'], 'unreadable_screen_text');
+      }
       expect(store.messages().map((r) => r['id']), [healthy, bad, user]);
       expect(database.select('SELECT typeof(text) AS type FROM memory_messages WHERE id=?', [bad]).single['type'], 'blob');
     });
