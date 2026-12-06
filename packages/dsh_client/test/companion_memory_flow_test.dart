@@ -2473,6 +2473,35 @@ void main() {
       expect(store.retryDeferredHostChatUsage(), isFalse);
     });
 
+    for (final link in [false, true]) {
+      test('a directory at the journal path does not block a later observation (link: $link)', () {
+        final a = delivery();
+        final b = delivery(request: 'rpc-2');
+        final path = store.databasePath;
+        if (link) {
+          final target = Directory('${directory.path}/journal-dir')..createSync();
+          Link('$path.host-usage.sqlite').createSync(target.path);
+        } else {
+          Directory('$path.host-usage.sqlite').createSync();
+        }
+        final main = sqlite3.open(path);
+        try {
+          database.execute('PRAGMA busy_timeout=0');
+          main.execute('BEGIN IMMEDIATE');
+          expect(
+            () => store.retainObservedHostChatUsage(a, hostSnapshot(a, [hostReceipt()]), now),
+            throwsA(isA<SqliteException>()),
+          );
+          main.execute('COMMIT');
+          final seen = hostSnapshot(b, [hostReceipt(id: 'second', requestIds: ['rpc-2'])]);
+          expect(store.retainObservedHostChatUsage(b, seen, now), isTrue);
+          expect(store.requests().single['receipt_id'], 'second');
+        } finally {
+          main.close();
+        }
+      }, skip: link && Platform.isWindows ? 'Uses POSIX directory symlinks' : false);
+    }
+
     for (final keepOne in [false, true]) {
       test('reconnect reads ${keepOne ? 'one old' : 'no'} pending root without visiting settled history', () {
         final wanted = [if (keepOne) delivery()];
