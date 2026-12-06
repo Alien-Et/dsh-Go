@@ -54,6 +54,14 @@ class _DirectEngineSettingsState extends ConsumerState<DirectEngineSettings> {
         : status.inSafeMode
         ? l10n.phoneDirectSafeHint
         : l10n.phoneTawcHint;
+    final chrootEnabled = runtime.loaded && stopped && !_saving && (status.chrootEngineAvailable || status.chrootEngineEnabled);
+    final chrootHint = !status.chrootEngineAvailable
+        ? l10n.phoneChrootUnavailable
+        : !stopped
+        ? l10n.phoneDirectStopFirst
+        : status.inSafeMode
+        ? l10n.phoneDirectSafeHint
+        : l10n.phoneChrootHint;
     final hint = !status.directEngineAvailable
         ? l10n.phoneDirectNeedsRuntime
         : directFailed && !status.directEngineEnabled
@@ -93,8 +101,25 @@ class _DirectEngineSettingsState extends ConsumerState<DirectEngineSettings> {
           value: status.tawcEngineEnabled,
           onChanged: tawcEnabled ? _changeTawc : null,
         ),
+        SettingsSwitchTile(
+          title: l10n.phoneChrootEngine,
+          subtitle: chrootHint,
+          value: status.chrootEngineEnabled,
+          onChanged: chrootEnabled ? _changeChroot : null,
+        ),
       ],
     );
+  }
+
+  Future<void> _changeChroot(bool value) async {
+    setState(() => _saving = true);
+    try {
+      await ref.read(runtimeBridgeProvider).setChrootEngine(value);
+    } catch (_) {
+      if (mounted) showBriefNotice(context, context.l10n.phoneDirectChangeFailed);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _changeTawc(bool value) async {

@@ -26838,6 +26838,24 @@ abstract class L10n {
   /// **'当前安装包不含 tawcroot，或系统低于 Android 10'**
   String get phoneTawcUnavailable;
 
+  /// No description provided for @phoneChrootEngine.
+  ///
+  /// In zh, this message translates to:
+  /// **'chroot 启动（需 Root）'**
+  String get phoneChrootEngine;
+
+  /// No description provided for @phoneChrootHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅限已有 Root 的机器，下次启动生效。直接 chroot 进运行环境，跳过 PRoot 的路径翻译，启动最快；首次启动会请求 Root 授权，未授权或失败会自动回退兼容启动。与「直接启动」「tawcroot」三选一。'**
+  String get phoneChrootHint;
+
+  /// No description provided for @phoneChrootUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前安装包不含 chroot 助手'**
+  String get phoneChrootUnavailable;
+
   /// No description provided for @phoneLaunchTawcroot.
   ///
   /// In zh, this message translates to:

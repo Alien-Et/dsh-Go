@@ -80,8 +80,9 @@ android {
         // Target 28 like Termux, so the API 29+ exec restriction on app-private
         // files does not apply to binaries inside the rootfs.
         targetSdk = 28
-        versionCode = flutter.versionCode.takeIf { it > 1 } ?: buildMinuteVersionCode()
-        versionName = flutter.versionName
+        versionCode = project.findProperty("versionCodeOverride")?.toString()?.toIntOrNull()
+            ?: flutter.versionCode.takeIf { it > 1 } ?: buildMinuteVersionCode()
+        versionName = flutter.versionName + (project.findProperty("versionSuffix")?.let { "-$it" } ?: "")
     }
 
     flavorDimensions += "abi"
