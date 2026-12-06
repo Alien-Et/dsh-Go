@@ -1138,7 +1138,11 @@ class CompanionMemoryStore {
               AND message_id=? AND source_rev=? LIMIT 1
           ''', [id, expectedSourceRev - 1]).isNotEmpty);
       final equivalentText = normalizeMemoryText(rows.single['text'] as String) == normalizeMemoryText(text);
-      final retiredRevision = skippedAtCutoff && !pendingRevision && equivalentText;
+      // An opt-in applies to new screen content; rewording the same retired line
+      // keeps its earlier decision, including across successive equivalent edits.
+      final retiredReason = equivalentText && !pendingRevision && rows.single['extraction_state'] == 'skipped'
+          ? rows.single['extraction_reason'] as String?
+          : null;
       final previous = Map<String, Object?>.from(rows.single)
         ..remove('extraction_state')
         ..remove('extraction_reason')
@@ -1181,7 +1185,9 @@ class CompanionMemoryStore {
         scope: previous['scope'] as String,
         firstSeq: previous['first_seq'] as int,
         pendingRevision: pendingRevision,
-        retiredRevision: retiredRevision || fullyExcluded,
+        retiredReason: retiredReason == 'screen_memory_disabled'
+            ? retiredReason
+            : retiredReason == 'history_cutoff' || fullyExcluded ? 'history_cutoff' : null,
         excludedFacts: jsonEncode(excluded),
         at: at,
       );
@@ -1413,7 +1419,7 @@ class CompanionMemoryStore {
     required String scope,
     required int firstSeq,
     bool pendingRevision = false,
-    bool retiredRevision = false,
+    String? retiredReason,
     int? shownScreenGrant,
     String excludedFacts = '[]',
     required int at,
@@ -1424,13 +1430,10 @@ class CompanionMemoryStore {
     // global history boundary. A changed fact still uses the ordinary queue.
     final reason = (role != 'user' && !screen) || scope != 'real'
         ? 'not_real_user'
-        : retiredRevision
-        ? 'history_cutoff'
-        : screen && (!screenMemoryEnabled || (shownScreenGrant != null && shownScreenGrant != _readShownScreenGrant()))
-        ? 'screen_memory_disabled'
-        : !pendingRevision && firstSeq <= (archive['history_after_seq'] as int)
-        ? 'history_cutoff'
-        : null;
+        : retiredReason ??
+            (screen && (!screenMemoryEnabled || (shownScreenGrant != null && shownScreenGrant != _readShownScreenGrant()))
+                ? 'screen_memory_disabled'
+                : !pendingRevision && firstSeq <= (archive['history_after_seq'] as int) ? 'history_cutoff' : null);
     _db.execute(
       '''
       INSERT INTO memory_events(seq,message_id,source_rev,state,reason,queued_at_ms,excluded_facts) VALUES(?,?,?,?,?,?,?)
