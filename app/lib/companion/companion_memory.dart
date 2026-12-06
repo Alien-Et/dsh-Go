@@ -516,6 +516,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   }
 
   Future<void> _readHostChatUsage(DshClient client, String hostKey) async {
+    if (store.retryDeferredHostChatUsage()) changed();
     final now = _now();
     final deliveries = store.pendingHostChatDeliveries(hostKey);
     final pending =
@@ -542,7 +543,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
           requestId: delivery['request_id']! as String,
         );
         if (snapshot == null) continue;
-        if (store.importHostChatUsage(deliveryId: id, snapshot: snapshot.toJson())) changed();
+        await _saveObservedHostChatUsage(delivery, snapshot.toJson());
         _usageAttempts[id] = (host: hostKey, at: attempted, delay: snapshot.state == 'unknown' ? 5 * 60000 : 15000);
       } on Object {
         // A failed read proves neither a free request nor a new bridge identity.
@@ -557,6 +558,19 @@ class CompanionMemoryOwner extends ChangeNotifier {
       _usageAttempts.removeWhere((id, attempt) => attempt.host == hostKey && !active.contains(id));
     } on SqliteException {
       // The next refresh can prune after a concurrent writer releases SQLite.
+    }
+  }
+
+  Future<void> _saveObservedHostChatUsage(MemoryRow delivery, Map<String, Object?> snapshot) async {
+    final observedAt = _now();
+    while (true) {
+      final saved = store.retainObservedHostChatUsage(delivery, snapshot, observedAt);
+      if (saved != null) {
+        if (saved) changed();
+        return;
+      }
+      // Both files were unavailable. The outstanding GET's owner retains this exact response through disposal.
+      await Future<void>.delayed(const Duration(seconds: 1));
     }
   }
 
