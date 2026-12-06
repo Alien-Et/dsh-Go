@@ -474,6 +474,63 @@ void main() {
     });
   }
 
+  for (final (boundary, split, separate) in [
+    ('LF', '\n', true), ('CRLF', '\r\n', true), ('LS', '\u2028', true),
+    ('PS', '\u2029', true), ('ideographic space', '　', false),
+  ]) {
+    for (final edit in [false, true]) {
+      test('forget keeps adjacent facts across $boundary after cold open (edited: $edit)', () {
+        const body = '宇航员👩🏽‍🚀摘了紫色头盔';
+        const last = '船回到了码头';
+        final original = say('original', '$body。');
+        final originalTurn = begin(original);
+        final created = call(originalTurn, 'create', 'remember', {'text': '$body。', 'keywords': ['紫色头盔']});
+        expect(created.applied, isTrue);
+        final target = actualCard(created.targetId!);
+        store.closeAgentTurn(originalTurn);
+        var first = '灯塔的灯亮了';
+        String raw() => '$first$split$body$split$last。';
+        final mixed = say('mixed', raw());
+        store.deleteCard(id: created.targetId!, expectedRowRev: target['row_rev'] as int);
+        if (edit) {
+          first = '灯塔的绿灯亮了';
+          store.editMessage(id: 'mixed', expectedSourceRev: 1, text: raw());
+        }
+        reopen();
+        expect(store.cards(), isEmpty);
+        expect(store.messages().singleWhere((row) => row['id'] == mixed['id'])['text'], raw());
+        final legacy = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+        final oldView = legacy.sources.singleWhere((row) => row['id'] == mixed['id']);
+        final claim = store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0, forceTail: true,
+            estimateTokens: (text) => text.length)!;
+        final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id'] as String);
+        final view = (turn['sources'] as List).cast<MemoryRow>().singleWhere((row) => row['id'] == mixed['id']);
+        final turnId = turn['id'] as String;
+        expect(view['text'], oldView['text']);
+        expect(view['source_rev'], edit ? 2 : 1);
+        for (final (fact, key) in [(first, '灯塔'), (last, '码头')]) {
+          final result = call(turnId, 'keep-$key', 'remember', {
+            'text': fact, 'source': 'mixed', 'keywords': [key],
+          });
+          expect(result.applied, isTrue, reason: result.code);
+        }
+        final restored = call(turnId, 'restore', 'remember', {
+          'text': body, 'source': 'mixed', 'keywords': ['紫色头盔'],
+        });
+        store.finishAgentMaintenance(turnId: turnId, complete: true);
+        reopen();
+        expect((view['text'] as String).contains(body), !separate, reason: 'projected text shown to the extractor');
+        expect(restored.applied, !separate);
+        if (separate) expect(oldView['quote_parts'], [first, '$last。']);
+        expect(store.cards().map((row) => row['text']), unorderedEquals([first, last, if (!separate) body]));
+        final asking = begin(say('ask', '你记得紫色头盔吗？'));
+        final recalled = call(asking, 'read', 'recall', {'query': '紫色头盔'}).recallSelection!;
+        expect(recalled.ids.isEmpty, separate);
+        store.closeAgentTurn(asking);
+      });
+    }
+  }
+
   test('a mixed pending message excludes a punctuated fact and keeps a longer sentence', () {
     final target = seed('I like tea.');
     const raw = 'Before? I like tea! I like tea with milk.\r\nI like tea？ After.';
