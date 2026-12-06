@@ -1103,7 +1103,7 @@
           "before": "a3e7c0f5ac845fb776d765c0884f5c49184a77f5d9895acdf1608f41a02ad26f"
         },
         "node_modules/@earendil-works/pi-ai/dist/api/openai-responses-shared.js": {
-          "after": "773761f7f5164414bc1342f65fb1ae172420e637d8d108eda298327fdc0bf3c7",
+          "after": "aa9c0a9060ce517fac28fb40c40d86eb7c9171427b1fdbad91464a2cba273cae",
           "before": "e331c9b4af384fe790e3637e0d5c9d1cbddb593781d07905925f6477cce8ac11"
         }
       }
