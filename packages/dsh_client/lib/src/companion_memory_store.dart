@@ -632,7 +632,9 @@ class CompanionMemoryStore {
           [current['id']],
         )) {
           if (table == 'shown_screen_lines' && row['source_id'] != throughId &&
-              pendingEarlierScreenIds.contains(row['source_id'])) continue;
+              pendingEarlierScreenIds.contains(row['source_id'])) {
+            continue;
+          }
           bool replay() {
             _replayingTranscript = true;
             try {
