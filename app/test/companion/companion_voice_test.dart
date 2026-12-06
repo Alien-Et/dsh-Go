@@ -223,6 +223,28 @@ void main() {
       expect(lines.read('打开吧，等它启动。接着操作。', steps: 1, running: false).line, '等它启动。接着操作。');
     });
 
+    for (final partial in ['', '请启动，等它加载。接着']) {
+      test('chunking the following sentence leaves it in the bubble ($partial)', () {
+        final lines = CompanionPhoneLines();
+        lines.read('请点开。', steps: 1, running: true);
+        if (partial.isNotEmpty) lines.read(partial, steps: 1, running: true);
+        const finalWords = '请启动，等它加载。接着操作。';
+        lines.read(finalWords, steps: 1, running: true);
+        expect(lines.read('${finalWords}再', steps: 1, running: true).line, '等它加载。接着操作。再');
+      });
+    }
+
+    for (final partial in ['', '西海', '西海边！', '西海边！先']) {
+      test('chunking a replacement step leaves the same following sentence ($partial)', () {
+        final lines = CompanionPhoneLines();
+        lines.read('东。', steps: 1, running: true);
+        if (partial.isNotEmpty) lines.read(partial, steps: 1, running: true);
+        const finalWords = '西海边！先吃饭。';
+        lines.read(finalWords, steps: 1, running: true);
+        expect(lines.read('${finalWords}再', steps: 1, running: true).line, '先吃饭。再');
+      });
+    }
+
     test('a rewrite inside an emoji is said and shown again from the whole emoji', () {
       final lines = CompanionPhoneLines();
       expect(lines.read('😀。', steps: 1, running: true), (line: '😀。', say: '😀。'));
