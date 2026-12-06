@@ -595,7 +595,7 @@ class CompanionMemoryStore {
     return found;
   }
 
-  void _recoverDeferredOriginals() {
+  void _recoverDeferredOriginals({String? throughId, bool deferLockedCleanup = false}) {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
@@ -605,7 +605,8 @@ class CompanionMemoryStore {
       final current = archive;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
       final tracked = tables.contains('original_receipt_order');
-      final pending = <({int sequence, void Function() replay})>[];
+      final legacy = <bool Function()>[];
+      final pending = <({int sequence, bool Function() replay})>[];
       for (final (table, apply) in [
         ('shown_screen_lines', _replayShownScreenLine),
         ('completed_chat_replies', _replayCompletedChatReply),
@@ -618,25 +619,29 @@ class CompanionMemoryStore {
           'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
           [current['id']],
         )) {
-          void replay() {
+          bool replay() {
             _replayingTranscript = true;
             try {
-              apply(journal, current, row);
+              apply(journal, current, row, deferLockedCleanup);
             } finally {
               _replayingTranscript = false;
             }
+            // A live callback may be saving this very receipt. Subsequent
+            // confirmations still belong to their own future opportunity.
+            return throughId != null && throughId == (table == 'shown_screen_lines' ? row['source_id']
+                : "reply:${row['source_id']}:${row['request_id']}");
           }
           if (row['receipt_sequence'] case final int sequence) {
             pending.add((sequence: sequence, replay: replay));
           } else {
             // Older files recorded order within each table only.
-            replay();
+            legacy.add(replay);
           }
         }
       }
       pending.sort((a, b) => a.sequence.compareTo(b.sequence));
-      for (final receipt in pending) {
-        receipt.replay();
+      for (final replay in legacy.followedBy(pending.map((receipt) => receipt.replay))) {
+        if (replay()) break;
       }
       journal.execute('COMMIT');
     });
@@ -1099,7 +1104,7 @@ class CompanionMemoryStore {
     if (!_replayingTranscript && (_originalRecoveryFailure != null || _hasNewTranscriptOriginal())) {
       _pollingRecoveryJournal = true;
       try {
-        _retryDeferredScreenUsage(recoverOriginals: true);
+        _retryDeferredScreenUsage(recoverOriginals: true, throughId: role == 'assistant' ? id : null);
       } finally {
         _pollingRecoveryJournal = false;
       }

@@ -67,7 +67,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
 
   void retryDeferredScreenUsage() => _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null);
 
-  void _retryDeferredScreenUsage({required bool recoverOriginals}) {
+  void _retryDeferredScreenUsage({required bool recoverOriginals, String? throughId}) {
+    final deferLockedCleanup = recoverOriginals && _originalRecoveryFailure == null && _pollingRecoveryJournal;
     SqliteException? usageFailure;
     _withScreenUsageJournal(create: false, onFailure: (error) => usageFailure = error, (journal) {
       final archiveId = archive['id']! as String;
@@ -75,7 +76,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       final disputed = <String>{};
       for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
         if (tables.contains(table)) {
-          _replayScreenUsage(journal, table, archiveId, disputed, hasUnsentProofs: tables.contains('unsent_receipts'));
+          _replayScreenUsage(journal, table, archiveId, disputed, hasUnsentProofs: tables.contains('unsent_receipts'),
+              deferLockedCleanup: deferLockedCleanup);
         }
       }
     });
@@ -85,12 +87,14 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       if (usageFailure != null) {
         _originalRecoveryFailure = usageFailure;
       } else {
-        _recoverDeferredOriginals();
+        _recoverDeferredOriginals(throughId: throughId, deferLockedCleanup: deferLockedCleanup);
       }
     }
   }
 
-  void _replayScreenUsage(Database journal, String table, String archiveId, Set<String> disputed, {required bool hasUnsentProofs}) {
+  void _replayScreenUsage(Database journal, String table, String archiveId, Set<String> disputed, {
+    required bool hasUnsentProofs, required bool deferLockedCleanup,
+  }) {
     for (final saved in journal.select('SELECT * FROM $table WHERE archive_id=?', [archiveId])) {
       final binding = [
         saved['archive_id'],
@@ -167,11 +171,23 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       });
       if (retain) continue;
       // A crash between these two commits can only replay the same receipt.
-      journal.execute('DELETE FROM $table WHERE archive_id=? AND request_id=? AND raw_usage=?', [
+      _deleteReplayedReceipt(journal, deferLockedCleanup, 'DELETE FROM $table WHERE archive_id=? AND request_id=? AND raw_usage=?', [
         archiveId,
         saved['request_id'],
         saved['raw_usage'],
       ]);
+    }
+  }
+
+  // A visible receipt has already been applied or superseded in the archive.
+  // A concurrent writer may delay deleting that copy without undoing the
+  // primary result. Cold opens and retries after a known failure remain strict.
+  void _deleteReplayedReceipt(Database journal, bool deferLockedCleanup, String sql, List<Object?> bindings) {
+    try {
+      journal.execute(sql, bindings);
+    } on SqliteException catch (error) {
+      if (!deferLockedCleanup ||
+          (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) rethrow;
     }
   }
 

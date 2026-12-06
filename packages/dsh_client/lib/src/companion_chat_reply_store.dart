@@ -33,7 +33,7 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
     });
   }
 
-  void _replayCompletedChatReply(Database journal, MemoryRow current, Row row) {
+  void _replayCompletedChatReply(Database journal, MemoryRow current, Row row, bool deferLockedCleanup) {
     final binding = [row['archive_id'], row['request_id'], row['source_id'], row['source_rev'],
       row['control_revision'], row['words'], row['said_at'], row['offset_minutes']];
     if (binding case [String _, final String request, final String source, int _, final int revision,
@@ -58,7 +58,7 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
           }
         }
       }
-      journal.execute('DELETE FROM completed_chat_replies WHERE archive_id=? AND request_id=? AND checksum=?',
+      _deleteReplayedReceipt(journal, deferLockedCleanup, 'DELETE FROM completed_chat_replies WHERE archive_id=? AND request_id=? AND checksum=?',
         [current['id'], request, row['checksum']]);
     }
   }
