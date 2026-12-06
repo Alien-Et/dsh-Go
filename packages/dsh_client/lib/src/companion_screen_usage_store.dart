@@ -68,7 +68,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   void retryDeferredScreenUsage() => _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null);
 
   void _retryDeferredScreenUsage({required bool recoverOriginals, String? throughId}) {
-    final deferLockedCleanup = recoverOriginals && _originalRecoveryFailure == null && _pollingRecoveryJournal;
+    final deferLockedCleanup = recoverOriginals && _pollingRecoveryJournal;
     SqliteException? usageFailure;
     _withScreenUsageJournal(create: false, onFailure: (error) => usageFailure = error, (journal) {
       final archiveId = archive['id']! as String;
@@ -181,7 +181,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
 
   // A visible receipt has already been applied or superseded in the archive.
   // A concurrent writer may delay deleting that copy without undoing the
-  // primary result. Cold opens and retries after a known failure remain strict.
+  // primary result. Unreadable receipts and failed primary writes still block.
   void _deleteReplayedReceipt(Database journal, bool deferLockedCleanup, String sql, List<Object?> bindings) {
     try {
       journal.execute(sql, bindings);
