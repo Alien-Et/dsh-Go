@@ -328,6 +328,7 @@ class _CompanionAgentVisit {
   CompanionMoves moves;
   String? characterSourceKey;
   String? characterId;
+  Timer? characterRetry;
   _CompanionPresence? presence;
   int? affinitySettledDay;
   ({CompanionMemoryOwner owner, String role, ({int tier, Object? settledDay}) display})? _affinityDisplay;
@@ -521,7 +522,10 @@ class _CompanionAgentVisit {
     if (!active) return;
     character = next;
     moves = nextMoves;
-    if (characterSourceKey == sourceKey) return;
+    if (characterSourceKey == sourceKey) {
+      if (sourceKey != null && characterId == null) bindCharacter(retryOnLock: true);
+      return;
+    }
     memory?.invalidateRawErase(this);
     finishPresence();
     stop(discard: true);
@@ -530,8 +534,11 @@ class _CompanionAgentVisit {
     fullSession?.close();
     fullSession = null;
     ref.read(companionSessionsProvider.notifier).retirePending();
+    characterRetry?.cancel();
+    characterRetry = null;
     characterSourceKey = sourceKey;
-    bindCharacter();
+    characterId = null;
+    bindCharacter(retryOnLock: true);
     notices?.invalidate();
     retrySource = null;
     phoneAttempt = null;
@@ -560,17 +567,40 @@ class _CompanionAgentVisit {
     observe(ui.initiativeView);
   }
 
-  void bindCharacter() {
+  void bindCharacter({bool retryOnLock = false}) {
     final owner = memory;
     final key = characterSourceKey;
-    characterId = owner == null || key == null
-        ? null
-        : owner.store.ensureCompanionCharacter(sourceKey: key)['id']! as String;
+    if (owner == null || key == null) return;
+    try {
+      characterId = owner.store.ensureCompanionCharacter(sourceKey: key)['id']! as String;
+    } on SqliteException catch (error) {
+      if (!retryOnLock || (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
+        rethrow;
+      }
+      characterRetry ??= Timer(const Duration(seconds: 1), () {
+        characterRetry = null;
+        if (!active || characterSourceKey != key || characterId != null) return;
+        bindCharacter(retryOnLock: true);
+        if (characterId != null) {
+          changed();
+          observe(ui.initiativeView);
+        }
+      });
+    }
   }
 
   Future<CompanionMemoryOwner> openMemory() {
     final current = opening;
-    if (current != null) return current;
+    if (current != null) {
+      // A newly selected character must own the next source, even if its first write was busy.
+      if (memory != null && characterSourceKey != null && characterId == null) {
+        return current.then((owner) {
+          if (active && characterId == null) bindCharacter();
+          return owner;
+        });
+      }
+      return current;
+    }
     late final Future<CompanionMemoryOwner> next;
     next = readMemory().catchError((Object error) {
       // This slot belongs only to this visit, and only this opening clears it.
@@ -1964,6 +1994,7 @@ class _CompanionAgentVisit {
     notices?.close();
     notices = null;
     closed = true;
+    characterRetry?.cancel();
     stop(discard: true);
     fullSession?.close();
     fullSession = null;
