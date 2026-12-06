@@ -8373,7 +8373,9 @@ void main() {
       int? errorCode;
       database.trace = SqliteTraceCallback((event) {
         if (offered || event is! SqliteTraceStatement ||
-            !(event.sql ?? '').trimLeft().startsWith('SELECT 1 FROM memory_affinity WHERE')) return 0;
+            !(event.sql ?? '').trimLeft().startsWith('SELECT 1 FROM memory_affinity WHERE')) {
+          return 0;
+        }
         offered = true;
         writer.execute('BEGIN IMMEDIATE');
         try {
