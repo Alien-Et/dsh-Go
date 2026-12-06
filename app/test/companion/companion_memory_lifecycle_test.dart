@@ -12,6 +12,7 @@ import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_app/companion/companion_memory_worker.dart';
 import 'package:dsh_client/companion.dart';
 import 'package:dsh_client/dsh_client.dart' show DshClient;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -720,6 +721,44 @@ void main() {
     expect(store.cards(), isEmpty);
     owner.dispose();
     await store.closed.future;
+  });
+
+  test('a rejected queued chat write is reported and later writes finish in the same flush', () async {
+    final directory = Directory.systemTemp.createTempSync('chat-fifo-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final db = sqlite3.open(path), blocker = sqlite3.open(path);
+    final store = _ClosingStore(db), owner = _owner(store);
+    addTearDown(() async {
+      blocker.close();
+      owner.dispose();
+      await store.closed.future;
+    });
+    db.execute('PRAGMA busy_timeout=0');
+    db.execute('CREATE TABLE chat_log(value TEXT UNIQUE)');
+    blocker.execute('BEGIN IMMEDIATE');
+
+    final reports = <String>[];
+    final printBefore = debugPrint;
+    debugPrint = (message, {wrapWidth}) {
+      if (message != null) reports.add(message);
+    };
+    addTearDown(() => debugPrint = printBefore);
+    for (final value in ['private-first', 'private-first', 'private-last']) {
+      owner.finishChatWrite(() => db.execute('INSERT INTO chat_log VALUES(?)', [value]));
+    }
+    expect(db.select('SELECT value FROM chat_log'), isEmpty);
+    expect(reports, isEmpty);
+    blocker.execute('COMMIT');
+
+    owner.flushChatWrites();
+    expect(db.select('SELECT value FROM chat_log ORDER BY rowid').map((row) => row['value']),
+      ['private-first', 'private-last']);
+    expect(reports, hasLength(1));
+    expect(reports.single, contains('SqliteException'));
+    expect(reports.single, isNot(contains('private')));
+    owner.flushChatWrites();
+    expect(reports, hasLength(1));
   });
 
   test('ordinary light chat drains its real SSE finally receipt before owner disposal closes SQLite', () async {
