@@ -108,7 +108,6 @@ class _ReadCountingStore extends CompanionMemoryStore {
   _ReadCountingStore(super.database, {required super.nowMilliseconds});
 
   var cardReads = 0, messageReads = 0;
-
   @override
   List<MemoryRow> cards({bool includeInactive = false}) {
     cardReads++;
@@ -123,7 +122,8 @@ class _ReadCountingStore extends CompanionMemoryStore {
 }
 
 class _Phone {
-  _Phone([Database? database]) : db = database ?? sqlite3.openInMemory() {
+  _Phone([Database? database, int? initialTime]) : db = database ?? sqlite3.openInMemory() {
+    if (initialTime != null) now = initialTime;
     store = _ReadCountingStore(db, nowMilliseconds: () => now);
     memory = CompanionMemoryOwner(
       store,
@@ -1434,6 +1434,10 @@ void main() {
         phone.db.execute('PRAGMA max_page_count=${pages + 12}');
         var requests = 0;
         final results = <Map>[];
+        http.Response merge(Map<String, Object?> input) {
+          final rows = (input['cards'] as List).cast<Map>().where((c) => c['text'] != entry).toList();
+          return _tool('merge', jsonEncode({'card': rows.first['id'], 'from': [rows.last['id']]}), id: 'merge-$requests');
+        }
         http.Response answer(http.Request request) {
           requests++;
           final input = _input(request);
@@ -1441,23 +1445,25 @@ void main() {
           if (messages.length > 1) {
             final result = ((messages.last as Map)['content'] as List).last as Map;
             results.add(jsonDecode(result['content'] as String) as Map);
-            if (operation == 'diary then merge' && messages.length == 3) return _merge({...input, 'cards': (input['cards'] as List).where((c) => (c as Map)['text'] != entry).toList()});
+            if (operation == 'diary then merge' && messages.length == 3) return merge(input);
             return _reply('整理结束。');
           }
-          if (operation == 'merge') return _merge({...input, 'cards': (input['cards'] as List).where((c) => (c as Map)['text'] != entry).toList()});
+          if (operation == 'merge') return merge(input);
           return _tool('diary', jsonEncode({
             'text': entry, 'sources': [for (final row in input['sources'] as List) (row as Map)['id']],
-          }), id: 'write-diary');
+          }), id: 'diary-$requests');
         }
         final first = await phone.withHttp((request) async => answer(request)).consolidate(offsetMinutes: 480);
         final prior = phone.store.cards().where((c) => c['text'] == entry).toList();
         final bills = phone.store.requests().map((r) => r['id']).toSet();
+        expect(() => phone.db.execute('INSERT INTO space_pressure VALUES(zeroblob(4194304))'),
+            throwsA(isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_FULL)));
         expect(results.last['ok'], false);
         expect(phone.store.requests().every((r) => r['terminal'] == 'complete'), isTrue);
         expect(prior, hasLength(operation == 'diary then merge' ? 1 : 0));
         await phone.worker!.stop();
         phone.dispose();
-        final reopened = _Phone(sqlite3.open(path))..now = at + day + 1;
+        final reopened = _Phone(sqlite3.open(path), at + day + 1);
         if (correct) {
           reopened.store.editMessage(id: 's1', expectedSourceRev: 1, text: '我更新了这个说法。');
         }
@@ -1476,6 +1482,8 @@ void main() {
         }
         expect(reopened.store.requests().map((r) => r['id']).toSet(), containsAll(bills));
         final count = requests;
+        await retry.consolidate(offsetMinutes: 480);
+        reopened.now += day + 1;
         await retry.consolidate(offsetMinutes: 480);
         expect(requests, count);
         expect(first, CompanionMemoryWork.waiting);
