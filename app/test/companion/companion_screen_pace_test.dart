@@ -430,6 +430,13 @@ void main() {
       '页面右上角的保存按钮还是灰色，留言说还没看到图片。', '页面右上角的保存按钮还是灰色，留言说还没有看到图片。', true),
     ('the label is not attributed to a control',
       '标题下面这行评论写着“尚未连接”。', '标题下面这行评论写着“未连接”。', true),
+    ('an example reported by another person',
+      '小李举例说，标题下面这个小按钮写着“未连接”。', '小李举例说，标题下面这个小按钮写着“已连接”。', true),
+    ('a conditional example separated by a comma',
+      '假设一种情形，标题下面这个小按钮写着“未连接”。', '假设一种情形，标题下面这个小按钮写着“已连接”。', true),
+    ('a position inside the control name contains punctuation',
+      '页面最上方、进度条下面的保存按钮写着「未保存」，这旁边还有一枚灰色的圆圈。',
+      '页面最上方、进度条下面的保存按钮写着「已保存」，这旁边还有一枚灰色的圆圈。', false),
     ('two labels change in opposite directions',
       '左边的状态标签显示“未连接”，右边的状态标签显示“已连接”。',
       '左边的状态标签显示“已连接”，右边的状态标签显示“未连接”。', false),
@@ -443,19 +450,21 @@ void main() {
     });
   }
 
-  test('screen control changes are compared with the last matching state', () {
-    const initial = '标题下面这个小按钮写着“未连接”。';
-    const changed = '标题下面这个小按钮写着“已连接”。';
-    final history = [for (final line in [initial, changed]) (text: line, at: 0)];
-    final pace = CompanionScreenPace();
-    for (final line in history) {
-      pace.shown(line.at, reading(quip: line.text), quip: true);
-    }
-    expect(companionScreenLineRepeats(initial, history), isFalse);
-    expect(pace.quipIsNew(initial, now: 1000), isTrue);
-    expect(companionScreenLineRepeats(changed, history), isTrue);
-    expect(pace.quipIsNew(changed, now: 1000), isFalse);
-  });
+  for (final subject in ['标题下面这个小按钮', '按钮']) {
+    test('screen control changes use the last matching state of $subject', () {
+      final initial = '${subject}写着“未连接”。';
+      final changed = '${subject}写着“已连接”。';
+      final history = [for (final line in [initial, changed]) (text: line, at: 0)];
+      final pace = CompanionScreenPace();
+      for (final line in history) {
+        pace.shown(line.at, reading(quip: line.text), quip: true);
+      }
+      expect(companionScreenLineRepeats(initial, history), isFalse);
+      expect(pace.quipIsNew(initial, now: 1000), isTrue);
+      expect(companionScreenLineRepeats(changed, history), isTrue);
+      expect(pace.quipIsNew(changed, now: 1000), isFalse);
+    });
+  }
 
   test('generic prefixes do not turn scores or ratios into clock times', () {
     for (final (earlier, line) in [
