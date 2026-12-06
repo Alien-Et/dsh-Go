@@ -447,6 +447,8 @@ class CompanionMemoryStore {
           CREATE INDEX IF NOT EXISTS memory_agent_applied_invitation ON memory_agent_calls(target_id)
             WHERE tool_name='ask_later' AND state='applied';
         ''');
+        _db.execute("CREATE INDEX IF NOT EXISTS memory_agent_full_organize ON memory_agent_calls(turn_id) "
+            "WHERE code='storage_full'");
         // Retire old turns while keeping unfinished sources pending. Original
         // request receipts and committed cards survive the next extraction.
         _retireAgentMaintenanceOnOpen();

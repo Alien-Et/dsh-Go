@@ -594,13 +594,31 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
   }) {
     _PendingRawErase? candidate;
     String? runtimeState;
-    final result = _transaction(() {
+    var organizing = false;
+    CompanionAgentMemoryResult apply() {
       final turn = _agentTurn(turnId);
+      organizing = turn['origin_kind'] == 'organize';
       if (toolName == 'forget' && input['deleteChat'] == true) {
         runtimeState = turn['origin_kind'] == 'chat' ? 'unavailable' : 'maintenance';
       }
       final (call, repeated) = _agentCall(turn, callId, toolName, input);
-      if (repeated) {
+      final revisiting = turn['origin_kind'] == 'organize' && turn['closed'] == 0 && hasFullOrganizeWrite(turnId) &&
+          turn['control_revision'] == archive['control_revision'] && _agentParentCurrent(_agentClaim(turn['claim_id'] as String));
+      if (revisiting && !repeated && !const {'recall', 'related'}.contains(toolName)) {
+        final applied = _db.select('''
+          SELECT c.* FROM memory_agent_calls c WHERE c.turn_id=? AND c.tool_name=? AND c.input_sha256=?
+            AND c.state='applied' AND c.after_control_revision=? AND NOT EXISTS(SELECT 1 FROM memory_agent_calls later,
+              json_each(later.changed_cards) x,json_each(c.changed_cards) prior WHERE later.turn_id=c.turn_id
+              AND later.item_no>c.item_no AND later.state='applied' AND x.value=prior.value)
+          ORDER BY c.item_no DESC LIMIT 1
+        ''', [turnId, toolName, call['input_sha256'], turn['control_revision']]);
+        if (applied.isNotEmpty) {
+          _db.execute("DELETE FROM memory_agent_calls WHERE turn_id=? AND call_id=? AND state='pending'", [turnId, callId]);
+          _finishFullOrganizeWrite(turnId, toolName, call['input_sha256'] as String);
+          return _agentResult(applied.single, replayed: true);
+        }
+      }
+      if (repeated && call['code'] != 'storage_full') {
         MemorySelection? selection;
         MemoryRow? control;
         List<MemoryRow>? related;
@@ -732,6 +750,9 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
           targetId: effect.target,
           code: forgotten ? 'forgotten' : null,
         );
+        if (revisiting) {
+          _finishFullOrganizeWrite(turnId, toolName, call['input_sha256'] as String);
+        }
       } on _AgentMemoryRejected catch (error) {
         _finishAgentCall(turnId, callId, state: 'ignored', before: before, after: before, code: error.code);
       }
@@ -757,7 +778,16 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         recalledControl: recalledControl,
         relatedCards: relatedCards,
       );
-    });
+    }
+    final CompanionAgentMemoryResult result;
+    try {
+      result = _transaction(apply);
+    } on SqliteException catch (error) {
+      if (organizing && error.resultCode == SqlError.SQLITE_FULL && toolName != 'recall' && toolName != 'related') {
+        _recordFullOrganizeWrite(turnId, callId, toolName, input);
+      }
+      rethrow;
+    }
     // A read-only rejection or rollback never replaces another valid pending.
     // Only a committed ordinary forget or fresh retry publishes a new confirmation.
     if (candidate != null) _pendingRawErase = candidate;

@@ -154,6 +154,10 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     return _transaction(() {
       final at = _checkedNow();
       final meta = archive;
+      if (kind == 'organize') {
+        final retry = _resumeFullOrganize(meta, at);
+        if (retry != null) return retry;
+      }
       final String id;
       final String? localDay;
       final String? zoneId;
@@ -817,6 +821,51 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     return failed;
   }
 
+  /// A rolled-back tool has no normal receipt. Keep its original identity and
+  /// input digest, without copying source or diary text into another queue.
+  void _recordFullOrganizeWrite(String turnId, String callId, String tool, MemoryRow input) => _transaction(() {
+    final turn = _agentTurn(turnId);
+    _agentCheckCurrent(turn);
+    final (call, _) = _agentCall(turn, callId, tool, input);
+    if (call['state'] != 'pending' && call['code'] != 'storage_full') return;
+    final revision = archive['control_revision'] as int;
+    _finishAgentCall(turnId, callId, state: 'ignored', before: revision, after: revision, code: 'storage_full');
+  });
+
+  void _finishFullOrganizeWrite(String turnId, String tool, String digest) {
+    _db.execute("UPDATE memory_agent_calls SET code='storage_full_recovered' WHERE turn_id=? "
+        "AND tool_name=? AND input_sha256=? AND code='storage_full'", [turnId, tool, digest]);
+  }
+
+  bool hasFullOrganizeWrite(String turnId) => _db.select(
+    "SELECT 1 FROM memory_agent_calls WHERE turn_id=? AND code='storage_full' LIMIT 1", [turnId],
+  ).isNotEmpty;
+
+  // A new opportunity can revisit this original date and budget. An ordinary
+  // completed or uncertain run never becomes a new planner after reopening.
+  MemoryRow? _resumeFullOrganize(MemoryRow current, int at) {
+    final rows = _db.select('''
+      SELECT p.id AS claim_id,t.id AS turn_id FROM memory_agent_calls c
+      JOIN memory_agent_turns t ON t.id=c.turn_id
+      JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
+      WHERE p.kind='organize' AND p.state='interrupted' AND t.closed=1
+        AND p.archive_id=? AND p.control_revision=? AND t.control_revision=p.control_revision
+        AND c.code='storage_full'
+        AND NOT EXISTS(SELECT 1 FROM memory_agent_maintenance_requests a
+          JOIN memory_requests r ON r.id=a.request_id
+          LEFT JOIN memory_organize_clock o ON o.receipt='request:'||r.id
+            AND o.recorded_ms=COALESCE(r.sent_at_ms,r.uncertain_at_ms) AND o.recorded_ms>?
+          WHERE a.claim_id=p.id AND r.state!='released' AND
+            COALESCE(o.observed_ms,r.sent_at_ms,r.uncertain_at_ms,r.reserved_at_ms)>?)
+      ORDER BY p.created_at_ms,t.rowid LIMIT 1
+    ''', [current['id'], current['control_revision'], at, at - Duration.millisecondsPerDay]);
+    if (rows.isEmpty) return null;
+    final row = rows.single;
+    _db.execute("UPDATE memory_agent_maintenance_claims SET state='claimed' WHERE id=?", [row['claim_id']]);
+    _db.execute('UPDATE memory_agent_turns SET closed=0 WHERE id=?', [row['turn_id']]);
+    return _agentClaimView(_agentClaim(row['claim_id'] as String));
+  }
+
   void finishAgentMaintenance({
     required String turnId,
     required bool complete,
@@ -859,7 +908,8 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       }
       _advanceCursor();
     }
-    final examined = successful || _agentMaintenanceEffectPossible(turn);
+    final deferred = turn['origin_kind'] == 'organize' && hasFullOrganizeWrite(turnId);
+    final examined = !deferred && (successful || _agentMaintenanceEffectPossible(turn));
     if (turn['origin_kind'] == 'organize' && examined) {
       _markAgentOrganizeExamined(turn);
     }
@@ -979,7 +1029,8 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
 
   void _retireAgentMaintenanceOnOpen() {
     for (final turn in _db.select("SELECT * FROM memory_agent_turns WHERE origin_kind!='chat' AND closed=0")) {
-      if (turn['origin_kind'] == 'organize' && _agentMaintenanceEffectPossible(turn)) {
+      if (turn['origin_kind'] == 'organize' && !hasFullOrganizeWrite(turn['id'] as String) &&
+          _agentMaintenanceEffectPossible(turn)) {
         _markAgentOrganizeExamined(turn);
       }
     }
