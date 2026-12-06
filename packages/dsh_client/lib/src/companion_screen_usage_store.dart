@@ -89,8 +89,14 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     if (recoverOriginals) {
       // A completed reply can depend on the durable dispatch accounting above.
       // Leave the original untouched while that evidence is unreadable.
-      if (usageFailure != null) {
-        _originalRecoveryFailure = usageFailure;
+      if (usageFailure case final error?) {
+        if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
+          _originalRecoveryFailure = error;
+        } else {
+          _originalRecoveryFailure = null;
+          log('Companion could not replay usage before journaled originals (SQLite ${error.extendedResultCode})',
+              name: 'companion.memory');
+        }
       } else {
         _recoverDeferredOriginals(throughId: throughId, deferLockedCleanup: deferLockedCleanup);
       }
