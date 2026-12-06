@@ -3530,7 +3530,7 @@ void main() {
   }
 
   for (final retired in [false, true]) {
-    test('screen disable and equivalent edits preserve only explicit retirement (retired: $retired)', () {
+    test('equivalent screen edits preserve their retirement reason (history cutoff: $retired)', () {
       final role = character('local:screen-retirement');
       store.setScreenMemoryEnabled(true);
       final original = sayAs('screen:retired-caption', '屏幕上有 IPAD 阅读页。', role, role: 'assistant');
@@ -3575,8 +3575,9 @@ void main() {
       expect(edited['source_rev'], 3);
       expect(edited['first_seq'], original['first_seq']);
       expect(edited['said_at_utc'], original['said_at_utc']);
-      expect(store.messages().singleWhere((row) => row['id'] == original['id'])['extraction_state'],
-          retired ? 'skipped' : 'pending');
+      final revision = store.messages().singleWhere((row) => row['id'] == original['id']);
+      expect(revision['extraction_state'], 'skipped');
+      expect(revision['extraction_reason'], retired ? 'history_cutoff' : 'screen_memory_disabled');
       if (manualId != null) {
         store.deleteCard(id: manualId, expectedRowRev: actualCard(manualId)['row_rev']! as int);
         expect(store.cards(), isEmpty);
@@ -3587,24 +3588,18 @@ void main() {
         kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
       );
       expect(claim, isNotNull);
-      expect(claim!['source_revisions'], {if (!retired) original['id']: 3, waiting['id']: 1});
+      expect(claim!['source_revisions'], {waiting['id']: 1});
       final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String, characterId: role);
-      expect((extracting['sources'] as List<MemoryRow>).map((row) => row['id']), [
-        if (!retired) original['id'], waiting['id'],
-      ]);
+      expect((extracting['sources'] as List<MemoryRow>).map((row) => row['id']), [waiting['id']]);
       final turn = extracting['id']! as String;
-      if (!retired) {
-        final remembered = call(turn, 'remember-reenabled-screen', 'remember', {
-          'collection': 'our_story', 'kind': 'episode', 'text': secondEdit, 'source': original['id'],
-        });
-        expect(remembered.applied, isTrue, reason: remembered.code);
-        expect((actualCard(remembered.targetId!)['evidence'] as List).cast<MemoryRow>().single['source_rev'], 3);
-      }
+      expect(call(turn, 'remember-retired-screen', 'remember', {
+        'collection': 'our_story', 'kind': 'episode', 'text': secondEdit, 'source': original['id'],
+      }).applied, isFalse);
       final remembered = call(turn, 'remember-waiting', 'remember', {'text': waiting['text'], 'source': waiting['id']});
       expect(remembered.applied, isTrue, reason: remembered.code);
       store.finishAgentMaintenance(turnId: turn, complete: true);
-      expect(store.cards().map((row) => row['text']), unorderedEquals([if (!retired) secondEdit, waiting['text']]));
-      expect(store.messages().singleWhere((row) => row['id'] == original['id'])['extraction_state'], retired ? 'skipped' : 'done');
+      expect(store.cards().map((row) => row['text']), [waiting['text']]);
+      expect(store.messages().singleWhere((row) => row['id'] == original['id'])['extraction_state'], 'skipped');
       expect(store.messages().singleWhere((row) => row['id'] == waiting['id'])['extraction_state'], 'done');
       expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
       if (retired) {
@@ -3614,8 +3609,8 @@ void main() {
   }
 
   for (final kind in ['extract', 'organize']) {
-    for (final retired in [false, true]) {
-      test('$kind context ${retired ? 'excludes retired' : 'retains live'} screen revisions after off/on edits', () {
+    for (final (cutoff, newFact) in [(false, false), (false, true), (true, false)]) {
+      test('$kind context after off/on edits (history cutoff: $cutoff, new fact: $newFact)', () {
         now = DateTime.utc(2026, 12, 1, 15, 30).millisecondsSinceEpoch;
         final role = character('local:cutoff-context');
         final screen = sayAs('screen:host:before', '屏幕上有 IPAD 阅读页。', role, role: 'assistant');
@@ -3627,7 +3622,7 @@ void main() {
           kind: 'extract', claimId: initial!['id']! as String, characterId: role,
         );
         final turnId = creating['id']! as String;
-        if (retired) {
+        if (cutoff) {
           final saved = call(turnId, 'remember-screen', 'remember', {
             'source': screen['id'], 'text': screen['text'], 'collection': 'our_story', 'kind': 'episode',
           });
@@ -3640,13 +3635,13 @@ void main() {
           expect(actualCard(saved.targetId!)['evidence'], isEmpty);
           expect(store.messages().single['extraction_reason'], 'history_cutoff');
         }
-        store.finishAgentMaintenance(turnId: turnId, complete: !retired);
+        store.finishAgentMaintenance(turnId: turnId, complete: !cutoff);
 
         store.setScreenMemoryEnabled(false);
         const firstEdit = '屏幕上有 ipad 阅读页。';
-        const secondEdit = '屏幕上有  ipad 阅读页。';
+        final secondEdit = newFact ? '屏幕上有一幅灯塔地图。' : '屏幕上有  ipad 阅读页。';
         expect(normalizeMemoryText(firstEdit), normalizeMemoryText(screen['text']! as String));
-        expect(normalizeMemoryText(secondEdit), normalizeMemoryText(firstEdit));
+        expect(normalizeMemoryText(secondEdit) == normalizeMemoryText(firstEdit), !newFact);
         store.editMessage(id: screen['id']! as String, expectedSourceRev: 1, text: firstEdit);
         store.setScreenMemoryEnabled(true);
         final edited = store.editMessage(id: screen['id']! as String, expectedSourceRev: 2, text: secondEdit);
@@ -3654,9 +3649,10 @@ void main() {
         expect(edited['first_seq'], screen['first_seq']);
         expect(edited['said_at_utc'], screen['said_at_utc']);
         expect(store.archive['history_after_seq']! as int, lessThan(screen['first_seq']! as int));
-        expect(store.messages().single['extraction_state'], retired ? 'skipped' : 'pending');
-        expect(store.messages().single['extraction_reason'], retired ? 'history_cutoff' : isNull);
-        if (!retired) {
+        expect(store.messages().single['extraction_state'], newFact ? 'pending' : 'skipped');
+        final reason = cutoff ? 'history_cutoff' : newFact ? null : 'screen_memory_disabled';
+        expect(store.messages().single['extraction_reason'], reason);
+        if (newFact) {
           // Finish the live revision so extraction must add it as optional
           // reply context, rather than merely include it as pending input.
           final pending = store.nextAgentMaintenance(
@@ -3677,22 +3673,22 @@ void main() {
         );
         expect(claim, isNotNull);
         if (kind == 'extract') {
-          expect(claim!['source_revisions'], {if (!retired) screen['id']: 3, user['id']: 1});
+          expect(claim!['source_revisions'], {if (newFact) screen['id']: 3, user['id']: 1});
         }
         for (final scope in <String?>[if (kind == 'organize') null, role]) {
           final current = store.beginAgentMaintenance(
             kind: kind, claimId: claim!['id']! as String, characterId: scope,
           );
           final sources = current['sources'] as List<MemoryRow>;
-          expect(sources.map((row) => row['id']), [if (!retired) screen['id'], user['id']]);
+          expect(sources.map((row) => row['id']), [if (newFact) screen['id'], user['id']]);
           expect(sources.singleWhere((row) => row['id'] == user['id'])['text'], user['text']);
-          if (!retired) {
+          if (newFact) {
             expect(sources.first['source_rev'], 3);
             expect(sources.first['text'], secondEdit);
           }
           store.finishAgentMaintenance(turnId: current['id']! as String, complete: true);
         }
-        expect(store.messages().first['extraction_reason'], retired ? 'history_cutoff' : isNull);
+        expect(store.messages().first['extraction_reason'], reason);
       });
     }
   }
