@@ -116,7 +116,10 @@ class CompanionMemoryOwner extends ChangeNotifier {
   int? _rawEraseTimerDeadline;
   int? _rawEraseTimerControlRevision;
 
-  final _shownScreenLines = <({void Function() save, String? phoneId})>[];
+  final _shownScreenLines = <({void Function() save, String? phoneId, CompanionShownScreenLine? original})>[];
+  // Only the contiguous prefix is durable. Followers cannot pass a receipt
+  // whose auxiliary database was briefly busy too.
+  int _durableShownLines = 0;
 
   final _presentingPhoneScreenIds = <String>{};
 
@@ -405,10 +408,14 @@ class CompanionMemoryOwner extends ChangeNotifier {
   }
 
   /// A completed chat still owns its local writes after the window leaves.
-  void finishChatWrite(void Function() write) {
+  void finishChatWrite(void Function() write, {void Function()? onQueued}) {
     final writer = _pendingChatOwners[_chatArchive] ?? this;
     writer._chatWrites.add(write);
     writer._attemptChatWrites();
+    // An earlier busy write can prevent this reply from reaching its own callback.
+    if (onQueued != null && writer._chatWrites.contains(write)) {
+      onQueued();
+    }
     final retry = writer._chatWriteRetry;
     if (!identical(writer, this) && retry != null) retainReceipt(retry);
   }
@@ -436,8 +443,14 @@ class CompanionMemoryOwner extends ChangeNotifier {
         try {
           write();
         } on SqliteException catch (error) {
-          if (_chatWriteBusy(error)) _chatWrites.insert(0, write);
-          rethrow;
+          if (_chatWriteBusy(error)) {
+            _chatWrites.insert(0, write);
+            rethrow;
+          }
+          // SQLite exception messages can include the user's words in bound parameters.
+          debugPrint('Companion could not finish a queued chat write (SqliteException ${error.extendedResultCode}).');
+        } on DshRemoteException {
+          debugPrint('Companion could not finish a queued chat write (DshRemoteException).');
         }
       }
     } finally {
@@ -512,6 +525,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   }
 
   Future<void> _readHostChatUsage(DshClient client, String hostKey) async {
+    if (store.retryDeferredHostChatUsage()) changed();
     final now = _now();
     final deliveries = store.pendingHostChatDeliveries(hostKey);
     final pending =
@@ -538,7 +552,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
           requestId: delivery['request_id']! as String,
         );
         if (snapshot == null) continue;
-        if (store.importHostChatUsage(deliveryId: id, snapshot: snapshot.toJson())) changed();
+        await _saveObservedHostChatUsage(delivery, snapshot.toJson());
         _usageAttempts[id] = (host: hostKey, at: attempted, delay: snapshot.state == 'unknown' ? 5 * 60000 : 15000);
       } on Object {
         // A failed read proves neither a free request nor a new bridge identity.
@@ -553,6 +567,19 @@ class CompanionMemoryOwner extends ChangeNotifier {
       _usageAttempts.removeWhere((id, attempt) => attempt.host == hostKey && !active.contains(id));
     } on SqliteException {
       // The next refresh can prune after a concurrent writer releases SQLite.
+    }
+  }
+
+  Future<void> _saveObservedHostChatUsage(MemoryRow delivery, Map<String, Object?> snapshot) async {
+    final observedAt = _now();
+    while (true) {
+      final saved = store.retainObservedHostChatUsage(delivery, snapshot, observedAt);
+      if (saved != null) {
+        if (saved) changed();
+        return;
+      }
+      // Both files were unavailable. The outstanding GET's owner retains this exact response through disposal.
+      await Future<void>.delayed(const Duration(seconds: 1));
     }
   }
 
@@ -804,7 +831,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   }
 
   /// Once shown, the phone copy belongs to this archive even after the room closes.
-  Future<void> saveShownScreenLine(void Function() save, {String? phoneId}) async {
+  Future<void> saveShownScreenLine(void Function() save, {String? phoneId, CompanionShownScreenLine? original}) async {
     if (_shownScreenLines.isEmpty) {
       try {
         save();
@@ -815,9 +842,18 @@ class CompanionMemoryOwner extends ChangeNotifier {
       _shownLinesDrained = Completer<void>();
       retainReceipt(_shownLinesDrained!.future);
     }
-    _shownScreenLines.add((save: save, phoneId: phoneId));
+    _shownScreenLines.add((save: save, phoneId: phoneId, original: original));
+    _journalShownScreenLines();
     await Future<void>.delayed(Duration.zero);
     flushShownScreenLines();
+  }
+
+  void _journalShownScreenLines() {
+    while (_durableShownLines < _shownScreenLines.length) {
+      final line = _shownScreenLines[_durableShownLines].original;
+      if (line != null && !store.deferShownScreenOriginal(line)) return;
+      _durableShownLines++;
+    }
   }
 
   void flushShownScreenLines({bool beforeUserMessage = false}) {
@@ -825,16 +861,23 @@ class CompanionMemoryOwner extends ChangeNotifier {
     _savingShownLines = true;
     try {
       while (_shownScreenLines.isNotEmpty) {
+        final queued = _shownScreenLines.first;
+        var settled = true;
         try {
-          _shownScreenLines.first.save();
+          queued.save();
         } on Object catch (error) {
           if (error is SqliteException &&
               (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)) {
             rethrow;
           }
+          settled = error is DshRemoteException;
           // Only a lock is worth waiting for. A line the archive rejects must
           // not hold back the lines after it or the next user message.
           debugPrint('Companion could not finish saving its shown line (${error.runtimeType})');
+        }
+        if (_durableShownLines > 0) {
+          _durableShownLines--;
+          if (settled && queued.original != null) store.discardShownScreenReceipt(queued.original!);
         }
         _shownScreenLines.removeAt(0);
       }
@@ -848,6 +891,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
       _shownLineRetry ??= Timer(Duration(seconds: _shownRetrySeconds), () {
         _shownLineRetry = null;
         _shownRetrySeconds = (_shownRetrySeconds * 2).clamp(1, 60);
+        _journalShownScreenLines();
         flushShownScreenLines();
       });
       if (beforeUserMessage) rethrow;
@@ -888,6 +932,11 @@ class CompanionMemoryOwner extends ChangeNotifier {
       if (_worker != null) _worker!.stop(),
     ];
     void closeStore() {
+      // A draining request can enqueue another write after dispose captured pending.
+      if (_receipts.isNotEmpty) {
+        unawaited(Future.wait([for (final task in _receipts) task.catchError((Object _) {})]).then((_) => closeStore()));
+        return;
+      }
       try {
         retryFinalPresence();
         retryScreenReceipts(closing: true);
