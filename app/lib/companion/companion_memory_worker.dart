@@ -628,7 +628,8 @@ class CompanionMemoryWorker {
       );
       if (!current()) return CompanionMemoryWork.stale;
       complete = message?.stopReason == 'end_turn';
-      if (complete && adapter.storageFullWrites.isNotEmpty && !store.extractionAlreadyChangedMemory(turnId)) {
+      if (complete && kind == 'organize' && store.hasFullOrganizeWrite(turnId)) return CompanionMemoryWork.waiting;
+      if (complete && kind == 'extract' && adapter.storageFullWrites.isNotEmpty && !store.extractionAlreadyChangedMemory(turnId)) {
         return CompanionMemoryWork.waiting;
       }
       return complete ? CompanionMemoryWork.committed : CompanionMemoryWork.invalid;
