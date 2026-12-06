@@ -3655,11 +3655,24 @@ class CompanionMemoryStore {
           // the older day can have an earlier wall-clock time after a rollback.
           for (final held in sameKind) {
             if (held['batch_id'] == null || held['terminal'] == null) continue;
+            // Older writers left no resume marker. A shared turn stops on an
+            // initial rejection, so a later physical call on that turn proves a retry.
             _db.execute('''INSERT OR REPLACE INTO memory_organize_quota_wait(claim_id,request_id)
-              SELECT waiting.id,? FROM memory_agent_maintenance_claims waiting
-              JOIN memory_agent_maintenance_claims older ON older.id=? AND older.archive_id=waiting.archive_id
-              JOIN memory_organize_resumed_claims resumed ON resumed.claim_id=older.id
-              WHERE waiting.id=? AND older.local_day<waiting.local_day''', [held['id'], held['batch_id'], maintenanceClaimId]);
+              SELECT waiting.id,?1 FROM memory_agent_maintenance_claims waiting
+              JOIN memory_agent_maintenance_claims older ON older.id=?2 AND older.archive_id=waiting.archive_id
+              WHERE waiting.id=?3 AND older.local_day<waiting.local_day
+                AND (EXISTS(SELECT 1 FROM memory_organize_resumed_claims WHERE claim_id=older.id)
+                  OR (NOT EXISTS(SELECT 1 FROM memory_organize_quota_wait WHERE claim_id=older.id)
+                    AND EXISTS(SELECT 1 FROM memory_agent_maintenance_requests paid
+                      JOIN memory_agent_turns t ON t.id=paid.turn_id AND t.character_id IS NULL
+                      JOIN memory_agent_maintenance_requests prior ON prior.turn_id=t.id
+                      JOIN memory_requests r ON r.id=prior.request_id
+                      WHERE paid.request_id=?1 AND paid.claim_id=older.id
+                        AND r.rowid<(SELECT rowid FROM memory_requests WHERE id=?1)
+                        AND r.terminal IN ('http_error','provider_error','dispatch_unknown')
+                        AND CASE WHEN json_valid(r.raw_usage)
+                          THEN (${CompanionMemoryMaintenanceStore._initialOrganizeRejection}) END)))''',
+                [held['id'], held['batch_id'], maintenanceClaimId]);
           }
         }
         return null;
