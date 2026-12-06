@@ -343,6 +343,35 @@ void main() {
       }
     }
 
+    for (final tool in ['cancel', 'quiet']) {
+      for (final scenario in ['replaced', 'recovered', 'unrelated']) {
+        test('settlement checks the effect of a full $tool call ($scenario)', () {
+          final card = seed('周五去博物馆。')['id'] as String;
+          final other = seed('明天一起看展。')['id'] as String;
+          say('plan', '先取消这次预约，之后还可以再约。');
+          final turn = extract();
+          store.grantAgentCards(turnId: turn, cardRevisions: {card: 1, other: 1});
+          final input = {'card': card, if (tool == 'quiet') 'mode': 'less'};
+          expect(call(turn, 'original', tool, input).applied, isTrue);
+          expect(call(turn, 'replace', tool == 'quiet' ? 'quiet' : 'postpone', {
+            'card': scenario == 'unrelated' ? other : card,
+            if (tool == 'quiet') 'mode': 'normal',
+          }).applied, isTrue);
+          withFullCardWrite('UPDATE', () => call(turn, 'full', tool, input));
+          if (scenario == 'recovered') expect(call(turn, 'retry', tool, input).applied, isTrue);
+          final settled = store.finishAgentMaintenance(
+            turnId: turn, complete: true, storageFullWrites: [(tool: tool, input: input)],
+          );
+          reopen();
+          final applied = scenario != 'replaced';
+          expect(actualCard(card)[tool == 'quiet' ? 'topic_mode' : 'plan_state'],
+              tool == 'quiet' ? (applied ? 'less' : 'normal') : (applied ? 'cancelled' : 'postponed'));
+          expect(store.messages().single['extraction_state'], applied ? 'done' : 'pending');
+          expect(settled, applied);
+        });
+      }
+    }
+
     for (final tool in ['revise', 'remember']) {
       for (final overlap in [true, false]) {
         test('a repeated $tool respects later card edits (overlap: $overlap)', () {
