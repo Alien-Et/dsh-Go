@@ -2010,9 +2010,9 @@ class CompanionMemoryStore {
     final body = normalizeMemoryText(word.replaceFirst(RegExp(r'[。.!！?？]+$'), ''));
     if (body == word || body.isEmpty || RegExp(r'[。;；]|\.(?!\p{Nd})', unicode: true).hasMatch(body)) return;
     // Match both *outside* edges of each candidate. An internal ! in a title
-    // belongs to the literal. Newlines delimit clauses even beside whitespace.
-    const boundary = r'(?:[，,。;；!！?？\r\n]|\.(?!\p{Nd}))';
-    const space = r'[^\S\r\n]';
+    // belongs to the literal. Line and paragraph breaks delimit clauses even beside whitespace.
+    const boundary = r'(?:[，,。;；!！?？\r\n\u2028\u2029]|\.(?!\p{Nd}))';
+    const space = r'[^\S\r\n\u2028\u2029]';
     final literal = body.split(' ').map(RegExp.escape).join('$space+');
     final clause = RegExp('(?:^|$boundary)$space*(?=($literal)$space*(?:$boundary|\$))', unicode: true);
     final titleStarts = <int>[];
