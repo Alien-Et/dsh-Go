@@ -581,13 +581,12 @@ class CompanionAgent extends ChangeNotifier {
       // changing any stored/displayed line or inventing a fresh event.
       final selectedRows = priorRows.skip(skip);
       // The alternating transcript starts at the first user line. Keep any
-      // earlier screen words here if the room no longer has their live note.
+      // earlier screen words here in full; the live note can be abbreviated.
       final opening = selectedRows.takeWhile((row) => row['role'] == 'assistant').map((row) => row['id']).toSet();
       final screenDetails = [
         for (final row in selectedRows)
           if (row['role'] == 'assistant' && (row['id']! as String).startsWith(companionScreenLinePrefix) &&
-              (row['screen_saw'] != null || row['screen_app_label'] != null ||
-               (opening.contains(row['id']) && !(run.context?.eventIds.contains(row['id']) ?? false))))
+              (row['screen_saw'] != null || row['screen_app_label'] != null || opening.contains(row['id'])))
             {
               'id': row['id'], 'text': row['text'],
               if (row['screen_saw'] case final String saw when saw.isNotEmpty) 'saw': saw,
