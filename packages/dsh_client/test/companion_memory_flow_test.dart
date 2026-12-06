@@ -2349,7 +2349,7 @@ void main() {
     }
 
     for (final recovery in ['local retry', 'reopen', 'next observation']) {
-      test('Host usage outlives a caller that stopped retrying both locked files: $recovery', () async {
+      test('Host usage outlives a caller that stopped retrying both locked files: $recovery', () {
         final first = delivery();
         final second = delivery(request: 'rpc-2');
         final receipt = hostReceipt(requestIds: ['rpc-1', 'rpc-2']);
@@ -2374,11 +2374,8 @@ void main() {
         } else if (recovery == 'next observation') {
           expect(store.retainObservedHostChatUsage(second, hostSnapshot(second, [receipt]), now - 20), isTrue);
         } else {
-          // The bridge has already retired; only the local files can provide the result.
-          final until = Stopwatch()..start();
-          while (store.requests().isEmpty && until.elapsed < const Duration(seconds: 5)) {
-            await Future<void>.delayed(const Duration(milliseconds: 30));
-          }
+          expect(store.retryDeferredHostChatUsage(), isTrue);
+          expect(store.retryDeferredHostChatUsage(), isFalse);
         }
         final row = store.requests().single;
         expect(row['observed_at_ms'], now);
