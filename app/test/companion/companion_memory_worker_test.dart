@@ -1408,6 +1408,81 @@ void main() {
     },
   );
 
+  for (final operation in ['diary', 'merge', 'diary then merge']) {
+    for (final correct in [false, true]) {
+      test('organize keeps a rolled-back $operation across a cold next day (correct: $correct)', () async {
+        final dir = Directory.systemTemp.createTempSync('organize-full-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = '${dir.path}/memory.sqlite';
+        final phone = _Phone(sqlite3.open(path));
+        const day = Duration.millisecondsPerDay;
+        const entry = '今天聊到了挑选原味酸奶。';
+        if (operation == 'diary') {
+          phone.say('s1', '买酸奶时我只挑原味。');
+        } else {
+          phone.pair();
+        }
+        final at = phone.now + day;
+        phone.now = at;
+        phone.db.execute('CREATE TABLE space_pressure(data BLOB)');
+        final target = operation == 'diary'
+            ? "BEFORE INSERT ON memory_cards WHEN NEW.text='$entry'"
+            : 'BEFORE UPDATE OF row_rev ON memory_cards';
+        phone.db.execute('CREATE TEMP TRIGGER fill_on_write $target '
+            'BEGIN INSERT INTO space_pressure VALUES(zeroblob(4194304)); END');
+        final pages = phone.db.select('PRAGMA page_count').single.values.single as int;
+        phone.db.execute('PRAGMA max_page_count=${pages + 12}');
+        var requests = 0;
+        final results = <Map>[];
+        http.Response answer(http.Request request) {
+          requests++;
+          final input = _input(request);
+          final messages = (jsonDecode(request.body) as Map)['messages'] as List;
+          if (messages.length > 1) {
+            final result = ((messages.last as Map)['content'] as List).last as Map;
+            results.add(jsonDecode(result['content'] as String) as Map);
+            if (operation == 'diary then merge' && messages.length == 3) return _merge({...input, 'cards': (input['cards'] as List).where((c) => (c as Map)['text'] != entry).toList()});
+            return _reply('整理结束。');
+          }
+          if (operation == 'merge') return _merge({...input, 'cards': (input['cards'] as List).where((c) => (c as Map)['text'] != entry).toList()});
+          return _tool('diary', jsonEncode({
+            'text': entry, 'sources': [for (final row in input['sources'] as List) (row as Map)['id']],
+          }), id: 'write-diary');
+        }
+        final first = await phone.withHttp((request) async => answer(request)).consolidate(offsetMinutes: 480);
+        final prior = phone.store.cards().where((c) => c['text'] == entry).toList();
+        final bills = phone.store.requests().map((r) => r['id']).toSet();
+        expect(results.last['ok'], false);
+        expect(phone.store.requests().every((r) => r['terminal'] == 'complete'), isTrue);
+        expect(prior, hasLength(operation == 'diary then merge' ? 1 : 0));
+        await phone.worker!.stop();
+        phone.dispose();
+        final reopened = _Phone(sqlite3.open(path))..now = at + day + 1;
+        if (correct) {
+          reopened.store.editMessage(id: 's1', expectedSourceRev: 1, text: '我更新了这个说法。');
+        }
+        final retry = reopened.withHttp((request) async => answer(request));
+        await retry.consolidate(offsetMinutes: 480);
+        final checked = reopened.store.cards();
+        if (!correct) {
+          expect(checked.where((c) => c['text'] != entry), hasLength(operation == 'diary' ? 0 : 1));
+          expect(checked.where((c) => c['text'] == entry), hasLength(operation == 'merge' ? 0 : 1));
+          if (prior.isNotEmpty) {
+            final original = checked.singleWhere((c) => c['id'] == prior.single['id']);
+            expect(original['row_rev'], prior.single['row_rev']);
+          }
+        } else if (operation == 'diary') {
+          expect(checked.where((c) => c['text'] == entry), isEmpty);
+        }
+        expect(reopened.store.requests().map((r) => r['id']).toSet(), containsAll(bills));
+        final count = requests;
+        await retry.consolidate(offsetMinutes: 480);
+        expect(requests, count);
+        expect(first, CompanionMemoryWork.waiting);
+      });
+    }
+  }
+
   test('A2 organize uses completed tool results, one parent, and one receipt for each physical request', () async {
     final phone = _Phone()..pair();
     phone.now += const Duration(days: 1).inMilliseconds;
