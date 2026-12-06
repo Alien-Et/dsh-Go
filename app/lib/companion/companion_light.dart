@@ -407,7 +407,7 @@ const _messageEventTooLarge = CompanionLightError(CompanionLightFailure.server, 
 // that stops would hang. The controller hands cancel, pause and resume to the
 // body directly. Frames already found in a chunk are delivered before the
 // overflow error, so a reader that stops at message_stop never sees it.
-Stream<List<int>> _boundedMessageBytes(Stream<List<int>> source) {
+Stream<List<int>> _boundedMessageBytes(Stream<List<int>> source, {int maxBytes = _maxMessageEventBytes}) {
   var eventBytes = 0, commentBytes = 0;
   var atLineStart = true, comment = false, afterCR = false;
   late final StreamSubscription<List<int>> upstream;
@@ -439,7 +439,7 @@ Stream<List<int>> _boundedMessageBytes(Stream<List<int>> source) {
         commentBytes = 0;
         atLineStart = false;
       }
-      if ((comment ? ++commentBytes : ++eventBytes) > _maxMessageEventBytes) {
+      if ((comment ? ++commentBytes : ++eventBytes) > maxBytes) {
         controller.addError(_messageEventTooLarge);
         unawaited(upstream.cancel());
         unawaited(controller.close());
@@ -460,7 +460,8 @@ Stream<List<int>> _boundedMessageBytes(Stream<List<int>> source) {
 }
 
 @visibleForTesting
-Stream<List<int>> companionMessageBytesForTest(Stream<List<int>> source) => _boundedMessageBytes(source);
+Stream<List<int>> companionMessageBytesForTest(Stream<List<int>> source, {int maxBytes = _maxMessageEventBytes}) =>
+    _boundedMessageBytes(source, maxBytes: maxBytes);
 
 Stream<String> _streamCompanionMessage({
   required http.Client client,
