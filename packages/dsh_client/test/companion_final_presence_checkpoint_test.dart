@@ -62,4 +62,54 @@ void main() {
       }
     });
   }
+  test('a longer measurement arriving during replay survives acknowledgement of the earlier length', () {
+    final directory = Directory.systemTemp.createTempSync('replaying-presence-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final start = DateTime.utc(2026, 11, 13, 12).millisecondsSinceEpoch;
+    final main = sqlite3.open(path);
+    final first = CompanionMemoryStore(main, nowMilliseconds: () => start);
+    final role = first.ensureCompanionCharacter(sourceKey: 'local:lighthouse')['id'] as String;
+    final concurrent = sqlite3.open(path);
+    final second = CompanionMemoryStore(concurrent, nowMilliseconds: () => start);
+    main.execute('PRAGMA busy_timeout=0');
+    concurrent.execute('PRAGMA busy_timeout=0');
+    final failures = <int>[];
+    void measure(CompanionMemoryStore owner, int elapsed) {
+      try {
+        owner.recordCompanionPresence(
+          characterId: role, segmentId: 'midday', startedAtMs: start,
+          elapsedMs: elapsed, offsetMinutes: 480, finalCheckpoint: true,
+        );
+      } on SqliteException catch (error) {
+        failures.add(error.resultCode);
+      }
+    }
+
+    concurrent.execute('BEGIN IMMEDIATE');
+    measure(first, 41000);
+    concurrent.execute('ROLLBACK');
+    var entered = false;
+    main.trace = SqliteTraceCallback((event) {
+      if (!entered && event is SqliteTraceStatement &&
+          (event.sql ?? '').contains('UPDATE memory_affinity_presence SET elapsed_ms')) {
+        entered = true;
+        measure(second, 83000);
+      }
+      return 0;
+    }, row: false, profile: false);
+    first.settleCompanionAffinity(nowMs: start + 100000, offsetMinutes: 480);
+    main.trace = null;
+    first.close();
+    second.close();
+    expect(entered, isTrue);
+    expect(failures, [SqlError.SQLITE_BUSY, SqlError.SQLITE_BUSY]);
+
+    final cold = sqlite3.open(path);
+    final recovered = CompanionMemoryStore(cold, nowMilliseconds: () => start + 150000);
+    addTearDown(recovered.close);
+    recovered.settleCompanionAffinity(nowMs: start + 150000, offsetMinutes: 480);
+    expect(cold.select('SELECT elapsed_ms FROM memory_affinity_presence').single['elapsed_ms'], 83000);
+    expect(cold.select('SELECT companionship_ms FROM memory_affinity_days').single['companionship_ms'], 83000);
+  });
 }
