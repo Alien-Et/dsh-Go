@@ -21,14 +21,9 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
     }
     return _withScreenUsageJournal(create: true, (journal) {
       journal.execute('BEGIN IMMEDIATE');
-      journal.execute('''CREATE TABLE IF NOT EXISTS completed_chat_replies (
-        archive_id TEXT NOT NULL, request_id TEXT NOT NULL, source_id TEXT NOT NULL, source_rev INTEGER NOT NULL,
-        control_revision INTEGER NOT NULL, words TEXT NOT NULL, said_at INTEGER NOT NULL, offset_minutes INTEGER NOT NULL,
-        checksum TEXT NOT NULL, PRIMARY KEY(archive_id, request_id)
-      )''');
+      _prepareOriginalReceiptOrder(journal);
       final reply = [archiveId, requestId, source['id'], source['source_rev'], controlRevision, text,
         saidAt.millisecondsSinceEpoch, saidAt.timeZoneOffset.inMinutes];
-      _trackOriginalOrder(journal, 'completed_chat_replies');
       journal.execute('INSERT OR IGNORE INTO completed_chat_replies VALUES(?,?,?,?,?,?,?,?,?)',
         [...reply, _screenUsageChecksum(reply)]);
       // A downgraded reader consumes its familiar raw usage row. The two

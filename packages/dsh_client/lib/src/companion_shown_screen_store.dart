@@ -52,18 +52,12 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
 
   bool deferShownScreenOriginal(CompanionShownScreenLine line, {int? displayGrant}) => _withScreenUsageJournal(create: true, (journal) {
     journal.execute('BEGIN IMMEDIATE');
-    journal.execute('''CREATE TABLE IF NOT EXISTS shown_screen_lines (
-      archive_id TEXT NOT NULL, source_id TEXT NOT NULL, cutoff INTEGER NOT NULL,
-      session_id TEXT NOT NULL, character_id TEXT, host_key TEXT, words TEXT NOT NULL,
-      said_at INTEGER NOT NULL, offset_minutes INTEGER NOT NULL, saw TEXT, app_label TEXT,
-      checksum TEXT NOT NULL, PRIMARY KEY(archive_id,source_id)
-    )''');
+    _prepareOriginalReceiptOrder(journal);
     final fields = [line.history.id, line.id, line.history.cutoff, line.sessionId, line.characterId,
       line.hostKey, line.words, line.saidAtUtc, line.offsetMinutes, line.saw, line.appLabel];
     final grant = displayGrant ?? shownScreenMemoryGrant;
     // Existing readers leave an unfamiliar digest for the next version.
     final checksum = 'v2:$grant:${_screenUsageChecksum([...fields, grant])}';
-    _trackOriginalOrder(journal, 'shown_screen_lines');
     journal.execute('INSERT OR IGNORE INTO shown_screen_lines VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
       [...fields, checksum]);
     journal.execute('COMMIT');

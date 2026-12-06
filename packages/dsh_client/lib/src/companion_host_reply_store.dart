@@ -19,12 +19,7 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
       text, saidAt.millisecondsSinceEpoch, saidAt.timeZoneOffset.inMinutes];
     return _withScreenUsageJournal(create: true, (journal) {
       journal.execute('BEGIN IMMEDIATE');
-      journal.execute('''CREATE TABLE IF NOT EXISTS confirmed_host_replies (
-        archive_id TEXT NOT NULL, source_id TEXT NOT NULL, request_id TEXT NOT NULL, source_rev INTEGER NOT NULL,
-        control_revision INTEGER NOT NULL, words TEXT NOT NULL, said_at INTEGER NOT NULL, offset_minutes INTEGER NOT NULL,
-        checksum TEXT NOT NULL, PRIMARY KEY(archive_id, source_id, request_id)
-      )''');
-      _trackOriginalOrder(journal, 'confirmed_host_replies');
+      _prepareOriginalReceiptOrder(journal);
       journal.execute('INSERT OR IGNORE INTO confirmed_host_replies VALUES(?,?,?,?,?,?,?,?,?)', [...saved, _screenUsageChecksum(saved)]);
       journal.execute('COMMIT');
     });

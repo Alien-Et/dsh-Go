@@ -123,19 +123,39 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     }
   }
 
-  // SQLite serializes these trigger writes with the receipt. Duplicate
-  // INSERT OR IGNORE leaves its original position; older consumers deleting
-  // their familiar row also remove its position before its rowid can be reused.
-  void _trackOriginalOrder(Database journal, String table) {
-    journal.execute('''CREATE TABLE IF NOT EXISTS original_receipt_order (
-      receipt_table TEXT NOT NULL, slot INTEGER NOT NULL, UNIQUE(receipt_table,slot)
+  // Create all three legacy tables and their order triggers before the first
+  // new receipt commits. A downgraded writer may then insert a different kind
+  // with its existing schema and still obtain the next journal position.
+  void _prepareOriginalReceiptOrder(Database journal) {
+    journal.execute('''CREATE TABLE IF NOT EXISTS shown_screen_lines (
+      archive_id TEXT NOT NULL, source_id TEXT NOT NULL, cutoff INTEGER NOT NULL,
+      session_id TEXT NOT NULL, character_id TEXT, host_key TEXT, words TEXT NOT NULL,
+      said_at INTEGER NOT NULL, offset_minutes INTEGER NOT NULL, saw TEXT, app_label TEXT,
+      checksum TEXT NOT NULL, PRIMARY KEY(archive_id,source_id)
     );
-    CREATE TRIGGER IF NOT EXISTS ${table}_record_order AFTER INSERT ON $table BEGIN
-      INSERT INTO original_receipt_order(receipt_table,slot) VALUES('$table',NEW.rowid);
-    END;
-    CREATE TRIGGER IF NOT EXISTS ${table}_discard_order AFTER DELETE ON $table BEGIN
-      DELETE FROM original_receipt_order WHERE receipt_table='$table' AND slot=OLD.rowid;
-    END''');
+    CREATE TABLE IF NOT EXISTS completed_chat_replies (
+      archive_id TEXT NOT NULL, request_id TEXT NOT NULL, source_id TEXT NOT NULL, source_rev INTEGER NOT NULL,
+      control_revision INTEGER NOT NULL, words TEXT NOT NULL, said_at INTEGER NOT NULL, offset_minutes INTEGER NOT NULL,
+      checksum TEXT NOT NULL, PRIMARY KEY(archive_id, request_id)
+    );
+    CREATE TABLE IF NOT EXISTS confirmed_host_replies (
+      archive_id TEXT NOT NULL, source_id TEXT NOT NULL, request_id TEXT NOT NULL, source_rev INTEGER NOT NULL,
+      control_revision INTEGER NOT NULL, words TEXT NOT NULL, said_at INTEGER NOT NULL, offset_minutes INTEGER NOT NULL,
+      checksum TEXT NOT NULL, PRIMARY KEY(archive_id, source_id, request_id)
+    );
+    CREATE TABLE IF NOT EXISTS original_receipt_order (
+      receipt_table TEXT NOT NULL, slot INTEGER NOT NULL, UNIQUE(receipt_table,slot)
+    )''');
+    for (final table in ['shown_screen_lines', 'completed_chat_replies', 'confirmed_host_replies']) {
+      // INSERT OR IGNORE retains the original position. An older consumer
+      // deleting a receipt also frees its position before rowid reuse.
+      journal.execute('''CREATE TRIGGER IF NOT EXISTS ${table}_record_order AFTER INSERT ON $table BEGIN
+        INSERT INTO original_receipt_order(receipt_table,slot) VALUES('$table',NEW.rowid);
+      END;
+      CREATE TRIGGER IF NOT EXISTS ${table}_discard_order AFTER DELETE ON $table BEGIN
+        DELETE FROM original_receipt_order WHERE receipt_table='$table' AND slot=OLD.rowid;
+      END''');
+    }
   }
 
   bool _withScreenUsageJournal(void Function(Database) action, {
