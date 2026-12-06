@@ -434,6 +434,65 @@ void main() {
     expect(store.messages().map((row) => row['id']), ['screen::first', 'screen::second', 'user::reply']);
   });
 
+  for (final broken in ['shown_screen_lines', 'completed_chat_replies', 'confirmed_host_replies']) {
+    for (final restart in [false, true]) {
+      test('healthy confirmations survive a damaged $broken table (restart: $restart)', () {
+        final question = say('user::original', '灯塔在什么地方？', role: 'user');
+        final revision = store.archive['control_revision']! as int;
+        final light = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+            inputTokens: 10, outputTokens: 10)!;
+        store.markRequestSent(light);
+        expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: revision,
+            text: '在港口。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true)), isTrue);
+        deferScreen('screen::first');
+        expect(store.deferCompletedChatReply(source: question, requestId: light, controlRevision: revision,
+            text: '在北边。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+            provider: 'local', model: 'model', usage: {'terminal': 'complete'}), isTrue);
+        deferScreen('screen::last');
+        final path = '${store.databasePath}.screen-usage.sqlite';
+        final side = sqlite3.open(path);
+        final page = side.select('SELECT rootpage FROM sqlite_schema WHERE name=?', [broken]).single['rootpage'] as int;
+        final size = side.select('PRAGMA page_size').single.values.single as int;
+        side.close();
+        final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
+        try {
+          file.setPositionSync((page - 1) * size);
+          file.writeByteSync(0xff);
+        } finally {
+          file.closeSync();
+        }
+        final probe = sqlite3.open(path);
+        try {
+          expect(() => probe.select('SELECT * FROM $broken'), throwsA(isA<SqliteException>().having(
+              (e) => e.resultCode, 'damaged original table', SqlError.SQLITE_CORRUPT)));
+          expect(probe.select('SELECT * FROM original_receipt_order'), hasLength(4));
+          final healthy = broken == 'shown_screen_lines' ? 'confirmed_host_replies' : 'shown_screen_lines';
+          expect(probe.select('SELECT * FROM $healthy'), isNotEmpty);
+        } finally {
+          probe.close();
+        }
+        if (restart) {
+          store.close();
+          open();
+        }
+        say('user::after', '说下去。', role: 'user');
+        final expected = [
+          question['id'],
+          if (broken != 'confirmed_host_replies') 'reply:user::original:host',
+          if (broken != 'shown_screen_lines') 'screen::first',
+          if (broken != 'completed_chat_replies') 'reply:user::original:$light',
+          if (broken != 'shown_screen_lines') 'screen::last',
+          'user::after',
+        ];
+        expect(store.messages().map((row) => row['id']), expected);
+        expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), hasLength(1));
+        store.close();
+        open();
+        expect(store.messages().map((row) => row['id']), expected);
+      });
+    }
+  }
+
   test('screen and confirmed chat receipts keep their common order across process restarts', () {
     final question = say('user::original', '灯塔在什么地方？', role: 'user');
     final revision = store.archive['control_revision']! as int;
