@@ -638,6 +638,42 @@ void main() {
     }
   }
 
+  test('unreadable receipt order does not isolate independently readable originals', () {
+    final question = say('user::lamp', '岸边是什么？', role: 'user', offset: 0);
+    final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
+    store.markRequestUncertain(id);
+    expect(store.deferCompletedChatReply(source: question, requestId: id,
+        controlRevision: store.archive['control_revision']! as int, text: '白鹭。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local', model: 'model',
+        usage: {'terminal': 'complete'}), isTrue);
+    deferScreen('screen::shore');
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final before = sqlite3.open(path);
+    final index = before.select("PRAGMA index_list('original_receipt_order')").single['name'] as String;
+    before.close();
+    final fixTable = damageUsagePage(path, 'original_receipt_order');
+    final fixIndex = damageUsagePage(path, index);
+    final side = sqlite3.open(path);
+    try {
+      expect(side.select('SELECT words FROM completed_chat_replies').single['words'], '白鹭。');
+      expect(side.select('SELECT source_id FROM shown_screen_lines').single['source_id'], 'screen::shore');
+      expect(() => side.select('''SELECT o.rowid FROM completed_chat_replies r LEFT JOIN original_receipt_order o
+        ON o.receipt_table='completed_chat_replies' AND o.slot=r.rowid'''),
+          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'SQLite result', SqlError.SQLITE_CORRUPT)));
+    } finally {
+      side.close();
+    }
+    open();
+    expect(File(path).existsSync(), isTrue);
+    fixIndex();
+    fixTable();
+    store.markRequestSent(id, observedAtMs: now);
+    say('user::next', '几只？', role: 'user');
+    expect(store.messages().map((row) => row['id']),
+        [question['id'], 'reply:user::lamp:$id', 'screen::shore', 'user::next']);
+  });
+
   test('readable originals precede a new input while a peer owns the damaged journal', () {
     final question = say('user::source', '灯亮了吗？', role: 'user');
     expect(store.deferConfirmedHostReply(source: question, requestId: 'host',
