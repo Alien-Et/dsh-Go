@@ -294,6 +294,23 @@ void main() {
     expect(pace.quipIsNew(line), isTrue, reason: 'elapsed time, not a presentation count, ends the window');
   });
 
+  test('spoken scores distinguish both teams without recounting an unchanged score', () {
+    for (final (before, after, repeats) in [
+      ('右边的记分牌：十一比九，比赛还在继续。', '右边的记分牌：十二比九，比赛还在继续。', false),
+      ('右边的记分牌：十一比九，比赛还在继续。', '右边的记分牌：11:9，比赛还在继续。', true),
+      ('右边的记分牌：两比零，比赛还在继续。', '右边的记分牌：二比〇，比赛还在继续。', true),
+      ('记分牌显示一百零二比九十九。', '记分牌显示102:99。', true),
+      ('看台前排的孩子们来给球员加油，这队的配合一场比一场好，连场边的教练都跟着鼓掌。',
+       '看台前排的孩子们来给球员加油，这队的配合一场比一场更好，连场边的教练都跟着鼓掌。', true),
+      ('晚上九点，右边的记分牌是一比零。', '晚上十点，右边的记分牌是一比零。', true),
+      ('晚上九点，右边的记分牌是一比零。', '晚上十点，右边的记分牌是一比一。', false),
+    ]) {
+      expect(companionScreenLineRepeats(after, [(text: before, at: 0)]), repeats, reason: '$before → $after');
+      final pace = CompanionScreenPace()..shown(0, reading(quip: before), quip: true);
+      expect(pace.quipIsNew(after, now: 1000), !repeats, reason: '$before → $after');
+    }
+  });
+
   test('generic prefixes do not turn scores or ratios into clock times', () {
     for (final (earlier, line) in [
       ('现在1:10，落后不少。', '现在2:10，落后不少。'),
