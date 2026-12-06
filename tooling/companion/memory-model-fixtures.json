@@ -128,7 +128,7 @@
     },
     {
       "path": "packages/dsh_client/test/companion_followup_store_test.dart",
-      "sha256": "8b477f9cc4064d055d67f6896cf74499405f596f310a173d0e7b8fd30e67f3ae"
+      "sha256": "6a9c3c9b0e60577942523726dfa5cb08668516ce00cefdc46b1e355407e02dbf"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_chat_replay_test.dart",
@@ -136,15 +136,15 @@
     },
     {
       "path": "packages/dsh_client/test/companion_memory_control_anchor_test.dart",
-      "sha256": "7011e47d1073cd21da9cedfc311aa42995beef837bd5a8acc0b5714ff3f6b408"
+      "sha256": "3062d9db15ee85dfaf89b19c51bc9dd71647b7adf4a4c5901b74b21dcc28686d"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_delete_lineage_test.dart",
-      "sha256": "341f40c37c6ece7cb6d1712863c61132ba33d26c5b19fe7609ab5b2b6c60d304"
+      "sha256": "a06a7397420eb63698c8d54bf48737a393007605fbe6faccb61b429d814c28cf"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_flow_test.dart",
-      "sha256": "5a2cc4780416c827c7d89fa77c566bfad080675413d27c317ca65bbd0967db32"
+      "sha256": "08241673602325fb9cd3944928c54b1e2b82103a40b61d213bebd724c514280d"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_merge_rules_test.dart",
@@ -152,7 +152,7 @@
     },
     {
       "path": "packages/dsh_client/test/companion_memory_merge_test.dart",
-      "sha256": "99a8df968197cb94e7d5d3dc262a2eb460a638a63955058818607d05cf1cf3aa"
+      "sha256": "91b1dff204a7cf3e407e434b04b0d126294702864381fde15a8d853544abafaf"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_rules_test.dart",
@@ -160,11 +160,11 @@
     },
     {
       "path": "packages/dsh_client/test/companion_memory_store_test.dart",
-      "sha256": "bacc714dd42aee37d34d6992e2fa9e07e603d01d787c0fd1eaadf600743e58ea"
+      "sha256": "3022d6587f7e19fc638c60b077ca353dbedb7f20a9391ffe35c245af70191c4b"
     },
     {
       "path": "packages/dsh_client/test/companion_migration_recovery_test.dart",
-      "sha256": "e773c17e80052f724a046f6674fdbea208d06e264c7ab5b9763a9880cda6116e"
+      "sha256": "0861c9eec954c2e6f0126254d3932235ca06a778696257722fac6e3c27ffe377"
     },
     {
       "path": "packages/dsh_client/test/companion_prompt_commit_test.dart",
@@ -180,7 +180,7 @@
     },
     {
       "path": "packages/dsh_client/test/support/old_memory_schema.dart",
-      "sha256": "64bb77740296aea02b54bc1069204499889b6aa49d38771eef37834e7dd20066"
+      "sha256": "b6bd9863178a1f07c4311d35f187251fa3c26bd8cef595a155f46afdccbd6200"
     },
     {
       "path": "packages/dsh_client/tool/companion_memory_replay_test.dart",
