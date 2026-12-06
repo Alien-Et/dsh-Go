@@ -74,6 +74,57 @@ void main() {
       expect(lines.read('西。好', steps: 1, running: true), (line: '好', say: ''));
     });
 
+    for (final (before, after) in [
+      ('🇨🇳', '🇨🇦'), ('👍🏽', '👍🏻'), ('e\u0301', 'e\u0302'),
+      ('👩‍🚀', '👩‍🔬'), ('👍🏽', '👍'), ('👍', '👍🏽'),
+    ]) {
+      test('a corrected visible character is shown and spoken in full ($before to $after)', () {
+        final lines = CompanionPhoneLines();
+        final original = '刚才看到了$before。';
+        expect(lines.read(original, steps: 1, running: true), (line: original, say: original));
+        final corrected = lines.read('刚才看到了$after。', steps: 1, running: true);
+        expect(corrected, (line: '$after。', say: '$after。'));
+        final next = lines.read('刚才看到了$after。还有。', steps: 2, running: true);
+        expect(next, (line: '还有。', say: '还有。'));
+      });
+    }
+
+    for (final (before, corrected) in [('🇲🇽。', '甲乙丙丁。'), ('甲乙丙丁。', '🇲🇽。'), ('灯塔。', '灯塔边。')]) {
+      test('the next bubble starts after a rewritten step ($before to $corrected)', () {
+        final lines = CompanionPhoneLines();
+        lines.read(before, steps: 1, running: true);
+        lines.read(corrected, steps: 1, running: true);
+        expect(lines.read('$corrected还', steps: 1, running: true), (line: '还', say: ''));
+        expect(lines.read('$corrected还有。', steps: 2, running: true), (line: '还有。', say: '还有。'));
+      });
+    }
+
+    for (final (before, revised) in [
+      ('东。', '西！'),
+      ('东。', '西海边！'),
+      ('东方码头。', '西！'),
+      ('风起。东。', '海边！西！'),
+    ]) {
+      test('a corrected step ends before the appended sentence ($before to $revised)', () {
+        final lines = CompanionPhoneLines();
+        expect(lines.read(before, steps: 1, running: true), (line: before, say: before));
+        final joined = '${revised}先吃饭。';
+        expect(lines.read(joined, steps: 1, running: true), (line: joined, say: joined));
+        expect(lines.read('${joined}再', steps: 1, running: true), (line: '先吃饭。再', say: ''));
+        expect(lines.read('${joined}再聊。', steps: 2, running: true), (line: '先吃饭。再聊。', say: '再聊。'));
+      });
+    }
+
+    for (final (before, revised) in [('👍', '👍🏽'), ('👍🏽', '👍'), ('e', 'e\u0301')]) {
+      test('a changed final grapheme owns none of the appended sentence ($before to $revised)', () {
+        final lines = CompanionPhoneLines();
+        lines.read('听$before', steps: 1, running: true);
+        expect(lines.read('听${revised}先吃饭。', steps: 1, running: true),
+            (line: '${revised}先吃饭。', say: '${revised}先吃饭。'));
+        expect(lines.read('听${revised}先吃饭。再', steps: 1, running: true), (line: '先吃饭。再', say: ''));
+      });
+    }
+
     test('a rewrite inside an emoji is said and shown again from the whole emoji', () {
       final lines = CompanionPhoneLines();
       expect(lines.read('😀。', steps: 1, running: true), (line: '😀。', say: '😀。'));
