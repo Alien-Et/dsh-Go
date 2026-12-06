@@ -7949,7 +7949,7 @@ void main() {
       final writer = sqlite3.open(path);
       addTearDown(writer.close);
       visit.database.execute('PRAGMA busy_timeout=0');
-      const earlier = '一只独木舟靠在旧码头。', later = '新的船坞开门了。';
+      const earlier = '一只独木舟靠在旧码头。', later = '新的船坞开门了。', middle = '另一只船先到新岸。';
       expect(await visit.agent.presentScreenQuip(text: earlier, emotion: 'calm', observedAtMs: _now,
         source: const ModelSelection(provider: 'screen', model: 'local'),
         onShown: (_) => writer.execute('BEGIN IMMEDIATE')), isTrue);
@@ -7972,12 +7972,15 @@ void main() {
       await restart.timeout(const Duration(seconds: 5));
       if (!releaseDuringAllocation) {
         writer.execute('COMMIT');
+        // Another phone writer can finish a new line before the old owner's retry runs.
+        store.submitMessage(id: 'screen::other-dock', sessionId: store.lightSessionId, characterId: role,
+          role: 'assistant', text: middle, saidAtUtc: _now, offsetMinutes: 0);
         visit.memory.flushShownScreenLines();
       }
-      expect(store.messages().map((row) => row['text']), [earlier]);
+      expect(store.messages().map((row) => row['text']), [if (!releaseDuringAllocation) middle, earlier]);
       final fresh = bindings.ofCharacter(HostRef.local, companionBundledCharacterKey)!;
       expect(fresh.sessionId, isNot(old.sessionId));
-      final saved = store.messages().single;
+      final saved = store.messages().singleWhere((row) => row['text'] == earlier);
       expect(saved['id'], startsWith('screen::'));
       store.submitMessage(id: 'screen::new-dock', sessionId: store.lightSessionId, characterId: role,
         role: 'assistant', text: later, saidAtUtc: saved['said_at_utc']! as int, offsetMinutes: 0);
@@ -7988,12 +7991,12 @@ void main() {
         return sessions.screenSourcesForRoom(host: HostRef.local, sourceKey: companionBundledCharacterKey,
           store: store, role: role, session: binding.sessionId, rows: rows).map((row) => row['text']! as String).toList();
       }
-      expect(log(bindings), [later]);
+      expect(log(bindings), [if (!releaseDuringAllocation) middle, later]);
       visit.container.invalidate(companionSessionsProvider);
       final cold = visit.container.read(companionSessionsProvider.notifier);
       await cold.ready;
-      expect(log(cold), [later]);
-      expect(store.messages().map((row) => row['text']), [earlier, later]);
+      expect(log(cold), [if (!releaseDuringAllocation) middle, later]);
+      expect(store.messages().map((row) => row['text']), [if (!releaseDuringAllocation) middle, earlier, later]);
     });
   }
 
