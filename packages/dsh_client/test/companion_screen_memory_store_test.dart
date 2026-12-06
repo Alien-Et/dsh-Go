@@ -211,6 +211,13 @@ void main() {
             model: 'm', usage: {'terminal':'complete', 'input_tokens':2}), isTrue);
       }
       expect(store.deferShownScreenOriginal(line), isTrue);
+      final writer = sqlite3.open(store.databasePath)..execute('BEGIN IMMEDIATE');
+      try {
+        expect(() => store.saveShownScreenOriginal(line),
+            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'primary busy', SqlError.SQLITE_BUSY)));
+      } finally {
+        writer.close();
+      }
       final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite')..execute('BEGIN IMMEDIATE');
       try {
         store.saveShownScreenOriginal(line);
