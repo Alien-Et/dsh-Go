@@ -8009,7 +8009,7 @@ void main() {
           journal.close();
         }
         reopen();
-        expect(store.requests().singleWhere((row) => row['id'] == request)['terminal'], 'http_error');
+        expect(store.requests().singleWhere((row) => row['id'] == request)['terminal'], usage['terminal']);
         store.deleteMessage(id: screen['id']! as String, expectedSourceRev: 1);
         now += Duration.millisecondsPerDay;
         final fresh = next();
