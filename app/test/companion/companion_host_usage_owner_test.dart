@@ -28,7 +28,10 @@ class _Store extends CompanionMemoryStore {
 
 class _Fixture {
   int now = _at;
-  late final store = _Store(sqlite3.openInMemory(), () => now);
+  _Fixture({this.path});
+  final String? path;
+  late final database = path == null ? sqlite3.openInMemory() : sqlite3.open(path!);
+  late final store = _Store(database, () => now);
   late final owner = CompanionMemoryOwner(
     store,
     CompanionLocal.at(Directory('/unused-usage-owner')),
@@ -162,6 +165,41 @@ Map<String, Object?> _unknown(MemoryRow delivery, {String instance = 'new-instan
 };
 
 void main() {
+  for (final locked in [false, true]) {
+    test('a completed Host usage read survives the original bridge retiring during a phone write lock: $locked', () async {
+      final dir = Directory.systemTemp.createTempSync('late-host-usage-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final original = _Fixture(path: path);
+      final delivery = original.delivery();
+      final lock = sqlite3.open(path);
+      addTearDown(lock.close);
+      original.database.execute('PRAGMA busy_timeout=0');
+      original.answer = (_) async {
+        if (locked) lock.execute('BEGIN IMMEDIATE');
+        return _snapshot(delivery);
+      };
+      await original.open();
+      await original.pull();
+      expect(original.methods, ['GET']);
+      if (locked) lock.execute('COMMIT');
+      // No more reads from the original instance are possible after this response.
+      original.disposeOwner();
+      await original.store.closed.future;
+      final next = _Fixture(path: path);
+      next.answer = (_) async => _unknown(delivery);
+      await next.open();
+      await next.pull();
+      final roots = next.store.hostChatDeliveries();
+      expect(roots.map((row) => row['id']), [delivery['id']]);
+      expect(roots.single['state'], 'settled');
+      final row = next.store.requests().single;
+      expect([row['input_uncached'], row['input_cache_read'], row['output_tokens']], [9, 4, 3]);
+      expect((row['raw_usage'] as Map)['start_usage'], {'input_tokens': 90, 'vendor_extra': 7});
+      expect(next.methods, isEmpty);
+    });
+  }
+
   test('pull uses the saved instance and old Session, retaining nullable raw fields exactly once', () async {
     final fixture = _Fixture();
     final saved = fixture.delivery();
