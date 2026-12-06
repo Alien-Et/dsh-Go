@@ -393,13 +393,13 @@ integration('full engine marks only a completed, content-free Anthropic Messages
   const end = delta('end_turn', { output_tokens: 0 });
   const unknown = frame('content_block_start', { index: 0, content_block: { type: 'future_output', value: 'other' } })
     + frame('content_block_stop', { index: 0 });
-  let wire, status = 200;
+  let wire, status = 200, contentType = 'text/event-stream';
   const posts = [];
   const peer = createServer(async (req, res) => {
     const bytes = [];
     for await (const part of req) bytes.push(part);
     posts.push({ path: new URL(req.url, 'http://localhost').pathname, body: JSON.parse(Buffer.concat(bytes)) });
-    res.writeHead(status, { 'content-type': 'text/event-stream' });
+    res.writeHead(status, contentType ? { 'content-type': contentType } : {});
     res.end(wire);
   });
   peer.listen(0, '127.0.0.1'); await once(peer, 'listening');
@@ -469,10 +469,14 @@ integration('full engine marks only a completed, content-free Anthropic Messages
     ['missing error message', 200, frame('error', { error: { type: 'rate_limit_error' } })],
     ['malformed error', 200, 'event: error\ndata: {\n\n'],
     ['message alone', 200, frame('error', { error: { type: 'api_error', message: 'overloaded_error' } })],
+    ['wrong content type', 200, reject('rate_limit_error')],
+    ['missing content type', 200, reject('overloaded_error')],
     ['different response status', 201, reject('rate_limit_error')],
     ['HTTP error response', 400, reject('overloaded_error')],
   ]) await t.test('Anthropic Messages provider rejection: ' + name, async () => {
     status = httpStatus;
+    contentType = name === 'wrong content type' ? 'application/json'
+      : name === 'missing content type' ? null : 'text/event-stream; charset=utf-8';
     wire = events;
     const requestId = 'maintenance-' + name.replaceAll(' ', '-');
     const count = posts.length;
