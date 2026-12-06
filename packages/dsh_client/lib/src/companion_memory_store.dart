@@ -573,13 +573,14 @@ class CompanionMemoryStore {
   // A different writer may have journaled a confirmed line since this owner
   // opened. Only inspect receipts visible now; an unrelated locked journal or
   // a redundant copy of an archived line has no bearing on a new opportunity.
-  bool _hasNewTranscriptOriginal() {
+  bool _hasNewTranscriptOriginal({bool deferIfLocked = false}) {
     _retrySettledReceiptCleanup();
     var found = false;
     _withScreenUsageJournal(create: false, waitForLock: false, beforeIsolatingOriginals: (_) => false, onFailure: (error) {
       // A readable catalog may still hold other kinds of confirmations. Settle
       // usage first, then inspect all three under the recovery transaction.
-      if (_damagedJournal(error)) found = true;
+      found = _damagedJournal(error) ||
+          (deferIfLocked && (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED));
     }, (journal) {
       final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
         ('shown_screen_lines','completed_chat_replies','confirmed_host_replies')""");

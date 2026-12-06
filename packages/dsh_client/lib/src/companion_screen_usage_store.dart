@@ -92,7 +92,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       if (usageFailure case final error?) {
         if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
           // Accounting alone does not put an unrelated new conversation on hold.
-          if (!opening || _hasNewTranscriptOriginal()) _originalRecoveryFailure = error;
+          if (!opening || _hasNewTranscriptOriginal(deferIfLocked: true)) _originalRecoveryFailure = error;
         } else {
           _originalRecoveryFailure = null;
           log('Companion could not replay usage before journaled originals (SQLite ${error.extendedResultCode})',
