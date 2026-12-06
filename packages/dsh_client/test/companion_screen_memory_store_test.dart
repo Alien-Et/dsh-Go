@@ -92,6 +92,49 @@ void main() {
     )), isTrue);
   }
 
+  test('a damaged usage table cannot keep a live reader from accepting chat', () {
+    deferScreen('screen::before');
+    final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 1, outputTokens: 1)!;
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request, provider: 'local', model: 'model',
+        usage: {'terminal': 'complete', 'input_tokens': 1}), isTrue);
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final journal = sqlite3.open(path);
+    final root = journal.select("SELECT rootpage FROM sqlite_schema WHERE name='receipts'").single['rootpage'] as int;
+    final pageSize = journal.select('PRAGMA page_size').single.values.single as int;
+    journal.close();
+    // Leave the schema and the separate, acknowledged screen original readable.
+    final bytes = File(path).readAsBytesSync();
+    final pageStart = (root - 1) * pageSize;
+    final header = bytes[pageStart];
+    void writeHeader(int value) {
+      final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
+      try {
+        file.setPositionSync(pageStart);
+        file.writeByteSync(value);
+      } finally {
+        file.closeSync();
+      }
+    }
+    writeHeader(0xa5);
+    final damaged = sqlite3.open(path);
+    try {
+      expect(() => damaged.select('SELECT * FROM receipts'),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'resultCode', SqlError.SQLITE_CORRUPT)));
+      expect(damaged.select('SELECT source_id FROM shown_screen_lines').single['source_id'], 'screen::before');
+    } finally {
+      damaged.close();
+    }
+    for (final id in ['user::first', 'user::second']) {
+      expect(say(id, '再聊。', role: 'user')['id'], id);
+    }
+    writeHeader(header);
+    say('user::after', '继续。', role: 'user');
+    expect(store.messages().where((m) => m['id'] == 'screen::before'), hasLength(1));
+    store.close();
+    open();
+    expect(store.messages().map((m) => m['id']), containsAll(['user::first', 'user::second', 'user::after', 'screen::before']));
+  });
+
   for (final action in ['submit', 'extract', 'organize']) {
     test('an already open reader restores another writer\'s screen original before $action', () {
       final path = store.databasePath;
