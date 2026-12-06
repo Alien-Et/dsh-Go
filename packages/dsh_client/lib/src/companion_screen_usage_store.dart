@@ -187,7 +187,9 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       journal.execute(sql, bindings);
     } on SqliteException catch (error) {
       if (!deferLockedCleanup ||
-          (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) rethrow;
+          (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
+        rethrow;
+      }
     }
   }
 
