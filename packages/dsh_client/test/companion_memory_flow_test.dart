@@ -2536,6 +2536,60 @@ void main() {
       });
     }
 
+    test('a temporarily uninitialized archive cannot consume a parked Host observation', () async {
+      final first = delivery(), path = store.databasePath, archive = store.archiveId;
+      final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');
+      database.execute('PRAGMA busy_timeout=0');
+      main.execute('BEGIN IMMEDIATE');
+      side.execute('BEGIN EXCLUSIVE');
+      final saved = Directory('${directory.path}/previous')..createSync();
+      void moveFiles(Directory from, Directory to) {
+        for (final file in from.listSync().whereType<File>()) {
+          file.renameSync('${to.path}/${file.uri.pathSegments.last}');
+        }
+      }
+      try {
+        expect(store.retainObservedHostChatUsage(first, hostSnapshot(first, [hostReceipt()]), now), isNull);
+        store.close();
+        main.execute('COMMIT');
+        side.execute('COMMIT');
+      } finally {
+        main.close();
+        side.close();
+      }
+      try {
+        moveFiles(directory, saved);
+        final unopened = sqlite3.open(path);
+        unopened.execute('CREATE TABLE memory_archive(singleton INTEGER PRIMARY KEY, id TEXT)');
+        unopened.close();
+        await Future<void>.delayed(const Duration(milliseconds: 1250));
+        expect(File('$path.host-usage.sqlite').existsSync(), isFalse);
+        File(path).deleteSync();
+        moveFiles(saved, directory);
+        final journal = sqlite3.open('$path.host-usage.sqlite', mode: OpenMode.readOnly);
+        try {
+          bool durable() =>
+              journal.select("SELECT 1 FROM sqlite_schema WHERE name='observed_host_usage'").isNotEmpty &&
+              journal.select('SELECT 1 FROM observed_host_usage WHERE archive_id=? AND delivery_id=?',
+                  [archive, first['id']]).isNotEmpty;
+          final clock = Stopwatch()..start();
+          while (!durable() && clock.elapsed < const Duration(seconds: 19)) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+          expect(durable(), isTrue, reason: 'the original archive returned without a new room or bridge');
+        } finally {
+          journal.close();
+        }
+      } finally {
+        if (saved.listSync().isNotEmpty) {
+          final temporary = File(path);
+          if (temporary.existsSync()) temporary.deleteSync();
+          moveFiles(saved, directory);
+        }
+        open();
+      }
+    });
+
     test('a parked Host observation cannot enter a replacement archive at the same path', () async {
       final first = delivery(), path = store.databasePath, oldArchive = store.archiveId;
       final clock = Stopwatch()..start();
