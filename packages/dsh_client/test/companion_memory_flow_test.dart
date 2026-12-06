@@ -3168,7 +3168,7 @@ void main() {
       ('incomplete', false, true, 'interrupted'),
       ('complete', true, false, 'dispatch_unknown'),
     ]) {
-      test('cold open respects the stored final outcome $label (sent: $sent)', () {
+      test('cold open respects the stored final outcome $label (sent: $sent, complete: $finished)', () {
         final request = reserve(category: 'chat')!;
         if (sent) {
           store.markRequestSent(request);
