@@ -452,8 +452,8 @@ void main() {
 
   for (final subject in ['标题下面这个小按钮', '按钮']) {
     test('screen control changes use the last matching state of $subject', () {
-      final initial = '${subject}写着“未连接”。';
-      final changed = '${subject}写着“已连接”。';
+      final initial = '$subject写着“未连接”。';
+      final changed = '$subject写着“已连接”。';
       final history = [for (final line in [initial, changed]) (text: line, at: 0)];
       final pace = CompanionScreenPace();
       for (final line in history) {
