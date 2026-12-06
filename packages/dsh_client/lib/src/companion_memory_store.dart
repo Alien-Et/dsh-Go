@@ -480,6 +480,9 @@ class CompanionMemoryStore {
             claim_id TEXT PRIMARY KEY REFERENCES memory_agent_maintenance_claims(id) ON DELETE CASCADE,
             request_id TEXT REFERENCES memory_requests(id) ON DELETE SET NULL
           ) WITHOUT ROWID;
+          CREATE TABLE IF NOT EXISTS memory_organize_resumed_claims (
+            claim_id TEXT PRIMARY KEY REFERENCES memory_agent_maintenance_claims(id) ON DELETE CASCADE
+          ) WITHOUT ROWID;
           CREATE INDEX IF NOT EXISTS memory_organize_unsent_claims ON memory_agent_maintenance_claims(archive_id,local_day)
             WHERE kind='organize' AND state='not_sent';
           CREATE INDEX IF NOT EXISTS memory_agent_invitation_source ON memory_followups(message_id,source_rev)
@@ -3621,6 +3624,7 @@ class CompanionMemoryStore {
             _db.execute('''INSERT OR REPLACE INTO memory_organize_quota_wait(claim_id,request_id)
               SELECT waiting.id,? FROM memory_agent_maintenance_claims waiting
               JOIN memory_agent_maintenance_claims older ON older.id=? AND older.archive_id=waiting.archive_id
+              JOIN memory_organize_resumed_claims resumed ON resumed.claim_id=older.id
               WHERE waiting.id=? AND older.local_day<waiting.local_day''', [held['id'], held['batch_id'], maintenanceClaimId]);
           }
         }

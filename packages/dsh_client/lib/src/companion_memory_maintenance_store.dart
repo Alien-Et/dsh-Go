@@ -1301,6 +1301,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       _db.execute("UPDATE memory_agent_maintenance_claims SET state='claimed', control_revision=?, memory_revision=?, "
           'scope_card_revisions=?,scope_presentations=? WHERE id=?', [current['control_revision'],
             current['memory_revision'], _canonicalJson(scopes), _canonicalJson(savedTickets), claim['id']]);
+      // Only a resumed diary can spend the next diary's daily opportunity.
+      // A first request dated in the future keeps its ordinary clock cooldown.
+      _db.execute('INSERT OR IGNORE INTO memory_organize_resumed_claims VALUES(?)', [claim['id']]);
       final turnId = row['turn_id'] as String;
       _db.execute("UPDATE memory_agent_turns SET closed=0,control_revision=?,memory_revision=?,shown_cards='{}' WHERE id=?",
           [current['control_revision'], current['memory_revision'], turnId]);
