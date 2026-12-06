@@ -7967,10 +7967,20 @@ void main() {
         final turnId = turn['id']! as String;
         final request = reserve(turnId);
         store.markRequestSent(request);
-        store.deferAgentMaintenanceUsage(archiveId: store.archive['id']! as String, turnId: turnId,
-            requestId: request, provider: 'deepseek', model: 'deepseek-flash', usage: {
-              'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': 429, 'terminal': 'http_error',
-            });
+        final usage = <String, Object?>{
+          'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': 429, 'terminal': 'http_error',
+        };
+        final writer = sqlite3.open('${directory.path}/memory.sqlite');
+        writer.execute('BEGIN IMMEDIATE');
+        database.execute('PRAGMA busy_timeout=0');
+        try {
+          expect(() => store.recordUsage(request, usage),
+              throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_BUSY)));
+          store.deferAgentMaintenanceUsage(archiveId: store.archive['id']! as String, turnId: turnId,
+              requestId: request, provider: 'deepseek', model: 'deepseek-flash', usage: usage);
+        } finally {
+          writer.close();
+        }
         final journal = sqlite3.open('${directory.path}/memory.sqlite.screen-usage.sqlite');
         journal.execute('BEGIN EXCLUSIVE');
         try {
