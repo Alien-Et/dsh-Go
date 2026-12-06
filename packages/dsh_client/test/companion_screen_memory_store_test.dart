@@ -781,6 +781,34 @@ void main() {
     });
   }
 
+  for (final view in ['model', 'delivery', 'extract', 'organize']) {
+    test('a damaged screen text leaves its neighboring originals available for $view', () {
+      const healthy = 'screen::lamp', bad = 'screen::unreadable', user = 'user::next';
+      say(healthy, '左边的蓝灯亮了。', offset: 0);
+      say(bad, '旧记录。', offset: 0);
+      say(user, '我看到了。', role: 'user', offset: 0);
+      // SQLite can still read a structurally valid record whose text cell lost its storage type.
+      database.execute("UPDATE memory_messages SET text=CAST(text AS BLOB) WHERE id=?", [bad]);
+      store.close();
+      open();
+      expect(database.select('PRAGMA integrity_check').single.values.single, 'ok');
+      if (view == 'model') {
+        expect(store.modelMessages(sessionId: 'light:screen', characterId: character, idPrefix: 'screen::', limit: 1)
+            .map((r) => r['id']), [healthy]);
+      } else if (view == 'delivery') {
+        expect(store.screenLineTextForDelivery(bad, archiveId: store.archiveId), isNull);
+        expect(store.screenLineTextForDelivery(healthy, archiveId: store.archiveId), '左边的蓝灯亮了。');
+      } else {
+        if (view == 'organize') now += Duration.millisecondsPerDay;
+        final parent = claim(kind: view);
+        final role = (parent['scope_characters']! as List).first as String?;
+        expect((begin(parent, role: role)['sources']! as List).cast<MemoryRow>().map((r) => r['id']), [healthy, user]);
+      }
+      expect(store.messages().map((r) => r['id']), [healthy, bad, user]);
+      expect(database.select('SELECT typeof(text) AS type FROM memory_messages WHERE id=?', [bad]).single['type'], 'blob');
+    });
+  }
+
   for (final kind in ['extract', 'organize']) {
     for (final mixed in [false, true]) {
       test('old silent screen originals do not buy a maintenance turn: $kind mixed=$mixed', () {
