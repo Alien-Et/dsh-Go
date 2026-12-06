@@ -206,7 +206,8 @@ void main() {
       final probe = sqlite3.open(side);
       try {
         try {
-          probe.execute('BEGIN IMMEDIATE');
+          probe.execute('BEGIN');
+          probe.execute('DELETE FROM shown_screen_lines WHERE source_id=?', [id]);
           probe.execute('ROLLBACK');
           markTestSkipped('This account can write a mode-0444 file.');
           return;
