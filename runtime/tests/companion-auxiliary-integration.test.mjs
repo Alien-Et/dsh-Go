@@ -467,6 +467,8 @@ integration('full engine marks only a completed, content-free Anthropic Messages
     ['error alongside output', 200, frame('error', { content: 'part', error: { type: 'overloaded_error', message: 'Busy' } })],
     ['unrecognized nested error evidence', 200, frame('error', { error: { type: 'rate_limit_error', message: 'Busy', usage: { input_tokens: 1 } } })],
     ['missing error message', 200, frame('error', { error: { type: 'rate_limit_error' } })],
+    ['incomplete final block', 200, reject('rate_limit_error').trimEnd()],
+    ['unterminated with single newline', 200, reject('overloaded_error').trimEnd() + '\n'],
     ['malformed error', 200, 'event: error\ndata: {\n\n'],
     ['message alone', 200, frame('error', { error: { type: 'api_error', message: 'overloaded_error' } })],
     ['wrong content type', 200, reject('rate_limit_error')],
