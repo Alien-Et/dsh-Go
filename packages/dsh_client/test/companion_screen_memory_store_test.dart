@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:dsh_client/companion.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
@@ -165,6 +167,61 @@ void main() {
         store.close();
         open();
       }
+    }
+  });
+
+  test('the first screen receipt written after downgrade follows the earlier confirmed reply', () {
+    final question = say('user::original', '灯塔在什么地方？', role: 'user');
+    final path = store.databasePath;
+    final earlierGrant = store.shownScreenMemoryGrant;
+    final fields = [store.archiveId, 'screen::from-older-writer', store.archive['history_after_seq'],
+      'light:screen', character, null, '灯是蓝色的。', now, 0, null, null];
+    final checksum = sha256.convert(utf8.encode(jsonEncode([...fields, earlierGrant])));
+    expect(store.deferConfirmedHostReply(source: question, requestId: 'host',
+        controlRevision: store.archive['control_revision']! as int,
+        text: '在港口。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true)), isTrue);
+    store.close();
+    // The previous writer knows only its original table and checksum. It can
+    // open while the journal is unavailable and write later without replaying.
+    final older = sqlite3.open('$path.screen-usage.sqlite');
+    try {
+      older.execute('''CREATE TABLE IF NOT EXISTS shown_screen_lines (
+        archive_id TEXT NOT NULL, source_id TEXT NOT NULL, cutoff INTEGER NOT NULL,
+        session_id TEXT NOT NULL, character_id TEXT, host_key TEXT, words TEXT NOT NULL,
+        said_at INTEGER NOT NULL, offset_minutes INTEGER NOT NULL, saw TEXT, app_label TEXT,
+        checksum TEXT NOT NULL, PRIMARY KEY(archive_id,source_id)
+      )''');
+      older.execute('INSERT OR IGNORE INTO shown_screen_lines VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+          [...fields, 'v2:$earlierGrant:$checksum']);
+    } finally {
+      older.close();
+    }
+    open();
+    expect(store.messages().map((r) => r['id']), [
+      question['id'], 'reply:user::original:host', 'screen::from-older-writer',
+    ]);
+  });
+
+  test('an exclusive receipt lock leaves settled cleanup pending without the normal writer wait', () {
+    const id = 'screen::saved';
+    deferScreen(id);
+    final archive = store.archiveId;
+    final lock = sqlite3.open('${store.databasePath}.screen-usage.sqlite')..execute('BEGIN EXCLUSIVE');
+    try {
+      final wait = Stopwatch()..start();
+      expect(store.discardShownScreenReceipt(archiveId: archive, sourceId: id), isFalse);
+      wait.stop();
+      expect(wait.elapsed, lessThan(const Duration(seconds: 1)));
+      expect(lock.select('SELECT source_id FROM shown_screen_lines').single['source_id'], id);
+    } finally {
+      lock.close();
+    }
+    expect(store.discardShownScreenReceipt(archiveId: archive, sourceId: id), isTrue);
+    final check = sqlite3.open('${store.databasePath}.screen-usage.sqlite');
+    try {
+      expect(check.select('SELECT source_id FROM shown_screen_lines'), isEmpty);
+    } finally {
+      check.close();
     }
   });
 
