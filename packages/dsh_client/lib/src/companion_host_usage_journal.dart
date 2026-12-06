@@ -273,7 +273,8 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     if (_mainFile.isEmpty) return false;
     return _accessUsageJournal(path ?? '$_mainFile.host-usage.sqlite', action, create: create, onIsolated: onIsolated,
         beforeMovingMixedJournal: path == '$_mainFile.screen-usage.sqlite'
-            ? (journal) => _replayOriginals(journal, salvaging: true) : null);
+            ? (journal) => _replayOriginals(journal, salvaging: true,
+                pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const {}) : null);
   }
 
   static bool _accessUsageJournal(String file, void Function(Database) action, {
