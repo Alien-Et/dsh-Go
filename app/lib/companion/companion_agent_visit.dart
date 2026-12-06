@@ -979,6 +979,7 @@ class _CompanionAgentVisit {
       final notificationWindow = residentUi;
       final work = agent.say(
         useSession: useSession,
+        phoneOnly: originalPhone,
         memory: owner,
         source: source,
         system: system,

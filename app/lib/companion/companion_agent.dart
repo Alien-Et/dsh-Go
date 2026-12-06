@@ -232,6 +232,7 @@ class CompanionAgent extends ChangeNotifier {
     void Function(MemorySelection)? onSelected,
     void Function()? onStop,
     bool useSession = false,
+    bool phoneOnly = false,
   }) async {
     if (_disposed) throw const DshClosedException('Companion agent closed');
     stop();
@@ -247,7 +248,9 @@ class CompanionAgent extends ChangeNotifier {
       onSelected: onSelected,
       onStop: onStop,
       controlRevision: memory.store.archive['control_revision'] as int,
-    )..externalWebContent = assistantPage != null;
+    )
+      ..externalWebContent = assistantPage != null
+      ..phoneRoute = phoneOnly;
     if (context?.data['noticeReply'] != null) _markNoticeContent(run);
     _run = run;
     memory.retainReceipt(run.settled.future);
