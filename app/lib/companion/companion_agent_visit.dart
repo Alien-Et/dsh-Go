@@ -1213,6 +1213,14 @@ class _CompanionAgentVisit {
     );
   }
 
+  /// A restart can take place while the platform is still acknowledging a visible line.
+  Future<bool> presentScreenLine(_ShownScreenOrigin origin, Future<bool> Function(String) show) {
+    final id = companionScreenLineId(origin.place.host);
+    final owner = memory;
+    if (origin.place.host != null || owner == null) return show(id);
+    return owner.duringPhoneScreenPresentation(id, () => show(id));
+  }
+
   /// Keep her spoken line on the phone for the floating chat and repeat
   /// suppression. Full mode also appends the same id to its host conversation;
   /// a later full send retries missing bound lines with the same id.
@@ -1220,6 +1228,7 @@ class _CompanionAgentVisit {
   Future<void> rememberScreenLine(
     String line, {
     required _ShownScreenOrigin origin,
+    required String id,
     required ModelSelection source,
     String? app,
     String? scene,
@@ -1230,7 +1239,6 @@ class _CompanionAgentVisit {
     final label = app?.replaceAll(RegExp(r'[\x00-\x1f\x7f\s]+'), ' ').trim();
     final owner = memory;
     final place = origin.place;
-    final id = companionScreenLineId(place.host);
     final now = screenClock;
     final role = characterId;
     final displayedAt = DateTime.now();

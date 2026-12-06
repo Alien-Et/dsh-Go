@@ -66,7 +66,7 @@ class CompanionBinding {
   /// Sequence numbers belong to [memoryArchiveId]; canonical line IDs stay intact.
   final int phoneScreenAfterSeq;
 
-  /// These phone lines had already been shown, but still lacked a database sequence at restart.
+  /// These phone presentations began before restart and had no database sequence yet.
   final Set<String> earlierPhoneScreenIds;
 
   /// Another saved Host had this same room for this role and phone archive.

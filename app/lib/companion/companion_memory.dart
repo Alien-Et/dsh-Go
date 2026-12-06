@@ -112,7 +112,19 @@ class CompanionMemoryOwner extends ChangeNotifier {
 
   final _shownScreenLines = <({void Function() save, String? phoneId})>[];
 
+  final _presentingPhoneScreenIds = <String>{};
+
+  Future<T> duringPhoneScreenPresentation<T>(String id, Future<T> Function() present) async {
+    _presentingPhoneScreenIds.add(id);
+    try {
+      return await present();
+    } finally {
+      _presentingPhoneScreenIds.remove(id);
+    }
+  }
+
   Set<String> get pendingPhoneScreenIds => {
+    ..._presentingPhoneScreenIds,
     for (final line in _shownScreenLines) if (line.phoneId case final id?) id,
   };
   Completer<void>? _shownLinesDrained;
