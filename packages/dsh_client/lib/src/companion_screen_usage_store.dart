@@ -123,14 +123,14 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     }
   }
 
-  bool _withScreenUsageJournal(void Function(Database) action, {required bool create, void Function()? onLocked}) {
+  bool _withScreenUsageJournal(void Function(Database) action, {required bool create, bool waitForLock = true, void Function()? onLocked}) {
     if (_mainFile.isEmpty) return false;
     final path = '$_mainFile.screen-usage.sqlite';
     if (!create && !File(path).existsSync()) return false;
     Database? journal;
     try {
       journal = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
-      journal.execute(_pollingRecoveryJournal ? 'PRAGMA busy_timeout=0' : 'PRAGMA busy_timeout=1000');
+      journal.execute(!waitForLock || _pollingRecoveryJournal ? 'PRAGMA busy_timeout=0' : 'PRAGMA busy_timeout=1000');
       action(journal);
       return true;
     } on SqliteException catch (error) {
