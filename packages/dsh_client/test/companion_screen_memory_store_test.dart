@@ -806,6 +806,25 @@ void main() {
     });
   }
 
+  test('screen response keeps the visible presented line when later receipts carry no text', () {
+    const screen = 'screen::lantern', hidden = 'screen::blank', user = 'user::answer';
+    for (final (id, words) in [(screen, '桥头亮着红灯。'), (hidden, '\u200d\ufe0f')]) {
+      say(id, words);
+      store.recordCompanionPresentation(characterId: character, presentationId: 'ticket-$id',
+          kind: 'assistant', presentedAtMs: now, assistantSourceId: id);
+    }
+    final first = begin(claim(), role: character);
+    store.finishAgentMaintenance(turnId: first['id']! as String, complete: true);
+    now += 3000;
+    say(user, '我也看到了。', role: 'user');
+    store.close();
+    open();
+
+    final turn = begin(claim(), role: character);
+    expect((turn['sources']! as List).cast<MemoryRow>().map((r) => r['id']), [screen, user]);
+    expect((turn['presentations']! as List).cast<MemoryRow>().map((r) => r['id']), ['ticket-$screen']);
+  });
+
   for (final (label, first, second, pairs) in [
     ('same saved host', 'local:one', 'local:one', true),
     ('different saved hosts', 'local:one', 'ssh:two', false),
