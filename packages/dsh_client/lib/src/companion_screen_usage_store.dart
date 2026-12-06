@@ -9,13 +9,15 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     required String provider,
     required String model,
     required Map<String, Object?> usage,
+    int? observedSentAtMs,
   }) {
     return _withScreenUsageJournal(create: true, (journal) {
       journal.execute('''CREATE TABLE IF NOT EXISTS receipts (
         archive_id TEXT NOT NULL, request_id TEXT NOT NULL, provider TEXT NOT NULL,
         model TEXT NOT NULL, raw_usage TEXT NOT NULL, checksum TEXT NOT NULL, PRIMARY KEY(archive_id, request_id)
       )''');
-      final receipt = [archiveId, requestId, provider, model, jsonEncode(usage)];
+      final payload = observedSentAtMs == null ? usage : [observedSentAtMs, usage];
+      final receipt = [archiveId, requestId, provider, model, jsonEncode(payload)];
       journal.execute('INSERT OR IGNORE INTO receipts VALUES(?,?,?,?,?,?)', [
         ...receipt,
         _screenUsageChecksum(receipt),
@@ -35,7 +37,15 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
           saved['raw_usage'],
         ];
         if (binding.any((value) => value is! String) || _screenUsageChecksum(binding) != saved['checksum']) continue;
-        final usage = jsonDecode(saved['raw_usage'] as String) as Map<String, Object?>;
+        final payload = jsonDecode(saved['raw_usage'] as String);
+        // Earlier journals contain only the provider receipt. Only an observed
+        // Host dispatch frame supplies a send time alongside that receipt.
+        final (observedSentAtMs, usage) = switch (payload) {
+          [final int at, final Map<String, Object?> usage] => (at, usage),
+          final Map<String, Object?> usage => (null, usage),
+          _ => (null, null),
+        };
+        if (usage == null) continue;
         final terminal = usage['terminal'];
         if (terminal is! String || (usage['usage_semantics'] != null && usage['usage_semantics'] is! String)) continue;
         _transaction(() {
@@ -46,7 +56,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
           if (rows.isEmpty) return;
           final row = rows.single;
           if (row['state'] == 'released' || (row['sent_at_ms'] == null && row['uncertain_at_ms'] == null)) return;
-          if (row['raw_usage'] != null && row['raw_usage'] != saved['raw_usage']) return;
+          if (row['raw_usage'] != null && row['raw_usage'] != jsonEncode(usage)) return;
           final interrupted = row['state'] == 'interrupted' && row['terminal'] == 'interrupted';
           if (row['terminal'] != null &&
               row['terminal'] != terminal &&
@@ -55,7 +65,11 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
             return;
           }
           _recordUsage(row, usage);
-          if (row['sent_at_ms'] != null && (row['terminal'] == null || interrupted)) {
+          if (observedSentAtMs != null && row['sent_at_ms'] == null && row['terminal'] == 'dispatch_unknown') {
+            _db.execute("UPDATE memory_requests SET sent_at_ms=?,state='finished',terminal=? WHERE id=?", [
+              observedSentAtMs, terminal, row['id'],
+            ]);
+          } else if (row['sent_at_ms'] != null && (row['terminal'] == null || interrupted)) {
             _db.execute("UPDATE memory_requests SET state='finished',terminal=? WHERE id=?", [terminal, row['id']]);
           }
         });

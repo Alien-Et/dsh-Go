@@ -268,6 +268,14 @@ extension CompanionAgentAmbient on CompanionAgent {
     if (id == null) return false;
     final request = _asideRequest = CompanionAgentModelRequest(id);
     owner.retainReceipt(request.settled.future);
+    int? pendingHostSentAt;
+    void recordHostDispatch() {
+      if (pendingHostSentAt case final at?) {
+        owner.store.markRequestSent(id, observedAtMs: at);
+        pendingHostSentAt = null;
+      }
+    }
+
     Map<String, Object?>? pendingUsage;
     var journaled = false;
     void preserveUsage() {
@@ -279,11 +287,13 @@ extension CompanionAgentAmbient on CompanionAgent {
           provider: agentRoute.provider,
           model: agentRoute.model,
           usage: usage,
+          observedSentAtMs: pendingHostSentAt,
         );
       }
     }
 
     void settleUsage() {
+      recordHostDispatch();
       if (pendingUsage case final usage?) {
         owner.store.recordUsage(id, usage);
         owner.store.finishRequest(id, terminal: usage['terminal']! as String);
@@ -320,8 +330,18 @@ extension CompanionAgentAmbient on CompanionAgent {
                 recordScreenObservationCost(owner.store, id);
               },
               onSent: () {
-                // Keep a late Host dispatch on its original physical receipt.
-                owner.store.markRequestSent(id);
+                if (request.uncertain) {
+                  // The Host has already invoked the model; drain its response while SQLite is busy.
+                  pendingHostSentAt = visit.screenClock.wallMs;
+                  try {
+                    recordHostDispatch();
+                  } on SqliteException catch (error) {
+                    if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+                  }
+                } else {
+                  // Light calls this before its HTTP send.
+                  owner.store.markRequestSent(id);
+                }
                 request.sent = true;
                 recordScreenObservationCost(owner.store, id);
               },
