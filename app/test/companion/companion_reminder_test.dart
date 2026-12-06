@@ -196,12 +196,24 @@ void main() {
         'moments': [{'epochMs': due, 'offsetSeconds': expectedZone == 'Asia/Singapore' ? 28800 : -25200}],
       };
       final before = calls.where((c) => c.method == 'resolve').length;
-      final updated = (await submit(await source('amend-book', '把带书的提醒改到$wording。'), previous: original)).task;
-      expect(updated['task_id'], original['task_id']);
-      expect(updated['zone_id'], expectedZone);
-      expect(updated['local_date'], expectedDate);
-      expect(updated['epoch_ms'], expectedDate == null ? isNull : due);
-      expect(updated['wait_reason'], expectedDate == null ? 'date_missing' : isNull);
+      final amendment = await source('amend-book', '把带书的提醒改到$wording。');
+      if (expectedDate == null) {
+        final command = parseCompanionReminders(amendment['text']! as String).single.command!;
+        final spec = await reminders.specification(amendment, command, previous: original);
+        expect(spec.zoneId, expectedZone);
+        expect(spec.localDate, isNull);
+        expect(spec.epochMs, isNull);
+        expect(spec.waitReason, 'date_missing');
+        await expectLater(submit(amendment, previous: original), throwsA(isA<DshRemoteException>()));
+        expect(store.task(original['task_id']! as String)!['task_rev'], original['task_rev']);
+      } else {
+        final updated = (await submit(amendment, previous: original)).task;
+        expect(updated['task_id'], original['task_id']);
+        expect(updated['zone_id'], expectedZone);
+        expect(updated['local_date'], expectedDate);
+        expect(updated['epoch_ms'], due);
+        expect(updated['wait_reason'], isNull);
+      }
       expect(calls.where((c) => c.method == 'resolve').length - before, expectedDate == null ? 0 : 1);
     });
   }
@@ -256,7 +268,7 @@ void main() {
     expect(store.messages(), hasLength(1));
     expect(store.task(id), containsPair('task_rev', 1));
     expect(store.task(id), containsPair('epoch_ms', task['epoch_ms']));
-    const next = 1773133200000;
+    const next = 1773162000000;
     resolution = {'kind': 'unique', 'moments': [{'epochMs': next, 'offsetSeconds': -25200}]};
     await tester.enterText(find.byType(TextFormField).at(1), '2026-03-10 10:00');
     await tester.tap(find.text(l10n.commonSave));
