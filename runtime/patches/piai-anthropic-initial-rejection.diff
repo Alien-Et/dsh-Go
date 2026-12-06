@@ -1,6 +1,15 @@
 --- a/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
 +++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
-@@ -349,13 +349,33 @@
+@@ -342,6 +342,8 @@
+         }
+         const trailingEvent = flushSseEvent(state);
+         if (trailingEvent) {
++            // Preserve the parser's EOF behavior; a pending block has no SSE dispatch boundary.
++            trailingEvent.incomplete = true;
+             yield trailingEvent;
+         }
+     }
+@@ -349,13 +351,33 @@
          reader.releaseLock();
      }
  }
@@ -14,7 +23,7 @@
      let sawMessageStart = false;
      let sawMessageEnd = false;
      for await (const sse of iterateSseMessages(response.body, signal)) {
-+        if (beforeMessage) {
++        if (beforeMessage && !sse.incomplete) {
 +            beforeMessage = false;
 +            if (sse.event === "ping" || sse.event === "error") {
 +                // Only strict, named provider frames can establish ordering for a persisted receipt.
@@ -35,7 +44,7 @@
          if (sse.event === "error") {
              throw new Error(sse.data);
          }
-@@ -487,7 +507,9 @@
+@@ -487,7 +509,9 @@
                  const open = openBlocks.get(anthropicIndex);
                  return open === undefined ? undefined : { ...open, block: output.content[open.contentIndex] };
              };
