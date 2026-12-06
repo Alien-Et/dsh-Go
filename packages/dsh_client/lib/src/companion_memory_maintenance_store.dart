@@ -489,6 +489,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           at,
         ],
       );
+      if (kind == 'organize') {
+        _db.execute('INSERT INTO memory_organize_quota_wait(claim_id) VALUES(?)', [id]);
+      }
       if (contextOwners.isNotEmpty) {
         _db.execute('INSERT INTO memory_agent_extraction_context(claim_id,owners) VALUES(?,?)', [id, _canonicalJson(contextOwners)]);
       }
@@ -1200,7 +1203,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     MemoryRow current, int at, int Function(String) estimate, int Function(MemoryRow)? estimateContext,
   ) {
     // A prior diary can spend today's allowance while finishing its original day.
-    // Match that physical receipt to the later unsent capture, including v24 archives.
+    // Use the reservation's observed blocker. Older writers only left dated receipts.
     // Selecting the old capture again still passes the normal reservation check.
     final rows = _db.select('''
       SELECT p.id AS claim_id,t.id AS turn_id,c.reason FROM (
@@ -1213,15 +1216,19 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
             AND shared.character_id IS NULL AND CASE WHEN json_valid(r.raw_usage) THEN ($_initialOrganizeRejection) END
         UNION SELECT t.id,'quota' FROM memory_agent_maintenance_claims q
           JOIN memory_agent_turns t ON t.claim_id=q.id AND t.character_id IS NULL
+          LEFT JOIN memory_organize_quota_wait w ON w.claim_id=q.id
           WHERE q.kind='organize' AND q.state='not_sent' AND q.archive_id=?1
             AND NOT EXISTS(SELECT 1 FROM memory_agent_maintenance_claims claimed
               WHERE claimed.kind='organize' AND claimed.state!='not_sent' AND claimed.local_day=q.local_day)
-            AND EXISTS(SELECT 1 FROM memory_requests r
-              JOIN memory_agent_maintenance_claims older ON older.id=r.batch_id
-              WHERE r.category='organize' AND r.terminal IS NOT NULL AND r.state!='released'
-                AND COALESCE(r.sent_at_ms,r.uncertain_at_ms)>q.created_at_ms-86400000
-                AND COALESCE(r.sent_at_ms,r.uncertain_at_ms)<=q.created_at_ms
-                AND older.archive_id=q.archive_id AND older.local_day<q.local_day)
+            AND (EXISTS(SELECT 1 FROM memory_requests blocker WHERE blocker.id=w.request_id
+                  AND blocker.terminal IS NOT NULL AND blocker.state!='released')
+              OR (w.claim_id IS NULL AND NOT EXISTS(SELECT 1 FROM memory_agent_maintenance_requests own WHERE own.claim_id=q.id)
+                AND EXISTS(SELECT 1 FROM memory_requests r
+                  JOIN memory_agent_maintenance_claims older ON older.id=r.batch_id
+                  WHERE r.category='organize' AND r.terminal IS NOT NULL AND r.state!='released'
+                    AND COALESCE(r.sent_at_ms,r.uncertain_at_ms)>q.created_at_ms-86400000
+                    AND COALESCE(r.sent_at_ms,r.uncertain_at_ms)<=q.created_at_ms
+                    AND older.archive_id=q.archive_id AND older.local_day<q.local_day)))
       ) c JOIN memory_agent_turns t ON t.id=c.turn_id
       JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
       WHERE p.kind='organize' AND p.state=CASE WHEN c.reason='quota' THEN 'not_sent' ELSE 'interrupted' END
