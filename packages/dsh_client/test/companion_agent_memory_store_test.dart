@@ -7889,6 +7889,7 @@ void main() {
         journal.execute('BEGIN EXCLUSIVE');
         try {
           reopen();
+          expect(next(), isNull, reason: 'a repeated attempt while still locked keeps the original claim and receipt');
           expect(store.requests().singleWhere((row) => row['id'] == request)['raw_usage'], isNull);
         } finally {
           journal.close();
