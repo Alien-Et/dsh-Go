@@ -60,6 +60,21 @@ void main() {
       expect(lines.read('我先打开计算器哦\n好，点 7。\n算好了，是 7', steps: 3, running: false), (line: '算好了，是 7', say: '算好了，是 7'));
     });
 
+    for (final lateSelector in [false, true]) {
+      test('streaming past a decorated sentence end speaks it once (late selector: $lateSelector)', () {
+        final lines = CompanionPhoneLines();
+        String say(String words) => lines.read(words, steps: 0, running: true).say;
+        if (lateSelector) {
+          expect(say('发出。'), '发出。');
+        }
+        const complete = '发出。\uFE00';
+        expect(say(complete), lateSelector ? '。\uFE00' : complete);
+        expect(say('$complete等'), isEmpty);
+        expect(say('$complete等一'), isEmpty);
+        expect(say('$complete等一下。'), '等一下。');
+      });
+    }
+
     test('a retried round that took words back is not said again', () {
       final lines = CompanionPhoneLines();
       lines.read('好，点 7。', steps: 1, running: true);
