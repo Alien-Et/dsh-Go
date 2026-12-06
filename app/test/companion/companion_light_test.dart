@@ -469,6 +469,18 @@ void main() {
       expect(result.usage.single.complete, isTrue);
     });
 
+    test('a local field includes each byte of its line ending', () async {
+      const field = [0x78, 0x79];
+      for (final ending in [[10], [13], [13, 10]]) {
+        final chunks = [field, ...ending.map((byte) => [byte])];
+        final size = field.length + ending.length;
+        final exact = companionMessageBytesForTest(Stream.fromIterable(chunks), maxBytes: size);
+        expect(await exact.expand((bytes) => bytes).toList(), [...field, ...ending]);
+        final short = companionMessageBytesForTest(Stream.fromIterable(chunks), maxBytes: size - 1);
+        await expectLater(short.drain<void>(), throwsA(isA<CompanionLightError>()));
+      }
+    });
+
     test('an idle timeout after the size check reaches the response body', () async {
       var bodyCancelled = false;
       final body = StreamController<List<int>>(onCancel: () => bodyCancelled = true);
