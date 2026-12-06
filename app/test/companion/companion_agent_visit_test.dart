@@ -1419,7 +1419,7 @@ void main() {
     expect(result?.reading['scene'], 'reading');
   });
 
-  for (final change in ['keep', 'correct', 'delete', 'account after words']) {
+  for (final change in ['keep', 'correct', 'delete', 'account after words', 'lock after billing']) {
     test('a cold chat restores only a completed reply that still has its original source ($change)', () async {
       final room = Directory.systemTemp.createTempSync('completed-chat-');
       addTearDown(() => room.deleteSync(recursive: true));
@@ -1452,10 +1452,18 @@ void main() {
             journal.close();
           }
         }
-        writer.execute('BEGIN IMMEDIATE');
-        locked = true;
+        if (change != 'lock after billing') {
+          writer.execute('BEGIN IMMEDIATE');
+          locked = true;
+        }
         visit.database.trace = SqliteTraceCallback((event) {
           if (!captured && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+            if (change == 'lock after billing') {
+              final billed = writer.select("SELECT 1 FROM memory_requests WHERE category='chat' AND terminal='complete' AND raw_usage IS NOT NULL");
+              if (billed.isEmpty) return 0;
+              writer.execute('BEGIN IMMEDIATE');
+              locked = true;
+            }
             captured = true;
             scheduleMicrotask(() {
               unlock();
@@ -1490,7 +1498,7 @@ void main() {
         try {
           final words = cold.messages();
           expect(words.map((row) => row['text']), [
-            '水里有道影子。', if (change == 'correct') '更正，是海鸥。', if (change == 'keep' || change == 'account after words') ...['是鲸吗？', '我看见鲸尾了。'],
+            '水里有道影子。', if (change == 'correct') '更正，是海鸥。', if (change != 'correct' && change != 'delete') ...['是鲸吗？', '我看见鲸尾了。'],
           ]);
           if (change == 'keep') expect(words.last['id'], 'reply:${words[1]['id']}:$requestId');
           final receipt = cold.requests().single;
