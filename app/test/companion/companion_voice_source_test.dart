@@ -553,16 +553,25 @@ void main() {
       },
     );
 
-    test('system speech keeps a written character together at the input limit', () {
-      final prefix = '甲' * 3998;
-      for (final character in ['が', '👩‍🔬', '🇸🇬', '。︀']) {
-        final parts = companionSystemSpeechParts('$prefix${character}后文').toList();
-        expect(parts, [prefix, '${character}后文'], reason: character);
-      }
-    });
+    for (final character in ['か\u3099', '👩‍🔬', '🇸🇬', '。\uFE00']) {
+      test('system speech keeps a written character together at the input limit ($character)', () {
+        final prefix = '甲' * (3999 - String.fromCharCode(character.runes.first).length);
+        expect(companionSystemSpeechParts('$prefix${character}后文'), [prefix, '${character}后文']);
+      });
+    }
 
     test('a decorated sentence stop stays on its spoken sentence', () {
-      expect(companionSystemSpeechParts('好。︀过后还有', limit: 5), ['好。︀', '过后还有']);
+      expect(companionSystemSpeechParts('好。\uFE00过后还有', limit: 5), ['好。\uFE00', '过后还有']);
+    });
+
+    test('a single family emoji longer than one utterance preserves every scalar', () {
+      const text = '👩‍👩‍👧‍👦好';
+      final parts = companionSystemSpeechParts(text, limit: 5).toList();
+      expect(parts.join(), text);
+      for (final part in parts) {
+        expect(part.length, inInclusiveRange(1, 5));
+        expect(utf8.decode(utf8.encode(part)), part);
+      }
     });
 
     test('one failed long fetch reads the whole line once, with its original progress and terminal ID', () async {
