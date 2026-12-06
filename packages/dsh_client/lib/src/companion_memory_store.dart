@@ -1130,8 +1130,10 @@ class CompanionMemoryStore {
     }
     // Recover the earlier display or reply before allocating a newer sequence.
     final throughId = role == 'assistant' ? id : null;
-    final pendingEarlier = throughId == null || _replayingTranscript
-        ? const <String>{} : _pendingEarlierPhoneScreens?.call() ?? const <String>{};
+    final unboundPhone = throughId != null && scope == 'real' && id.startsWith('screen::') &&
+        id.length > 8 && id.indexOf(':', 8) < 0;
+    final pendingEarlier = unboundPhone && !_replayingTranscript
+        ? _pendingEarlierPhoneScreens?.call() ?? const <String>{} : const <String>{};
     if (!_replayingTranscript && (_originalRecoveryFailure != null ||
         _hasNewTranscriptOriginal(pendingEarlierScreenIds: pendingEarlier, throughId: throughId))) {
       _pollingRecoveryJournal = true;
