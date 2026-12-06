@@ -8031,6 +8031,28 @@ void main() {
     });
   }
 
+  for (final suffix in ['presence.sqlite', 'presence-settle.sqlite']) {
+    test('daily affinity still settles with unavailable auxiliary file $suffix', () {
+      final role = character('local:available-main');
+      final start = DateTime.utc(2026, 11, 20, 12).millisecondsSinceEpoch;
+      store.recordCompanionPresence(
+        characterId: role,
+        segmentId: 'afternoon',
+        startedAtMs: start,
+        elapsedMs: 125000,
+        offsetMinutes: 0,
+      );
+      Directory('${directory.path}/memory.sqlite.$suffix').createSync();
+      final nextDay = start + Duration.millisecondsPerDay;
+      final settled = store.settleCompanionAffinity(nowMs: nextDay, offsetMinutes: 0).single;
+      expect(settled['settled_through_day'], '2026-11-20');
+      expect(settled['score_milli'] as int, greaterThan(0));
+      reopen();
+      expect(store.companionAffinity(characterId: role)!['score_milli'], settled['score_milli']);
+      expect(store.settleCompanionAffinity(nowMs: nextDay, offsetMinutes: 0), isEmpty);
+    });
+  }
+
   for (final duringCommit in [false, true]) {
     test('daily affinity includes a final checkpoint arriving during settlement (commit: $duringCommit)', () {
       now = DateTime.utc(2026, 11, 20, 12).millisecondsSinceEpoch;
