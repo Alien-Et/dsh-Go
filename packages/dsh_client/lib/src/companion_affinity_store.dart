@@ -113,7 +113,12 @@ extension CompanionAffinityStore on CompanionMemoryStore {
 
   void _restoreFinalPresence() {
     _withPresenceJournal((journal) {
-      for (final row in journal.select('SELECT * FROM checkpoints WHERE archive=?', [_presenceArchiveId])) {
+      // The first restored measurement sets this character's policy start day.
+      // Use each segment's original offset, including when the device changed zones.
+      for (final row in journal.select(
+        'SELECT * FROM checkpoints WHERE archive=? ORDER BY character,start+offset*60000,start,segment',
+        [_presenceArchiveId],
+      )) {
         final role = row['character'] as String;
         if (companionCharacter(role) != null) {
           recordCompanionPresence(
