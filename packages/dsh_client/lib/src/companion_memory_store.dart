@@ -26,6 +26,7 @@ part 'companion_affinity_store.dart';
 part 'companion_memory_embedding_store.dart';
 part 'companion_notice_store.dart';
 part 'companion_screen_usage_store.dart';
+part 'companion_host_usage_journal.dart';
 
 const _memoryEvidenceSelect = '''
   SELECT s.*, m.role, m.scope, m.first_seq, m.said_at_utc, m.offset_minutes, m.edited_at_utc
@@ -491,6 +492,7 @@ class CompanionMemoryStore {
       _presenceArchiveId = archive['id']! as String;
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       retryDeferredScreenUsage();
+      retryDeferredHostChatUsage();
     } catch (_) {
       _db.close();
       rethrow;
