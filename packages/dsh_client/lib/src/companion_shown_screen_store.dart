@@ -65,6 +65,9 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
 
   bool discardShownScreenReceipt({required String archiveId, required String sourceId}) =>
       _withScreenUsageJournal(create: false, ifMissing: true, (journal) {
+        // The original is already in the archive. Retry only the redundant copy
+        // on another flush when a different connection owns the journal.
+        journal.execute('PRAGMA busy_timeout=0');
         if (journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shown_screen_lines'").isEmpty) return;
         journal.execute('PRAGMA secure_delete=ON');
         journal.execute('DELETE FROM shown_screen_lines WHERE archive_id=? AND source_id=?', [archiveId, sourceId]);
