@@ -285,11 +285,34 @@ class _CompanionFullSession {
       if (!ended.isCompleted) ended.complete();
     }
 
+    bool controlReady() {
+      try {
+        if (current()) return true;
+      } on SqliteException catch (error) {
+        if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) rethrow;
+        run.error = visit.agent._turnFailure(error);
+      }
+      finish();
+      return false;
+    }
+
+    var waitingForControl = false;
     void observeTurn(ChatState state) {
       final req = requestId;
-      if (req == null || ended.isCompleted) return;
-      if (!current()) {
-        finish();
+      if (req == null || ended.isCompleted || waitingForControl) return;
+      try {
+        if (!controlReady()) return;
+      } on SqliteException {
+        // Follow frames can finish while even the local control read is locked.
+        // Check the latest projection once, after the original control can be read.
+        waitingForControl = true;
+        run.memory.finishChatWrite(() {
+          if (ended.isCompleted || !controlReady()) return;
+          waitingForControl = false;
+          scheduleMicrotask(() {
+            if (!ended.isCompleted) observeTurn(visit.ref.read(provider));
+          });
+        });
         return;
       }
       if (state.streamLost) {
@@ -501,9 +524,11 @@ class _CompanionFullSession {
         },
       );
       if (!accepted && requestId != null && !controller.awaitingPromptOutcome(requestId!)) clearStop?.call();
-      if (!current()) return;
-      if (!accepted && prepareError != null) throw prepareError!;
-      if (!accepted) throw CompanionHostError(CompanionHostFailure.requestFailed, visit.ref.read(provider).error);
+      if (!accepted) {
+        if (!current()) return;
+        if (prepareError != null) throw prepareError!;
+        throw CompanionHostError(CompanionHostFailure.requestFailed, visit.ref.read(provider).error);
+      }
       observeTurn(visit.ref.read(provider));
       await ended.future;
     } finally {
