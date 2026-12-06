@@ -7861,8 +7861,12 @@ void main() {
       });
     }
 
-    for (final recovery in ['finish', 'reopen', 'queued receipt', 'busy journal on first open', 'disabled while queued']) {
-      test('a rate-limited private screen scope remains available on a later day ($recovery)', () {
+    for (final (recovery, earlyRejection) in [
+      ('finish', false), ('reopen', false), ('queued receipt', false),
+      ('busy journal on first open', false), ('disabled while queued', false),
+      ('busy journal on first open', true), ('disabled while queued', true),
+    ]) {
+      test('a rate-limited private screen scope remains available on a later day ($recovery, early frame: $earlyRejection)', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
         final role = character('local:limited');
         store.setScreenMemoryEnabled(true);
@@ -7884,8 +7888,9 @@ void main() {
         final request = reserve(turnId);
         store.markRequestSent(request);
         final usage = {
-          'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': 429,
-          'terminal': 'http_error', 'complete': false, 'usage_semantics': 'unknown',
+          'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': earlyRejection ? 200 : 429,
+          if (earlyRejection) 'initial_provider_rejection': 'rate_limit_error',
+          'terminal': earlyRejection ? 'provider_error' : 'http_error', 'complete': false, 'usage_semantics': 'unknown',
         };
         if (recovery != 'finish' && recovery != 'reopen') {
           final writer = sqlite3.open('${directory.path}/memory.sqlite');
@@ -7901,7 +7906,7 @@ void main() {
           }
         } else {
           store.recordUsage(request, usage);
-          store.finishRequest(request, terminal: 'http_error');
+          store.finishRequest(request, terminal: usage['terminal']! as String);
         }
         if (recovery == 'finish') {
           store.finishAgentMaintenance(turnId: turnId, complete: false);
@@ -7924,7 +7929,7 @@ void main() {
         }
         final receipt = store.requests().singleWhere((row) => row['id'] == request);
         expect(receipt['raw_usage'], usage);
-        expect(receipt['terminal'], 'http_error');
+        expect(receipt['terminal'], usage['terminal']);
         expect(next(), isNull, reason: 'a rate-limited physical request still consumes its daily opportunity');
         now += Duration.millisecondsPerDay;
         reopen();
@@ -7941,8 +7946,8 @@ void main() {
       });
     }
 
-    for (final laterReview in [false, true]) {
-      test('a late 429 returns only the card revision the interrupted scope checked (later review: $laterReview)', () {
+    for (final (laterReview, earlyRejection) in [(false, false), (true, false), (false, true), (true, true)]) {
+      test('a late busy receipt returns only the card revision the interrupted scope checked (later review: $laterReview, early frame: $earlyRejection)', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
         final role = character('local:card-review');
         final source = sayAs('user:host:older', '我们一起去了海洋馆。', role);
@@ -7968,7 +7973,9 @@ void main() {
         final request = reserve(turnId);
         store.markRequestSent(request);
         final usage = <String, Object?>{
-          'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': 429, 'terminal': 'http_error',
+          'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': earlyRejection ? 200 : 429,
+          'terminal': earlyRejection ? 'provider_error' : 'http_error',
+          if (earlyRejection) 'initial_provider_rejection': 'overloaded_error',
         };
         final writer = sqlite3.open('${directory.path}/memory.sqlite');
         writer.execute('BEGIN IMMEDIATE');
