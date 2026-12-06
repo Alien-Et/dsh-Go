@@ -571,6 +571,30 @@ class CompanionMemoryStore {
     }
   }
 
+  // A different writer may have journaled a confirmed line since this owner
+  // opened. Only inspect receipts visible now; an unrelated locked journal or
+  // a redundant copy of an archived line has no bearing on a new opportunity.
+  bool _hasNewTranscriptOriginal() {
+    var found = false;
+    _withScreenUsageJournal(create: false, waitForLock: false, (journal) {
+      final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
+        ('shown_screen_lines','completed_chat_replies','confirmed_host_replies')""");
+      for (final row in tables) {
+        final table = row['name'] as String;
+        final messageId = table == 'shown_screen_lines' ? 'source_id' : "'reply:' || source_id || ':' || request_id";
+        for (final receipt in journal.select('SELECT $messageId AS id FROM $table WHERE archive_id=?', [archiveId])) {
+          final id = receipt['id'];
+          if (_db.select('''SELECT 1 FROM memory_messages WHERE id=?
+            UNION ALL SELECT 1 FROM memory_deleted_messages WHERE id=? LIMIT 1''', [id, id]).isEmpty) {
+            found = true;
+            return;
+          }
+        }
+      }
+    });
+    return found;
+  }
+
   void _recoverDeferredOriginals() {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
@@ -594,7 +618,14 @@ class CompanionMemoryStore {
           'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
           [current['id']],
         )) {
-          void replay() => apply(journal, current, row);
+          void replay() {
+            _replayingTranscript = true;
+            try {
+              apply(journal, current, row);
+            } finally {
+              _replayingTranscript = false;
+            }
+          }
           if (row['receipt_sequence'] case final int sequence) {
             pending.add((sequence: sequence, replay: replay));
           } else {
@@ -627,6 +658,7 @@ class CompanionMemoryStore {
   bool _screenMemoryEnabled;
   late int _lastShownScreenGrant;
   SqliteException? _originalRecoveryFailure;
+  bool _replayingTranscript = false;
   bool _maintenanceRecoveryLocked = false;
   bool _pollingRecoveryJournal = false;
   late CompanionMemoryBudget _requestBudget;
@@ -1064,10 +1096,10 @@ class CompanionMemoryStore {
       throw const DshRemoteException('companion/invalid-request', 'Invalid companion source', {'status': 400});
     }
     // Recover the earlier display or reply before allocating a newer sequence.
-    if (_originalRecoveryFailure != null) {
+    if (!_replayingTranscript && (_originalRecoveryFailure != null || _hasNewTranscriptOriginal())) {
       _pollingRecoveryJournal = true;
       try {
-        retryDeferredScreenUsage();
+        _retryDeferredScreenUsage(recoverOriginals: true);
       } finally {
         _pollingRecoveryJournal = false;
       }

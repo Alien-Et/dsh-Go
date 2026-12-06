@@ -65,8 +65,11 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     }
   }
 
-  void retryDeferredScreenUsage() {
-    _withScreenUsageJournal(create: false, (journal) {
+  void retryDeferredScreenUsage() => _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null);
+
+  void _retryDeferredScreenUsage({required bool recoverOriginals}) {
+    SqliteException? usageFailure;
+    _withScreenUsageJournal(create: false, onFailure: (error) => usageFailure = error, (journal) {
       final archiveId = archive['id']! as String;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((row) => row['name']).toSet();
       final disputed = <String>{};
@@ -76,7 +79,15 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         }
       }
     });
-    if (_originalRecoveryFailure != null) _recoverDeferredOriginals();
+    if (recoverOriginals) {
+      // A completed reply can depend on the durable dispatch accounting above.
+      // Leave the original untouched while that evidence is unreadable.
+      if (usageFailure != null) {
+        _originalRecoveryFailure = usageFailure;
+      } else {
+        _recoverDeferredOriginals();
+      }
+    }
   }
 
   void _replayScreenUsage(Database journal, String table, String archiveId, Set<String> disputed, {required bool hasUnsentProofs}) {
