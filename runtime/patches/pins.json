@@ -1128,6 +1128,14 @@
         }
       }
     },
+    "piai-responses-completed-disconnect.diff": {
+      "0.2.2-rc.1": {
+        "node_modules/@earendil-works/pi-ai/dist/api/openai-responses-shared.js": {
+          "after": "2b7a82fd59a11c5d1479bb59b07a620277ffb9b744c31702cdb9df4646e1eecb",
+          "before": "aa9c0a9060ce517fac28fb40c40d86eb7c9171427b1fdbad91464a2cba273cae"
+        }
+      }
+    },
     "piai-responses-final-text.diff": {
       "0.2.2-rc.1": {
         "node_modules/@earendil-works/pi-ai/dist/api/openai-responses-shared.js": {
@@ -3436,7 +3444,8 @@
       "companion-screen-detail.diff",
       "companion-screen-line-checkpoint.diff",
       "piai-partial-openai-usage.diff",
-      "piai-anthropic-initial-rejection.diff"
+      "piai-anthropic-initial-rejection.diff",
+      "piai-responses-completed-disconnect.diff"
     ],
     "ohos": [
       "cordis-effect-dispose-completion.diff",
@@ -3682,6 +3691,7 @@
       "companion-screen-line-checkpoint.diff",
       "piai-partial-openai-usage.diff",
       "piai-anthropic-initial-rejection.diff",
+      "piai-responses-completed-disconnect.diff",
       "ohos-attachment-publication.diff",
       "ohos-attachment-diagnostic.diff",
       "ohos-hap-native-libraries.diff",
