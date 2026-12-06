@@ -447,6 +447,11 @@ class CompanionMemoryStore {
           CREATE INDEX IF NOT EXISTS memory_agent_applied_invitation ON memory_agent_calls(target_id)
             WHERE tool_name='ask_later' AND state='applied';
         ''');
+        // Reserve the ability to record one genuine FULL before dispatch. An
+        // existing four-byte value can change even when a new receipt cannot fit.
+        _db.execute("CREATE TABLE IF NOT EXISTS memory_organize_repair ("
+            "turn_id TEXT PRIMARY KEY REFERENCES memory_agent_turns(id) ON DELETE CASCADE, "
+            "phase TEXT NOT NULL CHECK(phase IN ('idle','full','redo'))) WITHOUT ROWID");
         _db.execute("CREATE INDEX IF NOT EXISTS memory_agent_full_organize ON memory_agent_calls(turn_id) "
             "WHERE code='storage_full'");
         // Retire old turns while keeping unfinished sources pending. Original
