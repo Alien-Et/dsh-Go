@@ -7861,8 +7861,10 @@ void main() {
       });
     }
 
-    for (final recovery in ['finish', 'reopen', 'queued receipt', 'busy journal on first open', 'disabled while queued', 'preflight disabled while queued']) {
-      final disabled = recovery.endsWith('disabled while queued');
+    for (final recovery in ['finish', 'reopen', 'queued receipt', 'busy journal on first open', 'disabled while queued', 'preflight disabled while queued',
+      'preflight old reader retired', 'preflight old reader disabled']) {
+      final legacy = recovery.contains('old reader');
+      final disabled = recovery.endsWith('disabled while queued') || legacy;
       final preflight = recovery.startsWith('preflight');
       test('a rejected private screen scope remains available on a later day ($recovery)', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
@@ -7917,9 +7919,21 @@ void main() {
             final journal = sqlite3.open('${directory.path}/memory.sqlite.screen-usage.sqlite');
             journal.execute('BEGIN EXCLUSIVE');
             try {
+              if (recovery == 'preflight old reader retired') {
+                // An existing v24 file may have retired the role without any
+                // evidence that a later reader may reopen its screen capture.
+                database.execute('UPDATE memory_agent_maintenance_claims SET completed_scopes=?,state=? WHERE id=?',
+                    [jsonEncode(['', role]), 'interrupted', claimId]);
+                database.execute('UPDATE memory_agent_turns SET closed=1 WHERE id=?', [turnId]);
+              }
               reopen();
               expect(store.requests().singleWhere((row) => row['id'] == request)['raw_usage'], preflight ? usage : isNull);
-              if (disabled) {
+              if (legacy) {
+                // v24's opt-out rewrites both captured columns, even when its
+                // completed role leaves their final JSON bytes unchanged.
+                database.execute('UPDATE memory_agent_maintenance_claims SET source_revisions=source_revisions,'
+                    'event_sequences=event_sequences WHERE id=?', [claimId]);
+              } else if (disabled) {
                 store.setScreenMemoryEnabled(false);
                 store.setScreenMemoryEnabled(true);
               }

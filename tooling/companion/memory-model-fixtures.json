@@ -4,7 +4,7 @@
   "sources": [
     {
       "path": "app/test/companion/companion_host_memory_transport_test.dart",
-      "sha256": "563803c4184d3643610ab315e46c61410e180ab634cb472ea9d7783fdb4def91"
+      "sha256": "e1f9cee6b9f0afee0de2797d185dd6ec6b49e2b32a95ee39990b9abcf69eee0c"
     },
     {
       "path": "app/test/companion/companion_host_usage_owner_test.dart",

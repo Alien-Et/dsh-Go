@@ -684,7 +684,9 @@ void main() {
             if (event is SqliteTraceProfile && event.statementAddress == commit) {
               commit = null;
               if (guard.autocommit && guard.select('SELECT 1 FROM memory_requests WHERE raw_usage IS NOT NULL').isNotEmpty &&
-                  ++usageCommits == 2) guard.execute('BEGIN IMMEDIATE');
+                  ++usageCommits == 2) {
+                guard.execute('BEGIN IMMEDIATE');
+              }
             }
             return 0;
           });
