@@ -1419,7 +1419,7 @@ void main() {
     expect(result?.reading['scene'], 'reading');
   });
 
-  for (final change in ['keep', 'correct', 'delete']) {
+  for (final change in ['keep', 'correct', 'delete', 'account after words']) {
     test('a cold chat restores only a completed reply that still has its original source ($change)', () async {
       final room = Directory.systemTemp.createTempSync('completed-chat-');
       addTearDown(() => room.deleteSync(recursive: true));
@@ -1436,6 +1436,22 @@ void main() {
       var captured = false;
       late String requestId;
       visit = await _Visit.open([_message(words: '我看见鲸尾了。')], memoryPath: path, beforeReply: (_) async {
+        if (change == 'account after words') {
+          final journal = sqlite3.open('$path.screen-usage.sqlite');
+          try {
+            journal.execute('CREATE TABLE completed_chat_replies(archive_id,request_id,source_id,source_rev,'
+                'control_revision,words,said_at,offset_minutes,checksum,PRIMARY KEY(archive_id,request_id))');
+            journal.execute('CREATE TABLE receipts(archive_id,request_id,provider,model,raw_usage,checksum,'
+                'PRIMARY KEY(archive_id,request_id))');
+            // A real SQLite constraint exposes the distinct writes without relying on
+            // scheduling a second process in the interval between two commits.
+            journal.execute("CREATE TRIGGER after_words BEFORE INSERT ON receipts WHEN NOT EXISTS("
+                "SELECT 1 FROM completed_chat_replies WHERE request_id=NEW.request_id) "
+                "BEGIN SELECT RAISE(ABORT,'reply has not reached the journal'); END");
+          } finally {
+            journal.close();
+          }
+        }
         writer.execute('BEGIN IMMEDIATE');
         locked = true;
         visit.database.trace = SqliteTraceCallback((event) {
@@ -1474,13 +1490,23 @@ void main() {
         try {
           final words = cold.messages();
           expect(words.map((row) => row['text']), [
-            '水里有道影子。', if (change == 'correct') '更正，是海鸥。', if (change == 'keep') ...['是鲸吗？', '我看见鲸尾了。'],
+            '水里有道影子。', if (change == 'correct') '更正，是海鸥。', if (change == 'keep' || change == 'account after words') ...['是鲸吗？', '我看见鲸尾了。'],
           ]);
           if (change == 'keep') expect(words.last['id'], 'reply:${words[1]['id']}:$requestId');
-          expect(cold.requests().single['id'], requestId);
+          final receipt = cold.requests().single;
+          expect(receipt['id'], requestId);
+          expect([receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']], ['complete', 12, 8]);
         } finally {
           cold.close();
         }
+      }
+      await visit.close();
+      final original = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+      try {
+        final receipt = original.requests().single;
+        expect([receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']], ['complete', 12, 8]);
+      } finally {
+        original.close();
       }
     });
   }
