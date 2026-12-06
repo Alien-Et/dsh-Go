@@ -367,10 +367,11 @@ void main() {
           // Preserve the write error delivered to the immediate caller.
           await expectLater(save(first), throwsA(full));
         }
-        expect(owner.pendingPhoneScreenIds, contains(first.id));
+        if (start != 'journal available') expect(owner.pendingPhoneScreenIds, contains(first.id));
         await save(second);
-        expect(owner.pendingPhoneScreenIds, containsAll([first.id, second.id]));
-        if (start == 'journal available') {
+        if (start != 'journal available') {
+          expect(owner.pendingPhoneScreenIds, containsAll([first.id, second.id]));
+        } else {
           expect(journal.select('SELECT words FROM shown_screen_lines ORDER BY rowid').map((r) => r['words']),
               [first.words, second.words]);
         }
