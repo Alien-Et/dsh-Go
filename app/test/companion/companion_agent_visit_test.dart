@@ -1991,6 +1991,11 @@ void main() {
             'instanceId': HostModelRoute.instanceId, 'provider': HostModelRoute.provider, 'model': companionLightModel}));
         }
         if (!confirmed) {
+          await response.flush();
+          if (throughClose) {
+            writer.execute('BEGIN IMMEDIATE');
+            locked = true;
+          }
           acceptedClosedWithLock = !writer.autocommit;
         }
         await response.close();
@@ -2017,6 +2022,10 @@ void main() {
         expect(acceptedClosedWithLock, throughClose, reason: 'phone writer at accepted-only response close');
       }
       if (!throughClose) unlock();
+      if (!confirmed && throughClose) {
+        expect(() => visit.database.execute('BEGIN IMMEDIATE'),
+          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_BUSY)));
+      }
       expect(writer.autocommit, !throughClose, reason: 'phone writer before owner close');
       await visit.close();
       expect(writer.autocommit, !throughClose, reason: 'phone writer after owner close');
