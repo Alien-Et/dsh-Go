@@ -2349,7 +2349,47 @@ void main() {
     }
 
     for (final keepOne in [false, true]) {
-      test('reconnect reads ${keepOne ? 'one old' : 'no'} pending root without visiting settled history', () {
+      for (final recovery in ['local retry', 'reopen', 'next observation']) {
+      test('Host usage outlives a caller that stopped retrying both locked files: $recovery', () async {
+        final first = delivery();
+        final second = delivery(request: 'rpc-2');
+        final receipt = hostReceipt(requestIds: ['rpc-1', 'rpc-2']);
+        final earlier = hostSnapshot(first, [receipt]);
+        final main = sqlite3.open(store.databasePath), side = sqlite3.open('${store.databasePath}.host-usage.sqlite');
+        addTearDown(main.close);
+        addTearDown(side.close);
+        database.execute('PRAGMA busy_timeout=0');
+        main.execute('BEGIN IMMEDIATE');
+        side.execute('BEGIN EXCLUSIVE');
+        try {
+          for (var attempt = 0; attempt < 15; attempt++) {
+            expect(store.retainObservedHostChatUsage(first, earlier, now), isNull);
+          }
+        } finally {
+          main.execute('COMMIT');
+          side.execute('COMMIT');
+        }
+        if (recovery == 'reopen') {
+          reopen();
+        } else if (recovery == 'next observation') {
+          expect(store.retainObservedHostChatUsage(second, hostSnapshot(second, [receipt]), now - 20), isTrue);
+        } else {
+          // The bridge has already retired; only the local files can provide the result.
+          final until = Stopwatch()..start();
+          while (store.requests().isEmpty && until.elapsed < const Duration(seconds: 5)) {
+            await Future<void>.delayed(const Duration(milliseconds: 30));
+          }
+        }
+        final row = store.requests().single;
+        expect(row['observed_at_ms'], now);
+        expect(row['delivery_ids'], unorderedEquals([first['id'], if (recovery == 'next observation') second['id']]));
+        expect(row['output_tokens'], 37);
+        reopen();
+        expect(store.requests(), [row]);
+      });
+    }
+
+    test('reconnect reads ${keepOne ? 'one old' : 'no'} pending root without visiting settled history', () {
         final wanted = [if (keepOne) delivery()];
         int pages() =>
             database.status(StatusParameter.cacheHit).current + database.status(StatusParameter.cacheMiss).current;
