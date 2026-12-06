@@ -60,7 +60,9 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
                 offsetMinutes: offset, expectedControlRevision: revision);
             } on DshRemoteException catch (error) {
               if (error.code != 'companion/deleted-source' && error.code != 'companion/invalid-request' &&
-                  !(error.code == 'companion/conflict' && !hasControlRevision(revision))) rethrow;
+                  !(error.code == 'companion/conflict' && !hasControlRevision(revision))) {
+                rethrow;
+              }
             }
           }
           journal.execute('DELETE FROM completed_chat_replies WHERE archive_id=? AND request_id=? AND checksum=?',
