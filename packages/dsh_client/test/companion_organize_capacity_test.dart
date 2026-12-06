@@ -229,6 +229,37 @@ void main() {
     });
   }
 
+  test('a full receipt journal can settle the repaired diary before the worker closes', () {
+    final db = sqlite3.openInMemory();
+    final now = DateTime.utc(2026, 11, 21, 1).millisecondsSinceEpoch;
+    final store = CompanionMemoryStore(db, nowMilliseconds: () => now);
+    addTearDown(store.close);
+    store.submitMessage(id: 's', sessionId: 'light', text: '今天一起去了渡口。',
+        saidAtUtc: now - Duration.millisecondsPerDay, offsetMinutes: 0);
+    final claim = store.nextAgentMaintenance(kind: 'organize', estimateTokens: (_) => 1, offsetMinutes: 0)!;
+    final turn = store.beginAgentMaintenance(kind: 'organize', claimId: claim['id'] as String)['id'] as String;
+    _charge(store, turn);
+    var attempted = false;
+    db.createFunction(functionName: 'record_attempt', argumentCount: const AllowedArgumentCount(0), function: (_) {
+      attempted = true;
+      return 1;
+    });
+    db.createFunction(functionName: 'attempted', argumentCount: const AllowedArgumentCount(0),
+        function: (_) => attempted ? 1 : 0);
+    _fillTool(db, 'BEFORE INSERT ON memory_cards', before: 'SELECT record_attempt();');
+    db.execute('CREATE TEMP TRIGGER full_receipt BEFORE INSERT ON memory_agent_calls WHEN attempted()=1 '
+        'BEGIN INSERT INTO pressure VALUES(zeroblob(4194304)); END');
+    CompanionAgentMemoryResult write(String id) => store.applyAgentMemoryTool(turnId: turn,
+        callId: id, toolName: 'diary', input: {'text': '今天一起去了渡口。', 'sources': ['s']});
+    expect(() => write('first'), throwsA(_full));
+    expect(attempted, isTrue);
+    db.execute('DROP TRIGGER full_receipt; DROP TRIGGER fill_tool;');
+    expect(write('retry').applied, isTrue);
+    store.finishAgentMaintenance(turnId: turn, complete: true);
+    expect(db.select('SELECT state FROM memory_agent_maintenance_claims').single['state'], 'finished');
+    expect(store.cards().map((row) => row['text']), ['今天一起去了渡口。']);
+  });
+
   test('the resumed first request prices a previously created card before offering it', () {
     final db = sqlite3.openInMemory();
     var now = DateTime.utc(2026, 11, 21, 1).millisecondsSinceEpoch;
