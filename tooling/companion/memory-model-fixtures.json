@@ -44,7 +44,7 @@
     },
     {
       "path": "app/test/companion/companion_memory_lifecycle_test.dart",
-      "sha256": "6f2893480f33dea695a57966993641c8865e52383ebb60684c517b32b6253771"
+      "sha256": "ed87618bc8a511fa4277c73298f25f0ee6c202aee2dcf4e89af3aeb9998b6c13"
     },
     {
       "path": "app/test/companion/companion_memory_owner_test.dart",

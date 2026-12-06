@@ -446,6 +446,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
           }
           // SQLite exception messages can include the user's words in bound parameters.
           debugPrint('Companion could not finish a queued chat write (SqliteException ${error.extendedResultCode}).');
+        } on DshRemoteException {
+          debugPrint('Companion could not finish a queued chat write (DshRemoteException).');
         }
       }
     } finally {
