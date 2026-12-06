@@ -12,27 +12,35 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
     required String provider,
     required String model,
     required Map<String, Object?> usage,
-  }) => _withScreenUsageJournal(create: true, (journal) {
-    journal.execute('BEGIN IMMEDIATE');
-    journal.execute('''CREATE TABLE IF NOT EXISTS completed_chat_replies (
-      archive_id TEXT NOT NULL, request_id TEXT NOT NULL, source_id TEXT NOT NULL, source_rev INTEGER NOT NULL,
-      control_revision INTEGER NOT NULL, words TEXT NOT NULL, said_at INTEGER NOT NULL, offset_minutes INTEGER NOT NULL,
-      checksum TEXT NOT NULL, PRIMARY KEY(archive_id, request_id)
-    )''');
-    final reply = [archive['id'], requestId, source['id'], source['source_rev'], controlRevision, text,
-      saidAt.millisecondsSinceEpoch, saidAt.timeZoneOffset.inMinutes];
-    journal.execute('INSERT OR IGNORE INTO completed_chat_replies VALUES(?,?,?,?,?,?,?,?,?)',
-      [...reply, _screenUsageChecksum(reply)]);
-    // A downgraded reader consumes its familiar raw usage row. The two
-    // records first become visible together, including after a process exit.
-    journal.execute('''CREATE TABLE IF NOT EXISTS receipts (
-      archive_id TEXT NOT NULL, request_id TEXT NOT NULL, provider TEXT NOT NULL,
-      model TEXT NOT NULL, raw_usage TEXT NOT NULL, checksum TEXT NOT NULL, PRIMARY KEY(archive_id, request_id)
-    )''');
-    final receipt = [reply.first, requestId, provider, model, jsonEncode(usage)];
-    journal.execute('INSERT OR IGNORE INTO receipts VALUES(?,?,?,?,?,?)', [...receipt, _screenUsageChecksum(receipt)]);
-    journal.execute('COMMIT');
-  });
+  }) {
+    try {
+      _messageText(text);
+    } on DshRemoteException {
+      return deferScreenUsage(archiveId: archive['id']! as String, requestId: requestId,
+        provider: provider, model: model, usage: usage);
+    }
+    return _withScreenUsageJournal(create: true, (journal) {
+      journal.execute('BEGIN IMMEDIATE');
+      journal.execute('''CREATE TABLE IF NOT EXISTS completed_chat_replies (
+        archive_id TEXT NOT NULL, request_id TEXT NOT NULL, source_id TEXT NOT NULL, source_rev INTEGER NOT NULL,
+        control_revision INTEGER NOT NULL, words TEXT NOT NULL, said_at INTEGER NOT NULL, offset_minutes INTEGER NOT NULL,
+        checksum TEXT NOT NULL, PRIMARY KEY(archive_id, request_id)
+      )''');
+      final reply = [archive['id'], requestId, source['id'], source['source_rev'], controlRevision, text,
+        saidAt.millisecondsSinceEpoch, saidAt.timeZoneOffset.inMinutes];
+      journal.execute('INSERT OR IGNORE INTO completed_chat_replies VALUES(?,?,?,?,?,?,?,?,?)',
+        [...reply, _screenUsageChecksum(reply)]);
+      // A downgraded reader consumes its familiar raw usage row. The two
+      // records first become visible together, including after a process exit.
+      journal.execute('''CREATE TABLE IF NOT EXISTS receipts (
+        archive_id TEXT NOT NULL, request_id TEXT NOT NULL, provider TEXT NOT NULL,
+        model TEXT NOT NULL, raw_usage TEXT NOT NULL, checksum TEXT NOT NULL, PRIMARY KEY(archive_id, request_id)
+      )''');
+      final receipt = [reply.first, requestId, provider, model, jsonEncode(usage)];
+      journal.execute('INSERT OR IGNORE INTO receipts VALUES(?,?,?,?,?,?)', [...receipt, _screenUsageChecksum(receipt)]);
+      journal.execute('COMMIT');
+    });
+  }
 
   void _retryCompletedChatReplies() {
     _withScreenUsageJournal(create: false, (journal) {
@@ -56,7 +64,7 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
                 characterId: input.single['character_id'] as String?, saidAtUtc: at,
                 offsetMinutes: offset, expectedControlRevision: revision);
             } on DshRemoteException catch (error) {
-              if (error.code != 'companion/deleted-source' &&
+              if (error.code != 'companion/deleted-source' && error.code != 'companion/invalid-request' &&
                   !(error.code == 'companion/conflict' && !hasControlRevision(revision))) rethrow;
             }
           }
