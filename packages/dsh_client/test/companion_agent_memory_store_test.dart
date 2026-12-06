@@ -7861,6 +7861,62 @@ void main() {
       });
     }
 
+    for (final delivery in ['immediate', 'late', 'disabled before replay']) {
+      test('a rejected shared screen diary can retry its own day ($delivery)', () {
+        now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+        const source = 'screen::shared-tower';
+        store.submitMessage(id: source, sessionId: 'light:agent', role: 'assistant',
+            text: '港口的白塔亮了。', saidAtUtc: now, offsetMinutes: 0);
+        now += Duration.millisecondsPerDay;
+        final first = next()!;
+        final turnId = store.beginAgentMaintenance(kind: 'organize', claimId: first['id']! as String)['id']! as String;
+        final request = reserve(turnId);
+        const usage = {'terminal': 'http_error', 'http_status': 429, 'complete': false};
+        store.markRequestSent(request);
+        if (delivery == 'immediate') {
+          store.recordUsage(request, usage);
+          store.finishRequest(request, terminal: 'http_error');
+          store.finishAgentMaintenance(turnId: turnId, complete: false);
+        } else {
+          store.deferAgentMaintenanceUsage(archiveId: store.archiveId, turnId: turnId, requestId: request,
+              provider: 'deepseek', model: 'deepseek-flash', usage: usage);
+          final side = sqlite3.open('${directory.path}/memory.sqlite.screen-usage.sqlite')..execute('BEGIN EXCLUSIVE');
+          try {
+            reopen();
+            if (delivery == 'disabled before replay') {
+              store.setScreenMemoryEnabled(false);
+              store.setScreenMemoryEnabled(true);
+            }
+          } finally {
+            side.close();
+          }
+          reopen();
+        }
+        expect(next(), isNull, reason: 'the original dispatch still counts today');
+        now += Duration.millisecondsPerDay;
+        final renewed = next();
+        expect(store.requests().single['raw_usage'], usage);
+        if (delivery == 'disabled before replay') {
+          expect(renewed, isNull);
+          return;
+        }
+        expect(renewed, isNotNull);
+        final turn = store.beginAgentMaintenance(kind: 'organize', claimId: renewed!['id']! as String);
+        expect(turn['local_day'], '2026-10-01');
+        expect((turn['sources'] as List<MemoryRow>).map((row) => row['id']), [source]);
+        grantMaintenance(turn);
+        final retryId = turn['id']! as String;
+        observed(reserve(retryId));
+        expect(call(retryId, 'write-diary', 'diary', {
+          'source': source, 'kind': 'episode', 'text': '今天一起看到了港口的白塔。',
+        }).applied, isTrue);
+        store.finishAgentMaintenance(turnId: retryId, complete: true);
+        expect(store.cards().single['local_day'], '2026-10-01');
+        now += Duration.millisecondsPerDay;
+        expect(next(), isNull, reason: 'a successful retry consumes this source');
+      });
+    }
+
     for (final preflight in [false, true]) {
       test('an open archive retries a blocked maintenance receipt on the next opportunity (preflight: $preflight)', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
