@@ -176,6 +176,14 @@ void main() {
       expect(lines.read('去到新家呀', steps: 1, running: true), (line: '呀', say: ''));
     });
 
+    test('adding a prefix keeps both previously completed sentences before the known tail', () {
+      final lines = CompanionPhoneLines();
+      lines.read('南。北。', steps: 1, running: true);
+      lines.read('南。北。后', steps: 1, running: true);
+      lines.read('东南。北。后', steps: 1, running: true);
+      expect(lines.read('东南。北。后。', steps: 2, running: true), (line: '后。', say: '后。'));
+    });
+
     test('a repeated ending does not move the step boundary to its first occurrence', () {
       final lines = CompanionPhoneLines();
       lines.read('甲乙丙', steps: 1, running: true);
