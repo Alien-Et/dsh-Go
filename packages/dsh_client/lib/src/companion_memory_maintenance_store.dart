@@ -85,13 +85,16 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     if (!const ['extract', 'organize'].contains(kind) || (offsetMinutes != null && offsetMinutes.abs() > 1440)) {
       throw ArgumentError('Invalid maintenance opportunity');
     }
-    if (_originalRecoveryLocked || _maintenanceRecoveryLocked) {
+    if (_originalRecoveryFailure != null || _maintenanceRecoveryLocked) {
       // A normal opportunity must not wait on another writer or replay stale
       // material. Reconcile the existing receipt and transcript queues in order.
       _pollingRecoveryJournal = true;
       try {
         if (_maintenanceRecoveryLocked) _retryMaintenanceUsage();
-        if (_originalRecoveryLocked) retryDeferredScreenUsage();
+        if (_originalRecoveryFailure != null) {
+          retryDeferredScreenUsage();
+          if (_originalRecoveryFailure != null) return null;
+        }
       } finally {
         _pollingRecoveryJournal = false;
       }
@@ -756,7 +759,11 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
 
   void _retryMaintenanceUsage() {
     _maintenanceRecoveryLocked = false;
-    _withScreenUsageJournal(create: false, onLocked: () => _maintenanceRecoveryLocked = true, (journal) {
+    _withScreenUsageJournal(create: false, onFailure: (error) {
+      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) {
+        _maintenanceRecoveryLocked = true;
+      }
+    }, (journal) {
       _retryMaintenanceReceiptTable(journal, 'maintenance_receipts', notSent: false);
       _retryMaintenanceReceiptTable(journal, 'maintenance_unsent_receipts', notSent: true);
     });

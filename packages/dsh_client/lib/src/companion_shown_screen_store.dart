@@ -73,8 +73,8 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
     });
   }
 
-  void _recoverShownScreenLines(void Function() onLocked) {
-    _withScreenUsageJournal(create: false, onLocked: onLocked, (journal) {
+  void _recoverShownScreenLines(void Function(SqliteException) onFailure) {
+    _withScreenUsageJournal(create: false, onFailure: onFailure, (journal) {
       if (journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shown_screen_lines'").isEmpty) return;
       journal.execute('PRAGMA secure_delete=ON');
       final archiveId = archive['id']! as String;

@@ -27,8 +27,8 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
     });
   }
 
-  void _recoverHostReplies(void Function() onLocked) {
-    _withScreenUsageJournal(create: false, onLocked: onLocked, (journal) {
+  void _recoverHostReplies(void Function(SqliteException) onFailure) {
+    _withScreenUsageJournal(create: false, onFailure: onFailure, (journal) {
       if (journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='confirmed_host_replies'").isEmpty) return;
       final current = archive;
       for (final row in journal.select('SELECT * FROM confirmed_host_replies WHERE archive_id=? ORDER BY rowid', [current['id']])) {

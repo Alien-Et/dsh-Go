@@ -548,17 +548,17 @@ class CompanionMemoryStore {
   }
 
   void _recoverDeferredOriginals() {
-    // All three readers commit through submitMessage. Publish their lock
-    // result only when the pass ends, so recovered rows cannot re-enter it.
-    _originalRecoveryLocked = false;
-    var locked = false;
-    void onLocked() => locked = true;
+    // Replayed rows call submitMessage themselves. Publish the result after
+    // the pass so a replay cannot wait on its own incomplete transcript.
+    _originalRecoveryFailure = null;
+    SqliteException? failure;
+    void onFailure(SqliteException error) => failure = error;
     try {
-      _recoverShownScreenLines(onLocked);
-      _retryCompletedChatReplies(onLocked);
-      _recoverHostReplies(onLocked);
+      _recoverShownScreenLines(onFailure);
+      if (failure == null) _retryCompletedChatReplies(onFailure);
+      if (failure == null) _recoverHostReplies(onFailure);
     } finally {
-      _originalRecoveryLocked = locked;
+      _originalRecoveryFailure = failure;
     }
   }
 
@@ -577,7 +577,7 @@ class CompanionMemoryStore {
   late final String _presenceArchiveId;
   bool _screenMemoryEnabled;
   late int _lastShownScreenGrant;
-  bool _originalRecoveryLocked = false;
+  SqliteException? _originalRecoveryFailure;
   bool _maintenanceRecoveryLocked = false;
   bool _pollingRecoveryJournal = false;
   late CompanionMemoryBudget _requestBudget;
@@ -1014,7 +1014,15 @@ class CompanionMemoryStore {
       throw const DshRemoteException('companion/invalid-request', 'Invalid companion source', {'status': 400});
     }
     // Recover the earlier display or reply before allocating a newer sequence.
-    if (_originalRecoveryLocked) retryDeferredScreenUsage();
+    if (_originalRecoveryFailure != null) {
+      _pollingRecoveryJournal = true;
+      try {
+        retryDeferredScreenUsage();
+      } finally {
+        _pollingRecoveryJournal = false;
+      }
+      if (_originalRecoveryFailure case final error?) throw error;
+    }
     return _transaction(() {
       if (expectedScreenHistory != null) {
         final scope = archive;

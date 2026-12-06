@@ -60,7 +60,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         }
       }
     });
-    if (_originalRecoveryLocked) _recoverDeferredOriginals();
+    if (_originalRecoveryFailure != null) _recoverDeferredOriginals();
   }
 
   void _replayScreenUsage(Database journal, String table, String archiveId) {
@@ -123,7 +123,9 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     }
   }
 
-  bool _withScreenUsageJournal(void Function(Database) action, {required bool create, void Function()? onLocked}) {
+  bool _withScreenUsageJournal(void Function(Database) action, {
+    required bool create, void Function(SqliteException)? onFailure,
+  }) {
     if (_mainFile.isEmpty) return false;
     final path = '$_mainFile.screen-usage.sqlite';
     if (!create && !File(path).existsSync()) return false;
@@ -134,7 +136,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       action(journal);
       return true;
     } on SqliteException catch (error) {
-      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) onLocked?.call();
+      onFailure?.call(error);
       // The live owner still has its receipt. An existing durable entry
       // survives an unavailable archive or journal for the next local retry.
       return false;
