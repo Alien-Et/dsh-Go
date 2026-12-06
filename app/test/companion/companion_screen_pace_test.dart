@@ -291,6 +291,9 @@ void main() {
 
   for (final (previous, current, repeats) in [
     ('电量５０％。', '电量50%。', true),
+    ('甲乙读数是18 %22。', '甲乙读数是18 22%。', true),
+    ('甲乙读数是18 %22。', '甲乙读数是18% 22。', false),
+    ('甲乙读数是18 % 22。', '甲乙读数是18% 22。', true),
     ('Oranlar %18 %22.', 'Oranlar 18% 22%.', true),
     ('Oranlar %18 ‰22.', 'Oranlar 18% 22‰.', true),
     ('Bu satırdaki oranlar %18 ‰22.', 'Bu satırdaki oranlar ‰18 %22.', false),
