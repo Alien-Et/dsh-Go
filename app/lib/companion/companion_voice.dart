@@ -578,11 +578,14 @@ Iterable<String> companionSystemSpeechParts(String text, {int limit = _systemSpe
 /// sentence end, or all of it once [final_] (a reply that has finished).
 (String, int) companionSpeakable(String words, int from, {required bool final_}) {
   if (from >= words.length) return ('', words.length.clamp(0, from));
-  final rest = words.substring(from);
+  final start = CharacterRange.at(words, from).stringBeforeLength;
+  final rest = words.substring(start);
   if (final_) return (rest.trim(), words.length);
   final end = _speechBreaks.allMatches(rest).lastOrNull?.end;
-  if (end == null) return ('', from);
-  return (rest.substring(0, end).trim(), from + end);
+  if (end == null) return ('', start);
+  // A sentence stop may carry a variation selector in the same grapheme.
+  final to = words.length - CharacterRange.at(words, start + end).stringAfterLength;
+  return (words.substring(start, to).trim(), to);
 }
 
 /// One reply's words while she works on the phone, line by line as she goes:
