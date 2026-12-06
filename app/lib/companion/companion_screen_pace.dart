@@ -129,13 +129,12 @@ class CompanionScreenPace {
   static const _hanSide = '(?:[$_hanDigit十百千万亿]*[十百千万亿](?:[零〇]?[$_hanDigit])?|[$_hanDigit])';
   static const _scoreStart = '(?<![$_scoreNumerals])([$_scoreNumerals]+)$_scoreSpace比$_scoreSpace';
   static const _rateUnit = '[%％﹪٪‰؉‱؊]';
+  static const _rateSpace = r'[\p{Zs}\t\u061C\u200E\u200F]*';
+  static const _directionMark = r'[\u061C\u200E\u200F]?';
+  static const _decimal = r'(?:[0-9]+(?:[.,:][0-9]+)*|(?<![.．])\.[0-9]+)';
   static final _number = RegExp(
     '$_scoreStart([0-9]+|$_hanSide)|'
-    r'[\u061C\u200E\u200F]?([-−]?)'
-    '(?:($_rateUnit)$_scoreSpace)?'
-    r'([0-9]+(?:[.,:][0-9]+)*|(?<![.．])\.[0-9]+)'
-    '(?:$_scoreSpace($_rateUnit))?'
-    r'[\u061C\u200E\u200F]?',
+    '$_directionMark([-−]?)(?:($_rateUnit)$_rateSpace($_decimal)|($_decimal)(?:$_rateSpace($_rateUnit))?)$_directionMark',
     unicode: true,
   );
 
@@ -273,7 +272,7 @@ class CompanionScreenPace {
       .allMatches(text)
       .map((match) {
         if (match[1] case final left?) return '${_scoreValue(left)}:${_scoreValue(match[2]!)}';
-        return '${match[3]}${match[5]}${_rateScale(match[4])}${_rateScale(match[6])}';
+        return '${match[3]}${match[5] ?? match[6]}${_rateScale(match[4] ?? match[7])}';
       })
       .join(' ')
       .replaceAll('−', '-');
