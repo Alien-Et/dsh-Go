@@ -669,7 +669,7 @@ class CompanionAgent extends ChangeNotifier {
       run.memory.retainReceipt(request.settled.future);
       final priorText = run.text;
       var answered = false;
-      Map<String, Object?>? pendingUsage;
+      Map<String, Object?>? observedUsage, pendingUsage;
       void recordUsage(Map<String, Object?> usage) {
         run.memory.store.recordUsage(requestId, usage);
         run.memory.store.finishRequest(requestId, terminal: usage['terminal']! as String);
@@ -715,6 +715,7 @@ class CompanionAgent extends ChangeNotifier {
             request.sent = true;
           },
           onUsage: (usage) {
+            observedUsage = usage;
             if (route is CompanionLightMemoryTransport && request.sent && usage['complete'] == true &&
                 usage['terminal'] == 'complete' && usage['stop_reason'] == 'end_turn' &&
                 request.text.trim().isNotEmpty && !run.externalNoticeContent && _current(run)) {
@@ -768,21 +769,20 @@ class CompanionAgent extends ChangeNotifier {
         } finally {
           try {
             final notSent = request.notSentProven && !request.sent;
-            if (pendingUsage case final usage?) {
-              if (notSent) {
-                run.memory.finishChatWrite(() {
-                  run.memory.store.recordUnsentUsage(requestId, usage);
-                  request.finalized = true;
-                  run.memory.changed();
-                }, onQueued: () {
-                  run.memory.store.deferScreenUsage(
-                    archiveId: run.memory.store.archive['id']! as String, requestId: requestId,
-                    provider: route.provider, model: route.model, usage: usage, notSent: true,
-                  );
-                });
-              } else {
-                run.memory.finishChatWrite(() => recordUsage(usage));
-              }
+            final receipt = observedUsage;
+            if (notSent && receipt != null) {
+              run.memory.finishChatWrite(() {
+                run.memory.store.recordUnsentUsage(requestId, receipt);
+                request.finalized = true;
+                run.memory.changed();
+              }, onQueued: () {
+                run.memory.store.deferScreenUsage(
+                  archiveId: run.memory.store.archive['id']! as String, requestId: requestId,
+                  provider: route.provider, model: route.model, usage: receipt, notSent: true,
+                );
+              });
+            } else if (pendingUsage case final usage?) {
+              run.memory.finishChatWrite(() => recordUsage(usage));
             } else if (notSent) {
               run.memory.store.finishRequest(requestId, terminal: 'not_sent');
             } else if (!request.finalized) {
