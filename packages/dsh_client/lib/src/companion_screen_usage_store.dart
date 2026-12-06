@@ -34,7 +34,13 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       model TEXT NOT NULL, raw_usage TEXT NOT NULL, checksum TEXT NOT NULL, PRIMARY KEY(archive_id, request_id)
     )''');
     final receipt = [archiveId, requestId, provider, model, jsonEncode(payload)];
-    journal.execute('INSERT OR IGNORE INTO $table VALUES(?,?,?,?,?,?)', [...receipt, _screenUsageChecksum(receipt)]);
+    // An exact repeat is a no-op. A different payload for the same key
+    // violates the primary key and rolls back the whole journal transaction.
+    journal.execute('''INSERT INTO $table
+      SELECT ?1,?2,?3,?4,?5,?6 WHERE NOT EXISTS (
+        SELECT 1 FROM $table WHERE archive_id=?1 AND request_id=?2 AND provider=?3
+          AND model=?4 AND raw_usage=?5 AND checksum=?6
+      )''', [...receipt, _screenUsageChecksum(receipt)]);
   }
 
   /// The Host proved this request never left preflight. Keep its observed
