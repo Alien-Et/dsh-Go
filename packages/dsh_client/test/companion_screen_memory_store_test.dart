@@ -239,7 +239,7 @@ void main() {
     expect(store.screenMessageAnswered('screen::second'), isTrue);
   });
 
-  for (final opportunity in ['owner', 'user', 'release', 'cold']) {
+  for (final opportunity in ['owner', 'user', 'release', 'cold', 'assistant', 'bound', 'story', 'malformed']) {
     test('a new room leaves only live earlier phone writes to their owner before $opportunity', () {
       // The second writer opened before the display, so it cannot have replayed it at startup.
       final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
@@ -276,8 +276,16 @@ void main() {
         expect(ids(), [other, fresh, earlier]);
       } else {
         if (opportunity == 'release') pending.clear();
-        say('next', '我也看见了。', offset: 0, role: opportunity == 'user' ? 'user' : 'assistant');
-        expect(ids(), [other, fresh, earlier, 'next']);
+        final id = switch (opportunity) {
+          'bound' => 'screen:harbor:next',
+          'story' || 'release' => 'screen::after-room',
+          'malformed' => 'screen::harbor:next',
+          _ => 'next',
+        };
+        store.submitMessage(id: id, text: '我也看见了。', sessionId: 'light:screen', characterId: character,
+            role: opportunity == 'user' ? 'user' : 'assistant', scope: opportunity == 'story' ? 'story' : 'real',
+            saidAtUtc: now, offsetMinutes: 0);
+        expect(ids(), [other, fresh, earlier, id]);
       }
     });
   }
