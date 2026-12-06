@@ -291,35 +291,85 @@ void main() {
     }
   });
 
-  test('two persistently locked usage files eventually release the receipt owner', () async {
-    final dir = Directory.systemTemp.createTempSync('host-usage-busy-owner-');
+  for (final count in [1, 2]) {
+    test('two persistently locked usage files eventually release the receipt owner ($count observed)', () async {
+      final dir = Directory.systemTemp.createTempSync('host-usage-busy-owner-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final deliveries = {for (var i = 0; i < count; i++) 'request-$i': f.delivery('request-$i')};
+      final mainLock = sqlite3.open(path);
+      final sideLock = sqlite3.open('$path.host-usage.sqlite');
+      final lastResponse = Completer<void>();
+      addTearDown(mainLock.close);
+      addTearDown(sideLock.close);
+      f.database.execute('PRAGMA busy_timeout=0');
+      var received = 0;
+      f.answer = (query) async {
+        if (received == 0) {
+          mainLock.execute('BEGIN IMMEDIATE');
+          sideLock.execute('BEGIN EXCLUSIVE');
+        }
+        if (++received == count) lastResponse.complete();
+        return _snapshot(deliveries[query['requestId']]!);
+      };
+      await f.open();
+      final pull = f.pull();
+      await lastResponse.future;
+      try {
+        f.disposeOwner();
+        await Future.wait([pull, f.store.closed.future]).timeout(const Duration(seconds: 20));
+        expect(f.store.atClose, isEmpty);
+        expect(f.methods, List.filled(count, 'GET'));
+      } finally {
+        mainLock.execute('COMMIT');
+        sideLock.execute('COMMIT');
+      }
+    });
+  }
+
+  test('a delayed retry of the first observation can still save after the archive unlocks', () async {
+    final dir = Directory.systemTemp.createTempSync('host-usage-delayed-retry-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final path = '${dir.path}/archive.sqlite';
     final f = _Fixture(path: path);
     final delivery = f.delivery();
-    final mainLock = sqlite3.open(path);
-    final sideLock = sqlite3.open('$path.host-usage.sqlite');
-    final firstResponse = Completer<void>();
+    final mainLock = sqlite3.open(path), sideLock = sqlite3.open('$path.host-usage.sqlite');
     addTearDown(mainLock.close);
     addTearDown(sideLock.close);
     f.database.execute('PRAGMA busy_timeout=0');
     f.answer = (_) async {
       mainLock.execute('BEGIN IMMEDIATE');
       sideLock.execute('BEGIN EXCLUSIVE');
-      firstResponse.complete();
       return _snapshot(delivery);
     };
     await f.open();
-    final pull = f.pull();
-    await firstResponse.future;
+    // The phone resumes late, and the *first* retry still finds both files locked.
+    final resumed = Completer<void>();
+    var delayed = false;
+    final pull = runZoned(f.pull, zoneSpecification: ZoneSpecification(
+      createTimer: (self, parent, zone, delay, callback) {
+        if (!delayed && delay == const Duration(seconds: 1)) {
+          delayed = true;
+          return parent.createTimer(zone, const Duration(seconds: 16), () {
+            callback();
+            resumed.complete();
+          });
+        }
+        return parent.createTimer(zone, delay, callback);
+      },
+    ));
     try {
+      await pull;
       f.disposeOwner();
-      await Future.wait([pull, f.store.closed.future]).timeout(const Duration(seconds: 20));
-      expect(f.store.atClose, isEmpty);
-      expect(f.methods, ['GET']);
-    } finally {
+      await resumed.future.timeout(const Duration(seconds: 23));
       mainLock.execute('COMMIT');
       sideLock.execute('COMMIT');
+      await f.store.closed.future.timeout(const Duration(seconds: 5));
+      expect(f.store.atClose.single['delivery_ids'], [delivery['id']]);
+    } finally {
+      if (!mainLock.autocommit) mainLock.execute('COMMIT');
+      if (!sideLock.autocommit) sideLock.execute('COMMIT');
     }
   });
 
@@ -379,6 +429,70 @@ void main() {
       } finally {
         // Let an unfixed owner finish its retry as part of fixture teardown.
         if (broken.existsSync()) broken.deleteSync();
+      }
+    });
+  }
+
+  for (final start in ['empty', 'waiting', 'journal available']) {
+    test('shown words survive a full archive and keep their original order ($start)', () async {
+      final folder = await Directory.systemTemp.createTemp('shown-full-');
+      addTearDown(() => folder.delete(recursive: true));
+      final path = '${folder.path}/memory.sqlite';
+      final f = _Fixture(path: path);
+      final owner = f.owner, db = f.database, store = f.store;
+      final history = (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int);
+      CompanionShownScreenLine line(String id, String words) => (
+        history: history, id: 'screen::$id', sessionId: store.lightSessionId, characterId: null,
+        hostKey: null, words: words, saidAtUtc: _at, offsetMinutes: 0, saw: null, appLabel: null,
+      );
+      final first = line('shoes', '蓝鞋停在钟楼下。'), second = line('bell', '钟响过两下。');
+      final journal = sqlite3.open('$path.screen-usage.sqlite');
+      final writer = sqlite3.open(path);
+      db.execute('PRAGMA busy_timeout=0');
+      db.execute('CREATE TABLE fixture_full(payload BLOB)');
+      db.execute('CREATE TRIGGER fill_original BEFORE INSERT ON memory_messages BEGIN '
+          'INSERT INTO fixture_full VALUES(zeroblob(262144)); END');
+      final pages = db.select('PRAGMA page_count').single.values.single;
+      db.execute('PRAGMA max_page_count=$pages');
+      Future<void> save(CompanionShownScreenLine shown) =>
+          owner.saveShownScreenLine(() => store.saveShownScreenOriginal(shown), phoneId: shown.id, original: shown);
+      final full = isA<SqliteException>().having((e) => e.resultCode, 'SQLite code', SqlError.SQLITE_FULL);
+      try {
+        if (start != 'journal available') journal.execute('BEGIN IMMEDIATE');
+        if (start == 'waiting') {
+          writer.execute('BEGIN IMMEDIATE');
+          await save(first);
+          writer.execute('ROLLBACK');
+          expect(() => owner.flushShownScreenLines(beforeUserMessage: true), throwsA(full));
+        } else {
+          // Preserve the write error delivered to the immediate caller.
+          await expectLater(save(first), throwsA(full));
+        }
+        if (start != 'journal available') expect(owner.pendingPhoneScreenIds, contains(first.id));
+        await save(second);
+        if (start != 'journal available') {
+          expect(owner.pendingPhoneScreenIds, containsAll([first.id, second.id]));
+        } else {
+          expect(journal.select('SELECT words FROM shown_screen_lines ORDER BY rowid').map((r) => r['words']),
+              [first.words, second.words]);
+        }
+        if (!journal.autocommit) journal.execute('ROLLBACK');
+        db.execute('DROP TRIGGER fill_original');
+        db.execute('PRAGMA max_page_count=2147483646');
+        owner.flushShownScreenLines(beforeUserMessage: true);
+        owner.flushShownScreenLines(beforeUserMessage: true);
+        expect(store.messages().map((r) => r['text']), [first.words, second.words]);
+        expect(owner.pendingPhoneScreenIds, isEmpty);
+      } finally {
+        if (!writer.autocommit) writer.execute('ROLLBACK');
+        if (!journal.autocommit) journal.execute('ROLLBACK');
+        db.execute('DROP TRIGGER IF EXISTS fill_original');
+        db.execute('PRAGMA max_page_count=2147483646');
+        owner.flushShownScreenLines();
+        f.disposeOwner();
+        await store.closed.future.timeout(const Duration(seconds: 5));
+        writer.close();
+        journal.close();
       }
     });
   }
@@ -448,6 +562,82 @@ void main() {
       }
     });
   }
+
+  test('a damaged settled screen receipt releases the owner and keeps its saved words', () async {
+    final folder = await Directory.systemTemp.createTemp('shown-cleanup-damaged-');
+    addTearDown(() => folder.delete(recursive: true));
+    final path = '${folder.path}/memory.sqlite';
+    final f = _Fixture(path: path);
+    final owner = f.owner, store = f.store;
+    final line = (
+      id: 'screen::settled', history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+      sessionId: store.lightSessionId, characterId: null, hostKey: null,
+      words: '晚风把船旗吹向东。', saidAtUtc: _at, offsetMinutes: 0, saw: '船旗', appLabel: null,
+    );
+    final writer = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+    final journal = File('$path.screen-usage.sqlite');
+    f.database.execute('PRAGMA busy_timeout=0');
+    var delivered = 0;
+    try {
+      await owner.saveShownScreenLine(() {
+        store.saveShownScreenOriginal(line);
+        delivered++;
+        // The archive commit succeeded. Its redundant journal copy is now unreadable.
+        journal.writeAsBytesSync(List.filled(1024, 0x51));
+      }, phoneId: line.id, original: line);
+      final receipt = sqlite3.open(journal.path);
+      try {
+        expect(receipt.select('SELECT words FROM shown_screen_lines').single['words'], line.words);
+      } finally {
+        receipt.close();
+      }
+      writer.execute('ROLLBACK');
+      owner.flushShownScreenLines();
+      expect(delivered, 1);
+      expect(store.messages().map((row) => row['text']), [line.words]);
+      f.disposeOwner();
+      await store.closed.future.timeout(const Duration(seconds: 2));
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at);
+      try {
+        expect(cold.messages().map((row) => row['text']), [line.words]);
+      } finally {
+        cold.close();
+      }
+    } finally {
+      if (!writer.autocommit) writer.execute('ROLLBACK');
+      // Let the old, blocked implementation terminate after the timeout assertion.
+      if (journal.existsSync()) journal.deleteSync();
+      owner.flushShownScreenLines();
+      f.disposeOwner();
+      await store.closed.future.timeout(const Duration(seconds: 5));
+      writer.close();
+    }
+  });
+
+  test('cleanup reports an inaccessible receipt when the file still exists', () async {
+    final folder = await Directory.systemTemp.createTemp('shown-cleanup-hidden-');
+    addTearDown(() => folder.delete(recursive: true));
+    final path = '${folder.path}/memory.sqlite';
+    final f = _Fixture(path: path);
+    final store = f.store;
+    final archive = store.archiveId;
+    final journal = File('$path.screen-usage.sqlite')..writeAsBytesSync([0x51]);
+    final mode = folder.statSync().mode & 0x1ff;
+    try {
+      expect((await Process.run('chmod', ['000', folder.path])).exitCode, 0);
+      if (journal.existsSync()) {
+        markTestSkipped('The current account can traverse directories with no search permission');
+        return;
+      }
+      expect(() => journal.openSync(), throwsA(isA<PathAccessException>()));
+      expect(() => store.discardShownScreenReceipt(archiveId: archive, sourceId: 'screen::hidden'),
+          throwsA(isA<FileSystemException>()));
+    } finally {
+      expect((await Process.run('chmod', [mode.toRadixString(8), folder.path])).exitCode, 0);
+      f.disposeOwner();
+      await store.closed.future;
+    }
+  }, skip: Platform.isWindows ? 'Uses POSIX directory permissions' : false);
 
   for (final (locked, coldClockShift) in [
     (false, 0), (true, 0), (false, -86400000), (false, 86400000), (true, -86400000), (true, 86400000),
@@ -593,6 +783,142 @@ void main() {
         final saved = cold.requests().single['raw_usage'] as Map;
         expect((saved['final_usage'] as Map)['vendor'], {'marker': 'original-vendor-final'});
         expect((saved['start_usage'] as Map)['vendor'], {'marker': 'original-vendor-start'});
+      }
+    });
+  }
+
+  for (final shared in [false, true]) {
+    test('a snapshot waiting for two files does not delay the next Host GET: shared $shared', () async {
+      final dir = Directory.systemTemp.createTempSync('host-usage-independent-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final a = f.delivery('a');
+      f.now++;
+      final b = f.delivery('b');
+      final mainLock = sqlite3.open(path);
+      final sideLock = sqlite3.open('$path.host-usage.sqlite');
+      addTearDown(mainLock.close);
+      addTearDown(sideLock.close);
+      f.database.execute('PRAGMA busy_timeout=0');
+      final bRead = Completer<void>();
+      f.answer = (query) async {
+        final second = query['requestId'] == 'b';
+        if (second) {
+          f.now = _at - 86400000;
+          bRead.complete();
+        } else {
+          mainLock.execute('BEGIN IMMEDIATE');
+          sideLock.execute('BEGIN EXCLUSIVE');
+        }
+        final data = _snapshot(second ? b : a);
+        if (shared) {
+          final receipt = (data['receipts'] as List).single as Map;
+          receipt['receiptId'] = 'shared';
+          receipt['callId'] = 'shared';
+          receipt['requestIds'] = ['a', 'b'];
+        }
+        return data;
+      };
+      await f.open();
+      final pull = f.pull();
+      try {
+        // Both requests must complete this opportunity, even if the bridge retires while SQLite is held.
+        await bRead.future.timeout(const Duration(seconds: 3));
+        await pull.timeout(const Duration(seconds: 3));
+        expect(f.queries.map((q) => q['requestId']), ['a', 'b']);
+        await f.server.close(force: true);
+        f.disposeOwner();
+        expect(f.store.closed.isCompleted, isFalse);
+      } finally {
+        sideLock.execute('COMMIT');
+        mainLock.execute('COMMIT');
+      }
+      await f.store.closed.future.timeout(const Duration(seconds: 5));
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at);
+      addTearDown(cold.close);
+      final rows = cold.requests();
+      expect(cold.hostChatDeliveries().map((d) => d['state']), everyElement('settled'));
+      if (shared) {
+        expect(rows.single['delivery_ids'], unorderedEquals([a['id'], b['id']]));
+        expect(rows.single['observed_at_ms'], _at + 1);
+      } else {
+        expect(rows, hasLength(2));
+        expect(rows.singleWhere((r) => (r['delivery_ids'] as List).contains(a['id']))['observed_at_ms'], _at + 1);
+        expect(rows.singleWhere((r) => (r['delivery_ids'] as List).contains(b['id']))['observed_at_ms'], _at - 86400000);
+      }
+    });
+  }
+
+  for (final sameArchive in [true, false]) {
+    test('a replacement usage owner respects the first observation for its archive: $sameArchive', () async {
+      final dir = Directory.systemTemp.createTempSync('host-usage-owner-handoff-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final first = _Fixture(path: path);
+      final a = first.delivery('a');
+      first.now++;
+      final b = first.delivery('b');
+      final mainLock = sqlite3.open(path), sideLock = sqlite3.open('$path.host-usage.sqlite');
+      addTearDown(mainLock.close);
+      addTearDown(sideLock.close);
+      first.database.execute('PRAGMA busy_timeout=0');
+      Map<String, Object?> shared(MemoryRow row) {
+        final response = _snapshot(row);
+        final receipt = (response['receipts'] as List).single as Map;
+        receipt['receiptId'] = 'shared';
+        receipt['callId'] = 'one-call';
+        receipt['requestIds'] = ['a', 'b'];
+        return response;
+      }
+      void unlock() {
+        if (!sideLock.autocommit) sideLock.execute('COMMIT');
+        if (!mainLock.autocommit) mainLock.execute('COMMIT');
+      }
+      first.answer = (query) async {
+        if (query['requestId'] == 'a') {
+          mainLock.execute('BEGIN IMMEDIATE');
+          sideLock.execute('BEGIN EXCLUSIVE');
+          return shared(a);
+        }
+        first.status = 404;
+        return {};
+      };
+      await first.open();
+      try {
+        await first.pull();
+        first.disposeOwner();
+        expect(first.store.closed.isCompleted, isFalse);
+        final nextPath = sameArchive ? path : '${dir.path}/other.sqlite';
+        // A new owner of this archive can open and write before the old owner's next local retry.
+        if (sameArchive) unlock();
+        final next = _Fixture(path: nextPath)..now = _at - 86400000;
+        final target = sameArchive ? b : next.delivery('b');
+        next.answer = (query) async {
+          if (query['requestId'] == 'b') {
+            next.status = 200;
+            return shared(target);
+          }
+          next.status = 404;
+          return {};
+        };
+        await next.open();
+        await next.pull();
+        expect(next.queries.map((q) => q['requestId']), contains('b'));
+        next.disposeOwner();
+        if (!sameArchive) {
+          // An unrelated archive must already be able to close while both original files remain locked.
+          await next.store.closed.future.timeout(const Duration(seconds: 2));
+        }
+        unlock();
+        await Future.wait([first.store.closed.future, next.store.closed.future]);
+        final cold = CompanionMemoryStore(sqlite3.open(nextPath), nowMilliseconds: () => _at);
+        addTearDown(cold.close);
+        final saved = cold.requests().single;
+        expect(saved['delivery_ids'], unorderedEquals(sameArchive ? [a['id'], b['id']] : [target['id']]));
+        expect(saved['observed_at_ms'], sameArchive ? _at + 1 : _at - 86400000);
+      } finally {
+        unlock();
       }
     });
   }
