@@ -8092,6 +8092,69 @@ void main() {
       });
     }
 
+    for (final delivery in ['429', 'overload', 'late 429', 'disabled before late 429']) {
+      test('the shared diary retries a spoken screen line on its own day ($delivery)', () {
+        const day = Duration.millisecondsPerDay;
+        now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+        final speaker = character('local:harbor');
+        store.setScreenMemoryEnabled(true);
+        const source = 'screen:host:harbor';
+        sayAs(source, '海边的灯塔亮了。', speaker, role: 'assistant');
+        final disabled = delivery.startsWith('disabled');
+        if (!disabled) sayAs('private-reply', '这是私下的普通回复。', speaker, role: 'assistant');
+        now += day;
+        final claimId = next()!['id']! as String;
+        MemoryRow shared() => store.beginAgentMaintenance(kind: 'organize', claimId: claimId);
+        void expectShared(MemoryRow turn) {
+          expect(turn['character_id'], isNull);
+          expect(turn['local_day'], '2026-10-01');
+          expect((turn['sources'] as List<MemoryRow>).map((s) => (s['id'], s['character_id'])), [(source, speaker)]);
+        }
+
+        final first = shared();
+        expectShared(first);
+        final turnId = first['id']! as String;
+        final request = reserve(turnId);
+        store.markRequestSent(request);
+        final usage = delivery == 'overload'
+            ? {'terminal': 'provider_error', 'http_status': 200, 'initial_provider_rejection': 'overloaded_error'}
+            : {'terminal': 'http_error', 'http_status': 429};
+        if (delivery.contains('late')) {
+          store.deferAgentMaintenanceUsage(archiveId: store.archiveId, turnId: turnId, requestId: request,
+              provider: 'deepseek', model: 'deepseek-flash', usage: usage);
+          final journal = sqlite3.open('${directory.path}/memory.sqlite.screen-usage.sqlite')..execute('BEGIN EXCLUSIVE');
+          try {
+            reopen();
+            if (disabled) {
+              store.setScreenMemoryEnabled(false);
+              store.setScreenMemoryEnabled(true);
+            }
+          } finally {
+            journal.close();
+          }
+        } else {
+          store.recordUsage(request, usage);
+          store.finishRequest(request, terminal: usage['terminal']! as String);
+          store.finishAgentMaintenance(turnId: turnId, complete: false);
+        }
+        reopen();
+        now += day - 1;
+        expect(next(), isNull, reason: 'the sent request still owns its cooldown');
+        now++;
+        final retry = next();
+        if (disabled) {
+          expect(retry, isNull);
+          return;
+        }
+        expect(retry?['id'], claimId, reason: 'a new private opportunity does not finish the original shared diary');
+        final resumed = shared();
+        expect(resumed['id'], turnId);
+        expectShared(resumed);
+        observed(reserve(turnId));
+        expect(store.finishAgentMaintenance(turnId: turnId, complete: true), isTrue);
+      });
+    }
+
     for (final delivery in ['immediate', 'late', 'disabled before replay']) {
       test('a rejected shared screen diary can retry its own day ($delivery)', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
