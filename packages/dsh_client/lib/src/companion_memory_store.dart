@@ -658,6 +658,16 @@ class CompanionMemoryStore {
       } on SqliteException catch (error) {
         if (!_damagedJournal(error)) rethrow;
         unreadable ??= error;
+        if (salvaging && tracked) {
+          // A damaged order index can hide intact originals from the join.
+          try {
+            if (journal.select('SELECT * FROM $table WHERE archive_id=? LIMIT 1', [current['id']]).isNotEmpty) {
+              canIsolate = false;
+            }
+          } on SqliteException catch (probeError) {
+            if (!_damagedJournal(probeError)) rethrow;
+          }
+        }
         continue;
       }
       for (final row in rows) {
