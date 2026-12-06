@@ -8406,6 +8406,63 @@ void main() {
     });
   }
 
+  for (final lockMode in ['IMMEDIATE', 'EXCLUSIVE']) {
+    test('a final checkpoint blocked by the next writer keeps the settled score ($lockMode)', () {
+      now = DateTime.utc(2026, 11, 20, 12).millisecondsSinceEpoch;
+      final start = now, ordinary = character('local:ordinary'), delayed = character('local:delayed');
+      void checkpoint(CompanionMemoryStore target, String role, int elapsed) => target.recordCompanionPresence(
+        characterId: role, segmentId: 'afternoon', startedAtMs: start, elapsedMs: elapsed,
+        offsetMinutes: 0, finalCheckpoint: true,
+      );
+      checkpoint(store, ordinary, 65000);
+      checkpoint(store, delayed, 65000);
+      final path = '${directory.path}/memory.sqlite';
+      final peerDb = sqlite3.open(path);
+      final peer = CompanionMemoryStore(peerDb, nowMilliseconds: () => now);
+      final writer = sqlite3.open(path);
+      peerDb.execute('PRAGMA busy_timeout=0');
+      database.execute('PRAGMA journal_mode=delete');
+      now += Duration.millisecondsPerDay;
+      var offered = false;
+      int? errorCode;
+      var handingBack = false;
+      int? handle, acquiredError;
+      database.trace = SqliteTraceCallback((event) {
+        if (event is SqliteTraceStatement && (event.sql??'').trim()=='PRAGMA main.locking_mode=NORMAL') handingBack = true;
+        if (handingBack && event is SqliteTraceStatement && (event.sql??'').trim()=='SELECT singleton FROM memory_archive') {
+          handle = event.statementAddress;
+        }
+        if (!offered && handle != null && event is SqliteTraceProfile && event.statementAddress == handle) {
+          offered = true;
+          try {writer.execute('BEGIN $lockMode');}
+          on SqliteException catch (error) {
+            acquiredError = error.resultCode;
+            return 0;
+          }
+          try { checkpoint(peer, delayed, 125000); }
+          on SqliteException catch (error) { errorCode = error.resultCode; }
+          finally {writer.execute('ROLLBACK');}
+        }
+        return 0;
+      }, row: false, profile: true);
+      try {
+        store.settleCompanionAffinity(nowMs: now, offsetMinutes: 0);
+      } finally {
+        database.trace = null;
+        writer.close();
+        peer.close();
+      }
+      expect(offered, isTrue);
+      expect(acquiredError,isNull,reason:'unrelated writer must acquire the real primary lock');
+      expect(errorCode, SqlError.SQLITE_BUSY);
+      reopen();
+      expect(store.companionAffinity(characterId: delayed)!['score_milli'],
+          store.companionAffinity(characterId: ordinary)!['score_milli']);
+      expect(database.select('SELECT companionship_ms FROM memory_affinity_days ORDER BY character_id')
+          .map((row) => row['companionship_ms']).toList()..sort(), [65000, 125000]);
+    });
+  }
+
   for (final duringCommit in [false, true]) {
     test('daily affinity includes a final checkpoint arriving during settlement (commit: $duringCommit)', () {
       now = DateTime.utc(2026, 11, 20, 12).millisecondsSinceEpoch;
