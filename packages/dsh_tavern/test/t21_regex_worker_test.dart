@@ -98,6 +98,44 @@ void main() {
     expect((await worker.compile('${exact}b', dialect: RegexDialect.v3Keyword)).code, 'pattern-limit');
   });
 
+  test('display, captures, keywords and patterns keep byte limits at mixed UTF-16 boundaries', () async {
+    final texts = [
+      '',
+      'abc',
+      '©',
+      '酒',
+      '🌧',
+      'A🌧酒',
+      String.fromCharCodes([0xd800, 65, 0xdc00]),
+    ];
+    final budgets = {
+      0,
+      1,
+      for (final text in texts) ...{utf8.encode(text).length, if (text.isNotEmpty) utf8.encode(text).length - 1},
+    };
+    final engine = RegexEngine();
+    for (final limit in budgets) {
+      final worker = RegexWorker(
+        limits: RegexLimits(maxInputBytes: limit, maxOutputBytes: limit),
+      );
+      try {
+        for (final text in texts) {
+          final exceeds = utf8.encode(text).length > limit;
+          final display = await engine.applyDisplay(text, placement: RegexPlacement.aiOutput, worker: worker);
+          final keyword = await worker.hasMatch('', text);
+          final captures = await worker.findCaptures('', text, references: const [], maxMatches: 1);
+          final pattern = await worker.compile(text, dialect: RegexDialect.v3Keyword);
+          expect(display.warnings.any((w) => w.reason == 'input-limit'), exceeds);
+          expect(keyword.code == 'input-limit', exceeds);
+          expect(captures.code == 'input-limit', exceeds);
+          expect(pattern.code == 'pattern-limit', exceeds);
+        }
+      } finally {
+        await worker.close();
+      }
+    }
+  });
+
   test('capture input may exceed the external limit but not the output limit', () async {
     final worker = RegexWorker(limits: const RegexLimits(maxInputBytes: 4, maxOutputBytes: 8));
     addTearDown(worker.close);
