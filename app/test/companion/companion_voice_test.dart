@@ -216,6 +216,14 @@ void main() {
       expect(lines.read('甲！乙丙后再', steps: 1, running: true).line, '后再');
     });
 
+    test('a retained run before the known tail can lose its original last character', () {
+      final lines = CompanionPhoneLines();
+      lines.read('甲乙丙丁。', steps: 1, running: true);
+      lines.read('甲乙丙丁。剩余说明', steps: 1, running: true);
+      lines.read('甲！乙丙剩余说明', steps: 1, running: true);
+      expect(lines.read('甲！乙丙剩余说明再', steps: 1, running: true).line, '剩余说明再');
+    });
+
     test('a later stop without a completed-step match does not consume the next sentence', () {
       final lines = CompanionPhoneLines();
       lines.read('先打开。', steps: 1, running: true);
