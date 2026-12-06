@@ -246,6 +246,52 @@ void main() {
     });
   }
 
+  for (final matching in [true, false]) {
+    test('a pending Host usage import stores only its original accounting evidence: $matching', () async {
+      final dir = Directory.systemTemp.createTempSync('host-usage-fields-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path), block = sqlite3.open(path);
+      addTearDown(block.close);
+      final delivery = f.delivery();
+      f.database.execute('PRAGMA busy_timeout=0');
+      final data = _snapshot(delivery);
+      data['prompt'] = 'unrelated-root-field';
+      final binding = data['binding'] as Map;
+      binding['responseBody'] = 'unrelated-binding-field';
+      if (!matching) binding['archiveId'] = 'a-different-archive';
+      final receipt = (data['receipts'] as List).single as Map;
+      receipt['extra'] = 'unrelated-receipt-field';
+      final usage = receipt['usage'] as Map;
+      usage['extra'] = 'unrelated-usage-field';
+      (usage['start_usage'] as Map)['vendor'] = {'marker': 'original-vendor-start'};
+      (usage['final_usage'] as Map)['vendor'] = {'marker': 'original-vendor-final'};
+      f.answer = (_) async => data;
+      await f.open();
+      block.execute('BEGIN IMMEDIATE');
+      try {
+        await f.pull();
+        final side = File('$path.screen-usage.sqlite');
+        final bytes = side.existsSync() ? utf8.decode(side.readAsBytesSync(), allowMalformed: true) : '';
+        expect(bytes, isNot(contains('unrelated-')));
+        expect(bytes.contains('original-vendor-start'), matching);
+        expect(bytes.contains('original-vendor-final'), matching);
+      } finally {
+        block.execute('COMMIT');
+      }
+      f.disposeOwner();
+      await f.store.closed.future;
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at);
+      addTearDown(cold.close);
+      expect(cold.requests(), hasLength(matching ? 1 : 0));
+      if (matching) {
+        final saved = cold.requests().single['raw_usage'] as Map;
+        expect((saved['final_usage'] as Map)['vendor'], {'marker': 'original-vendor-final'});
+        expect((saved['start_usage'] as Map)['vendor'], {'marker': 'original-vendor-start'});
+      }
+    });
+  }
+
   test('two hosts can return the same usage IDs out of order while the phone archive is locked', () async {
     final dir = Directory.systemTemp.createTempSync('matching-host-receipts-');
     addTearDown(() => dir.deleteSync(recursive: true));
