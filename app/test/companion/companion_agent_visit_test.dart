@@ -2980,8 +2980,8 @@ void main() {
     });
   }
 
-  for (final full in [false, true]) {
-    test('a queued screen line stays with the character who spoke it (full: $full)', () async {
+  for (final (full, lateAck) in [(false, false), (true, false), (false, true), (true, true)]) {
+    test('a queued screen line stays with the character who spoke it (full: $full, late ack: $lateAck)', () async {
       const line = '北面的山顶亮起了第三盏灯。';
       final directory = Directory.systemTemp.createTempSync('screen-role-');
       addTearDown(() => directory.deleteSync(recursive: true));
@@ -2991,7 +2991,8 @@ void main() {
       addTearDown(client.close);
       final visit = await _Visit.open([_message(words: '新房间里还没有聊过这件事。')], memoryPath: path,
         connections: {HostRef.local: HostConnection(client: client, isLocal: true)}, sessions: _ScreenSession());
-      final ambient = _AmbientUi();
+      final acknowledged = Completer<bool>();
+      final ambient = _AmbientUi()..entered = Completer<void>()..acknowledgement = lateAck ? acknowledged : null;
       final resident = _screenStoryResident(visit, ambient);
       await resident.openMemory();
       if (full) {
@@ -3004,17 +3005,27 @@ void main() {
       final writer = sqlite3.open(path);
       addTearDown(writer.close);
       visit.database.execute('PRAGMA busy_timeout=0');
-      expect(await visit.agent.presentScreenQuip(
+      final showing = visit.agent.presentScreenQuip(
         text: line, emotion: 'calm', observedAtMs: _now, saw: '灯塔',
         source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'),
         onShown: (_) => writer.execute('BEGIN IMMEDIATE'),
-      ), isTrue);
+      );
+      await ambient.entered!.future.timeout(const Duration(seconds: 5));
       expect(ambient.presented.map((entry) => entry.text), [line]);
+      void switchCharacter() {
+        visit.attachment.updateCharacter(const CompanionCharacter(name: '新伙伴'), const CompanionMoves(),
+          sourceKey: 'local:screen-other-speaker');
+      }
+      if (lateAck) {
+        switchCharacter();
+        acknowledged.complete(true);
+      }
+      expect(await showing, isTrue);
       expect(store.messages(), isEmpty);
-
       writer.execute('COMMIT');
-      visit.attachment.updateCharacter(const CompanionCharacter(name: '新伙伴'), const CompanionMoves(),
-        sourceKey: 'local:screen-other-speaker');
+      if (!lateAck) {
+        switchCharacter();
+      }
       final replacement = visit.attachment.characterId;
       expect(replacement, allOf(isNotNull, isNot(speaker)));
       await resident.openMemory();
@@ -4301,8 +4312,8 @@ void main() {
         await _until(() => settled(2));
         await pumpEventQueue();
         expect(ambient.presented.map((shown) => shown.text), [line]);
-        expect(store.messages(), lateAck ? isEmpty : hasLength(1),
-          reason: 'an old role acknowledgement cannot save as the replacement role');
+        expect(store.messages(), hasLength(1));
+        expect(store.messages().single['character_id'], oldRole);
         expect(visit.agent.screenLineRepeats(line), isFalse);
 
         elapsed += companionScreenTempos['normal']!.aside;
@@ -4316,7 +4327,7 @@ void main() {
           characterId: visit.attachment.characterId, idPrefix: companionScreenLinePrefix);
         expect(current.map((row) => row['text']), [line]);
         expect(current.single['character_id'], visit.attachment.characterId);
-        expect(store.messages(), hasLength(lateAck ? 1 : 2));
+        expect(store.messages(), hasLength(2));
       } finally {
         if (!native.releaseNote.isCompleted) native.releaseNote.complete();
         if (!acknowledged.isCompleted) acknowledged.complete(false);
