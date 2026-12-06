@@ -571,6 +571,7 @@ class CompanionMemoryStore {
   bool _screenMemoryEnabled;
   bool _originalRecoveryLocked = false;
   bool _maintenanceRecoveryLocked = false;
+  bool _pollingRecoveryJournal = false;
   late CompanionMemoryBudget _requestBudget;
 
   _PendingRawErase? _pendingRawErase;
