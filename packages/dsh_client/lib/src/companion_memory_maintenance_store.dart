@@ -187,7 +187,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       final at = _checkedNow();
       final meta = archive;
       if (kind == 'organize') {
-        final retry = _resumeFullOrganize(meta, at, estimateTokens, estimateContextTokens);
+        final retry = _resumeInterruptedOrganize(meta, at, estimateTokens, estimateContextTokens);
         if (retry != null) return retry;
       }
       final String id;
@@ -846,14 +846,15 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         }
         if (turn != null && unexamined && mayReopen) {
           final role = turn['character_id'] as String?;
-          if (turn['closed'] != 0 && role != null && !_agentMaintenanceEffectPossible(turn)) {
+          if (turn['closed'] != 0 && !_agentMaintenanceEffectPossible(turn)) {
             // A cold reader may already have retired this scope before the
             // side journal became readable. Preserve the charged daily claim.
             final claim = _agentClaim(turn['claim_id'] as String);
             final completed = _agentIds(claim['completed_scopes'] as String);
-            if (completed.remove(role)) {
-              _db.execute('UPDATE memory_agent_maintenance_claims SET completed_scopes=? WHERE id=?',
-                  [jsonEncode(completed), claim['id']]);
+            if (completed.remove(role ?? '')) {
+              _db.execute("UPDATE memory_agent_maintenance_claims SET completed_scopes=?,"
+                  "state=CASE WHEN ? IS NULL AND state='finished' THEN 'interrupted' ELSE state END WHERE id=?",
+                  [jsonEncode(completed), role, claim['id']]);
             }
           }
         }
@@ -1159,32 +1160,39 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
 
   // A new opportunity can revisit this original date and budget. An ordinary
   // completed or uncertain run never becomes a new planner after reopening.
-  MemoryRow? _resumeFullOrganize(
+  MemoryRow? _resumeInterruptedOrganize(
     MemoryRow current, int at, int Function(String) estimate, int Function(MemoryRow)? estimateContext,
   ) {
     final rows = _db.select('''
-      SELECT p.id AS claim_id,t.id AS turn_id FROM (
-        SELECT turn_id FROM memory_agent_calls WHERE code='storage_full'
-        UNION ALL SELECT turn_id FROM memory_organize_repair WHERE phase='full'
+      SELECT p.id AS claim_id,t.id AS turn_id,c.full_write FROM (
+        SELECT turn_id,1 AS full_write FROM memory_agent_calls WHERE code='storage_full'
+        UNION SELECT turn_id,1 FROM memory_organize_repair WHERE phase='full'
+        UNION SELECT a.turn_id,0 FROM memory_requests r
+          JOIN memory_agent_maintenance_requests a ON a.request_id=r.id
+          JOIN memory_agent_turns shared ON shared.id=a.turn_id
+          WHERE r.category='organize' AND r.terminal IN ('http_error','provider_error')
+            AND shared.character_id IS NULL AND CASE WHEN json_valid(r.raw_usage) THEN ($_initialOrganizeRejection) END
       ) c JOIN memory_agent_turns t ON t.id=c.turn_id
       JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
       WHERE p.kind='organize' AND p.state='interrupted' AND t.closed=1
         AND p.archive_id=? AND t.control_revision=p.control_revision
-        AND NOT EXISTS(SELECT 1 FROM json_each(p.source_revisions) src
+        AND (c.full_write=0 OR NOT EXISTS(SELECT 1 FROM json_each(p.source_revisions) src
           LEFT JOIN memory_messages m ON m.id=src.key AND m.source_rev=src.value
-          WHERE m.id IS NULL OR m.scope!='real' OR m.first_seq<=?)
+          WHERE m.id IS NULL OR m.scope!='real' OR m.first_seq<=?))
         AND NOT EXISTS(SELECT 1 FROM memory_agent_maintenance_requests a
           JOIN memory_requests r ON r.id=a.request_id
           LEFT JOIN memory_organize_clock o ON o.receipt='request:'||r.id
             AND o.recorded_ms=COALESCE(r.sent_at_ms,r.uncertain_at_ms) AND o.recorded_ms>?
           WHERE a.claim_id=p.id AND r.state!='released' AND
             COALESCE(o.observed_ms,r.sent_at_ms,r.uncertain_at_ms,r.reserved_at_ms)>?)
-      ORDER BY p.created_at_ms,t.rowid
+      ORDER BY p.created_at_ms,t.rowid,c.full_write DESC
     ''', [current['id'], current['history_after_seq'], at, at - Duration.millisecondsPerDay]);
     for (final row in rows) {
       final claim = _agentClaim(row['claim_id'] as String);
       final turn = _agentTurn(row['turn_id'] as String);
       final role = turn['character_id'] as String?;
+      final full = row['full_write'] == 1;
+      if (!full && _agentMaintenanceEffectPossible(turn)) continue;
       // Only the scope the worker would start next. A scope pruned from the
       // claim (screen memory turned off) or already finished stays closed.
       final completed = _agentIds(claim['completed_scopes'] as String);
@@ -1196,6 +1204,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       final day = claim['local_day'] as String;
       final zone = claim['zone_id'] as String;
       final sources = _agentMaintenanceSources(claim, role);
+      // A shared screen source belongs to its captured diary date. Reopen
+      // that original opportunity after cooldown instead of dating it anew.
+      if (!full && !sources.any((s) => s['character_id'] == null && isCompanionScreenMemorySource(s))) continue;
       final scopes = jsonDecode(claim['scope_card_revisions'] as String) as Map<String, dynamic>;
       final grants = (scopes[role ?? ''] as Map<String, dynamic>).cast<String, int>();
       final savedTickets = jsonDecode(claim['scope_presentations'] as String) as Map<String, dynamic>;
@@ -1222,11 +1233,13 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       final turnId = row['turn_id'] as String;
       _db.execute("UPDATE memory_agent_turns SET closed=0,control_revision=?,memory_revision=?,shown_cards='{}' WHERE id=?",
           [current['control_revision'], current['memory_revision'], turnId]);
-      _db.execute("INSERT INTO memory_organize_repair VALUES(?,'idle') "
-          "ON CONFLICT(turn_id) DO UPDATE SET phase='redo' WHERE phase='full'", [turnId]);
-      _db.execute("UPDATE memory_agent_calls SET code='storage_full_retry' WHERE turn_id=? AND code='storage_full'", [turnId]);
-      _unrecordedOrganizeWrites.clear();
-      _repairingOrganizeTurn = turnId;
+      if (full) {
+        _db.execute("INSERT INTO memory_organize_repair VALUES(?,'idle') "
+            "ON CONFLICT(turn_id) DO UPDATE SET phase='redo' WHERE phase='full'", [turnId]);
+        _db.execute("UPDATE memory_agent_calls SET code='storage_full_retry' WHERE turn_id=? AND code='storage_full'", [turnId]);
+        _unrecordedOrganizeWrites.clear();
+        _repairingOrganizeTurn = turnId;
+      }
       return _agentClaimView(_agentClaim(row['claim_id'] as String));
     }
     return null;
@@ -1343,6 +1356,12 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   static const _pendingHostPreflight = r'''r.sent_at_ms IS NULL AND CASE WHEN json_valid(r.raw_usage)
     THEN json_extract(r.raw_usage,'$.terminal') IS 'preflight_error' ELSE 0 END''';
 
+  static const _initialOrganizeRejection = r'''
+    (json_extract(r.raw_usage,'$.terminal') IS 'http_error' AND json_extract(r.raw_usage,'$.http_status') IS 429)
+    OR (json_extract(r.raw_usage,'$.terminal') IS 'provider_error' AND json_extract(r.raw_usage,'$.http_status') IS 200
+      AND COALESCE(json_extract(r.raw_usage,'$.initial_provider_rejection') IN ('rate_limit_error','overloaded_error'),0))
+  ''';
+
   bool _agentMaintenanceEffectPossible(Row turn, {bool includeMissingUsage = true}) =>
       _agentIds(turn['changed_cards'] as String).isNotEmpty ||
       _db
@@ -1353,9 +1372,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           AND (?2 OR ((r.raw_usage IS NOT NULL OR r.terminal NOT IN ('interrupted','dispatch_unknown'))
             AND NOT ($_pendingHostPreflight)))
           AND CASE WHEN json_valid(r.raw_usage) THEN
-            NOT ((json_extract(r.raw_usage,'\$.terminal') IS 'http_error' AND json_extract(r.raw_usage,'\$.http_status') IS 429)
-              OR (json_extract(r.raw_usage,'\$.terminal') IS 'provider_error' AND json_extract(r.raw_usage,'\$.http_status') IS 200
-                AND COALESCE(json_extract(r.raw_usage,'\$.initial_provider_rejection') IN ('rate_limit_error','overloaded_error'),0)))
+            NOT ($_initialOrganizeRejection)
             ELSE 1 END LIMIT 1
       ''',
             [turn['id'], includeMissingUsage ? 1 : 0],
