@@ -113,8 +113,16 @@ extension _CompanionAffinitySettlement on CompanionMemoryStore {
       return settle(null);
     }
     var published = true;
+    var primaryHeld = false;
     void seal() {
       if (!published) return;
+      if (primaryHeld) {
+        // NORMAL takes effect at the next transaction. A writer still blocked
+        // at that handoff must be able to tag its final checkpoint.
+        _db.execute('PRAGMA main.locking_mode=NORMAL');
+        _db.select('SELECT singleton FROM memory_archive');
+        primaryHeld = false;
+      }
       _withPresenceJournal(
         (j) => j.execute('DELETE FROM settling WHERE archive=? AND epoch=?', [_presenceArchiveId, epoch]),
       );
@@ -129,6 +137,7 @@ extension _CompanionAffinitySettlement on CompanionMemoryStore {
         // In rollback mode an unrelated EXCLUSIVE transaction also makes the cutoff unreadable.
         // Keep this owner through the handoff so that a different writer cannot impersonate it.
         _db.execute('PRAGMA main.locking_mode=EXCLUSIVE');
+        primaryHeld = true;
       }
       final result = settle(epoch);
       seal();
@@ -143,10 +152,6 @@ extension _CompanionAffinitySettlement on CompanionMemoryStore {
         seal();
       } finally {
         lease.close();
-        if (holdPrimary) {
-          _db.execute('PRAGMA main.locking_mode=NORMAL');
-          _db.select('SELECT singleton FROM memory_archive');
-        }
       }
     }
   }
