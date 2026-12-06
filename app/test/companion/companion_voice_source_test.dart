@@ -553,8 +553,20 @@ void main() {
       },
     );
 
+    test('system speech keeps a written character together at the input limit', () {
+      final prefix = '甲' * 3998;
+      for (final character in ['が', '👩‍🔬', '🇸🇬', '。︀']) {
+        final parts = companionSystemSpeechParts('$prefix${character}后文').toList();
+        expect(parts, [prefix, '${character}后文'], reason: character);
+      }
+    });
+
+    test('a decorated sentence stop stays on its spoken sentence', () {
+      expect(companionSystemSpeechParts('好。︀过后还有', limit: 5), ['好。︀', '过后还有']);
+    });
+
     test('one failed long fetch reads the whole line once, with its original progress and terminal ID', () async {
-      final long = '${'甲' * 119}🐳${'乙' * 4000}。';
+      final long = '${'甲' * 119}🐳${'乙' * 117}が${'乙' * 3900}。';
       final fetched = <String>[];
       final voice = CompanionVoice();
       final speaker = CompanionSpeaker(
@@ -592,6 +604,7 @@ void main() {
         expect(ids.add(id), isTrue);
         expect(text.length, inInclusiveRange(1, 3999));
         if (count == 1) expect(text, '甲' * 119);
+        if (count == 2) expect(text, '🐳${'乙' * 117}');
         await native('start', id);
         await native('range', id, start: 0, end: text.length);
         await until(() => events.any((e) => e.type == CompanionVoiceEventType.range && e.start == heard.length));
