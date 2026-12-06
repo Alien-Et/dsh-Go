@@ -8092,7 +8092,8 @@ void main() {
       });
     }
 
-    for (final delivery in ['429', 'overload', 'late 429', 'disabled before late 429']) {
+    for (final delivery in ['429', 'overload', 'late 429', 'disabled before late 429',
+      'older writer late 429', 'disabled older writer late 429']) {
       test('the shared diary retries a spoken screen line on its own day ($delivery)', () {
         const day = Duration.millisecondsPerDay;
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
@@ -8125,6 +8126,11 @@ void main() {
           final journal = sqlite3.open('${directory.path}/memory.sqlite.screen-usage.sqlite')..execute('BEGIN EXCLUSIVE');
           try {
             reopen();
+            if (delivery.contains('older writer') && database.select(
+                "SELECT 1 FROM sqlite_master WHERE name='memory_agent_pending_screen_scopes'").isNotEmpty) {
+              // Older readers closed a shared turn with named speakers without writing this marker.
+              database.execute('DELETE FROM memory_agent_pending_screen_scopes WHERE turn_id=?', [turnId]);
+            }
             if (disabled) {
               store.setScreenMemoryEnabled(false);
               store.setScreenMemoryEnabled(true);
