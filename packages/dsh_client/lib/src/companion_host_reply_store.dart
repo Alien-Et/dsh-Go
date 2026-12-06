@@ -17,7 +17,7 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
     }
     final saved = [archiveId, source['id'], requestId, source['source_rev'], controlRevision,
       text, saidAt.millisecondsSinceEpoch, saidAt.timeZoneOffset.inMinutes];
-    return _withScreenUsageJournal(create: true, (journal) {
+    return _withScreenUsageJournal(create: true, waitForLock: false, (journal) {
       journal.execute('BEGIN IMMEDIATE');
       _prepareOriginalReceiptOrder(journal);
       journal.execute('INSERT OR IGNORE INTO confirmed_host_replies VALUES(?,?,?,?,?,?,?,?,?)', [...saved, _screenUsageChecksum(saved)]);
@@ -25,7 +25,7 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
     });
   }
 
-  void _replayHostReply(Database journal, MemoryRow current, Row row) {
+  void _replayHostReply(Database journal, MemoryRow current, Row row, bool deferLockedCleanup) {
     final saved = [row['archive_id'], row['source_id'], row['request_id'], row['source_rev'],
       row['control_revision'], row['words'], row['said_at'], row['offset_minutes']];
     if (saved case [String _, final String input, final String request, final int rev, final int control,
@@ -49,8 +49,8 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
           if (error.code != 'companion/conflict' && error.code != 'companion/deleted-source') rethrow;
         }
       }
-      journal.execute('DELETE FROM confirmed_host_replies WHERE archive_id=? AND source_id=? AND request_id=? AND checksum=?',
-        [current['id'], input, request, row['checksum']]);
+      _deleteReplayedReceipt(journal, deferLockedCleanup,
+          (table: 'confirmed_host_replies', id: input, hostRequest: request, checksum: row['checksum']! as String));
     }
   }
 }
