@@ -3586,12 +3586,7 @@ class CompanionMemoryStore {
     final incoming = CompanionChatUsageSnapshot.fromJson(snapshot);
     return _transaction(() {
       final delivery = _hostDeliveryRow(deliveryId);
-      if (incoming.sessionId != delivery['session_id'] ||
-          incoming.requestId != delivery['request_id'] ||
-          (incoming.instanceId != delivery['instance_id'] &&
-              (incoming.state != 'unknown' || !incoming.gaps.contains('instance-changed')))) {
-        throw _conflict;
-      }
+      _checkHostUsageBinding(delivery, incoming);
       if (incoming.state == 'unknown') {
         // An outstanding read can outlive the owner that issued it.
         if (delivery['state'] == 'settled') return false;
@@ -3610,29 +3605,8 @@ class CompanionMemoryStore {
         );
         return true;
       }
-      final binding = incoming.binding!;
-      if (binding.archiveId != delivery['archive_id'] ||
-          binding.controlRevision != delivery['control_revision'] ||
-          binding.historyAfterSeq != delivery['history_after_seq']) {
-        throw _conflict;
-      }
       final metadata = _canonicalJson({
-        'v': 1,
-        'instanceId': incoming.instanceId,
-        'sessionId': incoming.sessionId,
-        'requestId': incoming.requestId,
-        'binding': {
-          'archiveId': binding.archiveId,
-          'controlRevision': binding.controlRevision,
-          'historyAfterSeq': binding.historyAfterSeq,
-        },
-        'state': incoming.state,
-        'complete': incoming.complete,
-        'revision': incoming.revision,
-        'gaps': incoming.gaps,
-        'observedAdapterCalls': incoming.observedAdapterCalls,
-        'activeCalls': incoming.activeCalls,
-        'physicalRequests': incoming.physicalRequests,
+        ..._hostUsageCoverage(incoming),
         'receipts': [
           for (final receipt in incoming.receipts) {'receiptId': receipt.receiptId, 'revision': receipt.revision},
         ],
@@ -3740,6 +3714,42 @@ class CompanionMemoryStore {
       }
       return changed;
     });
+  }
+
+  void _checkHostUsageBinding(MemoryRow delivery, CompanionChatUsageSnapshot incoming) {
+    final binding = incoming.binding;
+    if (incoming.sessionId != delivery['session_id'] ||
+        incoming.requestId != delivery['request_id'] ||
+        (incoming.instanceId != delivery['instance_id'] &&
+            (incoming.state != 'unknown' || !incoming.gaps.contains('instance-changed'))) ||
+        (binding != null &&
+            (binding.archiveId != delivery['archive_id'] ||
+                binding.controlRevision != delivery['control_revision'] ||
+                binding.historyAfterSeq != delivery['history_after_seq']))) {
+      throw _conflict;
+    }
+  }
+
+  MemoryRow _hostUsageCoverage(CompanionChatUsageSnapshot incoming) {
+    final binding = incoming.binding;
+    return {
+      'v': 1,
+      'instanceId': incoming.instanceId,
+      'sessionId': incoming.sessionId,
+      'requestId': incoming.requestId,
+      'binding': binding == null ? null : {
+        'archiveId': binding.archiveId,
+        'controlRevision': binding.controlRevision,
+        'historyAfterSeq': binding.historyAfterSeq,
+      },
+      'state': incoming.state,
+      'complete': incoming.complete,
+      'revision': incoming.revision,
+      'gaps': incoming.gaps,
+      'observedAdapterCalls': incoming.observedAdapterCalls,
+      'activeCalls': incoming.activeCalls,
+      'physicalRequests': incoming.physicalRequests,
+    };
   }
 
   Row _hostDeliveryRow(String id) {

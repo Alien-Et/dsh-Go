@@ -8,11 +8,19 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     required String deliveryId,
     required Map<String, Object?> snapshot,
     int? observedAtMs,
+    MemoryRow? delivery,
   }) {
     final observed = _checkedNow(observedAtMs);
-    final raw = _canonicalJson(CompanionChatUsageSnapshot.fromJson(snapshot).toJson());
+    final incoming = CompanionChatUsageSnapshot.fromJson(snapshot);
+    final original = delivery ?? _hostDeliveryRow(deliveryId);
+    if (original['id'] != deliveryId || original['archive_id'] != archiveId) throw _conflict;
+    _checkHostUsageBinding(original, incoming);
+    final raw = _canonicalJson({
+      ..._hostUsageCoverage(incoming),
+      'receipts': [for (final receipt in incoming.receipts) _hostReceiptData(receipt)],
+    });
     final checksum = _screenUsageChecksum([archiveId, deliveryId, raw, observed]);
-    return _withScreenUsageJournal(create: true, (journal) {
+    return _withHostUsageJournal(create: true, (journal) {
       journal.execute('''CREATE TABLE IF NOT EXISTS observed_host_usage (
         checksum TEXT PRIMARY KEY, archive_id TEXT NOT NULL, delivery_id TEXT NOT NULL,
         snapshot TEXT NOT NULL, observed_at_ms INTEGER NOT NULL
@@ -27,9 +35,37 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     });
   }
 
-  bool retryDeferredHostChatUsage() {
-    var changed = false;
-    _withScreenUsageJournal(create: false, (journal) {
+  /// Null means both persistent routes were unavailable and the caller still owns the observation.
+  bool? retainObservedHostChatUsage(MemoryRow delivery, Map<String, Object?> snapshot, int observedAt) {
+    final prior = _restoreHostChatUsage();
+    if (prior.ready) {
+      try {
+        final updated = importHostChatUsage(
+          deliveryId: delivery['id']! as String,
+          snapshot: snapshot,
+          observedAtMs: observedAt,
+        );
+        return updated || prior.changed;
+      } on SqliteException catch (error) {
+        if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+      }
+    }
+    final durable = deferHostChatUsage(
+      archiveId: delivery['archive_id']! as String,
+      deliveryId: delivery['id']! as String,
+      snapshot: snapshot,
+      observedAtMs: observedAt,
+      delivery: delivery,
+    );
+    return durable ? prior.changed : null;
+  }
+
+  bool retryDeferredHostChatUsage() => _restoreHostChatUsage().changed;
+
+  ({bool changed, bool ready}) _restoreHostChatUsage() {
+    var changed = false, ready = true;
+    void replay(Database journal) {
+      final completed = <({String table, String checksum})>[];
       final tables = journal
           .select(
             "SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('host_chat_snapshots','observed_host_usage')",
@@ -58,10 +94,41 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
             }
           }
           // BUSY above leaves the exact observation intact. A crash after main commit replays it once more.
-          journal.execute('DELETE FROM $table WHERE checksum=?', [saved['checksum']]);
+          completed.add((table: table, checksum: saved['checksum'] as String));
         }
       }
-    });
-    return changed;
+      // A writer can keep the WAL write lock while all of its committed observations are still readable.
+      ready = true;
+      for (final row in completed) {
+        journal.execute('DELETE FROM ${row.table} WHERE checksum=?', [row.checksum]);
+      }
+    }
+
+    if (_mainFile.isNotEmpty && File('$_mainFile.screen-usage.sqlite').existsSync()) {
+      // Earlier versions kept Host observations alongside screen accounting. Read those first on upgrade.
+      ready = false;
+      _withScreenUsageJournal(replay, create: false);
+    }
+    if (ready && _mainFile.isNotEmpty && File('$_mainFile.host-usage.sqlite').existsSync()) {
+      ready = false;
+      _withHostUsageJournal(replay, create: false);
+    }
+    return (changed: changed, ready: ready);
+  }
+
+  bool _withHostUsageJournal(void Function(Database) action, {required bool create}) {
+    if (_mainFile.isEmpty) return false;
+    final path = '$_mainFile.host-usage.sqlite';
+    Database? journal;
+    try {
+      journal = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
+      if (create) journal.select('PRAGMA journal_mode=WAL');
+      action(journal);
+      return true;
+    } on SqliteException {
+      return false;
+    } finally {
+      journal?.close();
+    }
   }
 }
