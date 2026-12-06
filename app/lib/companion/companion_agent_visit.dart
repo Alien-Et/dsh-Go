@@ -329,7 +329,6 @@ class _CompanionAgentVisit {
   String? characterSourceKey;
   String? characterId;
   Timer? characterRetry;
-  CompanionWidget? roleWidgetToClear;
   Completer<bool>? pendingArrival;
   _CompanionPresence? presence;
   int? affinitySettledDay;
@@ -544,7 +543,6 @@ class _CompanionAgentVisit {
     finishPendingArrival(false);
     characterSourceKey = sourceKey;
     characterId = null;
-    roleWidgetToClear = memory == null ? null : ref.read(companionWidgetProvider);
     bindCharacter(retryOnLock: true);
     notices?.invalidate();
     retrySource = null;
@@ -560,6 +558,21 @@ class _CompanionAgentVisit {
     keeper = null;
     snapshot = null;
     vitalsQueue = Future.value();
+    if (memory case final owner?) {
+      // Queue the clear before later words, even when only the last observed revision is readable.
+      var revision = controlRevision;
+      try {
+        revision = owner.store.archive['control_revision']! as int;
+      } on SqliteException catch (error) {
+        if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) {
+          rethrow;
+        }
+      }
+      unawaited(ref.read(companionWidgetProvider).clearMemoryLine(
+        archiveId: owner.store.archiveId,
+        controlRevision: revision,
+      ));
+    }
     changed();
     observe(ui.initiativeView);
   }
@@ -567,20 +580,9 @@ class _CompanionAgentVisit {
   void bindCharacter({bool retryOnLock = false}) {
     final owner = memory;
     final key = characterSourceKey;
-    final widget = roleWidgetToClear;
-    if (owner == null || (key == null && widget == null)) return;
+    if (owner == null || key == null) return;
     try {
-      if (widget != null) {
-        final archive = owner.store.archive;
-        unawaited(widget.clearMemoryLine(
-          archiveId: archive['id']! as String,
-          controlRevision: archive['control_revision']! as int,
-        ));
-        roleWidgetToClear = null;
-      }
-      if (key != null) {
-        characterId = owner.store.ensureCompanionCharacter(sourceKey: key)['id']! as String;
-      }
+      characterId = owner.store.ensureCompanionCharacter(sourceKey: key)['id']! as String;
       finishPendingArrival(true);
     } on SqliteException catch (error) {
       if (!retryOnLock || (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
@@ -610,7 +612,7 @@ class _CompanionAgentVisit {
     memory?.retryChatWrites();
     if (current != null) {
       // A newly selected character must own the next source, even if its first write was busy.
-      if (memory != null && characterId == null && (characterSourceKey != null || roleWidgetToClear != null)) {
+      if (memory != null && characterSourceKey != null && characterId == null) {
         return current.then((owner) {
           if (active && characterId == null) bindCharacter();
           return owner;
@@ -2068,10 +2070,6 @@ class _CompanionAgentVisit {
 
   void close() {
     if (closed) return;
-    if (roleWidgetToClear case final widget?) {
-      // A role change blocked on the archive will lose its retry when this visit closes.
-      unawaited(widget.clearMemoryLine(archiveId: memory!.store.archiveId, controlRevision: controlRevision));
-    }
     memory?.flushShownScreenLines();
     finishPresence();
     final oldWindow = window;
