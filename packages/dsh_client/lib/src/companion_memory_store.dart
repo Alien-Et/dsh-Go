@@ -518,6 +518,8 @@ class CompanionMemoryStore {
     _db.close();
   }
 
+  String get databasePath => _mainFile;
+
   MemoryRow get archive => Map<String, Object?>.from(_db.select('SELECT * FROM memory_archive').single);
 
   bool hasControlRevision(int revision) {
@@ -904,6 +906,7 @@ class CompanionMemoryStore {
     String? zoneId,
     int? offsetSeconds,
     String? characterId,
+    int? expectedControlRevision,
     String? screenSaw,
     String? screenAppLabel,
     String? sourceHostKey,
@@ -928,6 +931,7 @@ class CompanionMemoryStore {
     }
     return _transaction(() {
       _checkMemoryCharacter(characterId);
+      if (expectedControlRevision != null && !hasControlRevision(expectedControlRevision)) throw _conflict;
       if (_db.select('SELECT 1 FROM memory_deleted_messages WHERE id=?', [id]).isNotEmpty) {
         throw const DshRemoteException('companion/deleted-source', 'This original companion message was deleted', {
           'status': 410,

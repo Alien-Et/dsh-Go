@@ -785,13 +785,14 @@ class CompanionAgent extends ChangeNotifier {
     run.unpresentedReplies[id] = (start: run.text.length - request.text.length, end: run.text.length);
   }
 
-  void _save(_CompanionAgentRun run, String id, String words) {
-    final now = DateTime.now();
+  void _save(_CompanionAgentRun run, String id, String words, {DateTime? saidAt, int? expectedControlRevision}) {
+    final now = saidAt ?? DateTime.now();
     run.memory.store.submitMessage(
       id: id,
       sessionId: run.source['session_id'] as String,
       role: 'assistant',
       text: words,
+      expectedControlRevision: expectedControlRevision,
       saidAtUtc: now.toUtc().millisecondsSinceEpoch,
       offsetMinutes: now.timeZoneOffset.inMinutes,
       characterId: run.source['character_id'] as String?,
