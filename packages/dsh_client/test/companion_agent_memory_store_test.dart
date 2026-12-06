@@ -7816,6 +7816,32 @@ void main() {
         .map((row) => row['source_id']), [answer['id']]);
   });
 
+  test('a v23 rollback copy can upgrade again with its original question boundary', () {
+    final role = character('local:scoreboard');
+    final question = sayAs('question', '你看好哪队？', role, role: 'assistant');
+    final early = sayAs('early', '我还没选好。', role);
+    store.recordCompanionPresentation(
+      characterId: role, presentationId: 'frame', kind: 'assistant',
+      assistantSourceId: question['id']! as String, presentedAtMs: now,
+    );
+    // The rollback copy keeps the nullable column and lets v23 write its named columns.
+    database.userVersion = 23;
+    now -= const Duration(hours: 1).inMilliseconds;
+    final answer = sayAs('answer', '客队。', role);
+    reopen();
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    )!;
+    final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String, characterId: role);
+    CompanionAgentMemoryResult classify(MemoryRow source) => call(
+      turn['id']! as String, source['id']! as String, 'relationship',
+      {'kind': 'answered_question', 'source': source['id'], 'presentation': 'frame'},
+    );
+    expect(classify(early).code, 'presentation_not_current');
+    expect(classify(answer).applied, isTrue);
+    expect(database.userVersion, 24);
+  });
+
   test('a migrated question keeps its old answer evidence without adopting a later frame boundary', () {
     final role = character('local:scoreboard');
     final question = sayAs('old-question', '你看好哪队？', role, role: 'assistant');
