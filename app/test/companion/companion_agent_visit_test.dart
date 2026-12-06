@@ -3814,6 +3814,22 @@ void main() {
     });
   }
 
+  test('a live chat can quote the end of her opening screen speech', () async {
+    final said = '${'岸边有白色的浪花。' * 24}然后露出一只金色的船锚。';
+    final visit = await _Visit.open([_message(words: '我记得。')]);
+    final ambient = _AmbientUi();
+    await _screenStoryResident(visit, ambient).openMemory();
+    expect(await visit.agent.presentScreenQuip(text: said, emotion: 'calm', observedAtMs: _now,
+        source: const ModelSelection(provider: 'screen-provider', model: 'screen-model')), isTrue);
+    expect(ambient.presented.single.text, said);
+    visit.clockAt = DateTime.now().millisecondsSinceEpoch + 1;
+    await visit.attachment.submit('你最后说的是什么？');
+    final body = visit.requests.single;
+    final events = _context(body)['events']! as List;
+    expect(events.single['detail'], endsWith('…」'));
+    expect(jsonEncode(body['messages']), contains(said));
+  });
+
   for (final history in ['screen first', 'after user words', 'deleted']) {
     test('a reopened chat remembers a screen line without visual details: $history', () async {
       const said = '那条虎鲸带着小鲸浮出水了。';
