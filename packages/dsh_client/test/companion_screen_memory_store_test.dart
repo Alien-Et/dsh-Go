@@ -197,6 +197,60 @@ void main() {
     expect(store.messages(), isEmpty);
   });
 
+  test('a read-only receipt file keeps the hot original and is cleaned after write permission returns', () {
+    const id = 'screen::permission';
+    deferScreen(id);
+    final side = '${store.databasePath}.screen-usage.sqlite';
+    try {
+      expect(Process.runSync('chmod', ['0444', side]).exitCode, 0);
+      final probe = sqlite3.open(side);
+      try {
+        try {
+          probe.execute('BEGIN IMMEDIATE');
+          probe.execute('ROLLBACK');
+          markTestSkipped('This account can write a mode-0444 file.');
+          return;
+        } on SqliteException catch (error) {
+          expect(error.resultCode, SqlError.SQLITE_READONLY);
+        }
+      } finally {
+        probe.close();
+      }
+      say('user::a', '看到了。', role: 'user');
+      say('user::b', '是蓝光。', role: 'user');
+      expect(store.messages().map((r) => r['id']), [id, 'user::a', 'user::b']);
+      final readonly = sqlite3.open(side);
+      try {
+        expect(readonly.select('SELECT source_id FROM shown_screen_lines').single['source_id'], id);
+      } finally {
+        readonly.close();
+      }
+    } finally {
+      Process.runSync('chmod', ['0600', side]);
+    }
+    say('user::c', '继续。', role: 'user');
+    final writable = sqlite3.open(side);
+    try {
+      expect(writable.select('SELECT source_id FROM shown_screen_lines'), isEmpty);
+    } finally {
+      writable.close();
+    }
+  }, skip: Platform.isLinux || Platform.isMacOS ? false : 'POSIX file permissions');
+
+  test('a read-only primary archive keeps the original ahead of the next hot input', () {
+    deferScreen('screen::permission');
+    database.execute('PRAGMA query_only=ON');
+    try {
+      expect(() => say('user::first', '看到了。', role: 'user'),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'read-only primary', SqlError.SQLITE_READONLY)));
+      expect(store.messages(), isEmpty);
+    } finally {
+      database.execute('PRAGMA query_only=OFF');
+    }
+    say('user::first', '看到了。', role: 'user');
+    expect(store.messages().map((r) => r['id']), ['screen::permission', 'user::first']);
+  });
+
   for (final withUsage in [false, true]) {
     test('an already open owner can store its journaled original with cleanup locked (usage=$withUsage)', () {
       const id = 'screen::first';
