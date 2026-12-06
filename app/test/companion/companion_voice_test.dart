@@ -183,6 +183,13 @@ void main() {
       expect(lines.read('去到新家呀', steps: 1, running: true), (line: '呀', say: ''));
     });
 
+    test('a shortened unpunctuated step keeps the cut proved by its surviving ending', () {
+      final lines = CompanionPhoneLines();
+      lines.read('去老外家', steps: 1, running: true);
+      lines.read('去新家', steps: 1, running: true);
+      expect(lines.read('去新家呀', steps: 1, running: true).line, '呀');
+    });
+
     for (final tail in ['', '后']) {
       test('adding a prefix keeps both previously completed sentences (observed tail: "$tail")', () {
         final lines = CompanionPhoneLines();
