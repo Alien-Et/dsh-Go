@@ -2407,6 +2407,33 @@ void main() {
       }, skip: Platform.isWindows ? 'Uses POSIX filesystem permissions' : false);
     }
 
+    test('an open main archive waits for Host observations hidden by directory permissions', () async {
+      database.select('PRAGMA journal_mode=WAL');
+      final first = delivery(), second = delivery(request: 'rpc-2');
+      MemoryRow snapshot(MemoryRow row, String id) =>
+          hostSnapshot(row, [hostReceipt(id: id, requestIds: [row['request_id']! as String])]);
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: first['id']! as String,
+          snapshot: snapshot(first, 'older'), delivery: first), isTrue);
+      final legacy = File('${store.databasePath}.screen-usage.sqlite');
+      File('${store.databasePath}.host-usage.sqlite').renameSync(legacy.path);
+      final mode = directory.statSync().mode & 511;
+      expect((await Process.run('chmod', ['0000', directory.path])).exitCode, 0);
+      try {
+        if (legacy.existsSync()) {
+          markTestSkipped('The account can traverse the restricted directory');
+          return;
+        }
+        expect(() => legacy.openSync(), throwsA(isA<PathAccessException>()));
+        expect(() => store.retainObservedHostChatUsage(second, snapshot(second, 'newer'), now),
+            throwsA(isA<SqliteException>()));
+        expect(store.requests(), isEmpty);
+      } finally {
+        expect((await Process.run('chmod', [mode.toRadixString(8), directory.path])).exitCode, 0);
+      }
+      expect(store.retainObservedHostChatUsage(second, snapshot(second, 'newer'), now), isTrue);
+      expect(store.requests(), hasLength(2));
+    }, skip: Platform.isWindows ? 'Uses POSIX filesystem permissions' : false);
+
     for (final keepOne in [false, true]) {
       test('reconnect reads ${keepOne ? 'one old' : 'no'} pending root without visiting settled history', () {
         final wanted = [if (keepOne) delivery()];
