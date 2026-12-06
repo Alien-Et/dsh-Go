@@ -5344,7 +5344,7 @@ void main() {
     final before = store.archive;
     restoreOldMemorySchema(database, 14);
     reopen();
-    expect(database.select('PRAGMA user_version').single['user_version'], 23);
+    expect(database.select('PRAGMA user_version').single['user_version'], 24);
     expect(store.cards(), [card]);
     expect(store.archive, before);
     expect(database.select('SELECT * FROM memory_agent_turns'), isEmpty);
@@ -7044,7 +7044,7 @@ void main() {
       if (correction == 'years') {
         restoreOldMemorySchema(database, 20);
         reopen();
-        expect(database.select('PRAGMA user_version').single['user_version'], 23);
+        expect(database.select('PRAGMA user_version').single['user_version'], 24);
       }
       now = corrected - day;
       say('corrected-yesterday', '昨天一起练了吉他。');
@@ -7816,6 +7816,30 @@ void main() {
         .map((row) => row['source_id']), [answer['id']]);
   });
 
+  test('a migrated question keeps its old answer evidence without adopting a later frame boundary', () {
+    final role = character('local:scoreboard');
+    final question = sayAs('old-question', '你看好哪队？', role, role: 'assistant');
+    store.recordCompanionPresentation(
+      characterId: role, presentationId: 'old-frame', kind: 'assistant',
+      assistantSourceId: question['id']! as String, presentedAtMs: now,
+    );
+    final shownAt = now;
+    now += 1000;
+    final answer = sayAs('old-answer', '客队。', role);
+    restoreOldMemorySchema(database, 23);
+    reopen();
+    expect(database.userVersion, 24);
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    )!;
+    final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String, characterId: role);
+    expect(call(turn['id']! as String, 'answer', 'relationship', {
+      'kind': 'answered_question', 'source': answer['id'], 'presentation': 'old-frame',
+    }).applied, isTrue);
+    expect(database.select('SELECT presented_at_ms FROM memory_affinity_presentations').single['presented_at_ms'],
+        shownAt);
+  });
+
   for (final rollback in [Duration.zero, const Duration(hours: 1)]) {
     test('a question frame separates an intervening message from its actual answer across $rollback', () {
       final role = character('local:scoreboard');
@@ -8020,7 +8044,7 @@ void main() {
       expect(database.select('PRAGMA user_version').single['user_version'], 15);
       expect(database.select('PRAGMA foreign_key_check'), isEmpty);
       reopen();
-      expect(database.select('PRAGMA user_version').single['user_version'], 23);
+      expect(database.select('PRAGMA user_version').single['user_version'], 24);
       expect(database.select('PRAGMA foreign_key_check'), isEmpty);
       expect(store.archive, archive);
       expect(store.cards(), beforeCard);
@@ -8283,7 +8307,7 @@ void main() {
         }
         restoreOldMemorySchema(database, 22);
         reopen();
-        expect(database.userVersion, 23);
+        expect(database.userVersion, 24);
         final retry = claim();
         database.execute('PRAGMA cache_size=8');
         database.execute('PRAGMA shrink_memory');
