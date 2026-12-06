@@ -9558,6 +9558,41 @@ void main() {
     );
   }
 
+  test('a correction during Host history pagination is picked up by the following send', () => HttpOverrides.runWithHttpOverrides(() async {
+    const session = 'first-screen-session', corrected = '灯塔旁的鸟是白鹭。';
+    final folder = await Directory.systemTemp.createTemp('screen-history-correction-');
+    addTearDown(() => folder.delete(recursive: true));
+    final path = '${folder.path}/memory.sqlite';
+    final historyReady = Completer<void>();
+    final fixture = await _FirstScreenVisit.open(snapshotLimit: 2, beforeHistory: () => historyReady.future, memoryPath: path);
+    fixture.bindings.binding = const CompanionBinding(session);
+    final row = fixture.screen(1, _now - 1000, host: session);
+    for (var i = 0; i < 4; i++) {
+      fixture.peer.journal(session, 'session/title', {'title': 'Older conversation $i'});
+    }
+    Future<void>? pending;
+    try {
+      pending = fixture.visit.attachment.submit('刚才你看到什么鸟？');
+      await _until(() => fixture.historyReads.isNotEmpty || fixture.writes.isNotEmpty || fixture.peer.prompts.isNotEmpty);
+      expect(fixture.historyReads, hasLength(1));
+      final other = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+      try {
+        other.editMessage(id: row['id']! as String, expectedSourceRev: row['source_rev']! as int, text: corrected);
+      } finally {
+        other.close();
+      }
+      historyReady.complete();
+      await pending;
+      expect(fixture.writes, isEmpty);
+      expect(fixture.peer.prompts, isEmpty);
+      await fixture.visit.attachment.submit('再问一次，是什么鸟？');
+      expect(fixture.writes.map((line) => [line['id'], line['text']]), [[row['id'], corrected]]);
+    } finally {
+      if (!historyReady.isCompleted) historyReady.complete();
+      await pending;
+    }
+  }, _Loopback()));
+
   test(
     'cancelling an older screen receipt lookup never starts the replay or waiting prompt',
     () => HttpOverrides.runWithHttpOverrides(() async {
