@@ -2473,6 +2473,68 @@ void main() {
       expect(store.retryDeferredHostChatUsage(), isFalse);
     });
 
+    for (final lockJournal in [false, true]) {
+      test('a full main archive retains Host usage with the journal locked: $lockJournal', () {
+        final first = delivery(), journal = sqlite3.open('${store.databasePath}.host-usage.sqlite');
+        final snapshot = hostSnapshot(first, [hostReceipt(id: 'before-full')]);
+        journal.select('PRAGMA journal_mode=WAL');
+        database.execute('PRAGMA busy_timeout=0');
+        database.execute('CREATE TABLE full_pages(payload BLOB NOT NULL)');
+        database.execute('''CREATE TEMP TRIGGER exhaust_primary BEFORE INSERT ON memory_host_chat_receipts
+          BEGIN INSERT INTO full_pages VALUES(zeroblob(1048576)); END''');
+        final pages = database.select('PRAGMA page_count').single.values.single;
+        database.execute('PRAGMA max_page_count=$pages');
+        if (lockJournal) journal.execute('BEGIN IMMEDIATE');
+        try {
+          expect(
+            () => store.importHostChatUsage(deliveryId: first['id']! as String, snapshot: snapshot, observedAtMs: now),
+            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'primary SQLite code', SqlError.SQLITE_FULL)),
+          );
+          expect(store.retainObservedHostChatUsage(first, snapshot, now), lockJournal ? isNull : isFalse);
+          expect(store.requests(), isEmpty);
+          if (lockJournal) journal.execute('COMMIT');
+          database.execute('DROP TRIGGER exhaust_primary');
+          database.execute('PRAGMA max_page_count=2147483646');
+          expect(store.retryDeferredHostChatUsage(), isTrue);
+          expect(store.requests().single['receipt_id'], 'before-full');
+          expect(store.requests().single['observed_at_ms'], now);
+        } finally {
+          if (!journal.autocommit) journal.execute('ROLLBACK');
+          journal.close();
+          database.execute('DROP TRIGGER IF EXISTS exhaust_primary');
+          database.execute('PRAGMA max_page_count=2147483646');
+        }
+      });
+    }
+
+    test('a parked Host observation cannot enter a replacement archive at the same path', () async {
+      final first = delivery(), path = store.databasePath, oldArchive = store.archiveId;
+      final clock = Stopwatch()..start();
+      final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');
+      database.execute('PRAGMA busy_timeout=0');
+      main.execute('BEGIN IMMEDIATE');
+      side.execute('BEGIN EXCLUSIVE');
+      try {
+        expect(store.retainObservedHostChatUsage(first, hostSnapshot(first, [hostReceipt()]), now), isNull);
+        store.close();
+        main.execute('COMMIT');
+        side.execute('COMMIT');
+      } finally {
+        main.close();
+        side.close();
+      }
+      final saved = Directory('${directory.path}/previous')..createSync();
+      for (final file in directory.listSync().whereType<File>()) {
+        file.renameSync('${saved.path}/${file.uri.pathSegments.last}');
+      }
+      open();
+      expect(store.archiveId, isNot(oldArchive));
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      expect(clock.elapsedMilliseconds, greaterThanOrEqualTo(1000));
+      expect(store.requests(), isEmpty);
+      expect(File('$path.host-usage.sqlite').existsSync(), isFalse);
+    });
+
     test('a closed store journals the original Host observation when the local files recover', () async {
       final first = delivery();
       final path = store.databasePath, archive = store.archiveId;
