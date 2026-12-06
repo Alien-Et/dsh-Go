@@ -710,21 +710,16 @@ class CompanionAgent extends ChangeNotifier {
               run.memory.store.recordUsage(requestId, usage);
               run.memory.store.finishRequest(requestId, terminal: usage['terminal']! as String);
             } on SqliteException catch (error) {
-              if ((error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) &&
-                  route is CompanionLightMemoryTransport && request.sent && usage['complete'] == true && usage['terminal'] == 'complete' &&
-                  usage['stop_reason'] == 'end_turn' && request.text.trim().isNotEmpty &&
-                  !run.externalNoticeContent && _current(run)) {
-                final at = request.completedAt = DateTime.now();
-                run.memory.store.deferScreenUsage(
-                  archiveId: run.memory.store.archive['id']! as String, requestId: requestId,
-                  provider: route.provider, model: route.model, usage: usage,
-                );
-                run.memory.store.deferCompletedChatReply(
-                  source: run.source, requestId: requestId, controlRevision: run.controlRevision,
-                  text: request.text, saidAt: at,
-                );
-              }
-              rethrow;
+              if ((error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) ||
+                  route is! CompanionLightMemoryTransport || !request.sent || usage['complete'] != true ||
+                  usage['terminal'] != 'complete' || usage['stop_reason'] != 'end_turn' ||
+                  request.text.trim().isEmpty || run.externalNoticeContent || !_current(run)) rethrow;
+              final at = request.completedAt = DateTime.now();
+              final stored = run.memory.store.deferCompletedChatReply(
+                source: run.source, requestId: requestId, controlRevision: run.controlRevision,
+                text: request.text, saidAt: at, provider: route.provider, model: route.model, usage: usage,
+              );
+              if (!stored) rethrow;
             }
             request.finalized = true;
             run.memory.changed();
