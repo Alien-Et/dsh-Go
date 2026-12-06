@@ -98,4 +98,57 @@ void main() {
     expect(store.requests().single['state'], 'released');
     expect(journal.select('SELECT * FROM unsent_receipts'), isEmpty);
   });
+
+  for (final route in ['bare journal', 'existing primary receipt', 'already released']) {
+    test('an equivalent provider object can add its unsent proof via $route', () {
+      final directory = Directory.systemTemp.createTempSync('companion-ordered-usage-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final database = sqlite3.open(path);
+      final store = CompanionMemoryStore(database, nowMilliseconds: () => 1800000000000);
+      addTearDown(() => store.close());
+      final request = store.reserveRequest(
+        category: 'chat',
+        provider: 'p',
+        model: 'm',
+        inputTokens: 7,
+        outputTokens: 3,
+      )!;
+      store.markRequestUncertain(request);
+      // Two decoders can return the same object in different insertion orders.
+      const original = '{"terminal":"provider_error","vendor":{"out":0,"parts":[{"a":1,"b":2},3]},"complete":false}';
+      const reordered = '{"complete":false,"vendor":{"parts":[{"b":2,"a":1},3],"out":0},"terminal":"provider_error"}';
+      const changed = '{"complete":false,"vendor":{"parts":[3,{"b":2,"a":1}],"out":0},"terminal":"provider_error"}';
+      final first = jsonDecode(original) as Map<String, Object?>;
+      final retry = jsonDecode(reordered) as Map<String, Object?>;
+      final different = jsonDecode(changed) as Map<String, Object?>;
+      bool defer(Map<String, Object?> value, {bool unsent = false}) => store.deferScreenUsage(
+        archiveId: store.archive['id'] as String,
+        requestId: request,
+        provider: 'p',
+        model: 'm',
+        usage: value,
+        notSent: unsent,
+      );
+      if (route == 'bare journal') {
+        expect(defer(first), isTrue);
+        expect(defer(different, unsent: true), isFalse);
+        expect(defer(retry, unsent: true), isTrue);
+        store.retryDeferredScreenUsage();
+      } else if (route == 'existing primary receipt') {
+        store.recordUsage(request, first);
+        expect(defer(retry, unsent: true), isTrue);
+        store.retryDeferredScreenUsage();
+      } else {
+        store.recordUnsentUsage(request, first);
+        store.recordUnsentUsage(request, retry);
+      }
+      expect(() => store.recordUnsentUsage(request, different), throwsA(isA<DshRemoteException>()));
+      final row = database.select('SELECT raw_usage,state,terminal,sent_at_ms FROM memory_requests').single;
+      expect(
+        [row['raw_usage'], row['state'], row['terminal'], row['sent_at_ms']],
+        [original, 'released', 'not_sent', null],
+      );
+    });
+  }
 }
