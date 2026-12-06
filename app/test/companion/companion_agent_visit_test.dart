@@ -1382,6 +1382,72 @@ void main() {
     () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
   );
 
+  for (final change in ['keep', 'correct', 'delete']) {
+    test('a cold chat restores only a completed reply that still has its original source ($change)', () async {
+      final room = Directory.systemTemp.createTempSync('completed-chat-');
+      addTearDown(() => room.deleteSync(recursive: true));
+      final snapshot = Directory('${room.path}/cold')..createSync();
+      final path = '${room.path}/memory.sqlite';
+      final writer = sqlite3.open(path);
+      var locked = false;
+      void unlock() {
+        if (locked) writer.execute('ROLLBACK');
+        locked = false;
+      }
+      addTearDown(() { unlock(); writer.close(); });
+      late _Visit visit;
+      var captured = false;
+      late String requestId;
+      visit = await _Visit.open([_message(words: '我看见鲸尾了。')], memoryPath: path, beforeReply: (_) async {
+        writer.execute('BEGIN IMMEDIATE');
+        locked = true;
+        visit.database.trace = SqliteTraceCallback((event) {
+          if (!captured && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+            captured = true;
+            scheduleMicrotask(() {
+              unlock();
+              final source = visit.userSource;
+              final id = source['id']! as String;
+              final rev = source['source_rev']! as int;
+              if (change == 'correct') visit.memory.store.editMessage(id: id, expectedSourceRev: rev, text: '更正，是海鸥。');
+              if (change == 'delete') visit.memory.store.deleteMessage(id: id, expectedSourceRev: rev);
+              requestId = visit.memory.store.requests().single['id']! as String;
+              // Only the committed files cross the restart boundary. The original owner
+              // cannot run another callback until this synchronous snapshot finishes.
+              for (final file in room.listSync().whereType<File>()) {
+                file.copySync('${snapshot.path}/${file.uri.pathSegments.last}');
+              }
+            });
+          }
+          return 0;
+        }, row: false, profile: false);
+      });
+      visit.database.execute('PRAGMA busy_timeout=0');
+      _screenStoryResident(visit, _AmbientUi());
+      expect(await visit.agent.presentScreenQuip(text: '水里有道影子。', emotion: 'calm', observedAtMs: _now,
+        source: const ModelSelection(provider: 'screen-provider', model: 'screen-model')), isTrue);
+      final visible = <String>[];
+      visit.agent.addListener(() => visible.add(visit.attachment.text));
+      await visit.attachment.submit('是鲸吗？');
+      expect(captured, isTrue);
+      expect(visible, contains('我看见鲸尾了。'));
+      expect(visit.requests, hasLength(1));
+      for (var i = 0; i < 2; i++) {
+        final cold = CompanionMemoryStore(sqlite3.open('${snapshot.path}/memory.sqlite'), nowMilliseconds: () => _now);
+        try {
+          final words = cold.messages();
+          expect(words.map((row) => row['text']), [
+            '水里有道影子。', if (change == 'correct') '更正，是海鸥。', if (change == 'keep') ...['是鲸吗？', '我看见鲸尾了。'],
+          ]);
+          if (change == 'keep') expect(words.last['id'], 'reply:${words[1]['id']}:$requestId');
+          expect(cold.requests().single['id'], requestId);
+        } finally {
+          cold.close();
+        }
+      }
+    });
+  }
+
   test('a completed screen classification keeps its receipt across a short SQLite write lock', () async {
     final directory = Directory.systemTemp.createTempSync('screen-usage-');
     addTearDown(() => directory.deleteSync(recursive: true));
