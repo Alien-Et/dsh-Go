@@ -8102,7 +8102,17 @@ void main() {
         const source = 'screen:host:harbor';
         sayAs(source, '海边的灯塔亮了。', speaker, role: 'assistant');
         final disabled = delivery.startsWith('disabled');
-        if (!disabled) sayAs('private-reply', '这是私下的普通回复。', speaker, role: 'assistant');
+        if (disabled) {
+          final extract = store.nextAgentMaintenance(kind: 'extract', forceTail: true, offsetMinutes: 0,
+              estimateTokens: (text) => text.length)!;
+          final turn = store.beginAgentMaintenance(kind: 'extract', claimId: extract['id']! as String,
+              characterId: speaker)['id']! as String;
+          observed(reserve(turn));
+          store.finishAgentMaintenance(turnId: turn, complete: true);
+          expect(store.messages().single['extraction_state'], 'done');
+        } else {
+          sayAs('private-reply', '这是私下的普通回复。', speaker, role: 'assistant');
+        }
         now += day;
         final claimId = next()!['id']! as String;
         MemoryRow shared() => store.beginAgentMaintenance(kind: 'organize', claimId: claimId);
