@@ -28,6 +28,8 @@ void main() {
   });
 
   test('the observation and the quoted aside each end at a whole visible character', () {
+    final oversized = 'e${'\u0301' * 20}';
+    expect(companionScreenNote('一起走', saw: oversized), companionScreenNote('一起走'));
     for (final observed in [false, true]) {
       for (final glyph in ['🇲🇽', '👍🏾', 'e\u0301', '👩‍👩‍👧‍👦']) {
         for (final remaining in [glyph.runes.length - 1, glyph.runes.length]) {
