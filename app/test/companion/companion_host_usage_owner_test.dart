@@ -810,6 +810,54 @@ void main() {
     });
   }
 
+  test('an in-memory archive preserves the first observation after its pages were full', () async {
+    final f = _Fixture();
+    final first = f.delivery('first');
+    f.now++;
+    final second = f.delivery('second');
+    f.now = _at;
+    Map<String, Object?> shared(MemoryRow row) {
+      final snap = _snapshot(row);
+      final receipt = (snap['receipts'] as List).single as Map;
+      receipt['receiptId'] = 'shared';
+      receipt['callId'] = 'shared-call';
+      receipt['requestIds'] = ['first', 'second'];
+      return snap;
+    }
+    f.database.execute('CREATE TABLE padding(payload BLOB)');
+    f.database.execute('''CREATE TEMP TRIGGER exhaust_pages BEFORE INSERT ON memory_host_chat_receipts
+      BEGIN INSERT INTO padding VALUES(zeroblob(1048576)); END''');
+    final pages = f.database.select('PRAGMA page_count').single.values.single;
+    f.database.execute('PRAGMA max_page_count=$pages');
+    expect(() => f.store.importHostChatUsage(deliveryId: first['id'] as String, snapshot: shared(first)),
+        throwsA(isA<SqliteException>().having((e) => e.resultCode, 'SQLite result', SqlError.SQLITE_FULL)));
+    f.answer = (query) async {
+      if (query['requestId'] == 'first') return shared(first);
+      f.database.execute('DROP TRIGGER exhaust_pages');
+      f.database.execute('PRAGMA max_page_count=2147483646');
+      f.now = _at + 60000;
+      return shared(second);
+    };
+    await f.open();
+    final resume = Completer<void>();
+    try {
+      await runZoned(f.pull, zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, delay, callback) {
+          if (delay != const Duration(seconds: 1)) return parent.createTimer(zone, delay, callback);
+          return parent.createTimer(zone, Duration.zero, () => unawaited(resume.future.then((_) => zone.run(callback))));
+        },
+      ));
+      expect(f.queries.map((query) => query['requestId']), ['first', 'second']);
+    } finally {
+      resume.complete();
+    }
+    f.disposeOwner();
+    await f.store.closed.future.timeout(const Duration(seconds: 3));
+    final row = f.store.atClose.single;
+    expect(row['delivery_ids'], unorderedEquals([first['id'], second['id']]));
+    expect(row['observed_at_ms'], _at);
+  });
+
   test('a later Host observation saves both receipts when the archive has already unlocked', () async {
     final dir = Directory.systemTemp.createTempSync('host-usage-available-');
     addTearDown(() => dir.deleteSync(recursive: true));
