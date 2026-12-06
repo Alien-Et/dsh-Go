@@ -767,9 +767,23 @@ class CompanionAgent extends ChangeNotifier {
           await request.drain();
         } finally {
           try {
+            final notSent = request.notSentProven && !request.sent;
             if (pendingUsage case final usage?) {
-              run.memory.finishChatWrite(() => recordUsage(usage));
-            } else if (request.notSentProven && !request.sent) {
+              if (notSent) {
+                run.memory.finishChatWrite(() {
+                  run.memory.store.recordUnsentUsage(requestId, usage);
+                  request.finalized = true;
+                  run.memory.changed();
+                }, onQueued: () {
+                  run.memory.store.deferScreenUsage(
+                    archiveId: run.memory.store.archive['id']! as String, requestId: requestId,
+                    provider: route.provider, model: route.model, usage: usage, notSent: true,
+                  );
+                });
+              } else {
+                run.memory.finishChatWrite(() => recordUsage(usage));
+              }
+            } else if (notSent) {
               run.memory.store.finishRequest(requestId, terminal: 'not_sent');
             } else if (!request.finalized) {
               run.memory.store.finishRequest(
