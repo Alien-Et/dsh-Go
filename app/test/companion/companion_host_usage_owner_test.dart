@@ -28,7 +28,8 @@ class _Store extends CompanionMemoryStore {
 
 class _Fixture {
   int now = _at;
-  _Fixture({this.path});
+  _Fixture({this.path, this.host = _host});
+  final String host;
   final String? path;
   late final database = path == null ? sqlite3.openInMemory() : sqlite3.open(path!);
   late final store = _Store(database, () => now);
@@ -76,7 +77,7 @@ class _Fixture {
   }
 
   MemoryRow delivery([String id = 'request']) => store.rememberHostChatDelivery(
-    hostKey: _host,
+    hostKey: host,
     instanceId: 'original-instance',
     sessionId: 'old-session',
     requestId: id,
@@ -86,7 +87,7 @@ class _Fixture {
     observedAt: now,
   );
 
-  Future<void> pull() => owner.refreshHostChatUsage(client, _host);
+  Future<void> pull() => owner.refreshHostChatUsage(client, host);
 }
 
 Map<String, Object?> _snapshot(MemoryRow delivery, {String state = 'settled', int revision = 3}) {
@@ -199,6 +200,64 @@ void main() {
       expect(next.methods, isEmpty);
     });
   }
+
+  test('two hosts can return the same usage IDs out of order while the phone archive is locked', () async {
+    final dir = Directory.systemTemp.createTempSync('matching-host-receipts-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final first = _Fixture(path: path), second = _Fixture(path: path, host: 'ssh:study');
+    final a = first.delivery(), b = second.delivery();
+    final lock = sqlite3.open(path);
+    addTearDown(lock.close);
+    for (final fixture in [first, second]) {
+      fixture.database.execute('PRAGMA busy_timeout=0');
+    }
+    final allowFirst = Completer<void>();
+    first.answer = (_) async {
+      await allowFirst.future;
+      return _snapshot(a);
+    };
+    second.answer = (_) async {
+      final data = _snapshot(b);
+      final usage = ((data['receipts'] as List).single as Map)['usage'] as Map;
+      usage['output_tokens'] = 17;
+      (usage['final_usage'] as Map)['output_tokens'] = 17;
+      return data;
+    };
+    await first.open();
+    await second.open();
+    lock.execute('BEGIN IMMEDIATE');
+    try {
+      final reading = first.pull();
+      await first.started.future;
+      await second.pull();
+      allowFirst.complete();
+      await reading;
+      expect([first.methods, second.methods], [['GET'], ['GET']]);
+    } finally {
+      if (!allowFirst.isCompleted) allowFirst.complete();
+      lock.execute('COMMIT');
+    }
+    first.disposeOwner();
+    second.disposeOwner();
+    await Future.wait([first.store.closed.future, second.store.closed.future]);
+    for (var reopen = 0; reopen < 2; reopen++) {
+      final store = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at);
+      try {
+        final rows = {for (final row in store.requests()) row['host_key']: row};
+        expect(rows.keys, unorderedEquals([first.host, second.host]));
+        for (final (host, delivery, output) in [(first.host, a, 3), (second.host, b, 17)]) {
+          final row = rows[host]!;
+          expect(row['delivery_ids'], [delivery['id']]);
+          expect([row['instance_id'], row['receipt_id']], ['original-instance', 'physical-request']);
+          expect([row['input_uncached'], row['input_cache_read'], row['output_tokens']], [9, 4, output]);
+          expect(((row['raw_usage'] as Map)['final_usage'] as Map)['output_tokens'], output);
+        }
+      } finally {
+        store.close();
+      }
+    }
+  });
 
   test('pull uses the saved instance and old Session, retaining nullable raw fields exactly once', () async {
     final fixture = _Fixture();
