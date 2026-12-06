@@ -94,8 +94,8 @@ void main() {
         final lines = CompanionPhoneLines();
         lines.read(before, steps: 1, running: true);
         lines.read(corrected, steps: 1, running: true);
-        expect(lines.read('${corrected}还', steps: 1, running: true), (line: '还', say: ''));
-        expect(lines.read('${corrected}还有。', steps: 2, running: true), (line: '还有。', say: '还有。'));
+        expect(lines.read('$corrected还', steps: 1, running: true), (line: '还', say: ''));
+        expect(lines.read('$corrected还有。', steps: 2, running: true), (line: '还有。', say: '还有。'));
       });
     }
 
