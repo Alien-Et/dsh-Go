@@ -73,7 +73,6 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   void _retryDeferredScreenUsage({required bool recoverOriginals, String? throughId}) {
-    final deferLockedCleanup = recoverOriginals && _pollingRecoveryJournal;
     SqliteException? usageFailure;
     _withScreenUsageJournal(create: false, onFailure: (error) => usageFailure = error, (journal) {
       final archiveId = archive['id']! as String;
@@ -82,7 +81,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
         if (tables.contains(table)) {
           _replayScreenUsage(journal, table, archiveId, disputed, hasUnsentProofs: tables.contains('unsent_receipts'),
-              deferLockedCleanup: deferLockedCleanup);
+              deferLockedCleanup: recoverOriginals);
         }
       }
     });
@@ -98,7 +97,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
               name: 'companion.memory');
         }
       } else {
-        _recoverDeferredOriginals(throughId: throughId, deferLockedCleanup: deferLockedCleanup);
+        _recoverDeferredOriginals(throughId: throughId);
       }
     }
   }
