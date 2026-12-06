@@ -132,9 +132,11 @@ class CompanionScreenPace {
   static const _rateSpace = r'[\p{Zs}\t\u061C\u200E\u200F]*';
   static const _directionMark = r'[\u061C\u200E\u200F]?';
   static const _decimal = r'(?:[0-9]+(?:[.,:][0-9]+)*|(?<![.．])\.[0-9]+)';
+  // In adjacent columns "18 %22" puts the rate on 22, while "18 % 22" puts it on 18.
+  static const _suffixRate = '(?:($_rateUnit)|$_rateSpace($_rateUnit)(?![.0-9]))?';
   static final _number = RegExp(
     '$_scoreStart([0-9]+|$_hanSide)|'
-    '$_directionMark([-−]?)(?:($_rateUnit)$_rateSpace($_decimal)|($_decimal)(?:$_rateSpace($_rateUnit))?)$_directionMark',
+    '$_directionMark([-−]?)(?:($_rateUnit)$_rateSpace($_decimal)|($_decimal)$_suffixRate)$_directionMark',
     unicode: true,
   );
 
@@ -272,7 +274,7 @@ class CompanionScreenPace {
       .allMatches(text)
       .map((match) {
         if (match[1] case final left?) return '${_scoreValue(left)}:${_scoreValue(match[2]!)}';
-        return '${match[3]}${match[5] ?? match[6]}${_rateScale(match[4] ?? match[7])}';
+        return '${match[3]}${match[5] ?? match[6]}${_rateScale(match[4] ?? match[7] ?? match[8])}';
       })
       .join(' ')
       .replaceAll('−', '-');
