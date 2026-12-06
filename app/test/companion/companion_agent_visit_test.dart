@@ -2897,10 +2897,14 @@ void main() {
     var ui = _AmbientUi();
     var resident = _screenStoryResident(visit, ui);
     await resident.openMemory();
-    Future<bool> show(String text) => visit.agent.presentScreenQuip(
-      text: text, emotion: 'calm', observedAtMs: _now,
-      source: const ModelSelection(provider: 'deepseek', model: 'deepseek-chat'),
-    );
+    Future<bool> show(String text) {
+      visit.replies.add(_message(words: text));
+      return visit.agent.observeScreen(
+        context: {'type': 'screen_observation', 'observed_at_ms': _now, 'package_name': 'test.reader',
+          'capture_method': 'tree', 'text': '今天的设备连接页面。'},
+        isCurrentObservation: () async => true,
+      );
+    }
     expect(await show(off), isTrue);
     expect(ui.presented.map((line) => line.text), [off]);
     resident.close();
