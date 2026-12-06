@@ -7519,8 +7519,8 @@ void main() {
       });
     }
 
-    for (final cold in [false, true]) {
-      test('a rate-limited private screen scope remains available on a later day (cold: $cold)', () {
+    for (final recovery in ['finish', 'reopen', 'queued receipt']) {
+      test('a rate-limited private screen scope remains available on a later day ($recovery)', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
         final role = character('local:limited');
         store.setScreenMemoryEnabled(true);
@@ -7533,17 +7533,34 @@ void main() {
         final turnId = store.beginAgentMaintenance(kind: 'organize', claimId: claimId, characterId: role)['id']! as String;
         final request = reserve(turnId);
         store.markRequestSent(request);
-        store.recordUsage(request, {
+        final usage = {
           'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': 429,
           'terminal': 'http_error', 'complete': false, 'usage_semantics': 'unknown',
-        });
-        store.finishRequest(request, terminal: 'http_error');
-        final receipt = store.requests().singleWhere((row) => row['id'] == request);
-        if (cold) {
-          reopen();
+        };
+        if (recovery == 'queued receipt') {
+          final writer = sqlite3.open('${directory.path}/memory.sqlite');
+          database.execute('PRAGMA busy_timeout=0');
+          writer.execute('BEGIN IMMEDIATE');
+          try {
+            expect(() => store.recordUsage(request, usage),
+                throwsA(isA<SqliteException>().having((e) => e.resultCode, 'code', SqlError.SQLITE_BUSY)));
+            store.deferAgentMaintenanceUsage(archiveId: store.archive['id']! as String, turnId: turnId,
+                requestId: request, provider: 'deepseek', model: 'deepseek-flash', usage: usage);
+          } finally {
+            writer.close();
+          }
         } else {
-          store.finishAgentMaintenance(turnId: turnId, complete: false);
+          store.recordUsage(request, usage);
+          store.finishRequest(request, terminal: 'http_error');
         }
+        if (recovery == 'finish') {
+          store.finishAgentMaintenance(turnId: turnId, complete: false);
+        } else {
+          reopen();
+        }
+        final receipt = store.requests().singleWhere((row) => row['id'] == request);
+        expect(receipt['raw_usage'], usage);
+        expect(receipt['terminal'], 'http_error');
         expect(next(), isNull, reason: 'a rate-limited physical request still consumes its daily opportunity');
         now += Duration.millisecondsPerDay;
         reopen();
