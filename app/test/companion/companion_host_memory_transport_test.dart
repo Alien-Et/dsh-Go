@@ -660,6 +660,7 @@ void main() {
       final folder = Directory.systemTemp.createTempSync('host-preflight-');
       addTearDown(() => folder.deleteSync(recursive: true));
       final path = '${folder.path}/memory.sqlite';
+      final cold = Directory('${folder.path}/restart')..createSync();
       final db = sqlite3.open(path), lock = sqlite3.open(path);
       final store = CompanionMemoryStore(db, nowMilliseconds: () => _time);
       final owner = CompanionMemoryOwner(store, CompanionLocal.at(folder));
@@ -681,16 +682,22 @@ void main() {
         await agent.say(memory: owner, source: source, system: 'test', isCurrent: () => true, tools: const []);
         expect(host.posts, hasLength(1));
         expect(store.requests().single['raw_usage'], isNull);
+        for (final file in folder.listSync().whereType<File>()) {
+          file.copySync('${cold.path}/${file.uri.pathSegments.last}');
+        }
       } finally {
         if (lock.autocommit == false) lock.execute('ROLLBACK');
       }
       owner.flushChatWrites();
-      final saved = store.requests().single;
-      expect(saved['id'], host.posts.single['requestId']);
-      expect((saved['raw_usage'] as Map<String, Object?>)['terminal'], 'preflight_error');
-      expect(saved['sent_at_ms'], isNull);
-      expect(saved['state'], proven ? 'released' : 'interrupted');
-      expect(saved['terminal'], proven ? 'not_sent' : 'dispatch_unknown');
+      final reopened = CompanionMemoryStore(sqlite3.open('${cold.path}/memory.sqlite'));
+      addTearDown(reopened.close);
+      for (final saved in [store.requests().single, reopened.requests().single]) {
+        expect(saved['id'], host.posts.single['requestId']);
+        expect((saved['raw_usage'] as Map<String, Object?>)['terminal'], 'preflight_error');
+        expect(saved['sent_at_ms'], isNull);
+        expect(saved['state'], proven ? 'released' : 'interrupted');
+        expect(saved['terminal'], proven ? 'not_sent' : 'dispatch_unknown');
+      }
     });
   }
 
