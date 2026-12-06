@@ -800,10 +800,12 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           _recordUnsentUsage(row, usage);
           // A first reader may already have retired the claim while the
           // journal was busy. Other sent children still own their daily slot.
-          if (mayReopen) _db.execute('''UPDATE memory_agent_maintenance_claims SET state='not_sent' WHERE id=? AND state='interrupted'
+          if (mayReopen) {
+            _db.execute('''UPDATE memory_agent_maintenance_claims SET state='not_sent' WHERE id=? AND state='interrupted'
             AND changed_cards='[]' AND NOT EXISTS(SELECT 1 FROM memory_requests WHERE batch_id=?
               AND category IN ('extract','organize') AND state!='released'
               AND (sent_at_ms IS NOT NULL OR uncertain_at_ms IS NOT NULL))''', [row['batch_id'], row['batch_id']]);
+          }
         } else {
           _recordUsage(row, usage);
         }
