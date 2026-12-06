@@ -731,7 +731,7 @@ class CompanionAgent extends ChangeNotifier {
                 _journalCompletedReply(run, request);
               } else {
                 run.memory.store.deferScreenUsage(
-                  archiveId: run.memory.store.archive['id']! as String, requestId: requestId,
+                  archiveId: run.memory.store.archiveId, requestId: requestId,
                   provider: route.provider, model: route.model, usage: usage,
                 );
               }
@@ -824,8 +824,7 @@ class CompanionAgent extends ChangeNotifier {
     if (request.saved ||
         run.externalNoticeContent ||
         run.discard ||
-        request.text.trim().isEmpty ||
-        run.memory.store.archive['control_revision'] != run.controlRevision) {
+        request.text.trim().isEmpty) {
       return;
     }
     final id = 'reply:${run.source['id']}:${request.id}';

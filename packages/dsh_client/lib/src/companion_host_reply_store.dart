@@ -10,7 +10,7 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
     required DateTime saidAt,
   }) {
     _messageText(text);
-    final saved = [archive['id'], source['id'], requestId, source['source_rev'], controlRevision,
+    final saved = [archiveId, source['id'], requestId, source['source_rev'], controlRevision,
       text, saidAt.millisecondsSinceEpoch, saidAt.timeZoneOffset.inMinutes];
     return _withScreenUsageJournal(create: true, (journal) {
       journal.execute('''CREATE TABLE IF NOT EXISTS confirmed_host_replies (
