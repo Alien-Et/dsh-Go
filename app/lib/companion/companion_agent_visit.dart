@@ -329,7 +329,7 @@ class _CompanionAgentVisit {
   String? characterSourceKey;
   String? characterId;
   Timer? characterRetry;
-  bool widgetClearOnBinding = false;
+  CompanionWidget? roleWidgetToClear;
   Completer<bool>? pendingArrival;
   _CompanionPresence? presence;
   int? affinitySettledDay;
@@ -544,7 +544,7 @@ class _CompanionAgentVisit {
     finishPendingArrival(false);
     characterSourceKey = sourceKey;
     characterId = null;
-    widgetClearOnBinding = memory != null;
+    roleWidgetToClear = memory == null ? null : ref.read(companionWidgetProvider);
     bindCharacter(retryOnLock: true);
     notices?.invalidate();
     retrySource = null;
@@ -567,15 +567,16 @@ class _CompanionAgentVisit {
   void bindCharacter({bool retryOnLock = false}) {
     final owner = memory;
     final key = characterSourceKey;
-    if (owner == null || (key == null && !widgetClearOnBinding)) return;
+    final widget = roleWidgetToClear;
+    if (owner == null || (key == null && widget == null)) return;
     try {
-      if (widgetClearOnBinding) {
+      if (widget != null) {
         final archive = owner.store.archive;
-        unawaited(ref.read(companionWidgetProvider).clearMemoryLine(
+        unawaited(widget.clearMemoryLine(
           archiveId: archive['id']! as String,
           controlRevision: archive['control_revision']! as int,
         ));
-        widgetClearOnBinding = false;
+        roleWidgetToClear = null;
       }
       if (key != null) {
         characterId = owner.store.ensureCompanionCharacter(sourceKey: key)['id']! as String;
@@ -609,7 +610,7 @@ class _CompanionAgentVisit {
     memory?.retryChatWrites();
     if (current != null) {
       // A newly selected character must own the next source, even if its first write was busy.
-      if (memory != null && characterId == null && (characterSourceKey != null || widgetClearOnBinding)) {
+      if (memory != null && characterId == null && (characterSourceKey != null || roleWidgetToClear != null)) {
         return current.then((owner) {
           if (active && characterId == null) bindCharacter();
           return owner;
@@ -2064,6 +2065,10 @@ class _CompanionAgentVisit {
 
   void close() {
     if (closed) return;
+    if (roleWidgetToClear case final widget?) {
+      // A role change blocked on the archive will lose its retry when this visit closes.
+      unawaited(widget.clearMemoryLine(archiveId: memory!.store.archiveId, controlRevision: controlRevision));
+    }
     memory?.flushShownScreenLines();
     finishPresence();
     final oldWindow = window;
