@@ -239,46 +239,49 @@ void main() {
     });
   }
 
-  testWidgets('editing a registered alarm asks for its target date before saving the amendment', (tester) async {
-    final task = (await submit(await source('original', _raw))).task;
-    registered(task);
-    final id = task['task_id']! as String;
-    clock = {'utcMs': 1772877000000, 'zoneId': 'Asia/Singapore', 'offsetSeconds': 28800};
-    owner = CompanionMemoryOwner(store, CompanionLocal.at(root));
-    await tester.pumpWidget(ProviderScope(
-      overrides: [activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null))],
-      child: MaterialApp(
-        theme: buildDarkTheme(),
-        localizationsDelegates: L10n.localizationsDelegates,
-        supportedLocales: L10n.supportedLocales,
-        locale: const Locale('zh'),
-        home: CompanionTasksPage(memory: owner, taskId: id),
-      ),
-    ));
-    await tester.pumpAndSettle();
-    final l10n = L10n.of(tester.element(find.byType(CompanionTasksPage)));
-    await tester.tap(find.text(l10n.companionReminderEdit));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField).at(1), '明天早上八点');
-    await tester.enterText(find.byType(TextFormField).at(2), '');
-    await tester.tap(find.text(l10n.commonSave));
-    await tester.pumpAndSettle();
-    expect(find.text(l10n.companionReminderDateMissing), findsOneWidget);
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(store.messages(), hasLength(1));
-    expect(store.task(id), containsPair('task_rev', 1));
-    expect(store.task(id), containsPair('epoch_ms', task['epoch_ms']));
-    const next = 1773162000000;
-    resolution = {'kind': 'unique', 'moments': [{'epochMs': next, 'offsetSeconds': -25200}]};
-    await tester.enterText(find.byType(TextFormField).at(1), '2026-03-10 10:00');
-    await tester.tap(find.text(l10n.commonSave));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(store.task(id), containsPair('task_rev', 2));
-    expect(store.task(id), containsPair('epoch_ms', next));
-    expect(store.messages(), hasLength(2));
-    await tester.pumpWidget(const SizedBox());
-  });
+  for (final prefix in ['', '请', '请帮我', '现实里']) {
+  testWidgets('editing a registered alarm asks for its target date before saving the amendment ($prefix)', (tester) async {
+      final task = (await submit(await source('original', _raw))).task;
+      registered(task);
+      final id = task['task_id']! as String;
+      clock = {'utcMs': 1772877000000, 'zoneId': 'Asia/Singapore', 'offsetSeconds': 28800};
+      owner = CompanionMemoryOwner(store, CompanionLocal.at(root));
+      await tester.pumpWidget(ProviderScope(
+        overrides: [activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null))],
+        child: MaterialApp(
+          theme: buildDarkTheme(),
+          localizationsDelegates: L10n.localizationsDelegates,
+          supportedLocales: L10n.supportedLocales,
+          locale: const Locale('zh'),
+          home: CompanionTasksPage(memory: owner, taskId: id),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final l10n = L10n.of(tester.element(find.byType(CompanionTasksPage)));
+      await tester.tap(find.text(l10n.companionReminderEdit));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).at(1), '$prefix明天早上八点');
+      await tester.enterText(find.byType(TextFormField).at(2), '');
+      await tester.tap(find.text(l10n.commonSave));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.companionReminderDateMissing), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(store.messages(), hasLength(1));
+      expect(store.task(id), containsPair('task_rev', 1));
+      expect(store.task(id), containsPair('epoch_ms', task['epoch_ms']));
+      const next = 1773162000000;
+      resolution = {'kind': 'unique', 'moments': [{'epochMs': next, 'offsetSeconds': -25200}]};
+      await tester.enterText(find.byType(TextFormField).at(1), '${prefix}2026-03-10 10:00');
+      await tester.tap(find.text(l10n.commonSave));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(store.task(id), containsPair('task_rev', 2));
+      expect(store.task(id), containsPair('epoch_ms', next));
+      expect(store.messages(), hasLength(2));
+    expect(store.messages().last['text'], '${prefix}2026-03-10 10:00提醒我带钥匙');
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   test('D native wake acknowledgement alone does not confirm a reminder', () async {
     final original = await source('one', _raw);
