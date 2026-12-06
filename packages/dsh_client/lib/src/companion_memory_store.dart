@@ -541,6 +541,7 @@ class CompanionMemoryStore {
   // Reuse receipts for the whole live repair, including calls after its last
   // missing write. A cold owner re-establishes this from the SQLite receipt.
   String? _repairingOrganizeTurn;
+  final _unrecordedOrganizeWrites = <(String, String)>{};
   PreparedStatement? _controlRevisionQuery;
 
   void close() {

@@ -911,7 +911,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     return failed;
   }
 
-  String? _armOrganizeWrite(String turnId, String callId) => _transaction(() {
+  String? _armOrganizeWrite(String turnId, String callId) {
     final rows = _db.select("""
       SELECT r.phase FROM memory_organize_repair r JOIN memory_agent_turns t ON t.id=r.turn_id
       WHERE r.turn_id=?1 AND t.closed=0 AND NOT EXISTS(
@@ -924,7 +924,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       _db.execute("UPDATE memory_organize_repair SET phase='full' WHERE turn_id=?", [turnId]);
     }
     return phase;
-  });
+  }
 
   void _restoreOrganizePhase(String turnId, String previous) {
     if (previous != 'full') {
@@ -935,6 +935,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   /// A rolled-back tool has no normal receipt. Keep its original identity and
   /// input digest, without copying source or diary text into another queue.
   void _recordFullOrganizeWrite(String turnId, String callId, String tool, MemoryRow input, String phase) {
+    if (_repairingOrganizeTurn != turnId) _unrecordedOrganizeWrites.clear();
     _repairingOrganizeTurn = turnId;
     try {
       _transaction(() {
@@ -948,7 +949,10 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       });
     } on SqliteException catch (error) {
       if (error.resultCode != SqlError.SQLITE_FULL) rethrow;
-      // The pre-write intent already owns recovery if even the receipt fails.
+      // The pre-write intent survives a restart. While still live, an exact
+      // retry can clear that intent even if the journal never had a call row.
+      final digest = sha256.convert(utf8.encode(_canonicalJson(input))).toString();
+      _unrecordedOrganizeWrites.add((tool, digest));
     }
   }
 
@@ -1027,6 +1031,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       _db.execute("INSERT INTO memory_organize_repair VALUES(?,'idle') "
           "ON CONFLICT(turn_id) DO UPDATE SET phase='redo' WHERE phase='full'", [turnId]);
       _db.execute("UPDATE memory_agent_calls SET code='storage_full_retry' WHERE turn_id=? AND code='storage_full'", [turnId]);
+      _unrecordedOrganizeWrites.clear();
       _repairingOrganizeTurn = turnId;
       return _agentClaimView(_agentClaim(row['claim_id'] as String));
     }

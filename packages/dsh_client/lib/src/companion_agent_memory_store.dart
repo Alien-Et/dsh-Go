@@ -823,10 +823,19 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       );
     }
     final CompanionAgentMemoryResult result;
+    (String, String)? repaired;
     try {
       result = _transaction(() {
         final result = apply();
-        if (phase != null) _restoreOrganizePhase(turnId, phase);
+        if (phase == 'full' && result.applied && _repairingOrganizeTurn == turnId && _unrecordedOrganizeWrites.isNotEmpty) {
+          final key = (toolName, _agentStoredCall(turnId, callId)['input_sha256'] as String);
+          if (_unrecordedOrganizeWrites.contains(key)) {
+            repaired = key;
+            if (_unrecordedOrganizeWrites.length == 1) _restoreOrganizePhase(turnId, 'redo');
+          }
+        } else if (phase != null) {
+          _restoreOrganizePhase(turnId, phase);
+        }
         return result;
       });
     } catch (error) {
@@ -839,6 +848,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       }
       rethrow;
     }
+    if (repaired != null) _unrecordedOrganizeWrites.remove(repaired);
     // A read-only rejection or rollback never replaces another valid pending.
     // Only a committed ordinary forget or fresh retry publishes a new confirmation.
     if (candidate != null) _pendingRawErase = candidate;
