@@ -639,7 +639,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
     }
 
     final previous = _pendingHostUsageSaves[_chatArchive];
-    if (previous == null && save()) return;
+    // The store queues observations in receipt order when both files are busy.
+    if (save()) return;
     Future<void> persist() async {
       var usedAttempts = 1;
       if (previous != null) {
