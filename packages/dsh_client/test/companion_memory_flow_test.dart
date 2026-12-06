@@ -2348,8 +2348,7 @@ void main() {
       );
     }
 
-    for (final keepOne in [false, true]) {
-      for (final recovery in ['local retry', 'reopen', 'next observation']) {
+    for (final recovery in ['local retry', 'reopen', 'next observation']) {
       test('Host usage outlives a caller that stopped retrying both locked files: $recovery', () async {
         final first = delivery();
         final second = delivery(request: 'rpc-2');
@@ -2369,6 +2368,7 @@ void main() {
           main.execute('COMMIT');
           side.execute('COMMIT');
         }
+        earlier['receipts'] = [];
         if (recovery == 'reopen') {
           reopen();
         } else if (recovery == 'next observation') {
@@ -2389,7 +2389,8 @@ void main() {
       });
     }
 
-    test('reconnect reads ${keepOne ? 'one old' : 'no'} pending root without visiting settled history', () {
+    for (final keepOne in [false, true]) {
+      test('reconnect reads ${keepOne ? 'one old' : 'no'} pending root without visiting settled history', () {
         final wanted = [if (keepOne) delivery()];
         int pages() =>
             database.status(StatusParameter.cacheHit).current + database.status(StatusParameter.cacheMiss).current;
