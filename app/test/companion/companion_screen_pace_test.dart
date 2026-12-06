@@ -291,6 +291,12 @@ void main() {
 
   for (final (previous, current, repeats) in [
     ('电量５０％。', '电量50%。', true),
+    ('Oran -%18,5.', 'Oran -18,5%.', true),
+    ('Oran %18,5.', 'Oran 18,5%.', true),
+    ('Oran -%18,5.', 'Oran %18,5.', false),
+    ('Bu örneğin son ölçümü %18,5 oldu.', 'Bu örneğin son ölçümü ‰18,5 oldu.', false),
+    ('比率\u061c-١٨٫٥٪\u061c。', '比率-18.5%。', true),
+    ('比率\u200e−۱۸٫۵٪。', '比率-18.5%。', true),
     ('电量50﹪。', '电量50%。', true),
     ('比率١٨٪。', '比率18%。', true),
     ('比率١٨؉。', '比率18‰。', true),
