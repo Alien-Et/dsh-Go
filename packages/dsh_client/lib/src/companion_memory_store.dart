@@ -1039,7 +1039,7 @@ class CompanionMemoryStore {
       final excluded = [
         for (final fact in (jsonDecode(rows.single['excluded_facts'] as String) as List).cast<MemoryRow>())
           if (_editedSourceExclusion(previous, text, fact) case final edited?)
-            _saveLineBreakSpans(text, expectedSourceRev + 1, edited, preserveLegacy: true),
+            _saveLineBreakSpans(text, expectedSourceRev + 1, edited),
       ];
       final fullyExcluded = excluded.isNotEmpty &&
           _remainingSourceQuotes(text, excluded, expectedSourceRev + 1).isEmpty;
@@ -1914,6 +1914,9 @@ class CompanionMemoryStore {
               if (previousExclusions[card['text']] case final prior? when prior['v19_rev'] == source['source_rev'])
                 ...prior,
               'text': card['text'], 'after_seq': afterSeq,
+              // Unmarked old rows may have been written before the separator change.
+              'legacy_clauses': previousExclusions.containsKey(card['text']) &&
+                  previousExclusions[card['text']]?['legacy_clauses'] != false,
             }),
         };
         _db.execute('UPDATE memory_events SET excluded_facts=? WHERE seq=?', [
@@ -1965,9 +1968,9 @@ class CompanionMemoryStore {
   static final _straightScreenQuotes = RegExp(r'(?<![0-9０-９])"[^"\r\n]*"');
 
   bool _screenDetailHas(String detail, MemoryRow fact, {bool stored = false}) {
-    final spans = stored ? _storedFactSpans : _excludedFactSpans;
-    final text = fact['text'] as String;
-    if (spans(detail, text).isNotEmpty) return true;
+    Iterable<({int start, int end})> spans(String input) =>
+        stored ? _recordedFactSpans(input, fact) : _excludedFactSpans(input, fact['text'] as String);
+    if (spans(detail).isNotEmpty) return true;
     Set<int>? straightOpeners;
     for (final match in _quotedScreenSentence.allMatches(detail)) {
       final quote = match[1]!;
@@ -1979,7 +1982,7 @@ class CompanionMemoryStore {
       // Keep the surrounding book-title brackets for the existing matcher.
       // Only the words inside this quote gain a sentence boundary.
       final opened = detail.replaceRange(match.start, start, '，');
-      if (spans(opened, text).any((span) => span.start >= start && span.end <= end)) return true;
+      if (spans(opened).any((span) => span.start >= start && span.end <= end)) return true;
     }
     return false;
   }
@@ -2111,9 +2114,10 @@ class CompanionMemoryStore {
 
   // A stored exclusion may have been written when these four one-unit breaks
   // were spaces inside clauses. Preserve the exact old and new matches.
-  Iterable<({int start, int end})> _storedFactSpans(String text, String words) sync* {
+  Iterable<({int start, int end})> _recordedFactSpans(String text, MemoryRow fact) sync* {
+    final words = fact['text'] as String;
     yield* _excludedFactSpans(text, words);
-    if (_hardLineBreak.hasMatch(text)) {
+    if (fact['legacy_clauses'] != false && _hardLineBreak.hasMatch(text)) {
       yield* _excludedFactSpans(text.replaceAll(_hardLineBreak, ' '), words);
     }
   }
@@ -2122,13 +2126,13 @@ class CompanionMemoryStore {
 
   // Older readers already understand revision-bound UTF-16 ranges. Supply
   // only the additional matches they lose by treating these breaks as spaces.
-  MemoryRow _saveLineBreakSpans(String text, int sourceRev, MemoryRow fact, {bool preserveLegacy = false}) {
+  MemoryRow _saveLineBreakSpans(String text, int sourceRev, MemoryRow fact) {
     if (!_hardLineBreak.hasMatch(text)) return fact;
     final words = fact['text'] as String;
     final older = _excludedFactSpans(text.replaceAll(_hardLineBreak, ' '), words).toSet();
     final current = _excludedFactSpans(text, words).toSet();
     final extra = current.difference(older);
-    if (preserveLegacy) {
+    if (fact['legacy_clauses'] != false) {
       // After an edit, readers with either clause rule can mask this revision.
       extra.addAll(older.difference(current));
     }
@@ -2212,7 +2216,7 @@ class CompanionMemoryStore {
       if (kept.isNotEmpty) return {...fact, 'v19_rev': (previous['source_rev'] as int) + 1, 'v19_spans': kept};
     }
     if (fact.containsKey('v19_spans')) fact = Map.of(fact)..remove('v19_rev')..remove('v19_spans');
-    return _storedFactSpans(text, words).isNotEmpty || _screenDetailContainsFact(previous, fact, stored: true) ? fact : null;
+    return _recordedFactSpans(text, fact).isNotEmpty || _screenDetailContainsFact(previous, fact, stored: true) ? fact : null;
   }
 
   // An older writer can copy the whole entry into a new source revision.
@@ -2225,7 +2229,7 @@ class CompanionMemoryStore {
     if (excluded.isEmpty) return [text];
     final spans = [
       for (final fact in excluded) ...[
-        ..._storedFactSpans(text, fact['text'] as String),
+        ..._recordedFactSpans(text, fact),
         for (final range in _v19Spans(fact, sourceRev))
           (start: range.first as int, end: range.last as int),
       ],
@@ -2264,13 +2268,13 @@ class CompanionMemoryStore {
     final current = sources.toList();
     final excluded = [for (final source in current) ..._sourceExcludedFacts(source)];
     for (final fact in excluded) {
-      if (_storedFactSpans(text, fact['text'] as String).isEmpty) continue;
+      if (_recordedFactSpans(text, fact).isEmpty) continue;
       // A later independent original may explicitly supply the fact again.
       final restated = current.any((source) {
         if ((source['event_seq'] as int) <= (fact['after_seq'] as int)) return false;
         final view = _memorySourceView(source);
         final quotes = view['quote_parts'] as List<String>? ?? [view['text'] as String];
-        return quotes.any((quote) => _storedFactSpans(quote, fact['text'] as String).isNotEmpty);
+        return quotes.any((quote) => _recordedFactSpans(quote, fact).isNotEmpty);
       });
       if (!restated) return true;
     }
