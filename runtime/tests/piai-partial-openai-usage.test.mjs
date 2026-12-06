@@ -71,12 +71,12 @@ test('OpenAI Responses retains a complete answer when the provider socket closes
     delta.item_id = done.item.id;
     const text = delta.delta;
     const blank = { ...final, response: { ...final.response, output: [] } };
-    let body, peerSocket, requests = 0;
+    let body, status, media, peerSocket, requests = 0;
     const peer = createServer((req, res) => {
       ++requests;
       req.resume();
       peerSocket = res.socket;
-      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.writeHead(status, { 'content-type': media });
       res.write(body);
     });
     peer.listen(0, '127.0.0.1');
@@ -86,7 +86,7 @@ test('OpenAI Responses retains a complete answer when the provider socket closes
       baseUrl: 'http://127.0.0.1:' + peer.address().port, input: ['text'], contextWindow: 8192, maxTokens: 512,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
     const context = { messages: [{ role: 'user', content: 'Which book?', timestamp: 1 }] };
-    for (const [name, events, expected, answer = ''] of [
+    for (const [name, events, expected, answer = '', httpStatus = 200, contentType = 'text/event-stream; charset=utf-8'] of [
       ['streamed text matches the terminal response', rows, 'stop', text],
       ['text only in the terminal snapshot', [start, final], 'stop', text],
       ['an empty terminal snapshot', [start, blank], 'stop'],
@@ -97,10 +97,17 @@ test('OpenAI Responses retains a complete answer when the provider socket closes
       ['the response identity changed', [start, { ...final, response: { ...final.response, id: 'other' } }], 'error'],
       ['the terminal text conflicts with streamed text', [start, added, { ...delta, delta: 'Other' }, done, final], 'error'],
       ['streamed text is absent from the terminal response', [start, added, delta, done, blank], 'error'],
+      ['a different HTTP success status', rows, 'error', '', 201],
+      ['a non-stream media type', rows, 'error', '', 200, 'application/json'],
+      ['a prior output delta names another item', [start, added, { ...delta, item_id: 'other' }, done, final], 'error'],
+      ['the terminal response reports an error', [start, { ...final, response: { ...final.response, error: { code: 'server_error' } } }], 'error'],
+      ['an unseen output arrived after completion', [start, final, { type: 'response.future_event', text: 'More.' }], 'error'],
       ['the caller cancelled', rows, 'aborted'],
     ]) await t.test(name, async () => {
       const controller = new AbortController();
       const before = requests;
+      status = httpStatus;
+      media = contentType;
       let received = 0;
       body = events.map(e => 'event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n').join('');
       const result = streamSimple(model, context, { apiKey: 'synthetic', maxRetries: 0, signal: controller.signal,
