@@ -671,8 +671,7 @@ void main() {
     expect(store.messages().map((row) => row['id']), [question['id'], 'reply:user::original:$request', 'user::later']);
   });
 
-  test('an older Host usage table cannot isolate a healthy pending Light reply', () {
-    final q = say('user::estuary', '海湾里有什么？', role: 'user', offset: 0);
+  String legacyHostJournal() {
     final revision = store.archive['control_revision']! as int;
     final history = store.archive['history_after_seq']! as int;
     final delivery = store.rememberHostChatDelivery(hostKey: 'host', instanceId: 'instance', sessionId: 'bay',
@@ -687,6 +686,35 @@ void main() {
         }), isTrue);
     final path = '${store.databasePath}.screen-usage.sqlite';
     File('${store.databasePath}.host-usage.sqlite').renameSync(path);
+    return path;
+  }
+
+  test('a legacy Host recovery leaves earlier-room speech to its live display callback', () {
+    final path = legacyHostJournal();
+    final earlier = (history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+      id: 'screen::old-quay', sessionId: 'light:screen', characterId: character as String?, hostKey: null as String?,
+      words: '旧灯塔亮着。', saidAtUtc: now, offsetMinutes: 0, saw: null as String?, appLabel: null as String?);
+    expect(store.deferShownScreenOriginal(earlier), isTrue);
+    final pending = {earlier.id};
+    store.keepPendingEarlierPhoneScreens(pending, () => pending);
+    damageOriginalTable(path, 'observed_host_usage');
+    store.retryDeferredHostChatUsage();
+    expect(store.messages(), isEmpty);
+    expect(File(path).existsSync(), isTrue);
+    say('screen::new-quay', '新码头有人挥手。', offset: 0);
+    store.saveShownScreenOriginal(earlier);
+    pending.clear();
+    store.retryDeferredHostChatUsage();
+    store.close();
+    open();
+    expect(store.messages().map((r) => r['text']), ['新码头有人挥手。', '旧灯塔亮着。']);
+    expect(File(path).existsSync(), isFalse);
+  });
+
+  test('an older Host usage table cannot isolate a healthy pending Light reply', () {
+    final q = say('user::estuary', '海湾里有什么？', role: 'user', offset: 0);
+    final revision = store.archive['control_revision']! as int;
+    final path = legacyHostJournal();
     final light = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
         inputTokens: 10, outputTokens: 10)!;
     store.markRequestUncertain(light);
