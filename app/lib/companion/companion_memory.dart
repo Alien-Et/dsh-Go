@@ -405,10 +405,14 @@ class CompanionMemoryOwner extends ChangeNotifier {
   }
 
   /// A completed chat still owns its local writes after the window leaves.
-  void finishChatWrite(void Function() write) {
+  void finishChatWrite(void Function() write, {void Function()? onQueued}) {
     final writer = _pendingChatOwners[_chatArchive] ?? this;
     writer._chatWrites.add(write);
     writer._attemptChatWrites();
+    // An earlier busy write can prevent this reply from reaching its own callback.
+    if (onQueued != null && writer._chatWrites.contains(write)) {
+      onQueued();
+    }
     final retry = writer._chatWriteRetry;
     if (!identical(writer, this) && retry != null) retainReceipt(retry);
   }
@@ -436,8 +440,14 @@ class CompanionMemoryOwner extends ChangeNotifier {
         try {
           write();
         } on SqliteException catch (error) {
-          if (_chatWriteBusy(error)) _chatWrites.insert(0, write);
-          rethrow;
+          if (_chatWriteBusy(error)) {
+            _chatWrites.insert(0, write);
+            rethrow;
+          }
+          // SQLite exception messages can include the user's words in bound parameters.
+          debugPrint('Companion could not finish a queued chat write (SqliteException ${error.extendedResultCode}).');
+        } on DshRemoteException {
+          debugPrint('Companion could not finish a queued chat write (DshRemoteException).');
         }
       }
     } finally {
@@ -888,6 +898,11 @@ class CompanionMemoryOwner extends ChangeNotifier {
       if (_worker != null) _worker!.stop(),
     ];
     void closeStore() {
+      // A draining request can enqueue another write after dispose captured pending.
+      if (_receipts.isNotEmpty) {
+        unawaited(Future.wait([for (final task in _receipts) task.catchError((Object _) {})]).then((_) => closeStore()));
+        return;
+      }
       try {
         retryFinalPresence();
         retryScreenReceipts(closing: true);
