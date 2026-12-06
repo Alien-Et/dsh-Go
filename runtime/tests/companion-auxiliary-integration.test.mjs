@@ -456,6 +456,11 @@ integration('full engine marks only a completed, content-free Anthropic Messages
   const reject = kind => frame('error', { error: { type: kind, message: 'Synthetic provider message' } });
   for (const [name, httpStatus, events, expected] of [
     ['initial limit', 200, frame('error', { request_id: 'provider-id', error: { type: 'rate_limit_error', message: 'Busy' } }), 'rate_limit_error'],
+    ['nullable request identifier', 200, frame('error', { request_id: null, error: { type: 'overloaded_error', message: 'Busy' } }), 'overloaded_error'],
+    ['documented error detail', 200, frame('error', { error: { type: 'rate_limit_error', message: 'Rate limited',
+      details: { error_code: 'enforced_spend_limit_reached' } } }), 'rate_limit_error'],
+    ['detail with unrelated evidence', 200, frame('error', { error: { type: 'rate_limit_error', message: 'Busy',
+      details: { error_code: 'enforced_spend_limit_reached', usage: { input_tokens: 1 } } } })],
     ['heartbeat then overload', 200, ': keepalive\n\n' + frame('ping') + frame('ping') + reject('overloaded_error'), 'overloaded_error'],
     ['started', 200, start() + reject('rate_limit_error')],
     ['unknown event', 200, frame('extension') + reject('overloaded_error')],
