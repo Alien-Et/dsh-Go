@@ -604,7 +604,7 @@ class CompanionPhoneLines {
   int _lineFrom = 0;
   String _words = '';
 
-  ({String text, int cut})? _beforeEdit;
+  ({String text, int cut, int? mapped})? _beforeEdit;
 
   int _commonPrefix(String previous, String words, int limit) {
     var same = 0;
@@ -614,7 +614,7 @@ class CompanionPhoneLines {
     return min(CharacterRange.at(previous, same).stringBeforeLength, CharacterRange.at(words, same).stringBeforeLength);
   }
 
-  int _mappedLineStart(String previous, int cut, String words) {
+  int? _mappedLineStart(String previous, int cut, String words) {
     final same = _commonPrefix(previous, words, min(cut, words.length));
     if (same == cut || same == words.length) return same;
     final fixed = min(cut, words.length);
@@ -631,7 +631,8 @@ class CompanionPhoneLines {
       final beforeStop = previous.substring(0, last.stringBeforeLength);
       // A unique tail still abutting the word before the old stop anchors both sides.
       // If text was inserted before that tail, it may belong to the current step.
-      final lastWord = beforeStop.characters.lastOrNull;
+      final lastLetter = CharacterRange.at(beforeStop, beforeStop.length);
+      final lastWord = lastLetter.moveBack() ? lastLetter.current : null;
       if (foundTail && lastWord != null) {
         final beforeTail = words.substring(0, tailAt);
         final inner = _speechBreaks.allMatches(beforeTail).lastOrNull?.end;
@@ -690,7 +691,7 @@ class CompanionPhoneLines {
         }
       }
     }
-    return CharacterRange.at(words, foundTail ? tailAt : fixed).stringBeforeLength;
+    return foundTail ? CharacterRange.at(words, tailAt).stringBeforeLength : null;
   }
 
   ({String line, String say}) read(String words, {required int steps, required bool running}) {
@@ -707,10 +708,14 @@ class CompanionPhoneLines {
     final rolledBack = !stepped && words.length < _lineFrom && _words.startsWith(words);
     if (!rolledBack) {
       final extendingEdit = _beforeEdit != null && words.startsWith(_words);
-      if (!extendingEdit && same < _lineFrom) _beforeEdit = (text: _words, cut: _lineFrom);
+      if (!extendingEdit && same < _lineFrom) _beforeEdit = (text: _words, cut: _lineFrom, mapped: null);
       final before = _beforeEdit;
       if (before != null) {
-        _lineFrom = _mappedLineStart(before.text, before.cut, words);
+        final mapped = _mappedLineStart(before.text, before.cut, words);
+        // Appending can hide a shared suffix that already established the cut.
+        final cut = mapped ?? before.mapped ?? before.cut;
+        _lineFrom = CharacterRange.at(words, min(cut, words.length)).stringBeforeLength;
+        if (mapped != null) _beforeEdit = (text: before.text, cut: before.cut, mapped: mapped);
         // New chunks can supply the missing end of the same correction.
         if (extendingEdit) lineStart = _lineFrom;
       }

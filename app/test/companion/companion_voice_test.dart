@@ -183,6 +183,13 @@ void main() {
       expect(lines.read('去到新家呀', steps: 1, running: true), (line: '呀', say: ''));
     });
 
+    test('a shortened unpunctuated step keeps the cut proved by its surviving ending', () {
+      final lines = CompanionPhoneLines();
+      lines.read('去老外家', steps: 1, running: true);
+      lines.read('去新家', steps: 1, running: true);
+      expect(lines.read('去新家呀', steps: 1, running: true).line, '呀');
+    });
+
     for (final tail in ['', '后']) {
       test('adding a prefix keeps both previously completed sentences (observed tail: "$tail")', () {
         final lines = CompanionPhoneLines();
@@ -238,7 +245,7 @@ void main() {
         if (partial.isNotEmpty) lines.read(partial, steps: 1, running: true);
         const finalWords = '请启动，等它加载。接着操作。';
         lines.read(finalWords, steps: 1, running: true);
-        expect(lines.read('${finalWords}再', steps: 1, running: true).line, '等它加载。接着操作。再');
+        expect(lines.read('$finalWords再', steps: 1, running: true).line, '等它加载。接着操作。再');
       });
     }
 
@@ -249,7 +256,7 @@ void main() {
         if (partial.isNotEmpty) lines.read(partial, steps: 1, running: true);
         const finalWords = '西海边！先吃饭。';
         lines.read(finalWords, steps: 1, running: true);
-        expect(lines.read('${finalWords}再', steps: 1, running: true).line, '先吃饭。再');
+        expect(lines.read('$finalWords再', steps: 1, running: true).line, '先吃饭。再');
       });
     }
 
