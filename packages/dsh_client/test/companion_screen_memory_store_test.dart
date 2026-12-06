@@ -1228,7 +1228,7 @@ void main() {
   for (final storage in ['original bytes', 'invalid bytes', 'shorter bytes']) {
     test('a repaired screen source keeps a previously forgotten fact excluded: $storage', () {
       const id = 'screen::damaged', fact = '紫色头盔。';
-      final row = say(id, '${fact}灯塔亮了。');
+      final row = say(id, '$fact灯塔亮了。');
       final old = jsonEncode([{
         'text': fact, 'after_seq': row['first_seq'], 'v19_rev': 1, 'v19_spans': [[0, fact.length]],
       }]);
@@ -1242,7 +1242,7 @@ void main() {
       }
       store.close();
       open();
-      store.editMessage(id: id, expectedSourceRev: 1, text: '${fact}窗边亮了蓝灯。');
+      store.editMessage(id: id, expectedSourceRev: 1, text: '$fact窗边亮了蓝灯。');
       final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
       expect(sources.single['text'], contains('窗边亮了蓝灯'));
       expect(sources.single['text'], isNot(contains('紫色头盔')));
