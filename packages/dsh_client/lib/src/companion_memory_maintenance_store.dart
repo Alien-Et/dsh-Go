@@ -1222,7 +1222,10 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       // Another actual FULL, or interruption, keeps the old opportunity open.
       final reviewed = successful && !hasFullOrganizeWrite(turnId);
       if (!reviewed) {
-        _db.execute("UPDATE memory_organize_write_outcomes SET phase='full' WHERE turn_id=? AND phase='redo'", [turnId]);
+        // Space can return after both post-rollback receipts failed. This
+        // owner still knows which write was not recovered at settlement.
+        _db.execute("UPDATE memory_organize_write_outcomes SET phase='full' WHERE turn_id=? "
+            "AND (phase='redo' OR (phase='idle' AND ?))", [turnId, _unrecordedOrganizeWrites.isNotEmpty]);
       }
       _db.execute("UPDATE memory_agent_calls SET code=? WHERE turn_id=? AND code='storage_full_retry'",
           [reviewed ? 'storage_full_reviewed' : 'storage_full', turnId]);
