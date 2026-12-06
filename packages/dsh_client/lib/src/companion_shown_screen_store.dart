@@ -81,21 +81,21 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
       for (final row in journal.select('SELECT * FROM shown_screen_lines WHERE archive_id=? ORDER BY rowid', [archiveId])) {
         final fields = [row['archive_id'], row['source_id'], row['cutoff'], row['session_id'], row['character_id'],
           row['host_key'], row['words'], row['said_at'], row['offset_minutes'], row['saw'], row['app_label']];
-        final checksum = row['checksum'] as String;
-        final parts = checksum.split(':');
-        final grant = parts.length == 3 && parts.first == 'v2' ? int.tryParse(parts[1]) : null;
-        if (grant == null) {
-          // A legacy receipt proves what was shown, not whether the person
-          // allowed long-term memory at display or kept that permission.
-          if (checksum != _screenUsageChecksum(fields)) {
-            continue;
-          }
-        } else if (checksum != 'v2:$grant:${_screenUsageChecksum([...fields, grant])}') {
-          continue;
-        }
+        final checksum = row['checksum'];
         if (fields case [String _, final String id, final int cutoff, final String session, final String? role,
             final String? host, final String words, final int at, final int offset, final String? saw,
-            final String? label] when id.startsWith('screen:')) {
+            final String? label] when id.startsWith('screen:') && checksum is String) {
+          final parts = checksum.split(':');
+          final grant = parts.length == 3 && parts.first == 'v2' ? int.tryParse(parts[1]) : null;
+          if (grant == null) {
+            // A legacy receipt proves what was shown, not whether the person
+            // allowed long-term memory at display or kept that permission.
+            if (checksum != _screenUsageChecksum(fields)) {
+              continue;
+            }
+          } else if (checksum != 'v2:$grant:${_screenUsageChecksum([...fields, grant])}') {
+            continue;
+          }
           try {
             saveShownScreenOriginal((history: (id: archiveId, cutoff: cutoff), id: id, sessionId: session,
               characterId: role, hostKey: host, words: words, saidAtUtc: at, offsetMinutes: offset, saw: saw, appLabel: label),
