@@ -114,6 +114,7 @@ for (const [name, before, kind, early] of [
   ['first frame', [], 'rate_limit_error', true],
   ['after a heartbeat', [{ type: 'ping' }], 'overloaded_error', true],
   ['after message start with no usage', [{ type: 'message_start', message: {} }], 'rate_limit_error', false],
+  ['after an unknown frame', [{ type: 'provider_extension' }], 'overloaded_error', false],
   ['other provider error', [], 'api_error', false],
 ]) {
   integration(`maintenance receipt distinguishes an initial provider rejection: ${name}`, async t => {
@@ -126,6 +127,8 @@ for (const [name, before, kind, early] of [
     assert.equal(finish.terminal, 'provider_error');
     assert.equal(finish.error.code, kind === 'rate_limit_error' ? 'RATE_LIMIT' : 'SERVER');
     assert.equal(finish.usage.initial_provider_rejection, early ? kind : undefined);
+    const replay = await f.http('GET', undefined, `${path}/requests/${f.body.requestId}?instanceId=${f.body.instanceId}`);
+    assert.deepEqual(replay.body.finish.usage, finish.usage);
     assert.equal(f.requests.length, 1);
   });
 }
