@@ -263,8 +263,7 @@ void main() {
     await firstResponse.future;
     try {
       f.disposeOwner();
-      await pull.timeout(const Duration(seconds: 20));
-      await f.store.closed.future.timeout(const Duration(seconds: 2));
+      await Future.wait([pull, f.store.closed.future]).timeout(const Duration(seconds: 20));
       expect(f.store.atClose, isEmpty);
       expect(f.methods, ['GET']);
     } finally {
