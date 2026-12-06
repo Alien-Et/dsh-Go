@@ -183,6 +183,20 @@ void main() {
     expect(store.messages().map((r) => r['id']), ['screen::first', 'screen::second', 'user::new']);
   });
 
+  test('settling the first visible receipt leaves later display permissions subject to deletion', () {
+    final line = (history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+      id: 'screen::first', sessionId: 'light:screen', characterId: character as String?, hostKey: null as String?,
+      words: '先看到航标。', saidAtUtc: now, offsetMinutes: 0, saw: null as String?, appLabel: null as String?);
+    expect(store.deferShownScreenOriginal(line), isTrue);
+    deferScreen('screen::later');
+    store.saveShownScreenOriginal(line);
+    expect(store.messages().map((row) => row['id']), [line.id]);
+    store.deleteMessage(id: line.id, expectedSourceRev: 1);
+    store.close();
+    open();
+    expect(store.messages(), isEmpty);
+  });
+
   for (final withUsage in [false, true]) {
     test('an already open owner can store its journaled original with cleanup locked (usage=$withUsage)', () {
       const id = 'screen::first';
