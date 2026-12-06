@@ -195,13 +195,27 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         probe.execute('PRAGMA locking_mode=EXCLUSIVE');
         probe.execute('BEGIN EXCLUSIVE');
         locked = true;
-        if (originals) {
+        if (path.endsWith('.screen-usage.sqlite')) {
           final tables = probe.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
             ('shown_screen_lines','completed_chat_replies','confirmed_host_replies','original_receipt_order')""");
-          if (tables.every((row) => probe!.select("PRAGMA quick_check('${row['name']}')").first.values.single == 'ok')) {
-            return false;
+          var damagedOriginal = false;
+          for (final row in tables) {
+            final table = row['name'] as String;
+            try {
+              if (probe.select("PRAGMA quick_check('$table')").first.values.single != 'ok') {
+                damagedOriginal = true;
+              } else if (table != 'original_receipt_order' && probe.select('SELECT 1 FROM $table LIMIT 1').isNotEmpty) {
+                // A readable original may still need a dispatch receipt or its live display callback.
+                return false;
+              }
+            } on SqliteException catch (error) {
+              if (error.resultCode != SqlError.SQLITE_CORRUPT && error.resultCode != SqlError.SQLITE_NOTADB) rethrow;
+              damagedOriginal = true;
+            }
           }
-        } else if (probe.select('PRAGMA quick_check(1)').first.values.single == 'ok') {
+          if (originals && !damagedOriginal) return false;
+        }
+        if (!originals && probe.select('PRAGMA quick_check(1)').first.values.single == 'ok') {
           return false;
         }
       } on SqliteException catch (error) {
