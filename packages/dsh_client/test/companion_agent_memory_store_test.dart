@@ -7943,12 +7943,12 @@ void main() {
       });
     }
 
-    for (final outcome in ['closed', 'owner stopped', 'source deleted', 'opted out']) {
+    for (final outcome in ['closed', 'owner stopped', 'role source', 'source deleted', 'opted out']) {
       test('a captured diary waits for the previous day to finish ($outcome)', () {
         const day = Duration.millisecondsPerDay;
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
-        void show(String id, String words) => store.submitMessage(
-          id: id, sessionId: 'light:agent', role: 'assistant', text: words, saidAtUtc: now, offsetMinutes: 0,
+        void show(String id, String words, {String? role}) => store.submitMessage(
+          id: id, sessionId: 'light:agent', role: 'assistant', characterId: role, text: words, saidAtUtc: now, offsetMinutes: 0,
         );
         MemoryRow begin(MemoryRow claim) => store.beginAgentMaintenance(kind: 'organize', claimId: claim['id']! as String);
         const first = 'screen::blue-tower', second = 'screen::canoe';
@@ -7961,7 +7961,8 @@ void main() {
         store.finishRequest(refused, terminal: 'http_error');
         store.finishAgentMaintenance(turnId: firstTurn, complete: false);
         now++;
-        show(second, '又看见了独木舟。');
+        final role = outcome == 'role source' ? character('local:canoe-viewer') : null;
+        show(second, '又看见了独木舟。', role: role);
 
         now += day;
         reopen();
@@ -8002,6 +8003,16 @@ void main() {
         expect((resumed['sources'] as List<MemoryRow>).map((row) => row['id']), [second]);
         final id = resumed['id']! as String;
         observed(reserve(id));
+        if (role != null) {
+          store.finishAgentMaintenance(turnId: id, complete: true);
+          final child = store.beginAgentMaintenance(kind: 'organize', claimId: next()!['id']! as String, characterId: role);
+          expect(child['local_day'], '2026-10-02');
+          expect((child['sources'] as List<MemoryRow>).map((row) => row['id']), [second]);
+          observed(reserve(child['id']! as String));
+          store.finishAgentMaintenance(turnId: child['id']! as String, complete: true);
+          expect(store.requests(), hasLength(4));
+          return;
+        }
         expect(call(id, 'second-diary', 'diary', {'source': second, 'text': '又看见了独木舟。'}).applied, isTrue);
         store.finishAgentMaintenance(turnId: id, complete: true);
         expect(store.cards().map((row) => row['local_day']), unorderedEquals(['2026-10-01', '2026-10-02']));
