@@ -15589,6 +15589,16 @@ class L10nEn extends L10n {
   String get phoneTawcUnavailable => 'tawcroot isn’t included in this build, or Android is below 10';
 
   @override
+  String get phoneChrootEngine => 'chroot launch (root only)';
+
+  @override
+  String get phoneChrootHint =>
+      'Rooted phones only; applies on next start. Chroots straight into the runtime, skipping PRoot’s path translation, so it starts fastest. The first start asks for root; if it is denied or fails, compatible launch takes over. Mutually exclusive with Direct and tawcroot.';
+
+  @override
+  String get phoneChrootUnavailable => 'The chroot helper isn’t included in this build';
+
+  @override
   String get phoneLaunchTawcroot => 'tawcroot';
 
   @override

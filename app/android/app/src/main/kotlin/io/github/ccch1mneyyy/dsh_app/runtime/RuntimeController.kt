@@ -175,6 +175,9 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         "tawcEngineActive" to (process?.executionMode == "tawcroot"),
         "tawcRecoveryAvailable" to (failure?.prootCompatibilityFailure == true && !currentModeSafe() &&
             tawcEngine().saved != true && tawcEngineUnavailable() == null),
+        "chrootEngineEnabled" to chrootEngineEnabled(),
+        "chrootEngineAvailable" to (chrootUnavailable() == null),
+        "chrootEngineActive" to (process?.executionMode == "chroot"),
         "currentExecutionMode" to process?.executionMode,
         "launchSelectedMode" to lastLaunch?.selectedMode,
         "launchSpawned" to (lastLaunch?.spawned == true),
@@ -194,7 +197,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             // On by default where this build can run it, unless Direct was chosen. A start that
             // never gets DSH up falls back to PRoot for this runtime (K_TAWC_FAILED).
             saved = if (prefs.contains(K_TAWC_ENGINE)) prefs.getBoolean(K_TAWC_ENGINE, false)
-                else available && !prefs.getBoolean(K_DIRECT_ENGINE, false),
+                else available && !prefs.getBoolean(K_DIRECT_ENGINE, false) && !chrootEngineEnabled(),
             available = available,
             failedRuntime = prefs.getString(K_TAWC_FAILED, null),
             runtime = runCatching { manifest.runtimeVersion }.getOrNull(),
@@ -202,6 +205,14 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     }
     private fun tawcEngineUnavailable(): String? =
         TawcrootLaunch.unavailable(app.applicationInfo.nativeLibraryDir, android.os.Build.VERSION.SDK_INT)
+
+    private fun chrootUnavailable(): String? =
+        ChrootLaunch.unavailable(app.applicationInfo.nativeLibraryDir)
+
+    /** Off until the user turns it on; root is only probed at start, never while reading status. */
+    private fun chrootEngineEnabled(): Boolean =
+        if (prefs.contains(K_CHROOT_ENGINE)) prefs.getBoolean(K_CHROOT_ENGINE, false)
+        else false
 
     private fun directEngineAvailable(): Boolean = runCatching {
         manifest.raw.optJSONObject("directEngine")?.optInt("schema") == 2
@@ -215,7 +226,10 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         check(process == null && phase !in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING, Phase.INSTALLING) && !resetting) { "stop the engine before changing its launch method" }
         check(!enabled || directEngineAvailable()) { "this bundled runtime does not support direct launch" }
         val edit = prefs.edit().putBoolean(K_DIRECT_ENGINE, enabled).remove(K_DIRECT_FAILED)
-        if (enabled) edit.putBoolean(K_TAWC_ENGINE, false)
+        if (enabled) {
+            edit.putBoolean(K_TAWC_ENGINE, false)
+            edit.putBoolean(K_CHROOT_ENGINE, false)
+        }
         edit.apply()
         emitStatus()
     }
@@ -228,7 +242,27 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         check(process == null && phase !in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING, Phase.INSTALLING) && !resetting) { "stop the engine before changing its launch method" }
         check(!enabled || tawcEngineUnavailable() == null) { "this build does not include tawcroot" }
         val edit = prefs.edit().putBoolean(K_TAWC_ENGINE, enabled).remove(K_TAWC_FAILED)
-        if (enabled) edit.putBoolean(K_DIRECT_ENGINE, false)
+        if (enabled) {
+            edit.putBoolean(K_DIRECT_ENGINE, false)
+            edit.putBoolean(K_CHROOT_ENGINE, false)
+        }
+        edit.apply()
+        emitStatus()
+    }
+
+    /**
+     * The chroot launch: root only, at most one of the three on. Root is probed on start;
+     * a denial falls back to the compatible launch without changing this preference.
+     */
+    @Synchronized fun setChrootEngine(enabled: Boolean) {
+        check(process == null && phase !in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING, Phase.INSTALLING) && !resetting) { "stop the engine before changing its launch method" }
+        check(!enabled || chrootUnavailable() == null) { "this build does not include the chroot helper" }
+        if (enabled) ChrootLaunch.forget(app)
+        val edit = prefs.edit().putBoolean(K_CHROOT_ENGINE, enabled)
+        if (enabled) {
+            edit.putBoolean(K_TAWC_ENGINE, false)
+            edit.putBoolean(K_DIRECT_ENGINE, false)
+        }
         edit.apply()
         emitStatus()
     }
@@ -681,7 +715,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 val direct = directEngine()
                 val tawc = tawcEngine()
                 p.start(env, if (storage) PhoneStorage.binds() else emptyList(), safe, phone, direct.requested, direct.failed, searchOverlay, authOverlay, speechOverlay,
-                    tawcEngine = tawc.saved == true, tawcFailed = tawc.failed) { actualDirect ->
+                    tawcEngine = tawc.saved == true || chrootEngineEnabled(), tawcFailed = tawc.failed, chrootEngine = chrootEngineEnabled()) { actualDirect ->
                     // SafeMode.prepare writes its own briefing; leave the original home untouched.
                     if (!safe) GuestSetup.writeAgentsMd(
                         installer.rootfs, storage, phone && PhoneControl.switchedOn(app), pendingVisualReplies, actualDirect,
@@ -1314,6 +1348,8 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         /** Runtime version Direct failed to launch with (see [SafePolicy.directLaunchFailed]). */
         private const val K_DIRECT_FAILED = "directEngineFailedRuntime"
         private const val K_TAWC_ENGINE = "tawcEngine"
+        /** Chosen chroot launch; unset means on where the helper is packaged. */
+        private const val K_CHROOT_ENGINE = "chrootEngine"
         /** Runtime version tawcroot failed to start DSH with. */
         private const val K_TAWC_FAILED = "tawcEngineFailedRuntime"
         private const val MAIN_FAILURE_LOG = "failure-normal.log"

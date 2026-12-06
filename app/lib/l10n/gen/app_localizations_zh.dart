@@ -14798,6 +14798,16 @@ class L10nZh extends L10n {
   String get phoneTawcUnavailable => '当前安装包不含 tawcroot，或系统低于 Android 10';
 
   @override
+  String get phoneChrootEngine => 'chroot 启动（需 Root）';
+
+  @override
+  String get phoneChrootHint =>
+      '仅限已有 Root 的机器，下次启动生效。直接 chroot 进运行环境，跳过 PRoot 的路径翻译，启动最快；首次启动会请求 Root 授权，未授权或失败会自动回退兼容启动。与「直接启动」「tawcroot」三选一。';
+
+  @override
+  String get phoneChrootUnavailable => '当前安装包不含 chroot 助手';
+
+  @override
   String get phoneLaunchTawcroot => 'tawcroot';
 
   @override
