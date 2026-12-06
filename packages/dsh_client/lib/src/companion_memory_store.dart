@@ -575,6 +575,7 @@ class CompanionMemoryStore {
   // opened. Only inspect receipts visible now; an unrelated locked journal or
   // a redundant copy of an archived line has no bearing on a new opportunity.
   bool _hasNewTranscriptOriginal() {
+    _retrySettledReceiptCleanup();
     var found = false;
     _withScreenUsageJournal(create: false, waitForLock: false, (journal) {
       final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
@@ -664,6 +665,7 @@ class CompanionMemoryStore {
   late int _lastShownScreenGrant;
   SqliteException? _originalRecoveryFailure;
   bool _replayingTranscript = false;
+  final _settledReceiptCleanup = <_ReplayedReceipt>{};
   bool _maintenanceRecoveryLocked = false;
   bool _pollingRecoveryJournal = false;
   late CompanionMemoryBudget _requestBudget;

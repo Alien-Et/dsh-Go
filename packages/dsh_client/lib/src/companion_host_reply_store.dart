@@ -49,8 +49,8 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
           if (error.code != 'companion/conflict' && error.code != 'companion/deleted-source') rethrow;
         }
       }
-      _deleteReplayedReceipt(journal, deferLockedCleanup, 'DELETE FROM confirmed_host_replies WHERE archive_id=? AND source_id=? AND request_id=? AND checksum=?',
-        [current['id'], input, request, row['checksum']]);
+      _deleteReplayedReceipt(journal, deferLockedCleanup,
+          (table: 'confirmed_host_replies', id: input, hostRequest: request, checksum: row['checksum']! as String));
     }
   }
 }

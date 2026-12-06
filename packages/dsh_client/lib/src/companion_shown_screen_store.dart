@@ -103,8 +103,8 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
           rethrow;
         }
       }
-      _deleteReplayedReceipt(journal, deferLockedCleanup, 'DELETE FROM shown_screen_lines WHERE archive_id=? AND source_id=? AND checksum=?',
-        [archiveId, id, row['checksum']]);
+      _deleteReplayedReceipt(journal, deferLockedCleanup,
+          (table: 'shown_screen_lines', id: id, hostRequest: null, checksum: row['checksum']! as String));
     }
   }
 }

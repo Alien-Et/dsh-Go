@@ -58,8 +58,8 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
           }
         }
       }
-      _deleteReplayedReceipt(journal, deferLockedCleanup, 'DELETE FROM completed_chat_replies WHERE archive_id=? AND request_id=? AND checksum=?',
-        [current['id'], request, row['checksum']]);
+      _deleteReplayedReceipt(journal, deferLockedCleanup,
+          (table: 'completed_chat_replies', id: request, hostRequest: null, checksum: row['checksum']! as String));
     }
   }
 }

@@ -1,5 +1,7 @@
 part of 'companion_memory_store.dart';
 
+typedef _ReplayedReceipt = ({String table, String id, String? hostRequest, String checksum});
+
 /// Preserve a returned classifier receipt while the archive is write-locked.
 /// The auxiliary database only holds accounting for the original request.
 extension CompanionScreenUsageStore on CompanionMemoryStore {
@@ -65,7 +67,10 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     }
   }
 
-  void retryDeferredScreenUsage() => _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null);
+  void retryDeferredScreenUsage() {
+    _retrySettledReceiptCleanup();
+    _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null);
+  }
 
   void _retryDeferredScreenUsage({required bool recoverOriginals, String? throughId}) {
     final deferLockedCleanup = recoverOriginals && _pollingRecoveryJournal;
@@ -171,26 +176,44 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       });
       if (retain) continue;
       // A crash between these two commits can only replay the same receipt.
-      _deleteReplayedReceipt(journal, deferLockedCleanup, 'DELETE FROM $table WHERE archive_id=? AND request_id=? AND raw_usage=?', [
-        archiveId,
-        saved['request_id'],
-        saved['raw_usage'],
-      ]);
+      _deleteReplayedReceipt(journal, deferLockedCleanup,
+          (table: table, id: saved['request_id']! as String, hostRequest: null, checksum: saved['checksum']! as String));
     }
   }
 
-  // A visible receipt has already been applied or superseded in the archive.
-  // A concurrent writer may delay deleting that copy without undoing the
-  // primary result. Unreadable receipts and failed primary writes still block.
-  void _deleteReplayedReceipt(Database journal, bool deferLockedCleanup, String sql, List<Object?> bindings) {
+  void _deleteReceiptCopy(Database journal, _ReplayedReceipt receipt) {
+    final sourceKey = receipt.table == 'shown_screen_lines' || receipt.hostRequest != null ? 'source_id' : 'request_id';
+    final hostKey = receipt.hostRequest == null ? '' : ' AND request_id=?';
+    journal.execute('DELETE FROM ${receipt.table} WHERE archive_id=? AND $sourceKey=?$hostKey AND checksum=?',
+        [archiveId, receipt.id, ?receipt.hostRequest, receipt.checksum]);
+  }
+
+  // Only this DELETE follows a completed or superseded primary write. Keep
+  // its key for later without treating a read-only journal as a failed chat.
+  void _deleteReplayedReceipt(Database journal, bool deferLockedCleanup, _ReplayedReceipt receipt) {
     try {
-      journal.execute(sql, bindings);
+      _deleteReceiptCopy(journal, receipt);
+      _settledReceiptCleanup.remove(receipt);
     } on SqliteException catch (error) {
       if (!deferLockedCleanup ||
-          (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
+          !const {SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_READONLY}.contains(error.resultCode)) {
         rethrow;
       }
+      _settledReceiptCleanup.add(receipt);
     }
+  }
+
+  void _retrySettledReceiptCleanup() {
+    if (_settledReceiptCleanup.isEmpty) return;
+    final done = _withScreenUsageJournal(create: false, ifMissing: true, waitForLock: false, (journal) {
+      journal.execute('PRAGMA secure_delete=ON');
+      final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((entry) => entry['name']).toSet();
+      _settledReceiptCleanup.removeWhere((receipt) {
+        if (tables.contains(receipt.table)) _deleteReceiptCopy(journal, receipt);
+        return true;
+      });
+    });
+    if (done) _settledReceiptCleanup.clear(); // Includes a file removed in the meantime.
   }
 
   // Create all three legacy tables and their order triggers before the first
