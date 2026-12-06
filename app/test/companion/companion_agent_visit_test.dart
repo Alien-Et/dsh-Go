@@ -1382,6 +1382,45 @@ void main() {
     () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
   );
 
+  for (final lockReceipt in [false, true]) {
+    test('a reply to a shown screen line keeps the completed chat receipt (locked: $lockReceipt)', () async {
+      final directory = Directory.systemTemp.createTempSync('screen-follow-up-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      var locked = false;
+      void unlock() {
+        if (locked) writer.execute('ROLLBACK');
+        locked = false;
+      }
+      late _Visit visit;
+      visit = await _Visit.open([_message(words: '我也看见船头那只鲸了。')], memoryPath: path,
+        beforeReply: (_) async {
+          if (!lockReceipt) return;
+          writer.execute('BEGIN IMMEDIATE');
+          locked = true;
+          visit.database.trace = SqliteTraceCallback((event) {
+            if (event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+              scheduleMicrotask(unlock);
+            }
+            return 0;
+          }, row: false, profile: false);
+        });
+      addTearDown(unlock);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      _screenStoryResident(visit, _AmbientUi());
+      expect(await visit.agent.presentScreenQuip(text: '船头那团蓝色在动。', emotion: 'calm', observedAtMs: _now,
+        source: const ModelSelection(provider: 'screen-provider', model: 'screen-model')), isTrue);
+      await visit.attachment.submit('是鲸，接着说吧。');
+      final receipt = visit.memory.store.requests().single;
+      expect(visit.requests, hasLength(1));
+      expect(visit.attachment.error, isNull);
+      expect([receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']], ['complete', 12, 8]);
+      expect(visit.memory.store.messages().map((x) => x['text']), ['船头那团蓝色在动。', '是鲸，接着说吧。', '我也看见船头那只鲸了。']);
+    });
+  }
+
   test('a completed screen classification keeps its receipt across a short SQLite write lock', () async {
     final directory = Directory.systemTemp.createTempSync('screen-usage-');
     addTearDown(() => directory.deleteSync(recursive: true));
