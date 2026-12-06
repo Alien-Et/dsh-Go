@@ -7519,7 +7519,7 @@ void main() {
       });
     }
 
-    for (final recovery in ['finish', 'reopen', 'queued receipt']) {
+    for (final recovery in ['finish', 'reopen', 'queued receipt', 'busy journal on first open']) {
       test('a rate-limited private screen scope remains available on a later day ($recovery)', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
         final role = character('local:limited');
@@ -7537,7 +7537,7 @@ void main() {
           'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': 429,
           'terminal': 'http_error', 'complete': false, 'usage_semantics': 'unknown',
         };
-        if (recovery == 'queued receipt') {
+        if (recovery == 'queued receipt' || recovery == 'busy journal on first open') {
           final writer = sqlite3.open('${directory.path}/memory.sqlite');
           database.execute('PRAGMA busy_timeout=0');
           writer.execute('BEGIN IMMEDIATE');
@@ -7556,6 +7556,16 @@ void main() {
         if (recovery == 'finish') {
           store.finishAgentMaintenance(turnId: turnId, complete: false);
         } else {
+          if (recovery == 'busy journal on first open') {
+            final journal = sqlite3.open('${directory.path}/memory.sqlite.screen-usage.sqlite');
+            journal.execute('BEGIN EXCLUSIVE');
+            try {
+              reopen();
+              expect(store.requests().singleWhere((row) => row['id'] == request)['raw_usage'], isNull);
+            } finally {
+              journal.close();
+            }
+          }
           reopen();
         }
         final receipt = store.requests().singleWhere((row) => row['id'] == request);
