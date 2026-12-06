@@ -1823,9 +1823,9 @@ void main() {
     });
   }
 
-  for (final kind in ['extract', 'organize']) {
+  for (final (kind, erase) in [('extract', false), ('organize', false), ('extract', true), ('organize', true)]) {
     for (final locked in [false, true]) {
-      test('a retired $kind keeps its late usage across archive close (locked: $locked)', () async {
+      test('a retired $kind keeps its late usage across archive close (locked: $locked, deleted: $erase)', () async {
         final directory = Directory.systemTemp.createTempSync('companion-late-usage-');
         addTearDown(() => directory.deleteSync(recursive: true));
         final path = '${directory.path}/memory.sqlite';
@@ -1850,7 +1850,11 @@ void main() {
         await started.future.timeout(const Duration(seconds: 5));
         final original = phone.store.requests().single;
         expect(original['sent_at_ms'], isNotNull);
-        phone.store.editMessage(id: 'ticket', expectedSourceRev: 1, text: '车票在绿色信封里。');
+        if (erase) {
+          phone.store.deleteMessage(id: 'ticket', expectedSourceRev: 1);
+        } else {
+          phone.store.editMessage(id: 'ticket', expectedSourceRev: 1, text: '车票在绿色信封里。');
+        }
         final writer = sqlite3.open(path);
         CompanionMemoryWork? work;
         try {
@@ -1878,8 +1882,14 @@ void main() {
           expect(work, CompanionMemoryWork.stale);
           expect(posts, 1);
           expect(cold.cards(), isEmpty);
-          expect(cold.messages().single, allOf(containsPair('source_rev', 2), containsPair('text', '车票在绿色信封里。')));
-          expect(cold.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!.sources.single['source_rev'], 2);
+          final pending = cold.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
+          if (erase) {
+            expect(cold.messages(), isEmpty);
+            expect(pending, isNull);
+          } else {
+            expect(cold.messages().single, allOf(containsPair('source_rev', 2), containsPair('text', '车票在绿色信封里。')));
+            expect(pending!.sources.single['source_rev'], 2);
+          }
         } finally {
           cold.close();
         }
