@@ -214,11 +214,11 @@ extension CompanionAffinityStore on CompanionMemoryStore {
     if (kind == 'question' || kind == 'assistant') {
       if (assistantSourceId == null || opportunityId != null) throw ArgumentError('Invalid assistant presentation');
       final source = _db.select('SELECT * FROM memory_messages WHERE id=?', [assistantSourceId]);
+      // The source was saved before this frame, even if the wall clock moved back in between.
       if (source.isEmpty ||
           source.single['character_id'] != characterId ||
           source.single['role'] != 'assistant' ||
-          source.single['scope'] != 'real' ||
-          (source.single['said_at_utc'] as int) > presentedAtMs) {
+          source.single['scope'] != 'real') {
         throw _conflict;
       }
     } else if (kind == 'followup') {
