@@ -78,7 +78,11 @@ extension CompanionAffinityStore on CompanionMemoryStore {
       if (finalCheckpoint && (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)) {
         try {
           _withPresenceJournal(create: true, (journal) {
-            journal.execute('INSERT OR IGNORE INTO checkpoints VALUES(?,?,?,?,?,?)', [
+            journal.execute('''
+              INSERT INTO checkpoints VALUES(?,?,?,?,?,?)
+              ON CONFLICT(archive,character,segment) DO UPDATE SET elapsed=excluded.elapsed
+              WHERE start=excluded.start AND offset=excluded.offset AND elapsed<excluded.elapsed
+            ''', [
               _presenceArchiveId,
               characterId,
               segmentId,
