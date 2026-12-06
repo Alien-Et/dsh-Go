@@ -548,18 +548,43 @@ class CompanionMemoryStore {
   }
 
   void _recoverDeferredOriginals() {
-    // Replayed rows call submitMessage themselves. Publish the result after
-    // the pass so a replay cannot wait on its own incomplete transcript.
+    // A replay calls submitMessage itself. Publish an error only after its
+    // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
-    SqliteException? failure;
-    void onFailure(SqliteException error) => failure = error;
-    try {
-      _recoverShownScreenLines(onFailure);
-      if (failure == null) _retryCompletedChatReplies(onFailure);
-      if (failure == null) _recoverHostReplies(onFailure);
-    } finally {
-      _originalRecoveryFailure = failure;
-    }
+    _withScreenUsageJournal(create: false, onFailure: (error) => _originalRecoveryFailure = error, (journal) {
+      journal.execute('PRAGMA secure_delete=ON');
+      journal.execute('BEGIN');
+      final current = archive;
+      final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
+      final tracked = tables.contains('original_receipt_order');
+      final pending = <({int sequence, void Function() replay})>[];
+      for (final (table, apply) in [
+        ('shown_screen_lines', _replayShownScreenLine),
+        ('completed_chat_replies', _replayCompletedChatReply),
+        ('confirmed_host_replies', _replayHostReply),
+      ]) {
+        if (!tables.contains(table)) continue;
+        final order = tracked ? 'o.rowid' : 'NULL';
+        final join = tracked ? "LEFT JOIN original_receipt_order o ON o.receipt_table='$table' AND o.slot=r.rowid" : '';
+        for (final row in journal.select(
+          'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
+          [current['id']],
+        )) {
+          void replay() => apply(journal, current, row);
+          if (row['receipt_sequence'] case final int sequence) {
+            pending.add((sequence: sequence, replay: replay));
+          } else {
+            // Older files recorded order within each table only.
+            replay();
+          }
+        }
+      }
+      pending.sort((a, b) => a.sequence.compareTo(b.sequence));
+      for (final receipt in pending) {
+        receipt.replay();
+      }
+      journal.execute('COMMIT');
+    });
   }
 
   // NULL identifies requests with no dispatch observation. For every other

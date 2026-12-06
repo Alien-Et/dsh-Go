@@ -123,6 +123,21 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     }
   }
 
+  // SQLite serializes these trigger writes with the receipt. Duplicate
+  // INSERT OR IGNORE leaves its original position; older consumers deleting
+  // their familiar row also remove its position before its rowid can be reused.
+  void _trackOriginalOrder(Database journal, String table) {
+    journal.execute('''CREATE TABLE IF NOT EXISTS original_receipt_order (
+      receipt_table TEXT NOT NULL, slot INTEGER NOT NULL, UNIQUE(receipt_table,slot)
+    );
+    CREATE TRIGGER IF NOT EXISTS ${table}_record_order AFTER INSERT ON $table BEGIN
+      INSERT INTO original_receipt_order(receipt_table,slot) VALUES('$table',NEW.rowid);
+    END;
+    CREATE TRIGGER IF NOT EXISTS ${table}_discard_order AFTER DELETE ON $table BEGIN
+      DELETE FROM original_receipt_order WHERE receipt_table='$table' AND slot=OLD.rowid;
+    END''');
+  }
+
   bool _withScreenUsageJournal(void Function(Database) action, {
     required bool create, void Function(SqliteException)? onFailure,
   }) {

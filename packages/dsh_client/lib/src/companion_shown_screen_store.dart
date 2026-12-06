@@ -51,6 +51,7 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
   );
 
   bool deferShownScreenOriginal(CompanionShownScreenLine line, {int? displayGrant}) => _withScreenUsageJournal(create: true, (journal) {
+    journal.execute('BEGIN IMMEDIATE');
     journal.execute('''CREATE TABLE IF NOT EXISTS shown_screen_lines (
       archive_id TEXT NOT NULL, source_id TEXT NOT NULL, cutoff INTEGER NOT NULL,
       session_id TEXT NOT NULL, character_id TEXT, host_key TEXT, words TEXT NOT NULL,
@@ -62,8 +63,10 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
     final grant = displayGrant ?? shownScreenMemoryGrant;
     // Existing readers leave an unfamiliar digest for the next version.
     final checksum = 'v2:$grant:${_screenUsageChecksum([...fields, grant])}';
+    _trackOriginalOrder(journal, 'shown_screen_lines');
     journal.execute('INSERT OR IGNORE INTO shown_screen_lines VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
       [...fields, checksum]);
+    journal.execute('COMMIT');
   });
 
   void discardShownScreenReceipt(CompanionShownScreenLine line) {
@@ -73,44 +76,38 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
     });
   }
 
-  void _recoverShownScreenLines(void Function(SqliteException) onFailure) {
-    _withScreenUsageJournal(create: false, onFailure: onFailure, (journal) {
-      if (journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shown_screen_lines'").isEmpty) return;
-      journal.execute('PRAGMA secure_delete=ON');
-      final archiveId = archive['id']! as String;
-      for (final row in journal.select('SELECT * FROM shown_screen_lines WHERE archive_id=? ORDER BY rowid', [archiveId])) {
-        final fields = [row['archive_id'], row['source_id'], row['cutoff'], row['session_id'], row['character_id'],
-          row['host_key'], row['words'], row['said_at'], row['offset_minutes'], row['saw'], row['app_label']];
-        final checksum = row['checksum'];
-        if (fields case [String _, final String id, final int cutoff, final String session, final String? role,
-            final String? host, final String words, final int at, final int offset, final String? saw,
-            final String? label] when id.startsWith('screen:') && checksum is String) {
-          final parts = checksum.split(':');
-          final grant = parts.length == 3 && parts.first == 'v2' ? int.tryParse(parts[1]) : null;
-          if (grant == null) {
-            // A legacy receipt proves what was shown, not whether the person
-            // allowed long-term memory at display or kept that permission.
-            if (checksum != _screenUsageChecksum(fields)) {
-              continue;
-            }
-          } else if (checksum != 'v2:$grant:${_screenUsageChecksum([...fields, grant])}') {
-            continue;
-          }
-          try {
-            saveShownScreenOriginal((history: (id: archiveId, cutoff: cutoff), id: id, sessionId: session,
-              characterId: role, hostKey: host, words: words, saidAtUtc: at, offsetMinutes: offset, saw: saw, appLabel: label),
-                displayGrant: grant ?? -1);
-          } on DshRemoteException catch (error) {
-            // A control, correction, or tombstone committed since display wins.
-            if (error.code != 'companion/conflict' && error.code != 'companion/deleted-source' &&
-                error.code != 'companion/invalid-request') {
-              rethrow;
-            }
-          }
-          journal.execute('DELETE FROM shown_screen_lines WHERE archive_id=? AND source_id=? AND checksum=?',
-            [archiveId, id, row['checksum']]);
+  void _replayShownScreenLine(Database journal, MemoryRow current, Row row) {
+    final archiveId = current['id']! as String;
+    final fields = [row['archive_id'], row['source_id'], row['cutoff'], row['session_id'], row['character_id'],
+      row['host_key'], row['words'], row['said_at'], row['offset_minutes'], row['saw'], row['app_label']];
+    final checksum = row['checksum'];
+    if (fields case [String _, final String id, final int cutoff, final String session, final String? role,
+        final String? host, final String words, final int at, final int offset, final String? saw,
+        final String? label] when id.startsWith('screen:') && checksum is String) {
+      final parts = checksum.split(':');
+      final grant = parts.length == 3 && parts.first == 'v2' ? int.tryParse(parts[1]) : null;
+      if (grant == null) {
+        // A legacy receipt proves what was shown, not whether the person
+        // allowed long-term memory at display or kept that permission.
+        if (checksum != _screenUsageChecksum(fields)) {
+          return;
+        }
+      } else if (checksum != 'v2:$grant:${_screenUsageChecksum([...fields, grant])}') {
+        return;
+      }
+      try {
+        saveShownScreenOriginal((history: (id: archiveId, cutoff: cutoff), id: id, sessionId: session,
+          characterId: role, hostKey: host, words: words, saidAtUtc: at, offsetMinutes: offset, saw: saw, appLabel: label),
+            displayGrant: grant ?? -1);
+      } on DshRemoteException catch (error) {
+        // A control, correction, or tombstone committed since display wins.
+        if (error.code != 'companion/conflict' && error.code != 'companion/deleted-source' &&
+            error.code != 'companion/invalid-request') {
+          rethrow;
         }
       }
-    });
+      journal.execute('DELETE FROM shown_screen_lines WHERE archive_id=? AND source_id=? AND checksum=?',
+        [archiveId, id, row['checksum']]);
+    }
   }
 }
