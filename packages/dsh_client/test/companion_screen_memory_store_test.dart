@@ -671,6 +671,62 @@ void main() {
     expect(store.messages().map((row) => row['id']), [question['id'], 'reply:user::original:$request', 'user::later']);
   });
 
+  test('an older Host usage table cannot isolate a healthy pending Light reply', () {
+    final q = say('user::estuary', '海湾里有什么？', role: 'user', offset: 0);
+    final revision = store.archive['control_revision']! as int;
+    final history = store.archive['history_after_seq']! as int;
+    final delivery = store.rememberHostChatDelivery(hostKey: 'host', instanceId: 'instance', sessionId: 'bay',
+        requestId: 'rpc', archiveId: store.archiveId, controlRevision: revision,
+        historyAfterSeq: history, observedAt: now);
+    expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: delivery['id']! as String,
+        delivery: delivery, snapshot: {
+          'v': 1, 'instanceId': 'instance', 'sessionId': 'bay', 'requestId': 'rpc',
+          'binding': {'archiveId': store.archiveId, 'controlRevision': revision, 'historyAfterSeq': history},
+          'state': 'settled', 'complete': false, 'revision': 5, 'gaps': ['no-call-observed'],
+          'observedAdapterCalls': 0, 'activeCalls': 0, 'physicalRequests': null, 'receipts': <MemoryRow>[],
+        }), isTrue);
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    File('${store.databasePath}.host-usage.sqlite').renameSync(path);
+    final light = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 10, outputTokens: 10)!;
+    store.markRequestUncertain(light);
+    expect(store.deferCompletedChatReply(source: q, requestId: light, controlRevision: revision,
+        text: '有两只白鹭。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+        provider: 'local', model: 'model', usage: {'terminal': 'complete'}), isTrue);
+    deferScreen('screen::estuary');
+    store.close();
+    damageOriginalTable(path, 'observed_host_usage');
+    final reader = sqlite3.open(path);
+    try {
+      expect(() => reader.select('SELECT * FROM observed_host_usage'),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'legacy usage page', SqlError.SQLITE_CORRUPT)));
+      expect(reader.select('SELECT request_id FROM completed_chat_replies').single['request_id'], light);
+    } finally {
+      reader.close();
+    }
+    open();
+    say('user::next', '看见蓝灯了。', role: 'user', offset: 0);
+    expect(store.messages().map((r) => r['text']), ['海湾里有什么？', '灯是蓝色的。', '看见蓝灯了。']);
+    expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), isEmpty);
+    store.close();
+    open();
+    expect(File(path).existsSync(), isTrue);
+    final retained = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      expect(retained.select('''SELECT request_id FROM completed_chat_replies r JOIN original_receipt_order o
+        ON o.receipt_table='completed_chat_replies' AND o.slot=r.rowid''').single['request_id'], light);
+    } finally {
+      retained.close();
+    }
+    store.markRequestSent(light, observedAtMs: now);
+    say('user::after', '它们飞起来了。', role: 'user', offset: 0);
+    store.close();
+    open();
+    expect(store.messages().map((r) => r['text']), ['海湾里有什么？', '灯是蓝色的。', '看见蓝灯了。', '有两只白鹭。', '它们飞起来了。']);
+    expect(directory.listSync().whereType<File>().where((f) => f.path.contains('.unreadable-') &&
+        !f.path.endsWith('-wal') && !f.path.endsWith('-shm') && !f.path.endsWith('-journal')), hasLength(1));
+  });
+
   for (final broken in ['shown_screen_lines', 'confirmed_host_replies']) {
     test('a damaged $broken and usage page leave an unconfirmed Light reply in the active journal', () {
       final question = say('user::origin', '河口有什么？', role: 'user', offset: 0);
