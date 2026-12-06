@@ -184,7 +184,39 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     }
   }
 
-  bool _isolateUnreadableUsageJournal(String path, int code) {
+  bool _isolateUnreadableUsageJournal(String path, int code, {bool originals = false}) {
+    // An original replay also writes to the main archive. Verify the side
+    // independently, and leave it with a peer that still has a write transaction.
+    Database? probe;
+    var locked = false;
+    try {
+      try {
+        probe = sqlite3.open(path, mode: OpenMode.readWrite);
+        probe.execute('PRAGMA locking_mode=EXCLUSIVE');
+        probe.execute('BEGIN EXCLUSIVE');
+        locked = true;
+        if (originals) {
+          final tables = probe.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
+            ('shown_screen_lines','completed_chat_replies','confirmed_host_replies','original_receipt_order')""");
+          if (tables.every((row) => probe!.select("PRAGMA quick_check('${row['name']}')").first.values.single == 'ok')) {
+            return false;
+          }
+        } else if (probe.select('PRAGMA quick_check(1)').first.values.single == 'ok') {
+          return false;
+        }
+      } on SqliteException catch (error) {
+        if (error.resultCode != SqlError.SQLITE_CORRUPT && error.resultCode != SqlError.SQLITE_NOTADB) return false;
+        // With a damaged header SQLite can reject BEGIN before testing the
+        // writer lock. A peer may still be using the rollback journal or WAL.
+        if (!locked && ['-journal', '-wal', '-shm'].any((suffix) => File('$path$suffix').existsSync())) return false;
+      }
+      return _moveUnreadableUsageJournal(path, code);
+    } finally {
+      probe?.close();
+    }
+  }
+
+  bool _moveUnreadableUsageJournal(String path, int code) {
     final aside = '$path.unreadable-${uuidV4()}';
     log('Isolating unreadable usage journal (SQLite $code)', name: 'companion.usage');
     final moved = <String>[];
