@@ -612,15 +612,20 @@ class CompanionMemoryWorker {
         return CompanionMemoryWork.waiting;
       }
       return complete ? CompanionMemoryWork.committed : CompanionMemoryWork.invalid;
-    } on SqliteException catch (error) {
-      if (_retryDrainedReceipt == null ||
-          (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED))
-        rethrow;
-      return current() ? CompanionMemoryWork.waiting : CompanionMemoryWork.stale;
     } on _MemoryRequestBudget {
       return CompanionMemoryWork.waiting;
     } on DshClosedException {
       return CompanionMemoryWork.stale;
+    } on SqliteException catch (error) {
+      if (_retryDrainedReceipt == null ||
+          (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
+        rethrow;
+      }
+      final outcome = current() ? CompanionMemoryWork.waiting : CompanionMemoryWork.stale;
+      // The drained receipt now owns this turn's eventual close.
+      ownedTurnId = null;
+      tools = null;
+      return outcome;
     } on CompanionAuxiliaryError catch (error) {
       if (cancelled.isCompleted) return CompanionMemoryWork.stale;
       return error.configuration ? CompanionMemoryWork.configuration : CompanionMemoryWork.waiting;
@@ -636,14 +641,14 @@ class CompanionMemoryWorker {
       try {
         // Each physical request has drained and settled before the claim can
         // close. The adapter's later close(false) cannot reopen or undo it.
-        if (ownedTurnId != null && _retryDrainedReceipt == null) {
+        if (ownedTurnId != null) {
           store.finishAgentMaintenance(
             turnId: ownedTurnId, complete: complete, storageFullWrites: tools?.storageFullWrites ?? const [],
           );
         }
       } finally {
         try {
-          if (_retryDrainedReceipt == null) tools?.close();
+          tools?.close();
         } finally {
           if (!cancelled.isCompleted) cancelled.complete();
           _maintenanceTurn = null;

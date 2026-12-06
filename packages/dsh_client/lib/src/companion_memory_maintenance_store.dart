@@ -740,15 +740,12 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           if (row['state'] == 'released' || (row['sent_at_ms'] == null && row['uncertain_at_ms'] == null)) return;
           if (row['raw_usage'] != null && row['raw_usage'] != saved['raw_usage']) return;
           final oldTerminal = row['terminal'];
-          if (oldTerminal != null &&
-              oldTerminal != terminal &&
-              oldTerminal != 'interrupted' &&
-              oldTerminal != 'dispatch_unknown')
-            return;
+          final interrupted = row['state'] == 'interrupted' &&
+              (oldTerminal == 'interrupted' || oldTerminal == 'dispatch_unknown');
+          if (oldTerminal != null && oldTerminal != terminal && !interrupted) return;
           _recordUsage(row, usage);
           final sentAt = row['sent_at_ms'] ?? saved['observed_sent_at_ms'];
-          if (sentAt != null &&
-              (row['terminal'] == null || row['terminal'] == 'interrupted' || row['terminal'] == 'dispatch_unknown')) {
+          if (sentAt != null && (oldTerminal == null || interrupted)) {
             _db.execute("UPDATE memory_requests SET sent_at_ms=?,state='finished',terminal=? WHERE id=?", [
               sentAt,
               terminal,
