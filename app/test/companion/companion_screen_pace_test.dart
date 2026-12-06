@@ -350,6 +350,12 @@ void main() {
     ('十一比九', '11:9', true),
     ('十一比二十分', '11:20分', true),
     ('十一比二十分出胜负', '11:20分出胜负', true),
+    ('三十比二十分以上', '30:20分以上', true),
+    ('三十比二十分左右', '30:20分左右', true),
+    ('十一比二十分差九分', '11:20分差九分', true),
+    ('十一比二十分差九分', '11:2分差九分', false),
+    ('三十一比二十分获胜', '31:20分获胜', true),
+    ('三十一比二十分获胜', '31:2分获胜', false),
   ]) {
     test('a score before the next Chinese word keeps the digits in $left and $right', () {
       final first = '比赛还没结束，现场的比分$left。';
