@@ -245,7 +245,7 @@ void main() {
         if (partial.isNotEmpty) lines.read(partial, steps: 1, running: true);
         const finalWords = '请启动，等它加载。接着操作。';
         lines.read(finalWords, steps: 1, running: true);
-        expect(lines.read('${finalWords}再', steps: 1, running: true).line, '等它加载。接着操作。再');
+        expect(lines.read('$finalWords再', steps: 1, running: true).line, '等它加载。接着操作。再');
       });
     }
 
@@ -256,7 +256,7 @@ void main() {
         if (partial.isNotEmpty) lines.read(partial, steps: 1, running: true);
         const finalWords = '西海边！先吃饭。';
         lines.read(finalWords, steps: 1, running: true);
-        expect(lines.read('${finalWords}再', steps: 1, running: true).line, '先吃饭。再');
+        expect(lines.read('$finalWords再', steps: 1, running: true).line, '先吃饭。再');
       });
     }
 
