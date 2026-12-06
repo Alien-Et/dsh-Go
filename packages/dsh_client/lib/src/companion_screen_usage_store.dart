@@ -99,14 +99,14 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     }
   }
 
-  bool _withScreenUsageJournal(void Function(Database) action, {required bool create}) {
+  bool _withScreenUsageJournal(void Function(Database) action, {required bool create, bool waitForLock = true}) {
     if (_mainFile.isEmpty) return false;
     final path = '$_mainFile.screen-usage.sqlite';
     if (!create && !File(path).existsSync()) return false;
     Database? journal;
     try {
       journal = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
-      journal.execute('PRAGMA busy_timeout=1000');
+      journal.execute(waitForLock ? 'PRAGMA busy_timeout=1000' : 'PRAGMA busy_timeout=0');
       action(journal);
       return true;
     } on SqliteException {

@@ -17,7 +17,7 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
     }
     final saved = [archive['id'], source['id'], requestId, source['source_rev'], controlRevision,
       text, saidAt.millisecondsSinceEpoch, saidAt.timeZoneOffset.inMinutes];
-    return _withScreenUsageJournal(create: true, (journal) {
+    return _withScreenUsageJournal(create: true, waitForLock: false, (journal) {
       journal.execute('''CREATE TABLE IF NOT EXISTS confirmed_host_replies (
         archive_id TEXT NOT NULL, source_id TEXT NOT NULL, request_id TEXT NOT NULL, source_rev INTEGER NOT NULL,
         control_revision INTEGER NOT NULL, words TEXT NOT NULL, said_at INTEGER NOT NULL, offset_minutes INTEGER NOT NULL,

@@ -798,9 +798,10 @@ class CompanionAgent extends ChangeNotifier {
     }
   }
 
-  void _journalCompletedReply(_CompanionAgentRun run, _CompanionAgentRequest request) {
+  bool _journalCompletedReply(_CompanionAgentRun run, _CompanionAgentRequest request) {
+    if (request.replyJournaled) return true;
     final reply = request.completedReply!;
-    run.memory.store.deferCompletedChatReply(
+    return request.replyJournaled = run.memory.store.deferCompletedChatReply(
       source: run.source, requestId: request.id, controlRevision: run.controlRevision, text: request.text,
       saidAt: reply.saidAt, provider: reply.provider, model: reply.model, usage: reply.usage,
     );
@@ -827,7 +828,7 @@ class CompanionAgent extends ChangeNotifier {
         rethrow;
       }
       run.unpresentedReplies[id] = range;
-    }, onQueued: request.completedReply == null ? null : () => _journalCompletedReply(run, request));
+    }, journalReply: request.completedReply == null ? null : () => _journalCompletedReply(run, request));
     request.saved = true;
   }
 
@@ -998,5 +999,6 @@ class _CompanionAgentRequest extends CompanionAgentModelRequest {
   _CompanionAgentRequest(super.id);
 
   ({String provider, String model, Map<String, Object?> usage, DateTime saidAt})? completedReply;
+  bool replyJournaled = false;
   bool saved = false;
 }

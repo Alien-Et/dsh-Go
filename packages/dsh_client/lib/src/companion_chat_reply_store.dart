@@ -19,7 +19,7 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
       return deferScreenUsage(archiveId: archive['id']! as String, requestId: requestId,
         provider: provider, model: model, usage: usage);
     }
-    return _withScreenUsageJournal(create: true, (journal) {
+    return _withScreenUsageJournal(create: true, waitForLock: false, (journal) {
       journal.execute('BEGIN IMMEDIATE');
       journal.execute('''CREATE TABLE IF NOT EXISTS completed_chat_replies (
         archive_id TEXT NOT NULL, request_id TEXT NOT NULL, source_id TEXT NOT NULL, source_rev INTEGER NOT NULL,
