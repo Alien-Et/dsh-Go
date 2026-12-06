@@ -24,7 +24,7 @@
     },
     {
       "path": "app/test/companion/companion_light_test.dart",
-      "sha256": "271c7aced1bbcdcb0eafc9f17d81057fa3e57bfd65cdf92be8e900d49fe806a5"
+      "sha256": "9535c862cd001ed65afb277195ca4d768cc352d2f4007a991552f7c2e16adfa1"
     },
     {
       "path": "app/test/companion/companion_memory_control_replay_test.dart",
