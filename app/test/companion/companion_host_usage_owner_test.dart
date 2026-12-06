@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:developer' show NativeRuntime, reachabilityBarrier;
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:dsh_app/companion/companion_local.dart';
 import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -166,6 +167,45 @@ Map<String, Object?> _unknown(MemoryRow delivery, {String instance = 'new-instan
 };
 
 void main() {
+  for (final field in ['snapshot', 'checksum', 'observed_at_ms', 'delivery_id', 'invalid JSON', 'invalid shape']) {
+    test('a malformed usage row leaves the next receipt available on cold open: $field', () {
+      final dir = Directory.systemTemp.createTempSync('bad-host-usage-row-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final bad = f.delivery('bad'), good = f.delivery('good');
+      for (final row in [bad, good]) {
+        expect(f.store.deferHostChatUsage(
+          archiveId: row['archive_id'] as String,
+          deliveryId: row['id'] as String,
+          snapshot: _snapshot(row),
+          observedAtMs: _at,
+        ), isTrue);
+      }
+      f.store.close();
+      final file = '$path.host-usage.sqlite';
+      final side = sqlite3.open(file);
+      try {
+        if (field == 'invalid JSON' || field == 'invalid shape') {
+          final raw = field == 'invalid JSON' ? '{' : '[]';
+          final sum = sha256.convert(utf8.encode(jsonEncode([bad['archive_id'], bad['id'], raw, _at]))).toString();
+          side.execute('UPDATE observed_host_usage SET snapshot=?,checksum=? WHERE delivery_id=?', [raw, sum, bad['id']]);
+        } else {
+          side.execute("UPDATE observed_host_usage SET $field=x'01' WHERE delivery_id=?", [bad['id']]);
+        }
+      } finally {
+        side.close();
+      }
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at + 1);
+      addTearDown(cold.close);
+      expect(cold.requests().single['delivery_ids'], [good['id']]);
+      expect(cold.pendingHostChatDeliveries(_host).single['id'], bad['id']);
+      expect(cold.retryDeferredHostChatUsage(), isFalse);
+      expect(File(file).existsSync(), isTrue);
+      expect(dir.listSync().where((f) => f.path.contains('.unreadable-')), isEmpty);
+    });
+  }
+
   test('a permanently unavailable usage write releases the failed delivery and polls the next', () async {
     final dir = Directory.systemTemp.createTempSync('failed-usage-write-');
     addTearDown(() => dir.deleteSync(recursive: true));
