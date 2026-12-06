@@ -7519,6 +7519,43 @@ void main() {
       });
     }
 
+    for (final cold in [false, true]) {
+      test('a rate-limited private screen scope remains available on a later day (cold: $cold)', () {
+        now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+        final role = character('local:limited');
+        store.setScreenMemoryEnabled(true);
+        final source = sayAs('screen:host:limited', '阅读页上有一本纸质书。', role, role: 'assistant');
+        now += Duration.millisecondsPerDay;
+        final claimId = next()!['id']! as String;
+        final sharedId = store.beginAgentMaintenance(kind: 'organize', claimId: claimId)['id']! as String;
+        observed(reserve(sharedId));
+        store.finishAgentMaintenance(turnId: sharedId, complete: true);
+        final turnId = store.beginAgentMaintenance(kind: 'organize', claimId: claimId, characterId: role)['id']! as String;
+        final request = reserve(turnId);
+        store.markRequestSent(request);
+        store.recordUsage(request, {
+          'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': 429,
+          'terminal': 'http_error', 'complete': false, 'usage_semantics': 'unknown',
+        });
+        store.finishRequest(request, terminal: 'http_error');
+        final receipt = store.requests().singleWhere((row) => row['id'] == request);
+        if (cold) {
+          reopen();
+        } else {
+          store.finishAgentMaintenance(turnId: turnId, complete: false);
+        }
+        expect(next(), isNull, reason: 'a rate-limited physical request still consumes its daily opportunity');
+        now += Duration.millisecondsPerDay;
+        reopen();
+        expect(store.requests().singleWhere((row) => row['id'] == request), receipt);
+        final resumed = next();
+        expect(resumed, isNotNull, reason: 'the provider rejected this role before examining its screen line');
+        expect(resumed!['scope_characters'], [role]);
+        final fresh = store.beginAgentMaintenance(kind: 'organize', claimId: resumed['id']! as String, characterId: role);
+        expect((fresh['sources'] as List<MemoryRow>).map((row) => row['id']), [source['id']]);
+      });
+    }
+
     test('a released role receipt keeps only the served shared scope examined', () {
       now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
       final role = character('local:screen-organize');
