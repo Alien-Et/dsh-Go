@@ -143,6 +143,29 @@ void main() {
     expect(store.requests().single['sent_at_ms'], now);
   });
 
+  test('an already open reader retries newly discovered originals after SQLITE_FULL', () {
+    final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
+    for (final id in ['first', 'second']) {
+      expect(peer.deferShownScreenOriginal((
+        history: (id: peer.archiveId, cutoff: peer.archive['history_after_seq']! as int),
+        id: 'screen::$id', sessionId: 'light:screen', characterId: character, hostKey: null,
+        words: '蓝灯。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+      )), isTrue);
+    }
+    peer.close();
+    database.execute('CREATE TABLE extra_space(data BLOB)');
+    database.execute("CREATE TEMP TRIGGER full_second BEFORE INSERT ON memory_messages WHEN NEW.id='screen::second' "
+        'BEGIN INSERT INTO extra_space VALUES(zeroblob(1048576)); END');
+    final pages = database.select('PRAGMA page_count').single.values.single as int;
+    database.execute('PRAGMA max_page_count=${pages + 8}');
+    expect(() => say('user::new', '我也看到了。', role: 'user'),
+        throwsA(isA<SqliteException>().having((e) => e.resultCode, 'full', SqlError.SQLITE_FULL)));
+    expect(store.messages().map((r) => r['id']), ['screen::first']);
+    database.execute('DROP TRIGGER full_second');
+    say('user::new', '我也看到了。', role: 'user');
+    expect(store.messages().map((r) => r['id']), ['screen::first', 'screen::second', 'user::new']);
+  });
+
   for (final lock in ['IMMEDIATE', 'EXCLUSIVE']) {
     test('an already open reader can accept input while only settled screen cleanup is locked ($lock)', () {
       const id = 'screen::settled';
