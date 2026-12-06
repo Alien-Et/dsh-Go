@@ -8026,6 +8026,43 @@ void main() {
       });
     }
 
+    for (final reserveThenRelease in [true, false]) {
+      test('a later request for an older diary cannot have blocked an earlier capture (reserved: $reserveThenRelease)', () {
+        const day = Duration.millisecondsPerDay, minute = Duration.millisecondsPerMinute;
+        now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+        void show(String id) => store.submitMessage(id: id, sessionId: 'light:screen', role: 'assistant',
+            text: '看到了。', saidAtUtc: now, offsetMinutes: 0);
+        MemoryRow begin(MemoryRow claim) => store.beginAgentMaintenance(kind: 'organize', claimId: claim['id']! as String);
+        show('screen::first');
+        now += day;
+        final first = begin(next()!)['id']! as String;
+        final refused = reserve(first);
+        store.markRequestSent(refused);
+        store.recordUsage(refused, {'terminal': 'http_error', 'http_status': 429});
+        store.finishRequest(refused, terminal: 'http_error');
+        store.finishAgentMaintenance(turnId: first, complete: false);
+        now++;
+        show('screen::second');
+        now += day + 2 * minute;
+        final waiting = begin(store.nextAgentMaintenance(kind: 'organize', offsetMinutes: 0,
+            estimateTokens: (text) => text.length,
+            estimateContextTokens: (c) => c['local_day'] == '2026-10-01' ? memoryBatchInputTokens + 1 : 100)!);
+        expect(waiting['local_day'], '2026-10-02');
+        final turnId = waiting['id']! as String;
+        if (reserveThenRelease) preflight(reserve(turnId));
+        store.finishAgentMaintenance(turnId: turnId, complete: false);
+        now -= minute;
+        final older = begin(next()!);
+        expect(older['local_day'], '2026-10-01');
+        final olderId = older['id']! as String;
+        observed(reserve(olderId));
+        store.finishAgentMaintenance(turnId: olderId, complete: true);
+        now += day + 2 * minute;
+        reopen();
+        expect(next(), isNull, reason: 'the older day had not used the allowance when the second day was captured');
+      });
+    }
+
     for (final prior in ['sent', 'unknown', 'write']) {
       test('a released receipt does not erase a prior $prior in its scope', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
