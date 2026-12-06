@@ -689,7 +689,7 @@ void main() {
         if (lock.autocommit == false) lock.execute('ROLLBACK');
       }
       owner.flushChatWrites();
-      final reopened = CompanionMemoryStore(sqlite3.open('${cold.path}/memory.sqlite'));
+      final reopened = CompanionMemoryStore(sqlite3.open('${cold.path}/memory.sqlite'), nowMilliseconds: () => _time);
       addTearDown(reopened.close);
       for (final saved in [store.requests().single, reopened.requests().single]) {
         expect(saved['id'], host.posts.single['requestId']);
