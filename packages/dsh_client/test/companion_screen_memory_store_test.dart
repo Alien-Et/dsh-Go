@@ -183,6 +183,33 @@ void main() {
     expect(store.messages().map((r) => r['id']), ['screen::first', 'screen::second', 'user::new']);
   });
 
+  for (final withUsage in [false, true]) {
+    test('an already open owner can store its journaled original with cleanup locked (usage=$withUsage)', () {
+      const id = 'screen::first';
+      final line = (history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+        id: id, sessionId: 'light:screen', characterId: character as String?, hostKey: null as String?,
+        words: '蓝灯。', saidAtUtc: now, offsetMinutes: 0, saw: null as String?, appLabel: null as String?);
+      if (withUsage) {
+        final req = store.reserveRequest(category: 'chat', provider: 'local', model: 'm',
+            inputTokens: 3, outputTokens: 3)!;
+        store.markRequestSent(req);
+        expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: req, provider: 'local',
+            model: 'm', usage: {'terminal':'complete', 'input_tokens':2}), isTrue);
+      }
+      expect(store.deferShownScreenOriginal(line), isTrue);
+      final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite')..execute('BEGIN IMMEDIATE');
+      try {
+        store.saveShownScreenOriginal(line);
+        say('user::reply', '看到了。', role: 'user');
+        expect(store.messages().map((row) => row['id']), [id, 'user::reply']);
+        expect(side.select('SELECT source_id FROM shown_screen_lines').single['source_id'], id);
+      } finally {
+        side.close();
+      }
+      expect(store.discardShownScreenReceipt(archiveId: store.archiveId, sourceId: id), isTrue);
+    });
+  }
+
   for (final lock in ['IMMEDIATE', 'EXCLUSIVE']) {
     test('an already open reader can accept input while only settled screen cleanup is locked ($lock)', () {
       const id = 'screen::settled';
