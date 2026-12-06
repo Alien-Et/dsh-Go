@@ -3956,12 +3956,12 @@ void main() {
     });
   }
 
-  for (final (asAside, count, saveFails) in [
-    for (final asAside in [false, true]) for (final count in [18, 1]) (asAside, count, false),
-    (false, 1, true),
+  for (final (asAside, count, modeChanges) in [
+    for (final asAside in [false, true]) for (final count in [18, 1]) (asAside, count, true),
+    (false, 1, false),
   ]) {
     test('a shown unsaved quip decides the next ${asAside ? 'aside' : 'quip'} with $count remaining '
-        'after ${saveFails ? 'storage failure' : 'mode changes'}', () async {
+        'after ${modeChanges ? 'mode changes and storage failure' : 'storage failure'}', () async {
       const first = '这一轮测试还剩18个失败。';
       const unsaved = '这一轮测试还剩1个失败。';
       final next = '这一轮测试还剩$count个失败。';
@@ -4015,19 +4015,17 @@ void main() {
         expect(role, isNotNull);
         final session = store.lightSessionId;
         final revision = store.archive['control_revision']! as int;
-        if (saveFails) {
-          visit.database.execute(
-            "CREATE TRIGGER reject_screen_line BEFORE INSERT ON memory_messages "
-            "WHEN NEW.id LIKE 'screen:%' BEGIN SELECT RAISE(ABORT,'fixture screen save'); END",
-          );
-          expect(current(), isTrue, reason: 'the live presentation must reach the actual failing screen INSERT');
-        } else {
+        if (modeChanges) {
           for (final mode in [CompanionMode.full, CompanionMode.light]) {
             await visit.container.read(companionModeProvider.notifier).choose(mode);
             visit.agent.modelRouteChanged();
           }
-          expect(current(), isFalse, reason: 'the actual mode changes retired the presentation epoch');
         }
+        expect(current(), !modeChanges);
+        visit.database.execute(
+          "CREATE TRIGGER reject_screen_line BEFORE INSERT ON memory_messages "
+          "WHEN NEW.id LIKE 'screen:%' BEGIN SELECT RAISE(ABORT,'fixture screen save'); END",
+        );
         expect(visit.attachment.memory, same(owner));
         expect(visit.attachment.characterId, role);
         expect(store.lightSessionId, session);
@@ -4041,7 +4039,7 @@ void main() {
         await pumpEventQueue(times: 100);
         expect(ambient.presented.map((line) => line.text), [first, unsaved]);
         expect(savedLines(), [first], reason: 'the actual second presentation has not reached SQLite');
-        if (saveFails) visit.database.execute('DROP TRIGGER reject_screen_line');
+        visit.database.execute('DROP TRIGGER reject_screen_line');
         expect(visit.agent.screenLineRepeats(first), isTrue);
         expect(visit.agent.screenLineRepeats(unsaved), isFalse);
 
