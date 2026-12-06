@@ -353,6 +353,7 @@ void main() {
       if (retry != 'crash') {
         db.execute('DROP TRIGGER full_receipt');
         db.execute('DROP TRIGGER full_repair_memory_organize_write_outcomes');
+        db.execute('DROP TRIGGER IF EXISTS full_repair_memory_organize_repair');
         db.execute('DROP TRIGGER fill_tool');
         expect(store.hasFullOrganizeWrite(turn), isTrue);
         if (retry != 'none') {
@@ -405,6 +406,39 @@ void main() {
       expect(store.cards().single['local_day'], claim['local_day']);
     });
   }
+
+  test('a confirmed full slot can be consumed by the previous v24 reader', () {
+    final db = sqlite3.openInMemory();
+    final now = DateTime.utc(2026, 11, 21, 1).millisecondsSinceEpoch;
+    final store = CompanionMemoryStore(db, nowMilliseconds: () => now);
+    addTearDown(store.close);
+    store.submitMessage(id: 's', sessionId: 'light', text: '今天看到了渡口。',
+        saidAtUtc: now - Duration.millisecondsPerDay, offsetMinutes: 0);
+    final claim = store.nextAgentMaintenance(kind: 'organize', offsetMinutes: 0, estimateTokens: (_) => 1)!;
+    final turn = store.beginAgentMaintenance(kind: 'organize', claimId: claim['id'] as String)['id'] as String;
+    _charge(store, turn);
+    // Reproduce the prior reader's schema, including when this file was
+    // first created with the new version.
+    db.execute("CREATE TABLE IF NOT EXISTS memory_organize_repair (turn_id TEXT PRIMARY KEY, phase TEXT NOT NULL)");
+    var entered = false;
+    db.createFunction(functionName: 'enter_tool', argumentCount: const AllowedArgumentCount(0), function: (_) {
+      entered = true;
+      return 1;
+    });
+    db.createFunction(functionName: 'tool_failed', argumentCount: const AllowedArgumentCount(0),
+        function: (_) => entered ? 1 : 0);
+    _fillTool(db, 'BEFORE INSERT ON memory_cards', before: 'SELECT enter_tool();');
+    db.execute('CREATE TEMP TRIGGER full_receipt BEFORE INSERT ON memory_agent_calls WHEN tool_failed()=1 '
+        'BEGIN INSERT INTO pressure VALUES(zeroblob(4194304)); END');
+    expect(() => store.applyAgentMemoryTool(turnId: turn, callId: 'daily', toolName: 'diary',
+        input: {'text': '今天记住了渡口。', 'sources': ['s']}), throwsA(_full));
+    expect(entered, isTrue);
+    expect(db.select("SELECT 1 FROM memory_agent_calls WHERE code='storage_full'"), isEmpty);
+    expect(db.select("SELECT 1 FROM memory_organize_repair WHERE turn_id=? AND phase='full'", [turn]), hasLength(1));
+    // A v24 reader deletes its slot after serving or discarding this turn.
+    db.execute('DELETE FROM memory_organize_repair WHERE turn_id=?', [turn]);
+    expect(db.select('SELECT 1 FROM memory_organize_write_outcomes WHERE turn_id=?', [turn]), isEmpty);
+  });
 
   test('a full receipt journal can settle the repaired diary before the worker closes', () {
     final db = sqlite3.openInMemory();
