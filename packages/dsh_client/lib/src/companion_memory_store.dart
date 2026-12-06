@@ -440,6 +440,7 @@ class CompanionMemoryStore {
           _db.execute('PRAGMA user_version = 24');
         });
       }
+      _recoveringOnOpen = true;
       // Read a durable provider verdict before retiring an interrupted scope.
       _retryMaintenanceUsage();
       _transaction(() {
@@ -561,6 +562,7 @@ class CompanionMemoryStore {
       retryDeferredScreenUsage();
       _recoverDeferredOriginals();
       retryDeferredHostChatUsage();
+      _recoveringOnOpen = false;
     } catch (_) {
       _db.close();
       rethrow;
@@ -630,7 +632,7 @@ class CompanionMemoryStore {
   final String Function() _createId;
   late final String _presenceArchiveId;
   bool _screenMemoryEnabled;
-  bool _checkFirstWriteVersion = true;
+  bool _recoveringOnOpen = false;
   late int _lastShownScreenGrant;
   SqliteException? _originalRecoveryFailure;
   bool _maintenanceRecoveryLocked = false;
@@ -4825,11 +4827,8 @@ class CompanionMemoryStore {
   T _transaction<T>(T Function() operation) {
     _db.execute('BEGIN IMMEDIATE');
     try {
-      // Current-schema archives can also change while their first write is waiting.
-      if (_checkFirstWriteVersion) {
-        _supportedSchemaVersion();
-        _checkFirstWriteVersion = false;
-      }
+      // A newer process can take the lock between migration and recovery writes.
+      if (_recoveringOnOpen) _supportedSchemaVersion();
       final result = operation();
       _db.execute('COMMIT');
       return result;
