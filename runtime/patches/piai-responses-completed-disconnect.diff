@@ -4,7 +4,7 @@
      let snapshotOnly = model.api === "openai-responses";
      let snapshotId, lastSequence;
      let finalText;
-+    let plainTextStream = snapshotOnly, completedBeforeDisconnect = false, itemId, lastEventSequence;
++    let plainTextStream = snapshotOnly && options?.completedDisconnect === true, completedBeforeDisconnect = false, itemId, lastEventSequence;
      const outputSlots = new Map();
      // Tool calls whose output_item.done has not arrived yet.
      const unfinishedToolCalls = new Set();
@@ -91,3 +91,13 @@
      // event leaves the normal streaming result authoritative.
      if (snapshotOnly && finalText && output.content.length === 0) {
          const slot = createSlot(0, finalText);
+--- a/node_modules/@earendil-works/pi-ai/dist/api/openai-responses.js
++++ b/node_modules/@earendil-works/pi-ai/dist/api/openai-responses.js
+@@ -154,6 +154,7 @@
+             await options?.onResponse?.({ status: response.status, headers: headersToRecord(response.headers) }, model);
+             stream.push({ type: "start", partial: output });
+             await processResponsesStream(openaiStream, output, stream, model, {
++                completedDisconnect: response.status === 200 && response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() === "text/event-stream",
+                 onProviderStreamEvent: options?.onProviderStreamEvent,
+                 serviceTier: options?.serviceTier,
+                 grammarToolInputProperties,
