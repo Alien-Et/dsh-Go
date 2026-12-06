@@ -82,6 +82,26 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test('a damaged screen receipt does not block the next original on reopen', () {
+    final path = store.databasePath;
+    for (final id in ['damaged', 'sound']) {
+      expect(store.deferShownScreenOriginal((
+        history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+        id: 'screen::$id', sessionId: store.lightSessionId, characterId: character, hostKey: null,
+        words: id, saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+      )), isTrue);
+    }
+    final journal = sqlite3.open('$path.screen-usage.sqlite');
+    try {
+      journal.execute("UPDATE shown_screen_lines SET checksum=CAST(checksum AS BLOB) WHERE source_id='screen::damaged'");
+    } finally {
+      journal.close();
+    }
+    final reopened = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => now);
+    addTearDown(reopened.close);
+    expect(reopened.messages().map((row) => row['text']), ['sound']);
+  });
+
   for (final delayed in [false, true]) {
     for (final permission in ['keep', 'off at display', 'turn off', 'turn off and on', 'unrelated edit']) {
       test('shown original keeps display permission: delayed=$delayed, $permission', () {
