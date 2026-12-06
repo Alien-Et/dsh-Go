@@ -104,6 +104,10 @@ void main() {
       ('东。', '西海边！'),
       ('东方码头。', '西！'),
       ('风起。东。', '海边！西！'),
+      ('东。', '西，'),
+      ('东。', '西岸'),
+      ('东。风。', '西岸风！'),
+      ('东方来。', '西！来！'),
     ]) {
       test('a corrected step ends before the appended sentence ($before to $revised)', () {
         final lines = CompanionPhoneLines();
