@@ -206,6 +206,68 @@ void main() {
     });
   }
 
+  for (final zone in ['', ' America/Los_Angeles']) {
+    test('an amendment without the target date keeps the registered alarm ($zone)', () async {
+      final task = (await submit(await source('original', _raw))).task;
+      registered(task);
+      final id = task['task_id']! as String;
+      clock = {'utcMs': 1772877000000, 'zoneId': 'Asia/Singapore', 'offsetSeconds': 28800};
+      final amendment = await source('amend', '把带钥匙的提醒改到明天早上八点$zone。');
+      final wakes = calls.where((call) => call.method == 'wake').length;
+      await expectLater(
+        submit(amendment, previous: store.task(id)),
+        throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', 'task.reminder_date_missing')),
+      );
+      expect(store.task(id), containsPair('task_rev', 1));
+      expect(store.task(id), containsPair('state', 'done'));
+      expect(store.task(id), containsPair('epoch_ms', task['epoch_ms']));
+      expect(store.taskForCommand('amend', 0), isNull);
+      expect(store.taskReceipts(id).map((row) => row['event_kind']), ['claimed', 'returned']);
+      expect(calls.where((call) => call.method == 'wake').length, wakes);
+    });
+  }
+
+  testWidgets('editing a registered alarm asks for its target date before saving the amendment', (tester) async {
+    final task = (await submit(await source('original', _raw))).task;
+    registered(task);
+    final id = task['task_id']! as String;
+    clock = {'utcMs': 1772877000000, 'zoneId': 'Asia/Singapore', 'offsetSeconds': 28800};
+    owner = CompanionMemoryOwner(store, CompanionLocal.at(root));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null))],
+      child: MaterialApp(
+        theme: buildDarkTheme(),
+        localizationsDelegates: L10n.localizationsDelegates,
+        supportedLocales: L10n.supportedLocales,
+        locale: const Locale('zh'),
+        home: CompanionTasksPage(memory: owner, taskId: id),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final l10n = L10n.of(tester.element(find.byType(CompanionTasksPage)));
+    await tester.tap(find.text(l10n.companionReminderEdit));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).at(1), '明天早上八点');
+    await tester.enterText(find.byType(TextFormField).at(2), '');
+    await tester.tap(find.text(l10n.commonSave));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.companionReminderDateMissing), findsOneWidget);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(store.messages(), hasLength(1));
+    expect(store.task(id), containsPair('task_rev', 1));
+    expect(store.task(id), containsPair('epoch_ms', task['epoch_ms']));
+    const next = 1773133200000;
+    resolution = {'kind': 'unique', 'moments': [{'epochMs': next, 'offsetSeconds': -25200}]};
+    await tester.enterText(find.byType(TextFormField).at(1), '2026-03-10 10:00');
+    await tester.tap(find.text(l10n.commonSave));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(store.task(id), containsPair('task_rev', 2));
+    expect(store.task(id), containsPair('epoch_ms', next));
+    expect(store.messages(), hasLength(2));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('D native wake acknowledgement alone does not confirm a reminder', () async {
     final original = await source('one', _raw);
     final result = await submit(original);
