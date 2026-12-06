@@ -1815,6 +1815,9 @@ void main() {
           expect(current(), isEmpty);
           expect(attempts(), isEmpty);
           (first == 'journal' ? side : main).execute('ROLLBACK');
+          // The backoff itself must notice the newly writable journal, even
+          // with no further lifecycle event or user input.
+          if (first == 'journal') await _until(() => attempts().isNotEmpty);
           visit.memory.retryChatWrites();
           visit.memory.retryChatWrites();
           expect(attempts().map((row) => row['request_id']), first == 'journal' ? [request] : isEmpty);
@@ -1827,8 +1830,10 @@ void main() {
           }
           // A different process would have the two committed files, but no queue callbacks.
           final cold = Directory('${dir.path}/cold')..createSync();
-          for (final file in [File(path), File('$path.screen-usage.sqlite')]) {
-            file.copySync('${cold.path}/${file.uri.pathSegments.last}');
+          for (final db in [path, '$path.screen-usage.sqlite']) {
+            for (final file in [File(db), File('$db-wal')]) {
+              if (file.existsSync()) file.copySync('${cold.path}/${file.uri.pathSegments.last}');
+            }
           }
           final reopened = CompanionMemoryStore(sqlite3.open('${cold.path}/memory.sqlite'), nowMilliseconds: () => _now);
           try {
