@@ -8613,9 +8613,11 @@ void main() {
       if (directory != null) addTearDown(() => directory.deleteSync(recursive: true));
       final memoryPath = directory == null ? null : '${directory.path}/memory.sqlite';
       final elapsed = Stopwatch()..start();
+      var wall = _now;
       final visit = await _Visit.open(
         [_message(words: '第一句观察。'), _message(words: '第二句观察。')],
         memoryPath: memoryPath,
+        clock: () => CompanionInitiativeClock(wallMs: wall, monoMs: elapsed.elapsedMilliseconds, offsetMinutes: 480),
         screenElapsedMilliseconds: () => elapsed.elapsedMilliseconds,
         connection: HostConnection(client: client, isLocal: true),
         catalog: catalog,
@@ -8683,7 +8685,19 @@ void main() {
             locked = false;
           }
           visit.agent.onScreenCost = (id, atMs, estimatedCny) {
-            if (pictureId != null || store.localRequestCost(id)?['sent_at_ms'] == null) return;
+            if (pictureId != null) return;
+            if (store.localRequestCost(id)?['sent_at_ms'] == null) {
+              if (pictureUnlock == _PictureUnlock.afterClose) {
+                // The phone has already observed dispatch when its write transaction starts.
+                visit.database.trace = SqliteTraceCallback((event) {
+                  if (event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+                    wall = _now + const Duration(hours: 1).inMilliseconds;
+                  }
+                  return 0;
+                }, row: false, profile: false);
+              }
+              return;
+            }
             pictureId = id;
             writer.execute('BEGIN IMMEDIATE');
             locked = true;
@@ -8712,6 +8726,10 @@ void main() {
                 journal!.execute('ROLLBACK');
               }
               expect(original['raw_usage'], isNull);
+              if (pictureUnlock == _PictureUnlock.afterClose) {
+                expect(wall, greaterThan(_now));
+                expect(original['sent_at_ms'], _now, reason: 'use the time the phone received the image dispatch');
+              }
               visit.database.trace = null;
               resident.close();
               await visit.close();
