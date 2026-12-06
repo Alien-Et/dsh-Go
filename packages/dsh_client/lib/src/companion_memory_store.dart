@@ -3655,8 +3655,9 @@ class CompanionMemoryStore {
           // the older day can have an earlier wall-clock time after a rollback.
           for (final held in sameKind) {
             if (held['batch_id'] == null || held['terminal'] == null) continue;
-            // Older writers left no resume marker. A shared turn stops on an
-            // initial rejection, so a later physical call on that turn proves a retry.
+            // An old shared turn can leave two charged attempts and evidence of
+            // rejection or a repaired full write. In either case its later charge
+            // is the one that kept this captured diary from being sent.
             _db.execute('''INSERT OR REPLACE INTO memory_organize_quota_wait(claim_id,request_id)
               SELECT waiting.id,?1 FROM memory_agent_maintenance_claims waiting
               JOIN memory_agent_maintenance_claims older ON older.id=?2 AND older.archive_id=waiting.archive_id
@@ -3669,9 +3670,13 @@ class CompanionMemoryStore {
                       JOIN memory_requests r ON r.id=prior.request_id
                       WHERE paid.request_id=?1 AND paid.claim_id=older.id
                         AND r.rowid<(SELECT rowid FROM memory_requests WHERE id=?1)
-                        AND r.terminal IN ('http_error','provider_error','dispatch_unknown')
-                        AND CASE WHEN json_valid(r.raw_usage)
-                          THEN (${CompanionMemoryMaintenanceStore._initialOrganizeRejection}) END)))''',
+                        AND r.terminal IS NOT NULL AND r.state!='released'
+                        AND COALESCE(r.sent_at_ms,r.uncertain_at_ms) IS NOT NULL
+                        AND ((r.terminal IN ('http_error','provider_error','dispatch_unknown')
+                              AND CASE WHEN json_valid(r.raw_usage)
+                                THEN (${CompanionMemoryMaintenanceStore._initialOrganizeRejection}) END)
+                          OR EXISTS(SELECT 1 FROM memory_agent_calls c WHERE c.turn_id=t.id
+                            AND c.code IN ('storage_full_reviewed','storage_full_recovered'))))))''',
                 [held['id'], held['batch_id'], maintenanceClaimId]);
           }
         }
