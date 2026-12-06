@@ -40,13 +40,16 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
         final String words, final int at, final int offset] when _screenUsageChecksum(binding) == row['checksum']) {
       // A forget within this turn can move the history cutoff past its own input.
       final id = 'reply:$source:$request';
-      final input = _db.select('''SELECT m.session_id, m.character_id FROM memory_messages m
-        JOIN memory_requests r ON r.id=? AND r.category='chat' AND r.sent_at_ms IS NOT NULL
+      final input = _db.select('''SELECT m.session_id, m.character_id, r.sent_at_ms FROM memory_messages m
+        JOIN memory_requests r ON r.id=? AND r.category='chat'
+          AND (r.sent_at_ms IS NOT NULL OR r.state='reserved' OR r.terminal='dispatch_unknown')
         WHERE m.id=? AND m.role='user' AND m.source_rev=?
         AND NOT EXISTS(SELECT 1 FROM memory_messages WHERE id=?)
         AND NOT EXISTS(SELECT 1 FROM memory_deleted_messages WHERE id=?)''',
         [request, source, row['source_rev'], id, id]);
       if (input.isNotEmpty && current['control_revision'] == revision) {
+        // An unresolved request can still acquire dispatch evidence after the original stream completes.
+        if (input.single['sent_at_ms'] == null) return;
         try {
           submitMessage(id: id, sessionId: input.single['session_id']! as String, role: 'assistant', text: words,
             characterId: input.single['character_id'] as String?, saidAtUtc: at,

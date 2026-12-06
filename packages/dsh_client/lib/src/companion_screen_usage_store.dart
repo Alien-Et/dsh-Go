@@ -72,41 +72,51 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null);
   }
 
-  void _retryDeferredScreenUsage({required bool recoverOriginals, String? throughId}) {
+  void _retryDeferredScreenUsage({
+    required bool recoverOriginals, String? throughId, Set<String> pendingEarlierScreenIds = const {},
+  }) {
     final deferLockedCleanup = recoverOriginals && _pollingRecoveryJournal;
     SqliteException? usageFailure;
     _withScreenUsageJournal(create: false, onFailure: (error) => usageFailure = error, (journal) {
       final archiveId = archive['id']! as String;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((row) => row['name']).toSet();
       final disputed = <String>{};
+      var readablePrimary = true;
       for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
-        if (tables.contains(table)) {
-          _replayScreenUsage(journal, table, archiveId, disputed, hasUnsentProofs: tables.contains('unsent_receipts'),
-              deferLockedCleanup: deferLockedCleanup);
+        if (!tables.contains(table) || (table == 'unsent_receipts' && !readablePrimary)) continue;
+        final Iterable<Row> saved;
+        try {
+          saved = journal.select('SELECT * FROM $table WHERE archive_id=?', [archiveId]);
+        } on SqliteException catch (error) {
+          if (error.resultCode != SqlError.SQLITE_CORRUPT) rethrow;
+          // A separate confirmed dispatch can still be read. An unsent proof
+          // must not settle a request whose primary receipt could dispute it.
+          if (table == 'receipts') readablePrimary = false;
+          log('Companion could not read journal table $table (SQLite ${error.extendedResultCode})',
+              name: 'companion.memory');
+          continue;
         }
+        _replayScreenUsage(journal, table, saved, disputed, hasUnsentProofs: tables.contains('unsent_receipts'),
+            deferLockedCleanup: deferLockedCleanup);
       }
     });
-    if (recoverOriginals) {
-      // A completed reply can depend on the durable dispatch accounting above.
-      // Leave the original untouched while that evidence is unreadable.
-      if (usageFailure case final error?) {
-        if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
-          _originalRecoveryFailure = error;
-        } else {
-          _originalRecoveryFailure = null;
-          log('Companion could not replay usage before journaled originals (SQLite ${error.extendedResultCode})',
-              name: 'companion.memory');
-        }
-      } else {
-        _recoverDeferredOriginals(throughId: throughId, deferLockedCleanup: deferLockedCleanup);
+    if (!recoverOriginals) return;
+    if (usageFailure case final error?) {
+      if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
+        _originalRecoveryFailure = error;
+        return;
       }
+      log('Companion could not replay usage before journaled originals (SQLite ${error.extendedResultCode})',
+          name: 'companion.memory');
     }
+    _recoverDeferredOriginals(throughId: throughId, deferLockedCleanup: deferLockedCleanup,
+        pendingEarlierScreenIds: pendingEarlierScreenIds);
   }
 
-  void _replayScreenUsage(Database journal, String table, String archiveId, Set<String> disputed, {
+  void _replayScreenUsage(Database journal, String table, Iterable<Row> receipts, Set<String> disputed, {
     required bool hasUnsentProofs, required bool deferLockedCleanup,
   }) {
-    for (final saved in journal.select('SELECT * FROM $table WHERE archive_id=?', [archiveId])) {
+    for (final saved in receipts) {
       final binding = [
         saved['archive_id'],
         saved['request_id'],
