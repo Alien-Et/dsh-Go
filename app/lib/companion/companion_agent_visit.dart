@@ -1204,6 +1204,8 @@ class _CompanionAgentVisit {
               .ofCharacter(ref.read(activeHostProvider), characterSourceKey)
               ?.sessionId;
     return (
+      owner: memory,
+      role: characterId,
       place: (phone: archive?['light_session_id'] as String?, host: host),
       history: archive == null ? null : (id: archive['id']! as String, cutoff: archive['history_after_seq']! as int),
       light: light,
@@ -1227,11 +1229,11 @@ class _CompanionAgentVisit {
     final said = companionScreenLineWords(line);
     final detail = companionScreenSaw(saw);
     final label = app?.replaceAll(RegExp(r'[\x00-\x1f\x7f\s]+'), ' ').trim();
-    final owner = memory;
+    final role = origin.role;
+    final owner = origin.owner ?? (role == characterId ? memory : null);
     final place = origin.place;
     final id = companionScreenLineId(place.host);
     final now = screenClock;
-    final role = characterId;
     final displayedAt = DateTime.now();
     final archiveAtDisplay = origin.history == null ? owner?.store.archive : null;
     final phoneSession = place.phone ?? archiveAtDisplay?['light_session_id'] as String?;

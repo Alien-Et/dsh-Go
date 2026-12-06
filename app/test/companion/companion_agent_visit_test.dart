@@ -3869,15 +3869,16 @@ void main() {
       ambient.acknowledgement = null;
       await pumpEventQueue();
       expect(ambient.presented.map((line) => line.text), [quip]);
-      expect(visit.memory.store.messages(), isEmpty, reason: 'the old role cannot save into the replacement role');
+      expect(visit.memory.store.messages().single['character_id'], oldRole);
       expect(visit.agent.screenLineRepeats(quip), isFalse);
       await native.secondNoted.future.timeout(const Duration(seconds: 8));
       await pumpEventQueue();
       expect(visit.requests, hasLength(2));
       expect(visit.memory.store.requests().map((row) => row['terminal']), ['complete', 'complete']);
       expect(ambient.presented.map((line) => line.text), [quip, quip]);
-      expect(visit.memory.store.messages().single['text'], quip);
-      expect(visit.memory.store.messages().single['character_id'], visit.attachment.characterId);
+      final saved = visit.memory.store.messages();
+      expect(saved.map((row) => row['text']), [quip, quip]);
+      expect(saved.map((row) => row['character_id']), [oldRole, visit.attachment.characterId]);
     } finally {
       if (!native.releaseNote.isCompleted) native.releaseNote.complete();
       if (!acknowledged.isCompleted) acknowledged.complete(false);
