@@ -2588,6 +2588,66 @@ void main() {
     });
   }
 
+  for (final withHost in [false, true]) {
+    for (final usedTool in [false, true]) {
+      test('a drained phone reply keeps its original source across a route change: Host=$withHost tool=$usedTool',
+          () => HttpOverrides.runWithHttpOverrides(() async {
+        final responses = [
+          if (usedTool) _message(tool: true, words: _preamble),
+          http.Response('temporary failure', 503),
+          _message(words: '水面上那只动物是鲸。'),
+        ];
+        final host = withHost ? await _FirstScreenVisit.open() : null;
+        final visit = host?.visit ?? await _Visit.open(responses);
+        if (host != null) {
+          visit.replies.addAll(responses);
+          await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.light);
+        }
+        final resident = _screenStoryResident(visit, _AmbientUi());
+        try {
+          await resident.openMemory();
+          expect(await visit.agent.presentScreenQuip(text: '水面有一团影子。', emotion: 'calm', observedAtMs: _now,
+              source: const ModelSelection(provider: 'screen-provider', model: 'screen-model')), isTrue);
+          final words = usedTool ? _raw : '刚才屏上的动物是什么？';
+          await visit.attachment.submit(words);
+          final failedSource = visit.userSource;
+          final turnId = visit.turn['id'];
+          final clocks = visit.calls('clock');
+          expect(visit.ui.failures.single.retry, usedTool ? isNull : words);
+          expect(visit.requests.length, usedTool ? 2 : 1);
+          expect(visit.database.select('SELECT * FROM memory_agent_calls').length, usedTool ? 1 : 0);
+          await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+          await pumpEventQueue();
+          expect(visit.requests.length, usedTool ? 2 : 1, reason: 'selecting a route alone sends no retry');
+          await visit.attachment.submit(words);
+          expect(visit.requests.length, 2, reason: 'exactly one explicit repeat of a drained phone failure');
+          expect(visit.userSource['id'], failedSource['id']);
+          expect(visit.turn['id'], turnId);
+          expect(visit.calls('clock'), clocks);
+          expect(visit.memory.store.messages().where((row) => row['role'] == 'user').length, 1);
+          expect(visit.database.select('SELECT * FROM memory_agent_calls').length, usedTool ? 1 : 0);
+          if (usedTool) {
+            expect(visit.ui.failures.last.error, isA<DshRemoteException>()
+                .having((e) => e.code, 'code', 'companion/agent-retry-closed'));
+            expect(visit.ui.failures.last.retry, isNull);
+            expect(visit.memory.store.tasks().length, 1);
+            expect(visit.calls('wake'), 1);
+          } else {
+            expect(visit.attachment.text, '水面上那只动物是鲸。');
+            expect(visit.memory.store.messages().last['text'], visit.attachment.text);
+            expect(visit.ui.failures.length, 1);
+            expect(visit.memory.store.requests().map((q) => q['terminal']), unorderedEquals(['complete', 'http_error']));
+          }
+          expect(host?.peer.prompts.length ?? 0, 0, reason: 'the failed phone request was never admitted by a Host');
+          expect(visit.ui.fallbacks, isEmpty);
+        } finally {
+          resident.close();
+          await visit.close();
+        }
+      }, _Loopback()));
+    }
+  }
+
   test('explicit full mode with no connection uses the same source and real phone receipts, once', () async {
     final visit = await _Visit.open([http.Response('temporary failure', 503), _message(words: '收到了。')]);
     await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
