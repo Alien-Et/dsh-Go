@@ -341,6 +341,27 @@ void main() {
     }
   });
 
+  for (final (left, right, repeats) in [
+    ('二比一十分胶着', '2:1十分胶着', true),
+    ('二比一十分胶着', '2:10十分胶着', false),
+    ('十一比九十分激烈', '11:9十分激烈', true),
+    ('九比十二十分精彩', '9:12十分精彩', true),
+    ('二比十十分胶着', '2:10十分胶着', true),
+    ('十一比九', '11:9', true),
+    ('十一比二十分', '11:20分', true),
+    ('十一比二十分出胜负', '11:20分出胜负', true),
+  ]) {
+    test('a score before the next Chinese word keeps the digits in $left and $right', () {
+      final first = '比赛还没结束，现场的比分$left。';
+      final second = '比赛还没结束，现场的比分$right。';
+      for (final (old, next) in [(first, second), (second, first)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats, reason: '$old → $next');
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats, reason: '$old → $next');
+      }
+    });
+  }
+
   test('generic prefixes do not turn scores or ratios into clock times', () {
     for (final (earlier, line) in [
       ('现在1:10，落后不少。', '现在2:10，落后不少。'),
