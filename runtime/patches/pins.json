@@ -831,8 +831,8 @@
     "ohos-provider-stream-body-timeout.diff": {
       "0.2.2-rc.1": {
         "node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js": {
-          "after": "c08e3957017df80bae3a3221ca26ed12f6cc80ee291a6fc9abb1abb89b636628",
-          "before": "f3a673e9037837c57202c63d6989539cdb4045eb6c14231429293fbc684ba786"
+          "after": "cc7bbd4a94a314687ee172a8d424bac16eb92e89e06f5f7be50e2dcb583e02e0",
+          "before": "ffe9953149a40fb2d41fdf5b8522cbb649e44fa2af03e278eaa0a8b19284b60e"
         },
         "node_modules/@earendil-works/pi-ai/dist/api/openai-responses.js": {
           "after": "d169e03e6f98dbb461d029ec4dd92e18e4e8306a0856e84733559bd61fbf180b",
@@ -1039,7 +1039,7 @@
           "before": "2a5fba56b560024b812890fb3290e975f58b3b91adeea06554565cb513f2e792"
         },
         "node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js": {
-          "after": "f3a673e9037837c57202c63d6989539cdb4045eb6c14231429293fbc684ba786",
+          "after": "ffe9953149a40fb2d41fdf5b8522cbb649e44fa2af03e278eaa0a8b19284b60e",
           "before": "fc7856f67ff3e19710be03d4e09892cfa536ac306702a9a3537f55f1a4cb2c6a"
         }
       }

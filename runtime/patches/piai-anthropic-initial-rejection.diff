@@ -9,7 +9,7 @@
              yield trailingEvent;
          }
      }
-@@ -349,13 +351,33 @@
+@@ -349,13 +351,37 @@
          reader.releaseLock();
      }
  }
@@ -32,19 +32,23 @@
 +                if (sse.event === "ping") {
 +                    beforeMessage = body?.type === "ping" && Object.keys(body).length === 1;
 +                }
-+                else if (body?.type === "error" && typeof body.error?.message === "string" &&
-+                    (body.error.type === "rate_limit_error" || body.error.type === "overloaded_error") &&
-+                    Object.keys(body).every(key => key === "type" || key === "error" || key === "request_id") &&
-+                    (body.request_id === undefined || typeof body.request_id === "string") &&
-+                    Object.keys(body.error).every(key => key === "type" || key === "message")) {
-+                    onInitialRejection(body.error.type);
++                else if (body?.type === "error" && (body.request_id == null || typeof body.request_id === "string") &&
++                    Object.keys(body).every(key => key === "type" || key === "error" || key === "request_id")) {
++                    const error = body.error;
++                    const details = error?.details;
++                    const codeOnly = details == null || (typeof details.error_code === "string" && Object.keys(details).length === 1);
++                    if (codeOnly && typeof error?.message === "string" &&
++                        (error.type === "rate_limit_error" || error.type === "overloaded_error") &&
++                        Object.keys(error).every(key => key === "type" || key === "message" || key === "details")) {
++                        onInitialRejection(error.type);
++                    }
 +                }
 +            }
 +        }
          if (sse.event === "error") {
              throw new Error(sse.data);
          }
-@@ -487,7 +509,9 @@
+@@ -487,7 +513,9 @@
                  const open = openBlocks.get(anthropicIndex);
                  return open === undefined ? undefined : { ...open, block: output.content[open.contentIndex] };
              };
