@@ -65,7 +65,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
   ({bool changed, bool ready}) _restoreHostChatUsage() {
     var changed = false, ready = true;
     void replay(Database journal) {
-      final completed = <({String table, String checksum})>[];
+      final completed = <({String table, Object? checksum})>[];
       final tables = journal
           .select(
             "SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('host_chat_snapshots','observed_host_usage')",
@@ -83,33 +83,26 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       for (final table in ['host_chat_snapshots', 'observed_host_usage']) {
         if (!tables.contains(table)) continue;
         for (final saved in journal.select('SELECT * FROM $table WHERE archive_id=? ORDER BY rowid', [archiveId])) {
-          final id = saved['delivery_id'] as String, raw = saved['snapshot'] as String;
-          final observed = table == 'observed_host_usage' ? saved['observed_at_ms'] as int : null;
-          if (_screenUsageChecksum([archiveId, id, raw, ?observed]) == saved['checksum']) {
-            // Import validates the original binding and the revision of every physical receipt.
-            try {
-              if (importHostChatUsage(
-                deliveryId: id,
-                snapshot: jsonDecode(raw) as Map<String, Object?>,
-                observedAtMs: observed,
-              )) {
-                changed = true;
-              }
-            } on SqliteException {
-              // The main transaction did not finish. Keep the journal row for a later replay.
-              return;
-            } on DshRemoteException catch (error) {
-              if (error.code != _conflict.code) rethrow;
+          try {
+            if (_importSavedHostUsage(archiveId, saved, timed: table == 'observed_host_usage')) changed = true;
+          } on SqliteException {
+            // The main transaction did not finish. Keep this observation available for replay.
+            return;
+          } on Object catch (error) {
+            if (error is FormatException || error is DshProtocolException) {
+              log('Skipping a malformed Host usage observation', name: 'companion.usage');
+            } else if (error is! DshRemoteException || error.code != _conflict.code) {
+              rethrow;
             }
           }
-          // BUSY above leaves the exact observation intact. A crash after main commit replays it once more.
-          completed.add((table: table, checksum: saved['checksum'] as String));
+          // A crash after main commit can replay the same receipt once more.
+          completed.add((table: table, checksum: saved['checksum']));
         }
       }
       // A writer can keep the WAL write lock while all of its committed observations are still readable.
       ready = true;
       for (final row in completed) {
-        journal.execute('DELETE FROM ${row.table} WHERE checksum=?', [row.checksum]);
+        journal.execute('DELETE FROM ${row.table} WHERE archive_id=? AND checksum IS ?', [archiveId, row.checksum]);
       }
     }
 
@@ -122,6 +115,24 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       _withHostUsageJournal(replay, create: false, path: path, onUnreadable: () => ready = true);
     }
     return (changed: changed, ready: ready);
+  }
+
+  bool _importSavedHostUsage(Object? archiveId, Row saved, {required bool timed}) {
+    final id = saved['delivery_id'], raw = saved['snapshot'];
+    final observed = timed ? saved['observed_at_ms'] : null;
+    const invalid = FormatException('Invalid saved Host usage observation');
+    if (id is! String || raw is! String || (timed && observed is! int)) throw invalid;
+    if (_screenUsageChecksum([archiveId, id, raw, ?observed]) != saved['checksum']) throw invalid;
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, Object?>) throw invalid;
+    if (observed is int) {
+      try {
+        _checkedNow(observed);
+      } on DshRemoteException {
+        throw invalid;
+      }
+    }
+    return importHostChatUsage(deliveryId: id, snapshot: decoded, observedAtMs: observed as int?);
   }
 
   bool _withHostUsageJournal(void Function(Database) action, {
@@ -144,10 +155,10 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         journal?.close();
         journal = null;
         _isolateUnreadableUsageJournal(file, error.resultCode);
-        onUnreadable?.call();
       } else {
         log('Host usage journal failed with SQLite code ${error.extendedResultCode}', name: 'companion.usage');
       }
+      onUnreadable?.call();
       // A failed write without a lock is finished. Do not leave the owner retrying that receipt forever.
       if (create) rethrow;
       return false;
