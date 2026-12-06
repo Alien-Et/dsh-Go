@@ -556,16 +556,17 @@ void main() {
       }
       await poll();
       await poll(); // Organizing serves one role per opportunity.
-      final offered = [
-        for (final req in requests)
-          for (final source in (req['sources']! as List).cast<Map>())
-            if (source['id'] == id) source,
-      ];
-      expect(offered, hasLength(1), reason: 'the regular worker should receive the original without a new input');
-      expect(offered.single['source_rev'], 1);
-      expect(offered.single['text'], words);
-      expect(requests.where((req) => (req['sources']! as List).cast<Map>().any((s) => s['id'] == id))
-          .map((req) => req['character_id']), [role]);
+      // Daily organizing has a shared diary lane and the speaker's private lane.
+      // Extraction uses the speaker's lane alone. Neither may receive a duplicate.
+      expect(requests.map((request) => request['character_id']), [if (kind == 'organize') null, role]);
+      for (final request in requests) {
+        final original = (request['sources']! as List).cast<Map>().single;
+        expect(original['id'], id);
+        expect(original['character_id'], role);
+        expect(original['source_rev'], 1);
+        expect(original['source_kind'], 'screen_utterance');
+        expect(original['text'], words);
+      }
       expect(phone.store.messages().map((row) => row['id']), [id]);
     });
   }
