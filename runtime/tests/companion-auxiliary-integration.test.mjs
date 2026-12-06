@@ -455,7 +455,7 @@ integration('full engine marks only a completed, content-free Anthropic Messages
   assert.deepEqual(marked, ['empty', 'nonzero usage', 'no final usage']);
   const reject = kind => frame('error', { error: { type: kind, message: 'Synthetic provider message' } });
   for (const [name, httpStatus, events, expected] of [
-    ['initial limit', 200, reject('rate_limit_error'), 'rate_limit_error'],
+    ['initial limit', 200, frame('error', { request_id: 'provider-id', error: { type: 'rate_limit_error', message: 'Busy' } }), 'rate_limit_error'],
     ['heartbeat then overload', 200, ': keepalive\n\n' + frame('ping') + frame('ping') + reject('overloaded_error'), 'overloaded_error'],
     ['started', 200, start() + reject('rate_limit_error')],
     ['unknown event', 200, frame('extension') + reject('overloaded_error')],
@@ -464,6 +464,8 @@ integration('full engine marks only a completed, content-free Anthropic Messages
     ['invalid ping', 200, 'event: ping\ndata: {\n\n' + reject('overloaded_error')],
     ['wrong ping envelope', 200, frame('content_block_delta', {}, 'ping') + reject('overloaded_error')],
     ['wrong error envelope', 200, frame('other', { error: { type: 'overloaded_error', message: 'Busy' } }, 'error')],
+    ['error alongside output', 200, frame('error', { content: 'part', error: { type: 'overloaded_error', message: 'Busy' } })],
+    ['unrecognized nested error evidence', 200, frame('error', { error: { type: 'rate_limit_error', message: 'Busy', usage: { input_tokens: 1 } } })],
     ['missing error message', 200, frame('error', { error: { type: 'rate_limit_error' } })],
     ['malformed error', 200, 'event: error\ndata: {\n\n'],
     ['message alone', 200, frame('error', { error: { type: 'api_error', message: 'overloaded_error' } })],
