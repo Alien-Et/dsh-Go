@@ -629,8 +629,17 @@ class CompanionPhoneLines {
       // A unique tail still abutting the word before the old stop anchors both sides.
       // If text was inserted before that tail, it may belong to the current step.
       final lastWord = beforeStop.characters.lastOrNull;
-      if (foundTail && lastWord != null && words.substring(0, tailAt).endsWith(lastWord)) {
-        return CharacterRange.at(words, tailAt).stringBeforeLength;
+      if (foundTail && lastWord != null) {
+        final beforeTail = words.substring(0, tailAt);
+        final inner = _speechBreaks.allMatches(beforeTail).lastOrNull?.end;
+        // Deleting the final letters of the old step can still leave a unique
+        // run between an interior stop and the already observed tail.
+        final run = inner == null ? '' : beforeTail.substring(inner);
+        final at = run.isEmpty ? -1 : beforeStop.indexOf(run);
+        final retainedRun = at >= 0 && beforeStop.indexOf(run, at + 1) < 0 && beforeTail.indexOf(run) == inner;
+        if (beforeTail.endsWith(lastWord) || retainedRun) {
+          return CharacterRange.at(words, tailAt).stringBeforeLength;
+        }
       }
       final sentence = _speechBreaks.allMatches(beforeStop).lastOrNull?.end ?? 0;
       if (sentence >= same && sentence < beforeStop.length) {
