@@ -166,8 +166,10 @@ Map<String, Object?> _unknown(MemoryRow delivery, {String instance = 'new-instan
 };
 
 void main() {
-  for (final locked in [false, true]) {
-    test('a completed Host usage read survives the original bridge retiring during a phone write lock: $locked', () async {
+  for (final (locked, coldClockShift) in [
+    (false, 0), (true, 0), (false, -86400000), (false, 86400000), (true, -86400000), (true, 86400000),
+  ]) {
+    test('a completed Host usage read survives the original bridge retiring during a phone write lock: $locked, cold clock: $coldClockShift', () async {
       final dir = Directory.systemTemp.createTempSync('late-host-usage-');
       addTearDown(() => dir.deleteSync(recursive: true));
       final path = '${dir.path}/archive.sqlite';
@@ -187,7 +189,7 @@ void main() {
       // No more reads from the original instance are possible after this response.
       original.disposeOwner();
       await original.store.closed.future;
-      final next = _Fixture(path: path);
+      final next = _Fixture(path: path)..now = _at + coldClockShift;
       next.answer = (_) async => _unknown(delivery);
       await next.open();
       await next.pull();
@@ -195,9 +197,52 @@ void main() {
       expect(roots.map((row) => row['id']), [delivery['id']]);
       expect(roots.single['state'], 'settled');
       final row = next.store.requests().single;
+      expect(row['observed_at_ms'], _at);
+      expect(row['host_dispatch_at_ms'], _at - 1200);
       expect([row['input_uncached'], row['input_cache_read'], row['output_tokens']], [9, 4, 3]);
       expect((row['raw_usage'] as Map)['start_usage'], {'input_tokens': 90, 'vendor_extra': 7});
       expect(next.methods, isEmpty);
+    });
+  }
+
+  for (final laterClockShift in [-86400000, 86400000]) {
+    test('a second delivery keeps the first observation of their shared physical receipt: $laterClockShift', () async {
+      final dir = Directory.systemTemp.createTempSync('usage-shared-observation-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final first = f.delivery('one');
+      f.now++;
+      final second = f.delivery('two');
+      f.now = _at;
+      final lock = sqlite3.open(path);
+      addTearDown(lock.close);
+      f.database.execute('PRAGMA busy_timeout=0');
+      f.answer = (query) async {
+        final original = query['requestId'] == 'one';
+        if (original) {
+          lock.execute('BEGIN IMMEDIATE');
+        } else {
+          lock.execute('COMMIT');
+          f.now = _at + laterClockShift;
+        }
+        final snapshot = _snapshot(original ? first : second);
+        final shared = (snapshot['receipts'] as List).single as Map;
+        shared['receiptId'] = 'shared-physical';
+        shared['callId'] = 'shared-call';
+        shared['requestIds'] = ['one', 'two'];
+        return snapshot;
+      };
+      await f.open();
+      await f.pull();
+      expect(f.queries.map((row) => row['requestId']), ['one', 'two']);
+      f.disposeOwner();
+      await f.store.closed.future;
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at + laterClockShift);
+      addTearDown(cold.close);
+      final row = cold.requests().single;
+      expect(row['delivery_ids'], unorderedEquals([first['id'], second['id']]));
+      expect(row['observed_at_ms'], _at);
     });
   }
 
