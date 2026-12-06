@@ -471,8 +471,10 @@ void main() {
     }
 
     for (final tool in ['revise', 'quiet']) {
-      for (final edit in ['none', 'same', 'unrelated']) {
-        test('a cold $tool replay respects user changes ($edit)', () {
+      for (final (edit, full) in [
+        ('none', false), ('none', true), ('same', false), ('same', true), ('unrelated', true),
+      ]) {
+        test('a cold $tool replay respects user changes ($edit, full: $full)', () {
           final card = seed('车票在桌上。')['id'] as String;
           final other = seed('周末去美术馆。')['id'] as String;
           say('ticket', '车票装在蓝信封里。');
@@ -501,21 +503,23 @@ void main() {
           final turn = extract();
           grant(turn);
           final before = actualCard(card);
-          database.execute('CREATE TABLE storage_pressure(data BLOB)');
-          database.execute("CREATE TEMP TRIGGER full_receipt BEFORE INSERT ON memory_agent_calls WHEN NEW.call_id='full' "
-              'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
-          final pages = database.select('PRAGMA page_count').single.values.single as int;
-          database.execute('PRAGMA max_page_count=${pages + 8}');
-          expect(() => call(turn, 'full', tool, input),
-              throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_FULL)));
-          database.execute('DROP TRIGGER full_receipt');
-          database.execute('PRAGMA max_page_count=2147483646');
+          if (full) {
+            database.execute('CREATE TABLE storage_pressure(data BLOB)');
+            database.execute("CREATE TEMP TRIGGER full_receipt BEFORE INSERT ON memory_agent_calls WHEN NEW.call_id='full' "
+                'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+            final pages = database.select('PRAGMA page_count').single.values.single as int;
+            database.execute('PRAGMA max_page_count=${pages + 8}');
+            expect(() => call(turn, 'full', tool, input),
+                throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_FULL)));
+            database.execute('DROP TRIGGER full_receipt');
+            database.execute('PRAGMA max_page_count=2147483646');
+          }
           final replay = call(turn, 'retry', tool, input);
           expect(replay.applied, edit != 'same', reason: replay.code);
           expect(replay.changedCardIds, isEmpty);
           expect(actualCard(card), before);
           final complete = store.finishAgentMaintenance(
-            turnId: turn, complete: true, storageFullWrites: [(tool: tool, input: input)],
+            turnId: turn, complete: true, storageFullWrites: [if (full) (tool: tool, input: input)],
           );
           reopen();
           expect(complete, edit != 'same');
