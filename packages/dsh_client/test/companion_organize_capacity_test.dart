@@ -289,8 +289,13 @@ void main() {
     });
   }
 
-  for (final blockJournal in [false, true]) {
-    test('only a confirmed full diary resumes across an unrelated correction (full journal: $blockJournal)', () {
+  for (final (blockJournal, retry, cold) in [
+    (false, 'crash', true),
+    (true, 'crash', true),
+    for (final cold in [false, true])
+      for (final retry in ['none', 'same', 'other']) (true, retry, cold),
+  ]) {
+    test('a diary resumes only with a confirmed outstanding FULL (blocked: $blockJournal, retry: $retry, cold: $cold)', () {
       final dir = Directory.systemTemp.createTempSync('organize-unrelated-');
       addTearDown(() => dir.deleteSync(recursive: true));
       final path = '${dir.path}/archive.sqlite';
@@ -345,6 +350,31 @@ void main() {
         throwsA(_full),
       );
       expect(attempted, isTrue);
+      if (retry != 'crash') {
+        db.execute('DROP TRIGGER full_receipt');
+        db.execute('DROP TRIGGER full_repair_memory_organize_write_outcomes');
+        db.execute('DROP TRIGGER fill_tool');
+        expect(store.hasFullOrganizeWrite(turn), isTrue);
+        if (retry != 'none') {
+          final result = store.applyAgentMemoryTool(
+            turnId: turn,
+            callId: 'retry',
+            toolName: 'diary',
+            input: retry == 'same' ? diary : {...diary, 'text': '今天去了另一个地方。'},
+          );
+          expect(result.applied, isTrue);
+        }
+        store.finishAgentMaintenance(turnId: turn, complete: true);
+        if (cold) {
+          store.close();
+          db = sqlite3.open(path);
+          store = CompanionMemoryStore(db, nowMilliseconds: () => now);
+        }
+        addTearDown(store.close);
+        now += Duration.millisecondsPerDay + 1;
+        expect(next()?['id'], retry == 'same' ? isNot(claim['id']) : equals(claim['id']));
+        return;
+      }
       // End the process without a normal finish. Neither post-rollback record
       // could be written in the second case.
       store.close();
