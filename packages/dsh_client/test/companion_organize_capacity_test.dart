@@ -180,6 +180,37 @@ void main() {
     }
   }
 
+  test('a daily edit commits in retry order when reusing an earlier call ID', () {
+    final db = sqlite3.openInMemory();
+    final now = DateTime.utc(2026, 11, 21, 1).millisecondsSinceEpoch;
+    final store = CompanionMemoryStore(db, nowMilliseconds: () => now);
+    addTearDown(store.close);
+    store.submitMessage(
+      id: 's',
+      sessionId: 'light',
+      text: '信封在窗边，后来搬到了桌角。',
+      saidAtUtc: now - Duration.millisecondsPerDay,
+      offsetMinutes: 0,
+    );
+    final claim = store.nextAgentMaintenance(kind: 'organize', offsetMinutes: 0, estimateTokens: (_) => 1)!;
+    final turn = store.beginAgentMaintenance(kind: 'organize', claimId: claim['id'] as String)['id'] as String;
+    _charge(store, turn);
+    CompanionAgentMemoryResult write(String id, String tool, MemoryRow input) =>
+        store.applyAgentMemoryTool(turnId: turn, callId: id, toolName: tool, input: input);
+    final card = write('seed', 'remember', {'source': 's', 'text': '信封的位置待定。'}).targetId!;
+    final y = {'card': card, 'source': 's', 'text': '信封在窗边。'};
+    final x = {'card': card, 'source': 's', 'text': '信封在桌角。'};
+    _fillTool(db, 'BEFORE UPDATE ON memory_cards');
+    expect(() => write('old-y', 'revise', y), throwsA(_full));
+    db.execute('DROP TRIGGER fill_tool');
+    expect(write('new-x', 'revise', x).applied, isTrue);
+    expect(store.cards().single['text'], x['text']);
+    expect(write('old-y', 'revise', y).applied, isTrue);
+    expect(store.cards().single['text'], y['text']);
+    expect(write('latest-x', 'revise', x).applied, isTrue);
+    expect(store.cards().single['text'], x['text']);
+  });
+
   for (final sameId in [false, true]) {
     test('a retried daily control quiets a restored topic (same call: $sameId)', () {
       final db = sqlite3.openInMemory();
