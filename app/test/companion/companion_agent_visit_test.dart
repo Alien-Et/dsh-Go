@@ -6840,8 +6840,8 @@ void main() {
     }
   });
 
-  for (final reopen in [false, true]) {
-    test('a final measured presence checkpoint survives a write lock at midnight (reopen: $reopen)', () async {
+  for (final (reopen, anotherSegment) in [(false, false), (true, false), (true, true)]) {
+    test('a final measured presence checkpoint survives a write lock at midnight (reopen: $reopen, another segment: $anotherSegment)', () async {
       final directory = Directory.systemTemp.createTempSync('companion-final-presence-');
       addTearDown(() => directory.deleteSync(recursive: true));
       final path = '${directory.path}/memory.sqlite';
@@ -6875,6 +6875,12 @@ void main() {
         elapsed = 120000;
         visit.attachment.observe(background);
         expect(days(), {'2026-11-17': 65000});
+        if (anotherSegment) {
+          elapsed = 130000;
+          visit.attachment.observe(foreground);
+          elapsed = 160000;
+          visit.attachment.observe(background);
+        }
         if (reopen) {
           await visit.close();
           await pumpEventQueue();
@@ -6893,7 +6899,7 @@ void main() {
       visit.attachment.observe(background);
       visit.attachment.observe(foreground);
       visit.attachment.observe(background);
-      expect(days(), {'2026-11-17': 110000, '2026-11-18': 10000});
+      expect(days(), {'2026-11-17': 110000, '2026-11-18': anotherSegment ? 40000 : 10000});
       final settled = visit.memory.store.companionAffinity(characterId: character)!;
       expect(settled['settled_through_day'], '2026-11-17');
 
@@ -6903,6 +6909,11 @@ void main() {
       control.recordCompanionPresence(
         characterId: controlRole, segmentId: 'uninterrupted', startedAtMs: start, elapsedMs: 120000, offsetMinutes: 0,
       );
+      if (anotherSegment) {
+        control.recordCompanionPresence(
+          characterId: controlRole, segmentId: 'next', startedAtMs: start + 130000, elapsedMs: 30000, offsetMinutes: 0,
+        );
+      }
       control.settleCompanionAffinity(nowMs: start + elapsed, offsetMinutes: 0);
       final expected = control.companionAffinity(characterId: controlRole)!;
       expect([settled['score_milli'], settled['peak_milli']], [expected['score_milli'], expected['peak_milli']]);
