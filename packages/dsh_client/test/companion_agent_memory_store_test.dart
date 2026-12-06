@@ -8091,7 +8091,7 @@ void main() {
           final request = reserve(turn);
           final usage = <String, Object?>{
             'provider': 'deepseek', 'model': 'deepseek-flash', 'terminal': 'provider_error', 'complete': false,
-            'http_status': status, 'usage_semantics': 'unknown', if (kind != null) 'initial_provider_rejection': kind,
+            'http_status': status, 'usage_semantics': 'unknown', 'initial_provider_rejection': ?kind,
           };
           store.markRequestUncertain(request);
           if (deferred) {
@@ -8112,6 +8112,7 @@ void main() {
           now += Duration.millisecondsPerDay;
           final later = next();
           if (retry) {
+            expect(later, isNotNull, reason: 'The confirmed initial refusal preserves the original shared scope.');
             final resumed = store.beginAgentMaintenance(kind: 'organize', claimId: later!['id']! as String);
             expect(resumed['local_day'], '2026-10-01');
             expect((resumed['sources'] as List<MemoryRow>).map((row) => row['id']), [source]);
