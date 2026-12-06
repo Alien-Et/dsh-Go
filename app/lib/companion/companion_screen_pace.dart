@@ -339,9 +339,9 @@ class CompanionScreenPace {
   static final _indirectControl = RegExp(r'(?:说|问)(?:道|过)?$|假设|假如|如果|例如|比如');
   static const _closingQuote = {'“': '”', '「': '」', '『': '』', '"': '"'};
 
-  static ({Map<(String, String), bool?> states, String wording}) _controlStates(String text) {
+  static ({Map<(String, String?), bool?> states, String wording}) _controlStates(String text) {
     if (!text.contains('按钮') && !text.contains('状态标签')) return (states: const {}, wording: text);
-    final states = <(String, String), bool?>{};
+    final states = <(String, String?), bool?>{};
     final wording = <String>[];
     var indirect = false;
     for (final part in _controlClauses.allMatches(text)) {
@@ -354,7 +354,7 @@ class CompanionScreenPace {
         continue;
       }
       final label = _labelState.firstMatch(clause);
-      final (String, String) key;
+      final (String, String?) key;
       final bool positive;
       if (label != null && _closingQuote[label[2]] == label[5]) {
         key = (label[1]!, label[4]!);
@@ -365,10 +365,10 @@ class CompanionScreenPace {
           wording.add(clause);
           continue;
         }
-        key = (button[1]!, '可点击');
+        key = (button[1]!, null);
         positive = button[2]!.isEmpty;
       }
-      wording.add('${key.$1}:${key.$2}');
+      wording.add(key.$2 == null ? '${key.$1}可以点击' : '${key.$1}写着${key.$2}');
       // Conflicting statements about this control do not establish its state.
       states.update(key, (old) => old == positive ? positive : null, ifAbsent: () => positive);
     }
