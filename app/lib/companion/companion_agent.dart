@@ -705,21 +705,18 @@ class CompanionAgent extends ChangeNotifier {
             request.sent = true;
           },
           onUsage: (usage) {
-            // These identities never come from current UI/turn fields.
+            // Light has already checked the entire message and delivered its text.
+            // Host reads usage before it validates the final message.
+            if (route is CompanionLightMemoryTransport && request.sent && usage['complete'] == true &&
+                usage['terminal'] == 'complete' && usage['stop_reason'] == 'end_turn' &&
+                request.text.trim().isNotEmpty && !run.externalNoticeContent && _current(run)) {
+              request.completedUsage = (provider: route.provider, model: route.model, raw: usage);
+            }
             try {
               run.memory.store.recordUsage(requestId, usage);
               run.memory.store.finishRequest(requestId, terminal: usage['terminal']! as String);
             } on SqliteException catch (error) {
-              if ((error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) ||
-                  route is! CompanionLightMemoryTransport || !request.sent || usage['complete'] != true ||
-                  usage['terminal'] != 'complete' || usage['stop_reason'] != 'end_turn' ||
-                  request.text.trim().isEmpty || run.externalNoticeContent || !_current(run)) rethrow;
-              final at = request.completedAt = DateTime.now();
-              final stored = run.memory.store.deferCompletedChatReply(
-                source: run.source, requestId: requestId, controlRevision: run.controlRevision,
-                text: request.text, saidAt: at, provider: route.provider, model: route.model, usage: usage,
-              );
-              if (!stored) rethrow;
+              if (!_deferCompletedReply(run, request, error)) rethrow;
             }
             request.finalized = true;
             run.memory.changed();
@@ -784,6 +781,17 @@ class CompanionAgent extends ChangeNotifier {
     }
   }
 
+  bool _deferCompletedReply(_CompanionAgentRun run, _CompanionAgentRequest request, SqliteException error) {
+    if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) return false;
+    final usage = request.completedUsage;
+    if (usage == null || run.discard || run.externalNoticeContent || !_current(run)) return false;
+    return run.memory.store.deferCompletedChatReply(
+      source: run.source, requestId: request.id, controlRevision: run.controlRevision,
+      text: request.text, saidAt: request.completedAt ??= DateTime.now(),
+      provider: usage.provider, model: usage.model, usage: usage.raw,
+    );
+  }
+
   void _saveReply(_CompanionAgentRun run, _CompanionAgentRequest request) {
     if (request.saved ||
         run.externalNoticeContent ||
@@ -793,7 +801,11 @@ class CompanionAgent extends ChangeNotifier {
       return;
     }
     final id = 'reply:${run.source['id']}:${request.id}';
-    _save(run, id, request.text, saidAt: request.completedAt, expectedControlRevision: run.controlRevision);
+    try {
+      _save(run, id, request.text, saidAt: request.completedAt ??= DateTime.now(), expectedControlRevision: run.controlRevision);
+    } on SqliteException catch (error) {
+      if (!_deferCompletedReply(run, request, error)) rethrow;
+    }
     request.saved = true;
     run.unpresentedReplies[id] = (start: run.text.length - request.text.length, end: run.text.length);
   }
@@ -964,6 +976,7 @@ class _CompanionAgentRun {
 class _CompanionAgentRequest extends CompanionAgentModelRequest {
   _CompanionAgentRequest(super.id);
 
+  ({String provider, String model, Map<String, Object?> raw})? completedUsage;
   DateTime? completedAt;
   bool saved = false;
 }
