@@ -621,11 +621,12 @@ class CompanionMemoryWorker {
           (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
         rethrow;
       }
-      final outcome = current() ? CompanionMemoryWork.waiting : CompanionMemoryWork.stale;
+      final retired = !current();
       // The drained receipt now owns this turn's eventual close.
       ownedTurnId = null;
       tools = null;
-      return outcome;
+      if (!retired) rethrow;
+      return CompanionMemoryWork.stale;
     } on CompanionAuxiliaryError catch (error) {
       if (cancelled.isCompleted) return CompanionMemoryWork.stale;
       return error.configuration ? CompanionMemoryWork.configuration : CompanionMemoryWork.waiting;
