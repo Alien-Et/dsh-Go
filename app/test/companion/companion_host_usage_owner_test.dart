@@ -449,6 +449,31 @@ void main() {
     }
   });
 
+  test('cleanup reports an inaccessible receipt when the file still exists', () async {
+    final folder = await Directory.systemTemp.createTemp('shown-cleanup-hidden-');
+    addTearDown(() => folder.delete(recursive: true));
+    final path = '${folder.path}/memory.sqlite';
+    final f = _Fixture(path: path);
+    final store = f.store;
+    final archive = store.archiveId;
+    final journal = File('$path.screen-usage.sqlite')..writeAsBytesSync([0x51]);
+    final mode = folder.statSync().mode & 0x1ff;
+    try {
+      expect((await Process.run('chmod', ['000', folder.path])).exitCode, 0);
+      if (journal.existsSync()) {
+        markTestSkipped('The current account can traverse directories with no search permission');
+        return;
+      }
+      expect(() => journal.openSync(), throwsA(isA<PathAccessException>()));
+      expect(() => store.discardShownScreenReceipt(archiveId: archive, sourceId: 'screen::hidden'),
+          throwsA(isA<FileSystemException>()));
+    } finally {
+      expect((await Process.run('chmod', [mode.toRadixString(8), folder.path])).exitCode, 0);
+      f.disposeOwner();
+      await store.closed.future;
+    }
+  }, skip: Platform.isWindows ? 'Uses POSIX directory permissions' : false);
+
   for (final (locked, coldClockShift) in [
     (false, 0), (true, 0), (false, -86400000), (false, 86400000), (true, -86400000), (true, 86400000),
   ]) {
