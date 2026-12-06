@@ -40,6 +40,16 @@ void main() {
       expect(companionSpeakable('你好。', 3, final_: true), ('', 3));
     });
 
+    test('a room speech cursor resumes at the whole stop when its selector arrives later', () {
+      final (first, from) = companionSpeakable('发出。', 0, final_: false);
+      expect(first, '发出。');
+      const continued = '发出。\uFE00等';
+      final (correction, to) = companionSpeakable(continued, from, final_: false);
+      expect((correction, to), ('。\uFE00', 4));
+      expect(companionSpeakable('$continued一', to, final_: false), ('', to));
+      expect(companionSpeakable('$continued一下。', to, final_: false), ('等一下。', 8));
+    });
+
     test('a retry that took words back starts over from where it now ends', () {
       expect(companionSpeakable('好。', 10, final_: false), ('', 2));
     });
