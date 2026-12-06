@@ -145,10 +145,9 @@ class CompanionScreenPace {
 
   static final _clauseBreak = RegExp(r'[，。！？；!?;\n]|[.,](?![0-9])');
 
-  static final _tally = RegExp(
-    '((?:打进|攻入|进|得到|拿到)了?|得了)((?!$_beforeAdverb)$_hanSide|[0-9]+)(球|分(?!钟|之))',
-    unicode: true,
-  );
+  static const _tallyVerb = '(?:打进|攻入|进|得到|拿到)了?|得了';
+  static final _tally = RegExp('($_tallyVerb)((?!$_beforeAdverb)$_hanSide|[0-9]+)(球|分(?!钟|之))', unicode: true);
+  static final _tenPoints = RegExp('($_tallyVerb)十分');
   static final _team = RegExp('主队|客队');
   static const _periodWords = r'(?:[上下前后本这首末]|第[一二三四五六七八九十0-9]+)(?:半场|轮|场|节|局|盘)';
   static final _period = RegExp(_periodWords);
@@ -201,6 +200,16 @@ class CompanionScreenPace {
     if (!text.contains('十分')) return text;
     String subject(String line, int at) => _words(line.substring(0, at).split(_clauseBreak).last);
     String predicate(String line, int at) => line.substring(at).split(_clauseBreak).first.trim();
+    // In a matching clause an explicit 10分 establishes the numeric reading of
+    // 拿到十分锁定胜局. Without it, 十分 can still describe the following noun.
+    if (other.contains('10分')) {
+      final clauses = other.split(_clauseBreak);
+      text = text.replaceAllMapped(_tenPoints, (match) {
+        final prefix = text.substring(0, match.start).split(_clauseBreak).last;
+        final tally = '${match[1]}10分';
+        return clauses.contains('$prefix$tally${predicate(text, match.end)}') ? tally : match[0]!;
+      });
+    }
     final peers = _scoreBoundary.allMatches(other).iterator;
     return text.replaceAllMapped(_scoreBoundary, (match) {
       final score = match[0]!;
