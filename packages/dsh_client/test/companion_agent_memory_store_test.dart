@@ -612,6 +612,22 @@ void main() {
     expect(store.messages().single['text'], raw);
   });
 
+  for (final edited in [false, true]) {
+    test('a new exclusion keeps the current clause rule on the same source (edited: $edited)', () {
+      final saved = seed('蓝色 信封。');
+      const current = '旁注。蓝色 信封！另一个蓝字。蓝色\u2028信封！最后一句。';
+      say('mixed', current);
+      store.deleteCard(id: saved['id'] as String, expectedRowRev: 1);
+      if (edited) {
+        store.editMessage(id: 'mixed', expectedSourceRev: 1, text: current.replaceFirst('旁注', '本页旁注'));
+      }
+      reopen();
+      final view = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!.sources;
+      final parts = view.singleWhere((row) => row['id'] == 'mixed')['quote_parts'] as List<String>;
+      expect(parts, [edited ? '本页旁注。' : '旁注。', '！另一个蓝字。蓝色\u2028信封！最后一句。']);
+    });
+  }
+
   group('clause exclusions saved before Unicode line breaks became boundaries', () {
     setUp(() {
       // The released matcher produced all the rows in this export by deleting a real card.
