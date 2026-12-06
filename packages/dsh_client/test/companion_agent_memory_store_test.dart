@@ -7943,7 +7943,7 @@ void main() {
       });
     }
 
-    for (final outcome in ['closed', 'clock moved back', 'owner stopped', 'role source', 'source deleted', 'opted out']) {
+    for (final outcome in ['closed', 'legacy retry', 'clock moved back', 'owner stopped', 'role source', 'source deleted', 'opted out']) {
       test('a captured diary waits for the previous day to finish ($outcome)', () {
         const day = Duration.millisecondsPerDay;
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
@@ -7973,6 +7973,12 @@ void main() {
         observed(reserve(retryId));
         expect(call(retryId, 'first-diary', 'diary', {'source': first, 'text': '蓝塔亮了。'}).applied, isTrue);
         store.finishAgentMaintenance(turnId: retryId, complete: true);
+        if (outcome == 'legacy retry') {
+          // The previous v24 writer had neither table when it finished this diary.
+          database.execute('DROP TABLE memory_organize_resumed_claims');
+          database.execute('DROP TABLE memory_organize_quota_wait');
+          reopen();
+        }
         if (outcome == 'clock moved back') now -= Duration.millisecondsPerMinute;
         final waiting = begin(next()!);
         expect(waiting['local_day'], '2026-10-02');
