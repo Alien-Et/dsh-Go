@@ -234,25 +234,36 @@ void main() {
     }
   }
 
-  test('an equivalent edit after re-enabling screen memory keeps its original retirement', () {
-    const id = 'screen::lamp';
-    say(id, 'Lamp 亮了。');
-    store.setScreenMemoryEnabled(false);
-    store.setScreenMemoryEnabled(true);
+  for (final extracted in [false, true]) {
+    test('an equivalent edit after re-enabling screen memory keeps its original retirement (extracted=$extracted)', () {
+      const id = 'screen::lamp';
+      say(id, 'Lamp 亮了。');
+      if (extracted) {
+        final turn = begin(claim(), role: character);
+        store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true);
+        now += Duration.millisecondsPerDay;
+        begin(claim(kind: 'organize'));
+      }
+      store.setScreenMemoryEnabled(false);
+      final original = store.messages().single;
+      expect([original['extraction_state'], original['extraction_reason']],
+          [extracted ? 'done' : 'skipped', 'screen_memory_disabled']);
+      store.setScreenMemoryEnabled(true);
 
-    for (final (revision, text) in [(1, 'LAMP  亮了。'), (2, 'lamp 亮了。')]) {
-      store.editMessage(id: id, expectedSourceRev: revision, text: text);
-      final visible = store.messages().single;
-      expect([visible['text'], visible['source_rev']], [text, revision + 1]);
-      expect([visible['extraction_state'], visible['extraction_reason']], ['skipped', 'screen_memory_disabled']);
-      expect(store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0,
-          estimateTokens: (text) => text.length, forceTail: true), isNull);
-    }
+      for (final (revision, text) in [(1, 'LAMP  亮了。'), (2, 'lamp 亮了。')]) {
+        store.editMessage(id: id, expectedSourceRev: revision, text: text);
+        final visible = store.messages().single;
+        expect([visible['text'], visible['source_rev']], [text, revision + 1]);
+        expect([visible['extraction_state'], visible['extraction_reason']], ['skipped', 'screen_memory_disabled']);
+        expect(store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0,
+            estimateTokens: (text) => text.length, forceTail: true), isNull);
+      }
 
-    store.editMessage(id: id, expectedSourceRev: 3, text: 'Lamp 熄灭了。');
-    final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
-    expect(sources.map((source) => source['id']), [id]);
-  });
+      store.editMessage(id: id, expectedSourceRev: 3, text: 'Lamp 熄灭了。');
+      final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+      expect(sources.map((source) => source['id']), [id]);
+    });
+  }
 
   for (final (label, first, second, pairs) in [
     ('same saved host', 'local:one', 'local:one', true),
