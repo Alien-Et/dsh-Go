@@ -7,7 +7,7 @@ import 'dart:convert';
 import 'package:dsh_client/companion.dart';
 import 'package:dsh_client/dsh_client.dart' show DshClosedException;
 import 'package:http/http.dart' as http;
-import 'package:sqlite3/sqlite3.dart' show SqliteException;
+import 'package:sqlite3/sqlite3.dart' show SqlError, SqliteException;
 
 import 'companion_agent_loop.dart';
 import 'companion_agent_tools.dart';
@@ -603,7 +603,7 @@ class CompanionMemoryWorker {
           }
           activeRoute = route;
           if (!current()) return null;
-          return _maintenanceRequest(route, adapter, turnId, messages, current);
+          return _maintenanceRequest(route, adapter, turnId, turn['archive_id']! as String, messages, current);
         },
       );
       if (!current()) return CompanionMemoryWork.stale;
@@ -612,6 +612,11 @@ class CompanionMemoryWorker {
         return CompanionMemoryWork.waiting;
       }
       return complete ? CompanionMemoryWork.committed : CompanionMemoryWork.invalid;
+    } on SqliteException catch (error) {
+      if (_retryDrainedReceipt == null ||
+          (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED))
+        rethrow;
+      return current() ? CompanionMemoryWork.waiting : CompanionMemoryWork.stale;
     } on _MemoryRequestBudget {
       return CompanionMemoryWork.waiting;
     } on DshClosedException {
@@ -631,14 +636,14 @@ class CompanionMemoryWorker {
       try {
         // Each physical request has drained and settled before the claim can
         // close. The adapter's later close(false) cannot reopen or undo it.
-        if (ownedTurnId != null) {
+        if (ownedTurnId != null && _retryDrainedReceipt == null) {
           store.finishAgentMaintenance(
             turnId: ownedTurnId, complete: complete, storageFullWrites: tools?.storageFullWrites ?? const [],
           );
         }
       } finally {
         try {
-          tools?.close();
+          if (_retryDrainedReceipt == null) tools?.close();
         } finally {
           if (!cancelled.isCompleted) cancelled.complete();
           _maintenanceTurn = null;
@@ -655,6 +660,7 @@ class CompanionMemoryWorker {
     CompanionAgentModelTransport route,
     CompanionAgentMemoryTools tools,
     String turnId,
+    String archiveId,
     List<Map<String, Object?>> messages,
     bool Function() current,
   ) async {
@@ -746,7 +752,26 @@ class CompanionMemoryWorker {
             final terminal = notSent
                 ? 'not_sent'
                 : (usage?['terminal'] as String?) ?? (request.sent || request.uncertain ? 'cancelled' : 'not_sent');
-            void settle() => finish(usage, terminal);
+            void settle() {
+              try {
+                finish(usage, terminal);
+              } on SqliteException catch (error) {
+                if (!notSent &&
+                    usage != null &&
+                    (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)) {
+                  store.deferAgentMaintenanceUsage(
+                    archiveId: archiveId,
+                    turnId: turnId,
+                    requestId: id,
+                    provider: route.provider,
+                    model: route.model,
+                    usage: usage,
+                    observedSentAtMs: pendingHostSentAt,
+                  );
+                }
+                rethrow;
+              }
+            }
 
             try {
               settle();

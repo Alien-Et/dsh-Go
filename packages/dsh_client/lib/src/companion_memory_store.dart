@@ -488,6 +488,7 @@ class CompanionMemoryStore {
       });
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       retryDeferredScreenUsage();
+      _retryMaintenanceUsage();
     } catch (_) {
       _db.close();
       rethrow;
