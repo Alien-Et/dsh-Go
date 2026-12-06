@@ -1382,7 +1382,7 @@ void main() {
     () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
   );
 
-  for (final lock in ['none', 'receipt', 'through drain']) {
+  for (final lock in ['none', 'receipt', 'through drain', 'new owner']) {
     test('a reply to a shown screen line keeps the completed chat receipt (lock: $lock)', () async {
       final directory = Directory.systemTemp.createTempSync('screen-follow-up-');
       addTearDown(() => directory.deleteSync(recursive: true));
@@ -1416,6 +1416,21 @@ void main() {
       expect(visit.requests, hasLength(1));
       expect(visit.attachment.error, isNull);
       expect(visit.attachment.text, '我也看见船头那只鲸了。');
+      if (lock == 'new owner') {
+        await pumpEventQueue();
+        await visit.close();
+        unlock();
+        final next = await _Visit.open([_message(words: '它已经游远了。')], memoryPath: path);
+        _screenStoryResident(next, _AmbientUi());
+        await next.attachment.submit('刚才你说的是什么？');
+        expect(next.requests, hasLength(1));
+        expect(jsonEncode(next.requests.single['messages']), contains('我也看见船头那只鲸了。'));
+        expect(next.memory.store.messages().map((row) => row['text']), [
+          '船头那团蓝色在动。', '是鲸，接着说吧。', '我也看见船头那只鲸了。', '刚才你说的是什么？', '它已经游远了。',
+        ]);
+        expect(next.memory.store.requests().map((row) => row['terminal']), ['complete', 'complete']);
+        return;
+      }
       if (lock == 'through drain') {
         expect(locked, isTrue);
         unlock();
