@@ -139,6 +139,35 @@ void main() {
     expect(store.messages().map((row) => row['id']), ['screen::first', 'screen::second', 'user::reply']);
   });
 
+  test('screen and confirmed chat receipts keep their common order across process restarts', () {
+    final question = say('user::original', '灯塔在什么地方？', role: 'user');
+    final revision = store.archive['control_revision']! as int;
+    final light = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 10, outputTokens: 10)!;
+    store.markRequestSent(light);
+    expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: revision,
+        text: '在港口。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true)), isTrue);
+    deferScreen('screen::first');
+    expect(store.deferCompletedChatReply(source: question, requestId: light, controlRevision: revision,
+        text: '在北边。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+        provider: 'local', model: 'model', usage: {'terminal': 'complete'}), isTrue);
+    deferScreen('screen::last');
+    store.close();
+    open();
+    say('user::reply', '这盏灯是蓝色的。', role: 'user');
+    for (var read = 0; read < 2; read++) {
+      expect(store.messages().map((row) => row['id']), [
+        question['id'], 'reply:user::original:host', 'screen::first',
+        'reply:user::original:$light', 'screen::last', 'user::reply',
+      ]);
+      expect(store.screenMessageAnswered('screen::last'), isTrue);
+      if (read == 0) {
+        store.close();
+        open();
+      }
+    }
+  });
+
   test('a damaged screen receipt does not block the next original on reopen', () {
     final path = store.databasePath;
     for (final id in ['damaged', 'sound']) {
