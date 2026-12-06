@@ -127,8 +127,11 @@ class CompanionScreenPace {
   // 二比一一度领先 the second 一 starts the next word.
   static const _hanDigit = '零〇一二两三四五六七八九';
   static const _hanSide = '(?:[$_hanDigit十百千万亿]*[十百千万亿](?:[零〇]?[$_hanDigit])?|[$_hanDigit])';
+  // In 二比一十分胶着, 十分 modifies the next word. A bare points unit
+  // (二十分), a fraction or 分出胜负 still belongs to the numerical reading.
+  static const _beforeAdverb = r'(?=十分(?!钟|制|之|出(?:胜负|高下|输赢))\p{Script=Han})';
   static final _number = RegExp(
-    '(?<![$_scoreNumerals])([$_scoreNumerals]+)$_scoreSpace比$_scoreSpace([0-9]+|$_hanSide)|'
+    '(?<![$_scoreNumerals])([$_scoreNumerals]+)$_scoreSpace比$_scoreSpace([0-9]+|$_hanSide$_beforeAdverb|$_hanSide)|'
     r'[-−]?(?:[0-9]+(?:[.,:][0-9]+)*|(?<![.．])\.[0-9]+)',
     unicode: true,
   );
