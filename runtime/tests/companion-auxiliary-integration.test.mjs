@@ -391,6 +391,26 @@ integration('full engine distinguishes a completed empty SIWC Agent response fro
       input_tokens_details: { cached_tokens: 9 } }), 'SIWC_INCOMPLETE', { cacheReadTokens: 9, outputTokens: 7 }],
     ['unusable cache split', response('incomplete', 'usage-d', { input_tokens: 146, output_tokens: 9,
       input_tokens_details: { cached_tokens: -3 } }), 'SIWC_INCOMPLETE', { outputTokens: 9 }],
+    ...['broken', ['invalid']].map(details => [
+      'malformed cache details replace the previous split ' + (Array.isArray(details) ? 'array' : 'string'),
+      response('created', 'split', { input_tokens: 100, input_tokens_details: { cached_tokens: 4 } })
+        + response('incomplete', 'split', { input_tokens: 120, input_tokens_details: details, output_tokens: 9 }),
+      'SIWC_INCOMPLETE', { outputTokens: 9 },
+    ]),
+    ['sparse terminal after a malformed split',
+      response('created', 'sparse', { input_tokens: 100, input_tokens_details: { cached_tokens: 4 } })
+        + response('in_progress', 'sparse', { input_tokens: 120, input_tokens_details: 'invalid' })
+        + response('incomplete', 'sparse', { output_tokens: 9 }),
+      'SIWC_INCOMPLETE', { outputTokens: 9 }],
+    ['corrected split after a malformed split',
+      response('created', 'repair', { input_tokens: 100, input_tokens_details: { cached_tokens: 4, cache_write_tokens: 8 } })
+        + response('in_progress', 'repair', { input_tokens: 120, input_tokens_details: 'invalid' })
+        + response('incomplete', 'repair', { input_tokens_details: { cached_tokens: 2 }, output_tokens: 9 }),
+      'SIWC_INCOMPLETE', { inputTokens: 118, cacheReadTokens: 2, outputTokens: 9 }],
+    ['null later split keeps reported counters',
+      response('created', 'missing', { input_tokens: 100, input_tokens_details: { cached_tokens: 4 } })
+        + response('incomplete', 'missing', { input_tokens: 120, input_tokens_details: null, output_tokens: 9 }),
+      'SIWC_INCOMPLETE', { inputTokens: 116, cacheReadTokens: 4, outputTokens: 9 }],
     ['empty without counts', response('completed', 'seven'), 'EMPTY_RESPONSE', null],
     ['truncated without counts', response('incomplete', 'eight'), 'SIWC_INCOMPLETE', null],
     ['invalid counters', response('incomplete', 'nine', { input_tokens: -1, output_tokens: '5', total_tokens: 3.5 }),
