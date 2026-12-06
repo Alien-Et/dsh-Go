@@ -111,7 +111,12 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     for (final suffix in ['screen-usage.sqlite', 'host-usage.sqlite']) {
       final path = '$_mainFile.$suffix';
       if (!ready) break;
-      if (FileSystemEntity.typeSync(path, followLinks: false) == FileSystemEntityType.notFound) {
+      final type = FileSystemEntity.typeSync(path, followLinks: false);
+      if (type == FileSystemEntityType.directory ||
+          (type == FileSystemEntityType.link && FileSystemEntity.isDirectorySync(path))) {
+        continue;
+      }
+      if (type == FileSystemEntityType.notFound) {
         // A directory that cannot be searched also looks empty to typeSync.
         try {
           File(path).openSync().closeSync();
