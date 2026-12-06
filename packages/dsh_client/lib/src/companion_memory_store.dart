@@ -1,6 +1,7 @@
 /// The phone owns one memory database. Network work stays outside transactions.
 library;
 
+import 'dart:async' show Timer;
 import 'dart:convert';
 import 'dart:developer' show log;
 import 'dart:io' show File, FileSystemEntity, FileSystemEntityType, FileSystemException, PathNotFoundException;
@@ -707,6 +708,7 @@ class CompanionMemoryStore {
   PreparedStatement? _controlRevisionQuery;
 
   void close() {
+    _parkUnwrittenHostUsage();
     _pendingEarlierPhoneScreens = null;
     invalidateRawErase();
     _controlRevisionQuery?.close();
