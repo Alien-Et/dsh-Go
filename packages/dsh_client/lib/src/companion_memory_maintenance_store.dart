@@ -1274,7 +1274,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         if (sources.isEmpty && !privateWork.any((child) => _agentMaintenanceSources(claim, child).isNotEmpty)) {
           continue;
         }
-      } else if (!full && !sources.any((s) => s['character_id'] == null && isCompanionScreenMemorySource(s))) {
+      } else if (!full && !sources.any(isCompanionScreenMemorySource)) {
         continue;
       }
       final scopes = jsonDecode(claim['scope_card_revisions'] as String) as Map<String, dynamic>;
@@ -1560,11 +1560,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     }
   }
 
-  bool _capturedScreenScope(Row turn) => _db.select('''
-    SELECT 1 FROM memory_agent_maintenance_claims p JOIN json_each(p.source_revisions) captured
-      JOIN memory_messages m ON m.id=captured.key
-    WHERE p.id=? AND m.role='assistant' AND m.character_id IS ? AND substr(m.id,1,7)='screen:' LIMIT 1
-  ''', [turn['claim_id'], turn['character_id']]).isNotEmpty;
+  bool _capturedScreenScope(Row turn) => _agentMaintenanceSources(
+    _agentClaim(turn['claim_id'] as String), turn['character_id'] as String?,
+  ).any(isCompanionScreenMemorySource);
 
   bool _ownsPendingScreenScope(String turnId) =>
       _db.select("SELECT 1 FROM sqlite_master WHERE name='memory_agent_pending_screen_scopes'").isNotEmpty &&
