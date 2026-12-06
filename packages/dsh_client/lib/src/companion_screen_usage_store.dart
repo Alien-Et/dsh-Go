@@ -72,17 +72,17 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null);
   }
 
-  void _retryDeferredScreenUsage({required bool recoverOriginals, String? throughId}) {
-    final deferLockedCleanup = recoverOriginals && _pollingRecoveryJournal;
+  void _retryDeferredScreenUsage({required bool recoverOriginals, String? throughId, bool opening = false}) {
     SqliteException? usageFailure;
-    _withScreenUsageJournal(create: false, onFailure: (error) => usageFailure = error, (journal) {
+    _withScreenUsageJournal(create: false, beforeIsolatingOriginals: recoverOriginals ? (_) => false : null,
+        onFailure: (error) => usageFailure = error, (journal) {
       final archiveId = archive['id']! as String;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((row) => row['name']).toSet();
       final disputed = <String>{};
       for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
         if (tables.contains(table)) {
           _replayScreenUsage(journal, table, archiveId, disputed, hasUnsentProofs: tables.contains('unsent_receipts'),
-              deferLockedCleanup: deferLockedCleanup);
+              deferLockedCleanup: recoverOriginals);
         }
       }
     });
@@ -91,14 +91,15 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       // Leave the original untouched while that evidence is unreadable.
       if (usageFailure case final error?) {
         if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
-          _originalRecoveryFailure = error;
+          // Accounting alone does not put an unrelated new conversation on hold.
+          if (!opening || _hasNewTranscriptOriginal(deferIfLocked: true)) _originalRecoveryFailure = error;
         } else {
           _originalRecoveryFailure = null;
           log('Companion could not replay usage before journaled originals (SQLite ${error.extendedResultCode})',
               name: 'companion.memory');
         }
       } else {
-        _recoverDeferredOriginals(throughId: throughId, deferLockedCleanup: deferLockedCleanup);
+        _recoverDeferredOriginals(throughId: throughId);
       }
     }
   }
@@ -262,11 +263,22 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   bool _withScreenUsageJournal(void Function(Database) action, {
-    required bool create, bool ifMissing = false, bool waitForLock = true, void Function(SqliteException)? onFailure,
+    required bool create, bool ifMissing = false, bool waitForLock = true,
+    bool Function(Database)? beforeIsolatingOriginals,
+    void Function(SqliteException)? onFailure,
   }) {
     if (_mainFile.isEmpty) return ifMissing;
     final path = '$_mainFile.screen-usage.sqlite';
-    if (!create && !File(path).existsSync()) return ifMissing;
+    if (!create && !File(path).existsSync()) {
+      if (!ifMissing) return false;
+      // A hidden parent also makes existsSync return false. A settled receipt
+      // is known to be gone only when opening the file confirms that.
+      try {
+        File(path).openSync().closeSync();
+      } on PathNotFoundException {
+        return true;
+      }
+    }
     Database? journal;
     try {
       journal = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
@@ -274,6 +286,16 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       action(journal);
       return true;
     } on SqliteException catch (error) {
+      if (beforeIsolatingOriginals != null && _damagedJournal(error)) {
+        journal?.close();
+        journal = null;
+        try {
+          CompanionHostUsageJournal._isolateUnreadableUsageJournal(path, error.resultCode, beforeIsolatingOriginals: beforeIsolatingOriginals);
+        } on SqliteException catch (recoveryError) {
+          onFailure?.call(recoveryError);
+          return false;
+        }
+      }
       onFailure?.call(error);
       // The live owner still has its receipt. An existing durable entry
       // survives an unavailable archive or journal for the next local retry.
@@ -283,5 +305,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     }
   }
 }
+
+bool _damagedJournal(SqliteException error) =>
+    error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB;
 
 String _screenUsageChecksum(List<Object?> receipt) => sha256.convert(utf8.encode(jsonEncode(receipt))).toString();
