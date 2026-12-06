@@ -651,8 +651,8 @@ void main() {
     expect(host.posts.single['provider'], 'selected-other-provider');
   });
 
-  for (final proven in [false, true]) {
-    test('a locked chat retains preflight usage and its dispatch verdict (proven: $proven)', () async {
+  for (final (proven, afterUsage) in [(false, false), (true, false), (false, true), (true, true)]) {
+    test('a locked chat retains preflight usage and its dispatch verdict (proven: $proven, after usage: $afterUsage)', () async {
       final host = await _Host.start();
       host.agentSupported = true;
       addTearDown(host.close);
@@ -665,12 +665,14 @@ void main() {
       final store = CompanionMemoryStore(db, nowMilliseconds: () => _time);
       final owner = CompanionMemoryOwner(store, CompanionLocal.at(folder));
       final agent = CompanionAgent(apiKey: () => '', client: () => throw StateError('unexpected phone request'),
-        memoryTransport: () => route);
+        memoryTransport: () => route, onUsage: (_) {
+          if (afterUsage) lock.execute('BEGIN IMMEDIATE');
+        });
       addTearDown(owner.dispose);
       addTearDown(agent.dispose);
       addTearDown(lock.close);
       db.execute('PRAGMA busy_timeout=0');
-      host.onPost = () => lock.execute('BEGIN IMMEDIATE');
+      if (!afterUsage) host.onPost = () => lock.execute('BEGIN IMMEDIATE');
       host.wireReply = {
         'status': 200,
         'body': [host.accepted, host.finish(dispatched: proven ? false : null, terminal: 'preflight_error',
@@ -681,7 +683,7 @@ void main() {
       try {
         await agent.say(memory: owner, source: source, system: 'test', isCurrent: () => true, tools: const []);
         expect(host.posts, hasLength(1));
-        expect(store.requests().single['raw_usage'], isNull);
+        expect(store.requests().single['raw_usage'], afterUsage ? isNotNull : isNull);
         for (final file in folder.listSync().whereType<File>()) {
           file.copySync('${cold.path}/${file.uri.pathSegments.last}');
         }
