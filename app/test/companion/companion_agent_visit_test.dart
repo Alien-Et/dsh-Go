@@ -2791,7 +2791,13 @@ void main() {
     expect(visit.attachment.error, isNull);
     final messages = (visit.requests.single['messages']! as List).cast<Map>();
     expect(messages.map((message) => message['role']), ['user']);
-    expect(jsonEncode(messages), isNot(contains('最早的看屏台词。')));
+    final content = (messages.single['content']! as List).cast<Map>();
+    expect(content.where((block) => !(block['text']! as String).startsWith('<companion_context>')).toList(), [
+      {'type': 'text', 'text': '你好。'},
+    ]);
+    expect(_context(visit.requests.single)['screenLines'], [
+      {'id': 'screen:light:before-first-user', 'text': '最早的看屏台词。', 'said_at_utc': _now},
+    ]);
     expect(store.messages().any((row) => row['id'] == 'screen:light:before-first-user'), isTrue);
   });
 
