@@ -338,7 +338,7 @@ void main() {
           mainLock.execute('BEGIN IMMEDIATE');
           sideLock.execute('BEGIN EXCLUSIVE');
         }
-        final data = _snapshot(second ? b : a, revision: second ? 4 : 3);
+        final data = _snapshot(second ? b : a);
         if (shared) {
           final receipt = (data['receipts'] as List).single as Map;
           receipt['receiptId'] = 'shared';
