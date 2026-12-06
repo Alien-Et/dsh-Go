@@ -184,20 +184,22 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     }
   }
 
-  bool _isolateUnreadableUsageJournal(String path, int code, {bool originals = false}) {
+  bool _isolateUnreadableUsageJournal(String path, int code, {bool Function(Database)? beforeIsolatingOriginals}) {
     // An original replay also writes to the main archive. Verify the side
     // independently, and leave it with a peer that still has a write transaction.
     Database? probe;
     var locked = false;
+    var readableCatalog = false;
     try {
       try {
         probe = sqlite3.open(path, mode: OpenMode.readWrite);
         probe.execute('PRAGMA locking_mode=EXCLUSIVE');
         probe.execute('BEGIN EXCLUSIVE');
         locked = true;
-        if (originals) {
+        if (beforeIsolatingOriginals != null) {
           final tables = probe.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
             ('shown_screen_lines','completed_chat_replies','confirmed_host_replies','original_receipt_order')""");
+          readableCatalog = true;
           if (tables.every((row) => probe!.select("PRAGMA quick_check('${row['name']}')").first.values.single == 'ok')) {
             return false;
           }
@@ -210,6 +212,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         // writer lock. A peer may still be using the rollback journal or WAL.
         if (!locked && ['-journal', '-wal', '-shm'].any((suffix) => File('$path$suffix').existsSync())) return false;
       }
+      if (readableCatalog && !beforeIsolatingOriginals!(probe!)) return false;
       return _moveUnreadableUsageJournal(path, code);
     } finally {
       probe?.close();

@@ -562,8 +562,7 @@ class CompanionMemoryStore {
       _lastShownScreenGrant = _readShownScreenGrant();
       _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
-      retryDeferredScreenUsage();
-      _recoverDeferredOriginals();
+      _retryDeferredScreenUsage(recoverOriginals: true, opening: true);
       retryDeferredHostChatUsage();
     } catch (_) {
       _db.close();
@@ -577,7 +576,11 @@ class CompanionMemoryStore {
   bool _hasNewTranscriptOriginal() {
     _retrySettledReceiptCleanup();
     var found = false;
-    _withScreenUsageJournal(checkOriginals: true, create: false, waitForLock: false, (journal) {
+    _withScreenUsageJournal(create: false, waitForLock: false, beforeIsolatingOriginals: (_) => false, onFailure: (error) {
+      // A readable catalog may still hold other kinds of confirmations. Settle
+      // usage first, then inspect all three under the recovery transaction.
+      if (_damagedJournal(error)) found = true;
+    }, (journal) {
       final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
         ('shown_screen_lines','completed_chat_replies','confirmed_host_replies')""");
       for (final row in tables) {
@@ -600,7 +603,9 @@ class CompanionMemoryStore {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
-    _withScreenUsageJournal(checkOriginals: true, create: false, onFailure: (error) {
+    _withScreenUsageJournal(create: false,
+        beforeIsolatingOriginals: (journal) => _replayOriginals(journal, throughId: throughId, salvaging: true),
+        onFailure: (error) {
       // Only a lock or a full archive clears up later. A damaged journal must
       // not keep every new message out for good.
       if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
@@ -612,50 +617,76 @@ class CompanionMemoryStore {
     }, (journal) {
       journal.execute('PRAGMA secure_delete=ON');
       journal.execute('BEGIN');
-      final current = archive;
-      final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
-      final tracked = tables.contains('original_receipt_order');
-      final legacy = <bool Function()>[];
-      final pending = <({int sequence, bool Function() replay})>[];
-      for (final (table, apply) in [
-        ('shown_screen_lines', _replayShownScreenLine),
-        ('completed_chat_replies', _replayCompletedChatReply),
-        ('confirmed_host_replies', _replayHostReply),
-      ]) {
-        if (!tables.contains(table)) continue;
-        final order = tracked ? 'o.rowid' : 'NULL';
-        final join = tracked ? "LEFT JOIN original_receipt_order o ON o.receipt_table='$table' AND o.slot=r.rowid" : '';
-        for (final row in journal.select(
-          'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
-          [current['id']],
-        )) {
-          bool replay() {
-            _replayingTranscript = true;
-            try {
-              // A completed main write stays visible even if its receipt copy cannot be removed yet.
-              apply(journal, current, row, true);
-            } finally {
-              _replayingTranscript = false;
-            }
-            // A live callback may be saving this very receipt. Subsequent
-            // confirmations still belong to their own future opportunity.
-            return throughId != null && throughId == (table == 'shown_screen_lines' ? row['source_id']
-                : "reply:${row['source_id']}:${row['request_id']}");
-          }
-          if (row['receipt_sequence'] case final int sequence) {
-            pending.add((sequence: sequence, replay: replay));
-          } else {
-            // Older files recorded order within each table only.
-            legacy.add(replay);
-          }
-        }
-      }
-      pending.sort((a, b) => a.sequence.compareTo(b.sequence));
-      for (final replay in legacy.followedBy(pending.map((receipt) => receipt.replay))) {
-        if (replay()) break;
-      }
+      _replayOriginals(journal, throughId: throughId);
       journal.execute('COMMIT');
     });
+  }
+
+  // A damaged file stays intact under the isolation lock while readable
+  // confirmations pass through the same authorization and ordering as usual.
+  bool _replayOriginals(Database journal, {String? throughId, bool salvaging = false}) {
+    final current = archive;
+    final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
+    final tracked = tables.contains('original_receipt_order');
+    SqliteException? unreadable;
+    final legacy = <bool Function()>[];
+    final pending = <({int sequence, bool Function() replay})>[];
+    for (final (table, apply) in [
+      ('shown_screen_lines', _replayShownScreenLine),
+      ('completed_chat_replies', _replayCompletedChatReply),
+      ('confirmed_host_replies', _replayHostReply),
+    ]) {
+      if (!tables.contains(table)) continue;
+      final order = tracked ? 'o.rowid' : 'NULL';
+      final join = tracked ? "LEFT JOIN original_receipt_order o ON o.receipt_table='$table' AND o.slot=r.rowid" : '';
+      ResultSet rows;
+      try {
+        rows = journal.select(
+          'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
+          [current['id']],
+        );
+      } on SqliteException catch (error) {
+        if (!_damagedJournal(error)) rethrow;
+        unreadable ??= error;
+        continue;
+      }
+      for (final row in rows) {
+        bool replay() {
+          _replayingTranscript = true;
+          try {
+            // A completed main write stays visible even if its receipt copy cannot be removed yet.
+            final settled = apply(current, row);
+            if (!salvaging && unreadable == null && settled != null) {
+              _deleteReplayedReceipt(journal, true, settled);
+            }
+          } finally {
+            _replayingTranscript = false;
+          }
+          // A live callback may be saving this very receipt. Subsequent
+          // confirmations still belong to their own future opportunity.
+          return throughId != null && throughId == (table == 'shown_screen_lines' ? row['source_id']
+              : "reply:${row['source_id']}:${row['request_id']}");
+        }
+        if (row['receipt_sequence'] case final int sequence) {
+          pending.add((sequence: sequence, replay: replay));
+        } else {
+          // Older files recorded order within each table only.
+          legacy.add(replay);
+        }
+      }
+    }
+    pending.sort((a, b) => a.sequence.compareTo(b.sequence));
+    final ordered = legacy.followedBy(pending.map((receipt) => receipt.replay)).iterator;
+    while (ordered.moveNext()) {
+      if (ordered.current()) {
+        if (ordered.moveNext()) return false;
+        break;
+      }
+    }
+    // Preserve the read snapshot even when a peer writer prevents isolation.
+    // The exclusive pass checks again for confirmations committed in between.
+    if (unreadable != null && !salvaging) throw unreadable;
+    return true;
   }
 
   // NULL identifies requests with no dispatch observation. For every other
