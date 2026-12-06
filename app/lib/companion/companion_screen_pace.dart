@@ -128,9 +128,14 @@ class CompanionScreenPace {
   static const _hanDigit = '零〇一二两三四五六七八九';
   static const _hanSide = '(?:[$_hanDigit十百千万亿]*[十百千万亿](?:[零〇]?[$_hanDigit])?|[$_hanDigit])';
   static const _scoreStart = '(?<![$_scoreNumerals])([$_scoreNumerals]+)$_scoreSpace比$_scoreSpace';
+  static const _rateUnit = '[%％﹪٪‰؉‱؊]';
   static final _number = RegExp(
     '$_scoreStart([0-9]+|$_hanSide)|'
-    r'[-−]?(?:[0-9]+(?:[.,:][0-9]+)*|(?<![.．])\.[0-9]+)',
+    r'[\u061C\u200E\u200F]?([-−]?)'
+    '(?:($_rateUnit)$_scoreSpace)?'
+    r'([0-9]+(?:[.,:][0-9]+)*|(?<![.．])\.[0-9]+)'
+    '(?:$_scoreSpace($_rateUnit))?'
+    r'[\u061C\u200E\u200F]?',
     unicode: true,
   );
 
@@ -256,11 +261,19 @@ class CompanionScreenPace {
   /// The words of [text] with every number as one mark, so 18 and 1.8 read alike here.
   static String _words(String text) => _normalize(unicodeNfc(text.replaceAll(_number, '#')));
 
+  // A different denominator changes the reading even when the digits stay put.
+  static String _rateScale(String? unit) => switch (unit) {
+    '%' || '％' || '﹪' || '٪' => '%',
+    '‰' || '؉' => '‰',
+    '‱' || '؊' => '‱',
+    _ => '',
+  };
+
   static String _numbers(String text) => _number
       .allMatches(text)
       .map((match) {
         if (match[1] case final left?) return '${_scoreValue(left)}:${_scoreValue(match[2]!)}';
-        return match[0]!;
+        return '${match[3]}${match[5]}${_rateScale(match[4])}${_rateScale(match[6])}';
       })
       .join(' ')
       .replaceAll('−', '-');
