@@ -412,6 +412,12 @@ void main() {
   for (final (description, before, after, repeats) in [
     ('an explicit connection label changes',
       '标题下面这个小按钮写着“未连接”。', '标题下面这个小按钮写着“已连接”。', false),
+    ('a short affirmative label is restated', '按钮写着「已连接」。', '按钮写着「已经连接」。', true),
+    ('a short negative label is restated', '按钮写着“未连接”。', '按钮写着“尚未连接”。', true),
+    ('clickability of a short control is restated', '按钮现在可以点击了。', '按钮现在能点了。', true),
+    ('only the quotation marks change', '按钮写着"已连接"。', '按钮写着「已连接」。', true),
+    ('a count changes beside a short restatement',
+      '按钮写着「已连接」，还剩18项。', '按钮写着「已经连接」，还剩19项。', false),
     ('the same negative label is restated',
       '标题下面这个小按钮写着“尚未连接”。', '标题下面这个小按钮写着「未连接」。', true),
     ('the same positive label is restated',
