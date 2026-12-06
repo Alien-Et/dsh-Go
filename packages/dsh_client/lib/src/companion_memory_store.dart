@@ -2010,8 +2010,8 @@ class CompanionMemoryStore {
     if (body == word || body.isEmpty || RegExp(r'[。;；]|\.(?!\p{Nd})', unicode: true).hasMatch(body)) return;
     // Match both *outside* edges of each candidate. An internal ! in a title
     // belongs to the literal. Line and paragraph breaks delimit clauses even beside whitespace.
-    const boundary = r'(?:[，,。;；!！?？\r\n\u2028\u2029]|\.(?!\p{Nd}))';
-    const space = r'[^\S\r\n\u2028\u2029]';
+    const boundary = r'(?:[，,。;；!！?？\r\n\v\f\u2028\u2029]|\.(?!\p{Nd}))';
+    const space = r'[^\S\r\n\v\f\u2028\u2029]';
     final literal = body.split(' ').map(RegExp.escape).join('$space+');
     final clause = RegExp('(?:^|$boundary)$space*(?=($literal)$space*(?:$boundary|\$))', unicode: true);
     final titleStarts = <int>[];
@@ -2092,14 +2092,14 @@ class CompanionMemoryStore {
     }
   }
 
-  static final _unicodeLineBreak = RegExp(r'[\u2028\u2029]');
+  static final _hardLineBreak = RegExp(r'[\v\f\u2028\u2029]');
 
   // Older readers already understand revision-bound UTF-16 ranges. Supply
   // only the additional matches they lose by treating these breaks as spaces.
   MemoryRow _saveLineBreakSpans(String text, int sourceRev, MemoryRow fact) {
-    if (!_unicodeLineBreak.hasMatch(text)) return fact;
+    if (!_hardLineBreak.hasMatch(text)) return fact;
     final words = fact['text'] as String;
-    final older = _excludedFactSpans(text.replaceAll(_unicodeLineBreak, ' '), words).toSet();
+    final older = _excludedFactSpans(text.replaceAll(_hardLineBreak, ' '), words).toSet();
     final extra = _excludedFactSpans(text, words).where((span) => !older.contains(span)).toSet();
     if (extra.isEmpty) return fact;
     final prior = _v19Spans(fact, sourceRev);
