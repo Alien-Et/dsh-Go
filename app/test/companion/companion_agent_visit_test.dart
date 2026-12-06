@@ -1532,12 +1532,12 @@ void main() {
     test('the next chat quotes the displayed screen aside with a whole $name', () async {
       const opening = '你看着对方的屏幕主动说了：「';
       final prefix = '蓝' * (158 - opening.runes.length - remaining);
-      final aside = '$prefix${glyph}门就在旁边。';
+      final aside = '$prefix$glyph门就在旁边。';
       final replies = [_message(words: aside), _message(words: '')];
       var calls = 0;
       final visit = await _Visit.open(replies, beforeReply: (body) async {
         if (++calls == 2) {
-          final events = _context(body)['events'] as List;
+          final events = (_context(body)['events'] as List<Object?>).cast<Map<String, Object?>>();
           final note = events.singleWhere((event) => event['kind'] == 'screen')['detail'] as String;
           replies[1] = _message(words: '刚才记录的结尾是${note.substring(opening.length + prefix.length)}');
         }
@@ -1560,7 +1560,7 @@ void main() {
       visit.clockAt = DateTime.now().millisecondsSinceEpoch + 1;
       await visit.attachment.submit('刚才记录的结尾是什么？');
       final retained = glyph.runes.length <= remaining ? glyph : '';
-      final expected = '刚才记录的结尾是${retained}…」';
+      final expected = '刚才记录的结尾是$retained…」';
       expect(calls, 2);
       expect(visit.attachment.text, expected);
       expect(visit.memory.store.messages().last['text'], expected);
