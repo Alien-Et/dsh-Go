@@ -12,6 +12,9 @@ const _settledDayColumns = [
   'followup_count',
 ];
 
+bool _auxiliaryUnavailable(SqliteException error) =>
+    const {SqlError.SQLITE_CANTOPEN, SqlError.SQLITE_READONLY, SqlError.SQLITE_FULL}.contains(error.resultCode);
+
 extension _CompanionAffinitySettlement on CompanionMemoryStore {
   Database _openSettlementLease() => sqlite3.open('$_mainFile.presence-settle.sqlite');
 
@@ -44,14 +47,16 @@ extension _CompanionAffinitySettlement on CompanionMemoryStore {
     final active = journal.select('SELECT epoch,wal FROM settling WHERE archive=?', [_presenceArchiveId]);
     if (active.isEmpty) return null;
     final epoch = active.single['epoch'] as String;
-    final lease = _openSettlementLease();
+    Database? lease;
     try {
+      lease = _openSettlementLease();
       lease.execute('BEGIN IMMEDIATE');
-      return null; // The owner closed or died. A leftover epoch alone cannot date a later receipt.
+      return null; // A leftover epoch alone cannot date a later receipt.
     } on SqliteException catch (error) {
+      if (_auxiliaryUnavailable(error)) return null;
       if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
     } finally {
-      lease.close();
+      lease?.close();
     }
     // A WAL reader can see the committed cutoff even while a different writer holds the primary file.
     if (active.single['wal'] == 1 &&
@@ -82,9 +87,32 @@ extension _CompanionAffinitySettlement on CompanionMemoryStore {
     if (!due && !watching) return [];
     final wal = _db.select('PRAGMA main.journal_mode').single.values.single == 'wal';
     final holdPrimary = !wal && _db.select('PRAGMA main.locking_mode').single.values.single == 'normal';
-    final lease = _openSettlementLease();
     final epoch = _db.select('SELECT hex(randomblob(16)) AS epoch').single['epoch'] as String;
-    var published = false;
+    Database? lease;
+    try {
+      final heldLease = lease = _openSettlementLease();
+      _withPresenceJournal(create: true, (j) {
+        j.execute(
+          'CREATE TABLE IF NOT EXISTS settling (archive TEXT PRIMARY KEY,epoch TEXT NOT NULL,wal INTEGER NOT NULL)',
+        );
+        j.execute('''CREATE TABLE IF NOT EXISTS settling_finals (epoch TEXT,archive TEXT,character TEXT,segment TEXT,
+          start INTEGER,elapsed INTEGER,offset INTEGER,PRIMARY KEY(epoch,character,segment))''');
+        j.execute('BEGIN IMMEDIATE');
+        try {
+          heldLease.execute('BEGIN IMMEDIATE');
+          j.execute('INSERT OR REPLACE INTO settling VALUES(?,?,?)', [_presenceArchiveId, epoch, wal ? 1 : 0]);
+          j.execute('COMMIT');
+        } finally {
+          if (!j.autocommit) j.execute('ROLLBACK');
+        }
+      });
+    } on SqliteException catch (error) {
+      lease?.close();
+      if (watching || !_auxiliaryUnavailable(error)) rethrow;
+      // The primary can still settle already stored facts when an optional file cannot be created.
+      return settle(null);
+    }
+    var published = true;
     void seal() {
       if (!published) return;
       _withPresenceJournal(
@@ -94,22 +122,6 @@ extension _CompanionAffinitySettlement on CompanionMemoryStore {
     }
 
     try {
-      _withPresenceJournal(create: true, (j) {
-        j.execute(
-          'CREATE TABLE IF NOT EXISTS settling (archive TEXT PRIMARY KEY,epoch TEXT NOT NULL,wal INTEGER NOT NULL)',
-        );
-        j.execute('''CREATE TABLE IF NOT EXISTS settling_finals (epoch TEXT,archive TEXT,character TEXT,segment TEXT,
-          start INTEGER,elapsed INTEGER,offset INTEGER,PRIMARY KEY(epoch,character,segment))''');
-        j.execute('BEGIN IMMEDIATE');
-        try {
-          lease.execute('BEGIN IMMEDIATE');
-          j.execute('INSERT OR REPLACE INTO settling VALUES(?,?,?)', [_presenceArchiveId, epoch, wal ? 1 : 0]);
-          j.execute('COMMIT');
-          published = true;
-        } finally {
-          if (!j.autocommit) j.execute('ROLLBACK');
-        }
-      });
       if (watching) _finishAffinitySettlements(epoch);
       if (holdPrimary) {
         // In rollback mode an unrelated EXCLUSIVE transaction also makes the cutoff unreadable.
