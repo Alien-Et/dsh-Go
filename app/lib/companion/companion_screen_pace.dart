@@ -135,14 +135,17 @@ class CompanionScreenPace {
   );
 
   // 二十分 can be twenty points or two followed by the word 十分. Only
-  // separate the word when it also follows the corresponding score in the
-  // other line. This preserves the place value in e.g. 二十分差九分.
+  // separate the word when a degree adverb follows the corresponding score
+  // in the other line. This preserves the place value in e.g. 二十分差九分.
   static const _beforeAdverb = r'(?=十分(?!钟|制|之|出(?:胜负|高下|输赢))\p{Script=Han})';
   static final _scoreBoundary = RegExp('$_scoreStart([0-9]+|$_hanSide$_beforeAdverb|$_hanSide)|[0-9]+:[0-9]+', unicode: true);
-  static final _followingDegree = RegExp('$_scoreSpace[，,]?$_scoreSpace十分', unicode: true);
+  static final _followingDegree = RegExp(
+    '$_scoreSpace[，,]?$_scoreSpace(?:十分|很|非常|特别|格外|相当|尤为|极其|极为|颇为|分外|更加|挺)',
+    unicode: true,
+  );
 
   static String _separateScoreWords(String text, String other) {
-    if (!text.contains('十分') || !other.contains('十分')) return text;
+    if (!text.contains('十分')) return text;
     final peers = _scoreBoundary.allMatches(other).iterator;
     return text.replaceAllMapped(_scoreBoundary, (match) {
       final score = match[0]!;
