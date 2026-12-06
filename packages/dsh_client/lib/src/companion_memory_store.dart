@@ -1236,17 +1236,16 @@ class CompanionMemoryStore {
     });
   }
 
-  bool _sameEditedText(Object? stored, String replacement) {
-    // A damaged storage type can still have the original UTF-8 bytes. Use
-    // them only to compare an explicit edit with its preceding revision.
-    if (stored is Uint8List) {
-      try {
-        stored = utf8.decode(stored);
-      } on FormatException {
-        return false;
-      }
+  // A damaged storage type can still have the original UTF-8 bytes. Use
+  // them only when an explicit edit needs the preceding revision's wording.
+  String? _textBeforeEdit(Object? stored) {
+    if (stored is String) return stored;
+    if (stored is! Uint8List) return null;
+    try {
+      return utf8.decode(stored);
+    } on FormatException {
+      return null;
     }
-    return stored is String && normalizeMemoryText(stored) == normalizeMemoryText(replacement);
   }
 
   MemoryRow editMessage({required String id, required int expectedSourceRev, required String text}) {
@@ -1264,7 +1263,8 @@ class CompanionMemoryStore {
             SELECT 1 FROM memory_events WHERE state='superseded' AND reason='edited_to_excluded'
               AND message_id=? AND source_rev=? LIMIT 1
           ''', [id, expectedSourceRev - 1]).isNotEmpty);
-      final equivalentText = _sameEditedText(rows.single['text'], text);
+      final oldText = _textBeforeEdit(rows.single['text']);
+      final equivalentText = oldText != null && normalizeMemoryText(oldText) == normalizeMemoryText(text);
       // A completed extraction can still lose its pending daily use on opt-out.
       final screenOptOut = equivalentText && rows.single['extraction_reason'] == 'screen_memory_disabled';
       final retiredAtCutoff = equivalentText && skippedAtCutoff && !pendingRevision;
@@ -1273,6 +1273,7 @@ class CompanionMemoryStore {
         ..remove('extraction_reason')
         ..remove('excluded_facts');
       if (previous['text'] == text) return Map<String, Object?>.from(previous);
+      previous['text'] = oldText;
       final at = _checkedNow();
       final sequence = _sequence();
       _removeSourceGroups(id, expectedSourceRev);
@@ -2471,8 +2472,8 @@ class CompanionMemoryStore {
           ..['v19_spans'] = _v19Spans(fact, previous['source_rev'] as int).take(start).toList();
     }
     final oldRanges = _v19Spans(fact, previous['source_rev'] as int);
-    if (oldRanges.isNotEmpty) {
-      final raw = previous['text'] as String;
+    final raw = previous['text'];
+    if (oldRanges.isNotEmpty && raw is String) {
       final old = normalizeMemoryText(raw), edited = normalizeMemoryText(text);
       // The same normalized occurrence can have different UTF-16 offsets
       // after a whitespace-only edit. Keep the new raw offsets on the event.
@@ -2494,7 +2495,9 @@ class CompanionMemoryStore {
         suffix++;
       }
       for (final range in oldRanges) {
-        final span = normalizedSpan(raw, range.first as int, range.last as int);
+        final from = range.first as int, to = range.last as int;
+        if (from < 0 || to <= from || to > raw.length) continue;
+        final span = normalizedSpan(raw, from, to);
         final start = span.start, end = span.end;
         int? at;
         if (end <= prefix) {
