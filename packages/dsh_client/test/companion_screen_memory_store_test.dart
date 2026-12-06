@@ -92,6 +92,27 @@ void main() {
     )), isTrue);
   }
 
+  void Function() damageUsagePage(String path, String table) {
+    final journal = sqlite3.open(path);
+    final root = journal.select('SELECT rootpage FROM sqlite_schema WHERE name=?', [table]).single['rootpage'] as int;
+    final pageSize = journal.select('PRAGMA page_size').single.values.single as int;
+    journal.close();
+    final bytes = File(path).readAsBytesSync();
+    final pageStart = (root - 1) * pageSize;
+    final header = bytes[pageStart];
+    void writeHeader(int value) {
+      final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
+      try {
+        file.setPositionSync(pageStart);
+        file.writeByteSync(value);
+      } finally {
+        file.closeSync();
+      }
+    }
+    writeHeader(0xa5);
+    return () => writeHeader(header);
+  }
+
   test('readable originals keep their order when a locked usage journal reopens with a damaged table', () {
     final question = say('user::original', '灯塔在哪？', role: 'user', offset: 0);
     final revision = store.archive['control_revision']! as int;
@@ -116,25 +137,8 @@ void main() {
         observedSentAtMs: now, usage: usage), isTrue);
     deferScreen('screen::before');
     final path = '${store.databasePath}.screen-usage.sqlite';
-    final journal = sqlite3.open(path);
-    final root = journal.select("SELECT rootpage FROM sqlite_schema WHERE name='receipts'").single['rootpage'] as int;
-    final pageSize = journal.select('PRAGMA page_size').single.values.single as int;
-    journal.close();
-    // Leave the schema and the separate, acknowledged screen original readable.
-    final bytes = File(path).readAsBytesSync();
-    final pageStart = (root - 1) * pageSize;
-    final header = bytes[pageStart];
-    void writeHeader(int value) {
-      final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
-      try {
-        file.setPositionSync(pageStart);
-        file.writeByteSync(value);
-      } finally {
-        file.closeSync();
-      }
-    }
     store.close();
-    writeHeader(0xa5);
+    final restorePage = damageUsagePage(path, 'receipts');
     final damaged = sqlite3.open(path);
     try {
       expect(() => damaged.select('SELECT * FROM receipts'),
@@ -172,7 +176,7 @@ void main() {
     store.close();
     open();
     checkBeforeDispatch();
-    writeHeader(header);
+    restorePage();
     expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: pending, provider: 'local', model: 'model',
         observedSentAtMs: now, usage: usage), isTrue);
     say('user::after', '继续说吧。', role: 'user', offset: 0);
@@ -192,6 +196,53 @@ void main() {
       reader.close();
     }
   });
+
+  for (final cold in [false, true]) {
+    test('a damaged unsent table cannot hide an independent confirmed dispatch (cold: $cold)', () {
+      final q = say('user::first', '江面有什么？', role: 'user', offset: 0);
+      String reserve() => store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+          inputTokens: 10, outputTokens: 10)!;
+      final unsent = reserve(), sent = reserve();
+      final usage = {'terminal': 'complete', 'input_tokens': 3};
+      expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: unsent, provider: 'local', model: 'model',
+          usage: {'terminal': 'not_sent'}, notSent: true), isTrue);
+      store.markRequestUncertain(sent);
+      expect(store.deferCompletedChatReply(source: q, requestId: sent, controlRevision: store.archive['control_revision']! as int,
+          text: '有一只木船。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+          provider: 'local', model: 'model', usage: usage), isTrue);
+      expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: sent, provider: 'local', model: 'model',
+          usage: usage, observedSentAtMs: now), isTrue);
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      final restorePage = damageUsagePage(path, 'unsent_receipts');
+      final side = sqlite3.open(path);
+      try {
+        expect(() => side.select('SELECT * FROM unsent_receipts'),
+            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'bad page', SqlError.SQLITE_CORRUPT)));
+        expect(side.select('SELECT request_id FROM confirmed_receipts').single['request_id'], sent);
+      } finally {
+        side.close();
+      }
+      if (cold) {
+        store.close();
+        open();
+      }
+      say('user::next', '我看到了。', role: 'user', offset: 0);
+      expect(store.messages().map((r) => r['text']), ['江面有什么？', '有一只木船。', '我看到了。']);
+      expect(store.requests().singleWhere((r) => r['id'] == sent)['sent_at_ms'], now);
+      expect(store.requests().singleWhere((r) => r['id'] == unsent)['raw_usage'], isNull);
+      final reader = sqlite3.open(path);
+      try {
+        expect(reader.select('SELECT request_id FROM receipts').map((r) => r['request_id']), [unsent]);
+      } finally {
+        reader.close();
+      }
+      restorePage();
+      store.close();
+      open();
+      expect(store.messages().map((r) => r['id']), ['user::first', 'reply:user::first:$sent', 'user::next']);
+      expect(store.requests().singleWhere((r) => r['id'] == unsent)['raw_usage'], isNotNull);
+    });
+  }
 
   for (final action in ['submit', 'extract', 'organize']) {
     test('an already open reader restores another writer\'s screen original before $action', () {
