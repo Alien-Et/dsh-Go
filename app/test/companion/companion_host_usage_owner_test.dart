@@ -240,37 +240,42 @@ void main() {
     }
   });
 
-  test('two persistently locked usage files eventually release the receipt owner', () async {
-    final dir = Directory.systemTemp.createTempSync('host-usage-busy-owner-');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    final path = '${dir.path}/archive.sqlite';
-    final f = _Fixture(path: path);
-    final delivery = f.delivery();
-    final mainLock = sqlite3.open(path);
-    final sideLock = sqlite3.open('$path.host-usage.sqlite');
-    final firstResponse = Completer<void>();
-    addTearDown(mainLock.close);
-    addTearDown(sideLock.close);
-    f.database.execute('PRAGMA busy_timeout=0');
-    f.answer = (_) async {
-      mainLock.execute('BEGIN IMMEDIATE');
-      sideLock.execute('BEGIN EXCLUSIVE');
-      firstResponse.complete();
-      return _snapshot(delivery);
-    };
-    await f.open();
-    final pull = f.pull();
-    await firstResponse.future;
-    try {
-      f.disposeOwner();
-      await Future.wait([pull, f.store.closed.future]).timeout(const Duration(seconds: 20));
-      expect(f.store.atClose, isEmpty);
-      expect(f.methods, ['GET']);
-    } finally {
-      mainLock.execute('COMMIT');
-      sideLock.execute('COMMIT');
-    }
-  });
+  for (final count in [1, 2]) {
+    test('two persistently locked usage files eventually release the receipt owner ($count observed)', () async {
+      final dir = Directory.systemTemp.createTempSync('host-usage-busy-owner-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final deliveries = {for (var i = 0; i < count; i++) 'request-$i': f.delivery('request-$i')};
+      final mainLock = sqlite3.open(path);
+      final sideLock = sqlite3.open('$path.host-usage.sqlite');
+      final lastResponse = Completer<void>();
+      addTearDown(mainLock.close);
+      addTearDown(sideLock.close);
+      f.database.execute('PRAGMA busy_timeout=0');
+      var received = 0;
+      f.answer = (query) async {
+        if (received == 0) {
+          mainLock.execute('BEGIN IMMEDIATE');
+          sideLock.execute('BEGIN EXCLUSIVE');
+        }
+        if (++received == count) lastResponse.complete();
+        return _snapshot(deliveries[query['requestId']]!);
+      };
+      await f.open();
+      final pull = f.pull();
+      await lastResponse.future;
+      try {
+        f.disposeOwner();
+        await Future.wait([pull, f.store.closed.future]).timeout(const Duration(seconds: 20));
+        expect(f.store.atClose, isEmpty);
+        expect(f.methods, List.filled(count, 'GET'));
+      } finally {
+        mainLock.execute('COMMIT');
+        sideLock.execute('COMMIT');
+      }
+    });
+  }
 
   for (final legacy in [false, true]) {
     test('an unreadable usage journal leaves the remaining Host receipts reachable: legacy $legacy', () async {
