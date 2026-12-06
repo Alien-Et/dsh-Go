@@ -142,6 +142,7 @@ class CompanionUsage {
     required this.terminal,
     required this.complete,
     required this.httpStatus,
+    this.initialProviderRejection,
   });
 
   /// A view for the existing token UI. The caller records the original Host
@@ -166,6 +167,10 @@ class CompanionUsage {
       terminal: receipt['terminal'] as String? ?? 'incomplete',
       complete: receipt['complete'] == true,
       httpStatus: count('http_status'),
+      initialProviderRejection: switch (receipt['initial_provider_rejection']) {
+        final String kind => kind,
+        _ => null,
+      },
     );
   }
 
@@ -187,6 +192,8 @@ class CompanionUsage {
   final String terminal;
   final bool complete;
   final int? httpStatus;
+  // Only a busy response before any frame other than a heartbeat.
+  final String? initialProviderRejection;
 
   /// An additive telemetry count of reported input components, not a complete
   /// billable input total. Unknown components remain null in the receipt.
@@ -231,6 +238,7 @@ class CompanionUsage {
     'terminal': terminal,
     'complete': complete,
     'http_status': httpStatus,
+    if (initialProviderRejection != null) 'initial_provider_rejection': initialProviderRejection,
   };
 }
 
@@ -464,7 +472,8 @@ Stream<String> _streamCompanionMessage({
   String? stopReason;
   int? httpStatus;
   var terminal = 'cancelled';
-  var complete = false;
+  var complete = false, onlyHeartbeats = true;
+  String? initialProviderRejection;
   // A failed local receipt reservation must prevent the request from leaving.
   onSent?.call();
   try {
@@ -504,26 +513,29 @@ Stream<String> _streamCompanionMessage({
       if (dataLines.isEmpty) continue;
       final data = dataLines.join('\n');
       dataLines.clear();
-      if (data.trim() == '[DONE]') continue;
-      final Object? event;
+      Object? event;
       try {
         event = jsonDecode(data);
       } on FormatException {
+        // Non-JSON data, including [DONE], cannot establish an early rejection.
+      }
+      if (event is! Map) {
+        onlyHeartbeats = false;
         continue;
       }
-      if (event is! Map) continue;
       // An error event, or a bare {"error": …} (the API's own timeout answer has no type).
       if (event['type'] == 'error' || (event['type'] == null && event['error'] != null)) {
         terminal = 'provider_error';
         final error = event['error'];
         final kind = error is Map ? error['type'] : null;
+        final busy = kind == 'overloaded_error' || kind == 'rate_limit_error';
+        if (busy && onlyHeartbeats) initialProviderRejection = kind as String;
         throw CompanionLightError(
-          kind == 'overloaded_error' || kind == 'rate_limit_error'
-              ? CompanionLightFailure.busy
-              : CompanionLightFailure.server,
+          busy ? CompanionLightFailure.busy : CompanionLightFailure.server,
           error is Map ? '${error['message']}' : '$error',
         );
       }
+      if (event['type'] != 'ping') onlyHeartbeats = false;
       if (event['type'] != 'message_stop') collector?.add(event);
       switch (event['type']) {
         case 'content_block_start':
@@ -602,6 +614,7 @@ Stream<String> _streamCompanionMessage({
       terminal: terminal,
       complete: complete,
       httpStatus: httpStatus,
+      initialProviderRejection: initialProviderRejection,
     );
     onUsage?.call(usage);
     onUsageSettled?.call(usage.telemetry, partial: !complete);
