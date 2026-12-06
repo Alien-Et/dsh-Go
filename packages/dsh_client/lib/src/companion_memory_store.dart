@@ -145,7 +145,10 @@ class CompanionMemoryStore {
     try {
       setRequestBudget(requestBudget);
       _db.createFunction(functionName: 'companion_screen_has_text', argumentCount: const AllowedArgumentCount(1),
-          deterministic: true, function: (args) => companionScreenHasText(args.single as String) ? 1 : 0);
+          deterministic: true, function: (args) {
+            final words = args.single;
+            return words is String && companionScreenHasText(words) ? 1 : 0;
+          });
       _db.execute('PRAGMA foreign_keys = ON');
       _db.execute('PRAGMA busy_timeout = 1000');
       final version = _db.select('PRAGMA user_version').single['user_version'] as int;
@@ -1233,6 +1236,19 @@ class CompanionMemoryStore {
     });
   }
 
+  bool _sameEditedText(Object? stored, String replacement) {
+    // A damaged storage type can still have the original UTF-8 bytes. Use
+    // them only to compare an explicit edit with its preceding revision.
+    if (stored is Uint8List) {
+      try {
+        stored = utf8.decode(stored);
+      } on FormatException {
+        return false;
+      }
+    }
+    return stored is String && normalizeMemoryText(stored) == normalizeMemoryText(replacement);
+  }
+
   MemoryRow editMessage({required String id, required int expectedSourceRev, required String text}) {
     _messageText(text);
     return _transaction(() {
@@ -1248,7 +1264,7 @@ class CompanionMemoryStore {
             SELECT 1 FROM memory_events WHERE state='superseded' AND reason='edited_to_excluded'
               AND message_id=? AND source_rev=? LIMIT 1
           ''', [id, expectedSourceRev - 1]).isNotEmpty);
-      final equivalentText = normalizeMemoryText(rows.single['text'] as String) == normalizeMemoryText(text);
+      final equivalentText = _sameEditedText(rows.single['text'], text);
       // A completed extraction can still lose its pending daily use on opt-out.
       final screenOptOut = equivalentText && rows.single['extraction_reason'] == 'screen_memory_disabled';
       final retiredAtCutoff = equivalentText && skippedAtCutoff && !pendingRevision;
@@ -1471,7 +1487,7 @@ class CompanionMemoryStore {
       ORDER BY first_seq ASC
     ''', [characterId, hostSessionId, prefix, 'screen:$hostSessionId;', length, length + 1,
       characterId, phoneSessionId, phoneAfterSeq]);
-    return [for (final row in rows) Map<String, Object?>.from(row)];
+    return [for (final row in rows) if (row['text'] is String) Map<String, Object?>.from(row)];
   }
 
   /// Model history is scoped before LIMIT. A missing installed character does
@@ -2775,7 +2791,10 @@ class CompanionMemoryStore {
     // A previous version could archive and queue speech made only of format
     // controls. Keep the original editable, but never spend a model turn on it.
     _db.execute('''
-      UPDATE memory_events SET state='skipped',reason='empty_screen_line',batch_id=NULL WHERE seq IN (
+      UPDATE memory_events SET state='skipped',batch_id=NULL,
+        reason=CASE WHEN (SELECT typeof(text) FROM memory_messages WHERE id=memory_events.message_id)='text'
+          THEN 'empty_screen_line' ELSE 'unreadable_screen_text' END
+      WHERE seq IN (
         SELECT e.seq FROM memory_events e JOIN memory_messages m ON m.id=e.message_id AND m.event_seq=e.seq
         WHERE e.state='pending' AND $_screenMessage AND NOT companion_screen_has_text(m.text)
       )
