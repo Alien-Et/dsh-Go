@@ -5,26 +5,59 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
-  for (final differentOffsets in [false, true]) {
+  for (final sample in [
+    (
+      name: 'cross midnight',
+      early: (at: DateTime.utc(2026, 12, 1, 23, 59, 20), offset: 0, elapsed: 60000),
+      late: (at: DateTime.utc(2026, 12, 2, 8, 30), offset: 0, elapsed: 90000),
+      days: [
+        ['2026-12-01', 40000, 0],
+        ['2026-12-02', 110000, 0],
+      ],
+    ),
+    (
+      name: 'earlier local day has later UTC start',
+      early: (at: DateTime.utc(2026, 12, 2, 11, 59, 20), offset: -720, elapsed: 60000),
+      late: (at: DateTime.utc(2026, 12, 1, 18, 30), offset: 840, elapsed: 90000),
+      days: [
+        ['2026-12-01', 40000, -720],
+        ['2026-12-02', 110000, -720],
+      ],
+    ),
+    (
+      name: 'same day keeps the earlier physical offset',
+      early: (at: DateTime.utc(2026, 12, 31, 22), offset: 840, elapsed: 90000),
+      late: (at: DateTime.utc(2027, 1, 1, 13), offset: -660, elapsed: 120000),
+      days: [
+        ['2027-01-01', 210000, 840],
+      ],
+    ),
+    (
+      name: 'a local date before the Unix epoch',
+      early: (at: DateTime.utc(1970, 1, 1, 0, 30), offset: -60, elapsed: 17000),
+      late: (at: DateTime.utc(1970, 1, 1, 0, 10), offset: 60, elapsed: 21000),
+      days: [
+        ['1969-12-31', 17000, -60],
+        ['1970-01-01', 21000, 60],
+      ],
+    ),
+  ]) {
     for (final olderKeyFirst in [false, true]) {
-      test('a cold presence replay preserves the first policy day (offsets differ: $differentOffsets, '
-          'older key first: $olderKeyFirst)', () {
+      test('a cold presence replay handles ${sample.name} (older key first: $olderKeyFirst)', () {
         final directory = Directory.systemTemp.createTempSync('presence-recovery-day-');
         addTearDown(() => directory.deleteSync(recursive: true));
-        final now = DateTime.utc(2026, 12, 4).millisecondsSinceEpoch;
+        final now = sample.early.at.add(const Duration(days: 3)).millisecondsSinceEpoch;
         final early = (
           segment: olderKeyFirst ? 'a' : 'z',
-          start: (differentOffsets ? DateTime.utc(2026, 12, 2, 11, 59, 20) : DateTime.utc(2026, 12, 1, 23, 59, 20))
-              .millisecondsSinceEpoch,
-          offset: differentOffsets ? -720 : 0,
-          elapsed: 60000,
+          start: sample.early.at.millisecondsSinceEpoch,
+          offset: sample.early.offset,
+          elapsed: sample.early.elapsed,
         );
         final late = (
           segment: olderKeyFirst ? 'z' : 'a',
-          start: (differentOffsets ? DateTime.utc(2026, 12, 1, 18, 30) : DateTime.utc(2026, 12, 2, 8, 30))
-              .millisecondsSinceEpoch,
-          offset: differentOffsets ? 840 : 0,
-          elapsed: 90000,
+          start: sample.late.at.millisecondsSinceEpoch,
+          offset: sample.late.offset,
+          elapsed: sample.late.elapsed,
         );
 
         Map<String, Object?> observe({required bool locked}) {
@@ -92,11 +125,8 @@ void main() {
         }
 
         final direct = observe(locked: false);
-        expect(direct['policy_started_day'], '2026-12-01');
-        expect(direct['days'], [
-          ['2026-12-01', 40000, early.offset],
-          ['2026-12-02', 110000, early.offset],
-        ]);
+        expect(direct['policy_started_day'], sample.days.first.first);
+        expect(direct['days'], sample.days);
         expect(observe(locked: true), direct);
       });
     }
