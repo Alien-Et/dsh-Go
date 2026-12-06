@@ -1999,6 +1999,50 @@ void main() {
     }
   }
 
+  for (final nextKey in ['local:next', null]) {
+    for (final newerWidget in [false, true]) {
+      test('leaving during a role switch clears only the previous widget line ($nextKey, newer: $newerWidget)', () async {
+        final dir = Directory.systemTemp.createTempSync('role-widget-exit-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = '${dir.path}/memory.sqlite';
+        final visit = await _Visit.open([], memoryPath: path);
+        final attachment = visit.attachment;
+        attachment.updateCharacter(const CompanionCharacter(name: '甲'), const CompanionMoves(), sourceKey: 'local:old');
+        await attachment.openMemory();
+        await pumpEventQueue();
+        final archive = visit.memory.store.archive;
+        final revision = archive['control_revision']! as int;
+        final widget = visit.container.read(companionWidgetProvider);
+        final lines = <Object?>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_widget, (call) async {
+          final value = call.arguments as Map<Object?, Object?>;
+          if (value.containsKey('line')) lines.add(value['line']);
+          return true;
+        });
+        expect(await widget.update({
+          'memoryArchiveId': archive['id'],
+          'memoryControlRevision': newerWidget ? revision + 1 : revision,
+          'line': newerWidget ? '新一句' : '先前一句',
+          'saidAt': _now,
+        }), isTrue);
+        expect(visit.database.select('PRAGMA journal_mode=DELETE').single.values.single, 'delete');
+        visit.database.execute('PRAGMA busy_timeout=0');
+        final writer = sqlite3.open(path);
+        addTearDown(writer.close);
+        writer.execute('BEGIN EXCLUSIVE');
+        try {
+          attachment.updateCharacter(const CompanionCharacter(name: '乙'), const CompanionMoves(), sourceKey: nextKey);
+          attachment.detach();
+          await pumpEventQueue();
+          expect(lines, newerWidget ? ['新一句'] : ['先前一句', null]);
+        } finally {
+          writer.execute('ROLLBACK');
+        }
+        expect(visit.database.select("SELECT id FROM memory_characters WHERE source_key='local:next'"), isEmpty);
+      });
+    }
+  }
+
   test('a character binding retry reports a full store to the room', () async {
     final directory = Directory.systemTemp.createTempSync('room-bind-full-');
     addTearDown(() => directory.deleteSync(recursive: true));
