@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io' show File;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -462,6 +463,7 @@ class CompanionMemoryStore {
         );
         _db.execute("UPDATE memory_initiative_spends SET state='unknown' WHERE state='reserved'");
       });
+      _presenceArchiveId = archive['id']! as String;
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
     } catch (_) {
       _db.close();
@@ -470,6 +472,7 @@ class CompanionMemoryStore {
   }
 
   final Database _db;
+  late final String _presenceArchiveId;
   final String? Function(String archive, String? character, String session, String id)? _legacyScreenHost;
   final int Function() _now;
   final String Function() _createId;

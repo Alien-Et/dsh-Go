@@ -1509,6 +1509,7 @@ class _CompanionAgentVisit {
         startedAtMs: segment.startedAtMs,
         elapsedMs: elapsed,
         offsetMinutes: segment.offsetMinutes,
+        finalCheckpoint: ending,
       );
       if (ending) {
         segment.memory.saveFinalPresence(segment.id, save);
