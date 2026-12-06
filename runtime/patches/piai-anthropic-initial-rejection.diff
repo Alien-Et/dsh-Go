@@ -1,0 +1,61 @@
+--- a/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
++++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
+@@ -349,13 +349,32 @@
+         reader.releaseLock();
+     }
+ }
+-async function* iterateAnthropicEvents(response, signal, unverifiedFrame) {
++async function* iterateAnthropicEvents(response, signal, unverifiedFrame, onInitialRejection) {
+     if (!response.body) {
+         throw new Error("Attempted to iterate over an Anthropic response with no body");
+     }
++    let beforeMessage = response.status === 200;
+     let sawMessageStart = false;
+     let sawMessageEnd = false;
+     for await (const sse of iterateSseMessages(response.body, signal)) {
++        if (beforeMessage) {
++            beforeMessage = false;
++            if (sse.event === "ping" || sse.event === "error") {
++                // Only strict, named provider frames can establish ordering for a persisted receipt.
++                let body;
++                try { body = JSON.parse(sse.data); } catch {}
++                if (sse.event === "ping") {
++                    beforeMessage = body?.type === "ping" && Object.keys(body).length === 1;
++                }
++                else if (body?.type === "error" && typeof body.error?.message === "string" &&
++                    (body.error.type === "rate_limit_error" || body.error.type === "overloaded_error") &&
++                    Object.keys(body).every(key => key === "type" || key === "error" || key === "request_id") &&
++                    (body.request_id === undefined || typeof body.request_id === "string") &&
++                    Object.keys(body.error).every(key => key === "type" || key === "message")) {
++                    onInitialRejection(body.error.type);
++                }
++            }
++        }
+         if (sse.event === "error") {
+             throw new Error(sse.data);
+         }
+@@ -487,7 +506,9 @@
+                 const open = openBlocks.get(anthropicIndex);
+                 return open === undefined ? undefined : { ...open, block: output.content[open.contentIndex] };
+             };
+-            for await (const event of iterateAnthropicEvents(response, options?.signal, options?.onProviderStreamEvent?.[Symbol.for("dsh-go.unverifiedAnthropicFrame")])) {
++            for await (const event of iterateAnthropicEvents(response, options?.signal,
++                options?.onProviderStreamEvent?.[Symbol.for("dsh-go.unverifiedAnthropicFrame")],
++                kind => { output[Symbol.for("dsh-go.initialAnthropicRejection")] = kind; })) {
+                 await options?.onProviderStreamEvent?.(event, model);
+                 if (event.type === "message_start") {
+                     output.responseId = event.message.id;
+--- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
+@@ -1672,7 +1672,10 @@
+ 				kind: "error",
+ 				failure: {
+ 					message: text,
+-					code: classifyPiAiError(text)
++					code: classifyPiAiError(text),
++					...(message[Symbol.for("dsh-go.initialAnthropicRejection")] === undefined ? {} : {
++						[Symbol.for("dsh-go.initialAnthropicRejection")]: message[Symbol.for("dsh-go.initialAnthropicRejection")]
++					})
+ 				}
+ 			};
+ 		}
