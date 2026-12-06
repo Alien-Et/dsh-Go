@@ -91,4 +91,47 @@ void main() {
           ['released', 'not_sent', jsonEncode(first), null]);
     });
   }
+
+  for (final cold in [false, true]) {
+    test('a legacy unsent proof conflicting with the first reserved receipt stays pending (cold $cold)', () {
+      final directory = Directory.systemTemp.createTempSync('companion-unsent-upgrade-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      CompanionMemoryStore open() => CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => 1800000000000);
+      var store = open();
+      addTearDown(() => store.close());
+      final archive = store.archive['id']! as String;
+      final id = store.reserveRequest(category: 'chat', provider: 'p', model: 'm', inputTokens: 8, outputTokens: 2)!;
+      const first = {'terminal': 'provider_error', 'revision': 'U1'};
+      const later = {'terminal': 'provider_error', 'revision': 'U2'};
+      bool defer(Map<String, Object?> usage, {bool notSent = false}) =>
+          store.deferScreenUsage(archiveId: archive, requestId: id, provider: 'p', model: 'm', usage: usage, notSent: notSent);
+
+      // Recreate both checksummed rows written by the older INSERT OR IGNORE implementation.
+      expect(defer(first), isTrue);
+      final journal = sqlite3.open('$path.screen-usage.sqlite');
+      addTearDown(journal.close);
+      final bare = journal.select('SELECT * FROM receipts').single;
+      journal.execute('DELETE FROM receipts');
+      expect(defer(later, notSent: true), isTrue);
+      journal.execute('UPDATE receipts SET raw_usage=?,checksum=?', [bare['raw_usage'], bare['checksum']]);
+      if (cold) {
+        store.close();
+        store = open();
+      }
+      for (var attempt = 0; attempt < 2; attempt++) {
+        store.retryDeferredScreenUsage();
+        final row = store.requests().single;
+        expect(row['state'], cold ? 'released' : 'reserved');
+        expect(row['raw_usage'], isNull);
+        expect(journal.select('SELECT raw_usage FROM receipts').single['raw_usage'], jsonEncode(first));
+        expect(journal.select('SELECT raw_usage FROM unsent_receipts').single['raw_usage'], jsonEncode([false, later]));
+      }
+      store.recordUnsentUsage(id, first);
+      store.retryDeferredScreenUsage();
+      expect(store.requests().single['raw_usage'], first);
+      expect(journal.select('SELECT * FROM receipts'), isEmpty);
+      expect(journal.select('SELECT * FROM unsent_receipts'), isEmpty);
+    });
+  }
 }
