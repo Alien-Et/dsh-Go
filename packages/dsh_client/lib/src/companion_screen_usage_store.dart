@@ -290,7 +290,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         journal?.close();
         journal = null;
         try {
-          _isolateUnreadableUsageJournal(path, error.resultCode, beforeIsolatingOriginals: beforeIsolatingOriginals);
+          CompanionHostUsageJournal._isolateUnreadableUsageJournal(path, error.resultCode, beforeIsolatingOriginals: beforeIsolatingOriginals);
         } on SqliteException catch (recoveryError) {
           onFailure?.call(recoveryError);
           return false;
