@@ -472,10 +472,12 @@ class CompanionMemoryStore {
   }
 
   final Database _db;
-  late final String _presenceArchiveId;
+  late final String _mainFile =
+      _db.select('PRAGMA database_list').firstWhere((row) => row['name'] == 'main')['file'] as String;
   final String? Function(String archive, String? character, String session, String id)? _legacyScreenHost;
   final int Function() _now;
   final String Function() _createId;
+  late final String _presenceArchiveId;
   bool _screenMemoryEnabled;
   late CompanionMemoryBudget _requestBudget;
 

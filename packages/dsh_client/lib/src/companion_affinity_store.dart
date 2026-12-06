@@ -96,9 +96,8 @@ extension CompanionAffinityStore on CompanionMemoryStore {
   }
 
   void _withPresenceJournal(void Function(Database) action, {bool create = false}) {
-    final main = _db.select('PRAGMA database_list').firstWhere((row) => row['name'] == 'main')['file'] as String;
-    if (main.isEmpty) return;
-    final path = '$main.presence.sqlite';
+    if (_mainFile.isEmpty) return;
+    final path = '$_mainFile.presence.sqlite';
     if (!create && !File(path).existsSync()) return;
     final journal = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
     try {

@@ -443,22 +443,24 @@ class CompanionMemoryOwner extends ChangeNotifier {
 
   /// The room measured this final interval before leaving or changing role.
   void saveFinalPresence(String segmentId, void Function() save) {
-    final wasEmpty = _pendingFinalPresence.isEmpty;
-    _pendingFinalPresence[segmentId] = save;
-    if (wasEmpty) retryFinalPresence();
+    try {
+      save();
+    } on SqliteException catch (error) {
+      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) {
+        _pendingFinalPresence[segmentId] = save;
+        return;
+      }
+    } on Object {
+      // Optional presence cannot be reapplied to a different or missing character.
+    }
+    _pendingFinalPresence.remove(segmentId);
   }
 
   void retryFinalPresence() {
     while (_pendingFinalPresence.isNotEmpty) {
       final checkpoint = _pendingFinalPresence.entries.first;
-      try {
-        checkpoint.value();
-      } on SqliteException catch (error) {
-        if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) return;
-      } on Object {
-        // Optional presence cannot be reapplied to a different or missing character.
-      }
-      _pendingFinalPresence.remove(checkpoint.key);
+      saveFinalPresence(checkpoint.key, checkpoint.value);
+      if (_pendingFinalPresence.containsKey(checkpoint.key)) return;
     }
   }
 
