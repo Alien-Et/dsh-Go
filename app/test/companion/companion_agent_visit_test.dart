@@ -2048,6 +2048,74 @@ void main() {
     expect(resident.characterId, isNotNull);
   });
 
+  for (final (stillShown, closeLocked) in [(true, false), (false, false), (false, true)]) {
+    test('a finished screen aside survives a receipt write lock (current: $stillShown, close locked: $closeLocked)', () async {
+      const words = '船长看见了一头鲸。';
+      final directory = Directory.systemTemp.createTempSync('screen-aside-usage-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      var locked = false, attempts = 0;
+      void unlock() {
+        if (locked) writer.execute('ROLLBACK');
+        locked = false;
+      }
+
+      late final _Visit visit;
+      visit = await _Visit.open([_message(words: words)], memoryPath: path, beforeReply: (_) async {
+        writer.execute('BEGIN IMMEDIATE');
+        locked = true;
+        visit.database.trace = SqliteTraceCallback((event) {
+          if (locked && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+            attempts++;
+            if (!closeLocked) scheduleMicrotask(unlock);
+          }
+          return 0;
+        }, row: false, profile: false);
+      });
+      addTearDown(unlock);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      final ambient = _AmbientUi();
+      await _screenStoryResident(visit, ambient).openMemory();
+      final shown = <String>[], failures = <String>[];
+      try {
+        final displayed = await visit.agent.observeScreen(
+          context: {'type': 'screen_observation', 'observed_at_ms': _now,
+            'package_name': 'test.reader', 'capture_method': 'tree', 'text': '船长出海。'},
+          isCurrentObservation: () async => visit.requests.isEmpty || stillShown,
+          onShown: shown.add,
+          onFailure: failures.add,
+        );
+        expect(attempts, greaterThan(0));
+        expect(visit.requests, hasLength(1));
+        expect(displayed, stillShown);
+        expect(shown, stillShown ? [words] : isEmpty);
+        expect(ambient.presented.map((row) => row.text), stillShown ? [words] : isEmpty);
+        expect(failures, isEmpty);
+        expect(visit.memory.store.messages().map((row) => row['text']), stillShown ? [words] : isEmpty);
+        final beforeClose = visit.memory.store.requests().single;
+        expect(beforeClose['sent_at_ms'], isNotNull);
+        visit.database.trace = null;
+        await visit.close();
+        unlock();
+
+        final reopened = await _Visit.open([], memoryPath: path);
+        final receipt = reopened.memory.store.requests().single;
+        expect([receipt['id'], receipt['sent_at_ms'], receipt['state'], receipt['terminal'],
+          receipt['input_uncached'], receipt['output_tokens']], [
+          beforeClose['id'], beforeClose['sent_at_ms'], 'finished', 'complete', 12, 8,
+        ]);
+        final raw = receipt['raw_usage']! as Map;
+        expect(raw['terminal'], 'complete');
+        expect(reopened.requests, isEmpty);
+      } finally {
+        unlock();
+        if (!visit._closed) visit.database.trace = null;
+      }
+    });
+  }
+
   for (final (reply, expectedWords, emotion) in [
     ('[表情:开心]这个转折真妙。', '这个转折真妙。', 'happy'),
     ('[表情:难过]这段告别真长。[表情:犯困]', '这段告别真长。', 'sleepy'),
