@@ -289,6 +289,28 @@ void main() {
     expect(companionScreenLineRepeats('Star 又涨了，好厉害！', const []), isFalse);
   });
 
+  for (final (previous, current, repeats) in [
+    ('电量５０％。', '电量50%。', true),
+    ('电量50﹪。', '电量50%。', true),
+    ('比率١٨٪。', '比率18%。', true),
+    ('比率١٨؉。', '比率18‰。', true),
+    ('比率١٨؊。', '比率18‱。', true),
+    ('电量50\u00a0%。', '电量50%。', true),
+    ('图中这份盐度样本的读数已经到18%了。', '图中这份盐度样本的读数已经到18‰了。', false),
+    ('这份样本现在显示的读数为18‰。', '这份样本现在显示的读数为18‱。', false),
+    ('这一项是18%，另一项是22‰。', '这一项是18‰，另一项是22%。', false),
+    ('电量１８％。', '电量19%。', false),
+    ('比率18%。', '比率18。', false),
+  ]) {
+    test('spoken rates retain their units: $previous to $current', () {
+      for (final (a, b) in [(previous, current), (current, previous)]) {
+        expect(companionScreenLineRepeats(b, [(text: a, at: 0)]), repeats);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: a), quip: true);
+        expect(pace.quipIsNew(b, now: 1000), !repeats);
+      }
+    });
+  }
+
   test('recent quips last thirty minutes instead of twelve presentations', () {
     const line = '紫藤绕过石桥了。';
     final pace = CompanionScreenPace()..shown(0, reading(quip: line), quip: true);
