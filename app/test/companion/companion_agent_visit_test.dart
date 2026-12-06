@@ -7923,6 +7923,80 @@ void main() {
     }, _Loopback()),
   );
 
+  for (final releaseDuringAllocation in [true, false]) {
+    test('restarting Full keeps earlier confirmed phone speech outside its new log (during allocation: $releaseDuringAllocation)', () async {
+      final directory = await Directory.systemTemp.createTemp('restart-pending-phone-');
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/history.sqlite';
+      final rpc = _RestartRpc();
+      final client = DshClient.withCarrier(rpc);
+      addTearDown(client.close);
+      final visit = await _Visit.open([], memoryPath: path, connection: HostConnection(client: client, isLocal: true),
+        extra: [
+          sessionsProvider.overrideWith(_RestartLists.new),
+          workspacePrefsProvider.overrideWith(_RestartSelection.new),
+          localRuntimeProvider.overrideWith(_RestartRuntime.new),
+        ]);
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      final role = resident.characterId!;
+      final store = visit.memory.store;
+      final bindings = visit.container.read(companionSessionsProvider.notifier);
+      await bindings.ready;
+      final old = await bindings.ensureForCharacter(companionBundledCharacterKey,
+        memoryArchiveId: store.archive['id']! as String, memoryControlRevision: store.archive['control_revision']! as int);
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      const earlier = '一只独木舟靠在旧码头。', later = '新的船坞开门了。';
+      expect(await visit.agent.presentScreenQuip(text: earlier, emotion: 'calm', observedAtMs: _now,
+        source: const ModelSelection(provider: 'screen', model: 'local'),
+        onShown: (_) => writer.execute('BEGIN IMMEDIATE')), isTrue);
+      expect(ambient.presented.map((line) => line.text), [earlier]);
+      expect(store.messages(), isEmpty);
+      await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+      final entered = Completer<void>(), allocated = Completer<RpcResult>();
+      rpc.held['session/create'] = (_) {
+        entered.complete();
+        return allocated.future;
+      };
+      final restart = visit.attachment.restart();
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(store.messages(), isEmpty, reason: 'the main file stayed locked through openMemory');
+      if (releaseDuringAllocation) {
+        writer.execute('COMMIT');
+        visit.memory.flushShownScreenLines();
+      }
+      allocated.complete(const RpcOk({'sessionId': 'fresh-room-with-phone-history'}));
+      await restart.timeout(const Duration(seconds: 5));
+      if (!releaseDuringAllocation) {
+        writer.execute('COMMIT');
+        visit.memory.flushShownScreenLines();
+      }
+      expect(store.messages().map((row) => row['text']), [earlier]);
+      final fresh = bindings.ofCharacter(HostRef.local, companionBundledCharacterKey)!;
+      expect(fresh.sessionId, isNot(old.sessionId));
+      final saved = store.messages().single;
+      expect(saved['id'], startsWith('screen::'));
+      store.submitMessage(id: 'screen::new-dock', sessionId: store.lightSessionId, characterId: role,
+        role: 'assistant', text: later, saidAtUtc: saved['said_at_utc']! as int, offsetMinutes: 0);
+      List<String> log(CompanionSessions sessions) {
+        final binding = sessions.ofCharacter(HostRef.local, companionBundledCharacterKey)!;
+        final rows = store.screenMessagesForLog(hostSessionId: binding.sessionId, phoneSessionId: store.lightSessionId,
+            characterId: role, phoneAfterSeq: binding.phoneScreenAfterSeq);
+        return sessions.screenSourcesForRoom(host: HostRef.local, sourceKey: companionBundledCharacterKey,
+          store: store, role: role, session: binding.sessionId, rows: rows).map((row) => row['text']! as String).toList();
+      }
+      expect(log(bindings), [later]);
+      visit.container.invalidate(companionSessionsProvider);
+      final cold = visit.container.read(companionSessionsProvider.notifier);
+      await cold.ready;
+      expect(log(cold), [later]);
+      expect(store.messages().map((row) => row['text']), [earlier, later]);
+    });
+  }
+
   test('leaving a restarting role before publication keeps its original room unarchived', () async {
     final rpc = _RestartRpc();
     final client = DshClient.withCarrier(rpc);
