@@ -240,7 +240,7 @@ void main() {
   }
 
   for (final prefix in ['', '请', '请帮我', '现实里']) {
-  testWidgets('editing a registered alarm asks for its target date before saving the amendment ($prefix)', (tester) async {
+    testWidgets('editing a registered alarm asks for its target date before saving the amendment ($prefix)', (tester) async {
       final task = (await submit(await source('original', _raw))).task;
       registered(task);
       final id = task['task_id']! as String;

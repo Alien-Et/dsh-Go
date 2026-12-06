@@ -766,7 +766,7 @@ class _CompanionTasksPageState extends ConsumerState<CompanionTasksPage> {
                       final ok = await _apply(task, (
                         operation: 'amend',
                         text: text,
-                        when: expression,
+                        when: parsed.when,
                         target: null,
                       ), raw, askForDate: () {
                         if (dialog.mounted) {
