@@ -2980,6 +2980,64 @@ void main() {
     });
   }
 
+  for (final full in [false, true]) {
+    test('a queued screen line stays with the character who spoke it (full: $full)', () async {
+      const line = '北面的山顶亮起了第三盏灯。';
+      final directory = Directory.systemTemp.createTempSync('screen-role-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final rpc = _RestartRpc();
+      final client = DshClient.withCarrier(rpc);
+      addTearDown(client.close);
+      final visit = await _Visit.open([_message(words: '新房间里还没有聊过这件事。')], memoryPath: path,
+        connections: {HostRef.local: HostConnection(client: client, isLocal: true)}, sessions: _ScreenSession());
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      if (full) {
+        await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+      }
+      final store = visit.memory.store;
+      final speaker = visit.attachment.characterId;
+      expect(speaker, isNotNull);
+      final session = store.lightSessionId;
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      expect(await visit.agent.presentScreenQuip(
+        text: line, emotion: 'calm', observedAtMs: _now, saw: '灯塔',
+        source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'),
+        onShown: (_) => writer.execute('BEGIN IMMEDIATE'),
+      ), isTrue);
+      expect(ambient.presented.map((entry) => entry.text), [line]);
+      expect(store.messages(), isEmpty);
+
+      writer.execute('COMMIT');
+      visit.attachment.updateCharacter(const CompanionCharacter(name: '新伙伴'), const CompanionMoves(),
+        sourceKey: 'local:screen-other-speaker');
+      final replacement = visit.attachment.characterId;
+      expect(replacement, allOf(isNotNull, isNot(speaker)));
+      await resident.openMemory();
+      await pumpEventQueue();
+      final oldHistory = store.modelMessages(sessionId: session, characterId: speaker);
+      expect(oldHistory.map((row) => row['text']), [line]);
+      expect(oldHistory.single['screen_saw'], '灯塔');
+      expect(oldHistory.single['id'], startsWith(full ? 'screen:bound-screen-session:' : 'screen::'));
+      expect(store.modelMessages(sessionId: session, characterId: replacement), isEmpty);
+      expect(visit.agent.screenLineRepeats(line), isFalse);
+      // Both names bind to the same session in this fixture. A role switch
+      // must still retire its live delivery, even on the same connection.
+      expect(rpc.argsOf('session/prompt'), isEmpty);
+      if (!full) {
+        await visit.attachment.submit('你刚才看到了什么？');
+        expect(visit.requests, hasLength(1));
+        expect(jsonEncode(visit.requests.single), isNot(contains(line)));
+      }
+      resident.close();
+      await visit.close();
+    });
+  }
+
   for (final boundary in ['user clock', 'new conversation', 'visit closed', 'old display', 'new client']) {
     test('a confirmed quip keeps its original place across a write lock: $boundary', () async {
       final directory = await Directory.systemTemp.createTemp('confirmed-quip-');
