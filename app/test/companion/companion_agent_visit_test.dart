@@ -2134,6 +2134,17 @@ void main() {
         expect(beforeClose['sent_at_ms'], host && closeLocked ? isNull : _now);
         visit.database.trace = null;
         await visit.close();
+        if (host && closeLocked) {
+          final journal = sqlite3.open('$path.screen-usage.sqlite', mode: OpenMode.readOnly);
+          try {
+            final saved = journal.select('SELECT raw_usage FROM receipts WHERE request_id=?', [beforeClose['id']]).single;
+            // A rolled-back app opens this same journal before it can show any conversation.
+            final legacyUsage = jsonDecode(saved['raw_usage']! as String) as Map<String, Object?>;
+            expect(legacyUsage['terminal'], 'complete');
+          } finally {
+            journal.close();
+          }
+        }
         unlock();
 
         final reopened = await _Visit.open([], memoryPath: path);
