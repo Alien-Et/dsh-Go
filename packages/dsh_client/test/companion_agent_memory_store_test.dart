@@ -7943,6 +7943,126 @@ void main() {
       });
     }
 
+    for (final outcome in ['closed', 'clock moved back', 'owner stopped', 'role source', 'source deleted', 'opted out']) {
+      test('a captured diary waits for the previous day to finish ($outcome)', () {
+        const day = Duration.millisecondsPerDay;
+        now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+        void show(String id, String words, {String? role}) => store.submitMessage(
+          id: id, sessionId: 'light:agent', role: 'assistant', characterId: role, text: words, saidAtUtc: now, offsetMinutes: 0,
+        );
+        MemoryRow begin(MemoryRow claim) => store.beginAgentMaintenance(kind: 'organize', claimId: claim['id']! as String);
+        const first = 'screen::blue-tower', second = 'screen::canoe';
+        show(first, '蓝塔亮了。');
+        now += day;
+        final firstTurn = begin(next()!)['id']! as String;
+        final refused = reserve(firstTurn);
+        store.markRequestSent(refused);
+        store.recordUsage(refused, {'terminal': 'http_error', 'http_status': 429});
+        store.finishRequest(refused, terminal: 'http_error');
+        store.finishAgentMaintenance(turnId: firstTurn, complete: false);
+        now++;
+        final role = outcome == 'role source' ? character('local:canoe-viewer') : null;
+        show(second, '又看见了独木舟。', role: role);
+
+        now += day;
+        reopen();
+        final retry = begin(next()!);
+        expect(retry['local_day'], '2026-10-01');
+        final retryId = retry['id']! as String;
+        if (outcome == 'clock moved back') now += 2 * Duration.millisecondsPerMinute;
+        observed(reserve(retryId));
+        expect(call(retryId, 'first-diary', 'diary', {'source': first, 'text': '蓝塔亮了。'}).applied, isTrue);
+        store.finishAgentMaintenance(turnId: retryId, complete: true);
+        if (outcome == 'clock moved back') now -= Duration.millisecondsPerMinute;
+        final waiting = begin(next()!);
+        expect(waiting['local_day'], '2026-10-02');
+        expect((waiting['sources'] as List<MemoryRow>).map((row) => row['id']), [second]);
+        final waitingId = waiting['id']! as String;
+        expect(store.reserveAgentMaintenanceRequest(turnId: waitingId,
+            provider: 'deepseek', model: 'deepseek-flash', inputTokens: 100, outputTokens: 10), isNull);
+        if (outcome != 'owner stopped') {
+          store.finishAgentMaintenance(turnId: waitingId, complete: false);
+        }
+        reopen();
+        if (outcome == 'source deleted') {
+          store.deleteMessage(id: second, expectedSourceRev: 1);
+        } else if (outcome == 'opted out') {
+          store.setScreenMemoryEnabled(false);
+          store.setScreenMemoryEnabled(true);
+        }
+        expect(store.requests(), hasLength(2));
+
+        now += day;
+        reopen();
+        if (outcome == 'clock moved back') now += Duration.millisecondsPerMinute + 1;
+        final offered = next();
+        if (outcome == 'source deleted' || outcome == 'opted out') {
+          expect(offered, isNull);
+          return;
+        }
+        expect(offered, isNotNull, reason: 'the captured second day never had a physical model request');
+        final resumed = begin(offered!);
+        expect(resumed['local_day'], '2026-10-02');
+        expect((resumed['sources'] as List<MemoryRow>).map((row) => row['id']), [second]);
+        final id = resumed['id']! as String;
+        observed(reserve(id));
+        if (role != null) {
+          store.finishAgentMaintenance(turnId: id, complete: true);
+          final child = store.beginAgentMaintenance(kind: 'organize', claimId: next()!['id']! as String, characterId: role);
+          expect(child['local_day'], '2026-10-02');
+          expect((child['sources'] as List<MemoryRow>).map((row) => row['id']), [second]);
+          observed(reserve(child['id']! as String));
+          store.finishAgentMaintenance(turnId: child['id']! as String, complete: true);
+          expect(store.requests(), hasLength(4));
+          return;
+        }
+        expect(call(id, 'second-diary', 'diary', {'source': second, 'text': '又看见了独木舟。'}).applied, isTrue);
+        store.finishAgentMaintenance(turnId: id, complete: true);
+        expect(store.cards().map((row) => row['local_day']), unorderedEquals(['2026-10-01', '2026-10-02']));
+        now += day;
+        reopen();
+        expect(next(), isNull);
+        expect(store.requests(), hasLength(3));
+      });
+    }
+
+    for (final reserveThenRelease in [true, false]) {
+      test('a later request for an older diary cannot have blocked an earlier capture (reserved: $reserveThenRelease)', () {
+        const day = Duration.millisecondsPerDay, minute = Duration.millisecondsPerMinute;
+        now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+        void show(String id) => store.submitMessage(id: id, sessionId: 'light:screen', role: 'assistant',
+            text: '看到了。', saidAtUtc: now, offsetMinutes: 0);
+        MemoryRow begin(MemoryRow claim) => store.beginAgentMaintenance(kind: 'organize', claimId: claim['id']! as String);
+        show('screen::first');
+        now += day;
+        final first = begin(next()!)['id']! as String;
+        final refused = reserve(first);
+        store.markRequestSent(refused);
+        store.recordUsage(refused, {'terminal': 'http_error', 'http_status': 429});
+        store.finishRequest(refused, terminal: 'http_error');
+        store.finishAgentMaintenance(turnId: first, complete: false);
+        now++;
+        show('screen::second');
+        now += day + 2 * minute;
+        final waiting = begin(store.nextAgentMaintenance(kind: 'organize', offsetMinutes: 0,
+            estimateTokens: (text) => text.length,
+            estimateContextTokens: (c) => c['local_day'] == '2026-10-01' ? memoryBatchInputTokens + 1 : 100)!);
+        expect(waiting['local_day'], '2026-10-02');
+        final turnId = waiting['id']! as String;
+        if (reserveThenRelease) preflight(reserve(turnId));
+        store.finishAgentMaintenance(turnId: turnId, complete: false);
+        now -= minute;
+        final older = begin(next()!);
+        expect(older['local_day'], '2026-10-01');
+        final olderId = older['id']! as String;
+        observed(reserve(olderId));
+        store.finishAgentMaintenance(turnId: olderId, complete: true);
+        now += day + 2 * minute;
+        reopen();
+        expect(next(), isNull, reason: 'the older day had not used the allowance when the second day was captured');
+      });
+    }
+
     for (final prior in ['sent', 'unknown', 'write']) {
       test('a released receipt does not erase a prior $prior in its scope', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
