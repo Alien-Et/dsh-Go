@@ -24,6 +24,17 @@ for (const api of ['openai-completions', 'openai-responses']) {
       ['explicit zero', { [output]: 7 }, { [output]: 0 }, [0, 0, 0, 0]],
       ['split cache details', { [input]: 100, [details]: { cached_tokens: 30 } },
         { [details]: { cache_write_tokens: 10 }, [output]: 7 }, [60, 7, 30, 10]],
+      ['later null input', { [input]: 30000 }, { [input]: null, [output]: 2 }, [30000, 2, 0, 0]],
+      ['later null details', { [input]: 100, [details]: { cached_tokens: 30, cache_write_tokens: 10 } },
+        { [details]: null, [output]: 7 }, [60, 7, 30, 10]],
+      ['later null detail field', { [input]: 100, [details]: { cached_tokens: 30 } },
+        { [details]: { cached_tokens: null }, [output]: 7 }, [70, 7, 30, 0]],
+      ...(completions ? [
+        ['cache alias changes', { [input]: 100, [details]: { cached_tokens: 30 } },
+          { prompt_cache_hit_tokens: 10, [output]: 3 }, [90, 3, 10, 0]],
+        ['cache alias zero', { [input]: 100, [details]: { cached_tokens: 30 } },
+          { cached_tokens: 0, [output]: 3 }, [100, 3, 0, 0]],
+      ] : []),
       ['all absent', undefined, undefined, [0, 0, 0, 0]],
     ]) await t.test(name, async () => {
       const rows = (await piAiSse(api).text()).split('\n').filter(line =>
