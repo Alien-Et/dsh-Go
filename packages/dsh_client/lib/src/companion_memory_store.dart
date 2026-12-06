@@ -430,7 +430,11 @@ class CompanionMemoryStore {
       if (version < 24) {
         _transaction(() {
           if (_db.userVersion >= 24) return;
-          _db.execute('ALTER TABLE memory_affinity_presentations ADD COLUMN answer_from_seq INTEGER');
+          // A copy prepared for a v23 reader can still contain its recorded frame boundaries.
+          final columns = _db.select('PRAGMA table_info(memory_affinity_presentations)');
+          if (!columns.any((row) => row['name'] == 'answer_from_seq')) {
+            _db.execute('ALTER TABLE memory_affinity_presentations ADD COLUMN answer_from_seq INTEGER');
+          }
           _db.execute('PRAGMA user_version = 24');
         });
       }
