@@ -2648,6 +2648,40 @@ void main() {
     }
   }
 
+  test('a retried phone question cannot reach a newly available stateless Host model', () async {
+    SharedPreferences.setMockInitialValues({
+      'companion_mode': 'light',
+      'companion_initiative_enabled': false,
+      'companion_sessions': jsonEncode({'local:local': {'id': 'auxiliary-room', 'full': true}}),
+    });
+    final peer = await NotesPeer.open();
+    addTearDown(peer.close);
+    var modelCalls = 0;
+    peer.hostModel.model = () => MockClient((request) async {
+      modelCalls++;
+      return _message(words: '主机答复。');
+    });
+    const words = '画面里的蓝色小车到了吗？';
+    final visit = await _Visit.open([http.Response('temporary failure', 503), _message(words: '手机答复。')],
+        connection: HostConnection(client: peer.client, isLocal: true));
+    await visit.container.read(companionSessionsProvider.notifier).ready;
+    await visit.attachment.submit(words);
+    expect(visit.ui.failures.single.retry, words);
+    final original = visit.userSource;
+    final oldRequest = visit.memory.store.requests().single;
+    await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+    await pumpEventQueue();
+    expect(modelCalls, 0);
+    await visit.attachment.submit(words);
+    expect([visit.requests.length, modelCalls], [2, 0]);
+    expect(visit.attachment.text, '手机答复。');
+    expect(visit.userSource['id'], original['id']);
+    final requests = visit.memory.store.requests();
+    expect(requests.length, 2);
+    expect(requests.every((row) => row['provider'] == oldRequest['provider'] && row['model'] == oldRequest['model']), isTrue);
+    expect(requests.map((row) => row['terminal']), unorderedEquals(['http_error', 'complete']));
+  });
+
   test('explicit full mode with no connection uses the same source and real phone receipts, once', () async {
     final visit = await _Visit.open([http.Response('temporary failure', 503), _message(words: '收到了。')]);
     await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
