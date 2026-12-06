@@ -10,25 +10,48 @@ const tavernPerfLog = bool.fromEnvironment('DSH_TAVERN_PERF');
 /// 省电渲染's CSS: no backdrop blur anywhere, a card's `!important` too.
 const tavernCalmCss = '*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;}';
 
-/// 省电渲染's pass over the page's styles, `dshCalm(root)`: in each style sheet
-/// not seen yet (keyframes and @media inside too) and in the inline styles
-/// under [root] (the whole page when none), backdrop blur goes, a filter's
-/// blur() goes (its other functions stay) and an endless animation plays once.
+/// Apply low-power styles once per document, then to new styles and inline
+/// changes there (including styles a card installs after its first draw).
 const tavernCalmJs = r'''
-function dshCalm(root){
-  var seen=dshCalm.seen||(dshCalm.seen=new WeakSet());
+function dshCalm(doc){
+  doc=doc||document;
   function fix(s){
     if(s.backdropFilter&&s.backdropFilter!=='none')s.backdropFilter='none';
     if(/blur\(/.test(s.filter))s.filter=s.filter.replace(/blur\([^)]*\)/g,'').trim()||'none';
     if(/infinite/.test(s.animationIterationCount))s.animationIterationCount=s.animationIterationCount.replace(/infinite/g,'1');
   }
   function rules(list){for(var i=0;i<list.length;i++){var r=list[i];if(r.style)fix(r.style);if(r.cssRules)rules(r.cssRules);}}
-  [].forEach.call(document.styleSheets,function(sheet){
-    if(seen.has(sheet))return;seen.add(sheet);
-    // Another origin's (a web font's) cannot be read.
-    try{rules(sheet.cssRules);}catch(e){}
-  });
-  [].forEach.call((root||document).querySelectorAll('[style*="blur"],[style*="infinite"]'),function(el){fix(el.style);});
+  function sheet(s){
+    if(!s)return;
+    // Cross-origin style sheets cannot expose their rules.
+    try{rules(s.cssRules);}catch(e){}
+  }
+  var inline='[style*="blur"],[style*="infinite"]';
+  var styles='style,link[rel~="stylesheet"],'+inline;
+  function element(el){
+    if(el.localName==='style'||el.localName==='link')sheet(el.sheet);
+    if(el.hasAttribute('style'))fix(el.style);
+  }
+  [].forEach.call(doc.styleSheets,sheet);
+  doc.querySelectorAll(inline).forEach(function(el){fix(el.style);});
+  doc.addEventListener('load',function(e){if(e.target.localName==='link')sheet(e.target.sheet);},true);
+  new MutationObserver(function(records){
+    var added=new Set(),changed=new Set();
+    records.forEach(function(r){
+      if(r.type==='attributes'){changed.add(r.target);return;}
+      var parent=r.target.nodeType===3?r.target.parentElement:r.target;
+      if(parent&&parent.localName==='style'){changed.add(parent);return;}
+      r.addedNodes.forEach(function(n){if(n.nodeType===1)added.add(n);});
+    });
+    added.forEach(function(el){
+      if(!el.isConnected)return;
+      // A subtree assembled in place can also have records for its children.
+      for(var p=el.parentElement;p;p=p.parentElement)if(added.has(p))return;
+      element(el);
+      if(el.firstElementChild)el.querySelectorAll(styles).forEach(element);
+    });
+    changed.forEach(function(el){if(el.isConnected)element(el);});
+  }).observe(doc.documentElement,{attributes:true,attributeFilter:['style'],childList:true,subtree:true,characterData:true});
 }
 ''';
 
