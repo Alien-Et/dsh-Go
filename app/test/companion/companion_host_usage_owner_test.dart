@@ -277,6 +277,51 @@ void main() {
     });
   }
 
+  test('a delayed retry of the first observation can still save after the archive unlocks', () async {
+    final dir = Directory.systemTemp.createTempSync('host-usage-delayed-retry-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final f = _Fixture(path: path);
+    final delivery = f.delivery();
+    final mainLock = sqlite3.open(path), sideLock = sqlite3.open('$path.host-usage.sqlite');
+    addTearDown(mainLock.close);
+    addTearDown(sideLock.close);
+    f.database.execute('PRAGMA busy_timeout=0');
+    f.answer = (_) async {
+      mainLock.execute('BEGIN IMMEDIATE');
+      sideLock.execute('BEGIN EXCLUSIVE');
+      return _snapshot(delivery);
+    };
+    await f.open();
+    // The phone resumes late, and the *first* retry still finds both files locked.
+    final resumed = Completer<void>();
+    var delayed = false;
+    final pull = runZoned(f.pull, zoneSpecification: ZoneSpecification(
+      createTimer: (self, parent, zone, delay, callback) {
+        if (!delayed && delay == const Duration(seconds: 1)) {
+          delayed = true;
+          return parent.createTimer(zone, const Duration(seconds: 16), () {
+            callback();
+            resumed.complete();
+          });
+        }
+        return parent.createTimer(zone, delay, callback);
+      },
+    ));
+    try {
+      await pull;
+      f.disposeOwner();
+      await resumed.future.timeout(const Duration(seconds: 23));
+      mainLock.execute('COMMIT');
+      sideLock.execute('COMMIT');
+      await f.store.closed.future.timeout(const Duration(seconds: 5));
+      expect(f.store.atClose.single['delivery_ids'], [delivery['id']]);
+    } finally {
+      if (!mainLock.autocommit) mainLock.execute('COMMIT');
+      if (!sideLock.autocommit) sideLock.execute('COMMIT');
+    }
+  });
+
   for (final legacy in [false, true]) {
     test('an unreadable usage journal leaves the remaining Host receipts reachable: legacy $legacy', () async {
       final dir = Directory.systemTemp.createTempSync('unreadable-usage-');
