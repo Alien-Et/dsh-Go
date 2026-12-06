@@ -970,7 +970,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     if (tool == 'revise' || input['card'] != null) {
       final granted = _agentRevisions(shown);
       final changes = input['changes'];
-      for (final entry in changes is List ? changes.whereType<Map>() : [input]) {
+      for (final entry in changes is List ? changes.whereType<Map<Object?, Object?>>() : [input]) {
         final target = entry['card'];
         if (target is String && !granted.containsKey(target)) missing.add(target);
       }
