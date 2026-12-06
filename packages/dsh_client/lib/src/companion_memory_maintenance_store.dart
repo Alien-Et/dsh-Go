@@ -848,6 +848,11 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         "AND tool_name=? AND input_sha256=? AND code IN ('storage_full','storage_full_retry')", [turnId, tool, digest]);
   }
 
+  void _discardOrganizeRepair(String turnId) {
+    _db.execute('DELETE FROM memory_organize_repair WHERE turn_id=?', [turnId]);
+    _db.execute('DELETE FROM memory_agent_organize_references WHERE turn_id=?', [turnId]);
+  }
+
   bool hasFullOrganizeWrite(String turnId) => _db.select(
     "SELECT 1 FROM memory_agent_calls WHERE turn_id=?1 AND code='storage_full' "
     "UNION ALL SELECT 1 FROM memory_organize_repair WHERE turn_id=?1 AND phase='full' LIMIT 1", [turnId],
@@ -939,7 +944,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     final deferred = turn['origin_kind'] == 'organize' && hasFullOrganizeWrite(turnId);
     final examined = !deferred && (successful || _agentMaintenanceEffectPossible(turn));
     if (turn['origin_kind'] == 'organize' && !deferred) {
-      _db.execute('DELETE FROM memory_organize_repair WHERE turn_id=?', [turnId]);
+      _discardOrganizeRepair(turnId);
       if (examined) _markAgentOrganizeExamined(turn);
     }
     _db.execute('UPDATE memory_agent_turns SET closed=1 WHERE id=?', [turnId]);
@@ -1063,7 +1068,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       _db.execute("UPDATE memory_organize_repair SET phase='full' WHERE turn_id=? AND phase='redo'", [turnId]);
       _db.execute("UPDATE memory_agent_calls SET code='storage_full' WHERE turn_id=? AND code='storage_full_retry'", [turnId]);
       if (!hasFullOrganizeWrite(turnId)) {
-        _db.execute('DELETE FROM memory_organize_repair WHERE turn_id=?', [turnId]);
+        _discardOrganizeRepair(turnId);
         if (_agentMaintenanceEffectPossible(turn)) _markAgentOrganizeExamined(turn);
       }
     }

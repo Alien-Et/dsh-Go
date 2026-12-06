@@ -583,6 +583,29 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     return rows.isEmpty ? null : _rawEraseResult(_agentResult(rows.single, replayed: true));
   }
 
+  // A later pin or grouped revision may advance a stored edge. Preserve
+  // the reference grants actually used when this particular write succeeded.
+  String? _organizeReferenceRevisions(Row turn, MemoryRow input) {
+    final ids = <String>{};
+    void collect(Object? value) {
+      if (value is Map) {
+        final references = value['references'];
+        if (references is List) ids.addAll(references.whereType<String>());
+        for (final child in value.values) {
+          if (child is List || child is Map) collect(child);
+        }
+      } else if (value is List) {
+        for (final child in value) {
+          if (child is Map || child is List) collect(child);
+        }
+      }
+    }
+    collect(input);
+    if (ids.isEmpty) return null;
+    final granted = _agentRevisions(turn['shown_cards'] as String);
+    return _canonicalJson({for (final id in ids) id: granted[id]});
+  }
+
   /// This transaction is the shared path for chat and the memory keeper.
   /// The model decides meaning; this layer validates identities and write bounds.
   CompanionAgentMemoryResult applyAgentMemoryTool({
@@ -602,16 +625,27 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         runtimeState = turn['origin_kind'] == 'chat' ? 'unavailable' : 'maintenance';
       }
       final (call, repeated) = _agentCall(turn, callId, toolName, input);
+      final references = organizing ? _organizeReferenceRevisions(turn, input) : null;
       final revisiting = turn['origin_kind'] == 'organize' && turn['closed'] == 0 && _repairingOrganizeTurn == turnId &&
           turn['control_revision'] == archive['control_revision'] && _agentParentCurrent(_agentClaim(turn['claim_id'] as String));
       if (revisiting && !repeated && !const {'recall', 'related'}.contains(toolName)) {
+        // A pre-snapshot receipt is provable when each current revision is
+        // still one, or remains at the original claim's captured revision.
         final applied = _db.select('''
-          SELECT c.* FROM memory_agent_calls c WHERE c.turn_id=? AND c.tool_name=? AND c.input_sha256=?
-            AND c.state='applied' AND NOT EXISTS(SELECT 1 FROM memory_agent_calls later,
+          SELECT c.* FROM memory_agent_calls c
+          LEFT JOIN memory_agent_organize_references g ON g.turn_id=c.turn_id AND g.call_id=c.call_id
+          WHERE c.turn_id=?1 AND c.tool_name=?2 AND c.input_sha256=?3 AND c.state='applied'
+            AND (?4 IS NULL OR ((g.revisions=?4 OR (g.call_id IS NULL AND NOT EXISTS(
+              SELECT 1 FROM json_each(?4) old
+              WHERE old.value IS NOT 1 AND NOT EXISTS(
+                SELECT 1 FROM json_each(?5) captured WHERE captured.key=old.key AND captured.value=old.value))))
+              AND NOT EXISTS(SELECT 1 FROM json_each(?4) proof LEFT JOIN memory_cards m ON m.id=proof.key
+                WHERE proof.value IS NULL OR m.row_rev IS NOT proof.value)))
+            AND NOT EXISTS(SELECT 1 FROM memory_agent_calls later,
               json_each(later.changed_cards) x,json_each(c.changed_cards) prior WHERE later.turn_id=c.turn_id
               AND later.item_no>c.item_no AND later.state='applied' AND x.value=prior.value)
           ORDER BY c.item_no DESC LIMIT 1
-        ''', [turnId, toolName, call['input_sha256']]);
+        ''', [turnId, toolName, call['input_sha256'], references, _agentClaim(turn['claim_id'] as String)['card_revisions']]);
         if (applied.isNotEmpty) {
           _db.execute("DELETE FROM memory_agent_calls WHERE turn_id=? AND call_id=? AND state='pending'", [turnId, callId]);
           _finishFullOrganizeWrite(turnId, toolName, call['input_sha256'] as String);
@@ -750,6 +784,10 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
           targetId: effect.target,
           code: forgotten ? 'forgotten' : null,
         );
+        if (references != null && effect.changed.isNotEmpty) {
+          _db.execute('INSERT INTO memory_agent_organize_references(turn_id,call_id,revisions) VALUES(?,?,?)',
+              [turnId, callId, references]);
+        }
         if (revisiting) {
           _finishFullOrganizeWrite(turnId, toolName, call['input_sha256'] as String);
         }

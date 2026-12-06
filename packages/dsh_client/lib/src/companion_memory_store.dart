@@ -452,6 +452,9 @@ class CompanionMemoryStore {
         _db.execute("CREATE TABLE IF NOT EXISTS memory_organize_repair ("
             "turn_id TEXT PRIMARY KEY REFERENCES memory_agent_turns(id) ON DELETE CASCADE, "
             "phase TEXT NOT NULL CHECK(phase IN ('idle','full','redo'))) WITHOUT ROWID");
+        _db.execute("CREATE TABLE IF NOT EXISTS memory_agent_organize_references ("
+            "turn_id TEXT NOT NULL, call_id TEXT NOT NULL, revisions TEXT NOT NULL, PRIMARY KEY(turn_id,call_id), "
+            "FOREIGN KEY(turn_id,call_id) REFERENCES memory_agent_calls(turn_id,call_id) ON DELETE CASCADE) WITHOUT ROWID");
         _db.execute("CREATE INDEX IF NOT EXISTS memory_agent_full_organize ON memory_agent_calls(turn_id) "
             "WHERE code='storage_full'");
         // Retire old turns while keeping unfinished sources pending. Original
