@@ -1674,6 +1674,36 @@ void main() {
     });
   }
 
+  test('organize finishes when a second tool in the same run stores the missing diary', () async {
+    final phone = _Phone();
+    phone.say('s', '我把船票装进了蓝信封。');
+    phone.now += Duration.millisecondsPerDay;
+    phone.db.execute('CREATE TABLE pressure(data BLOB)');
+    phone.db.execute("CREATE TEMP TRIGGER full_diary BEFORE INSERT ON memory_cards WHEN NEW.collection='diary' "
+        'BEGIN INSERT INTO pressure VALUES(zeroblob(4194304)); END');
+    final pages = phone.db.select('PRAGMA page_count').single.values.single as int;
+    phone.db.execute('PRAGMA max_page_count=${pages + 12}');
+    final results = <bool>[];
+    var requests = 0;
+    final worker = phone.withHttp((request) async {
+      requests++;
+      final messages = (jsonDecode(request.body) as Map<String, Object?>)['messages'] as List<Object?>;
+      if (messages.length > 1) {
+        final message = messages.last as Map<String, Object?>;
+        final result = (message['content'] as List<Object?>).last as Map<String, Object?>;
+        results.add((jsonDecode(result['content'] as String) as Map<String, Object?>)['applied'] == true);
+      }
+      if (requests == 2) phone.db.execute('DROP TRIGGER full_diary');
+      if (requests > 2) return _reply('整理结束。');
+      return _tool('diary', jsonEncode({'text': '今天聊到了船票。', 'sources': ['s']}), id: 'daily-$requests');
+    });
+    final outcome = await worker.consolidate(offsetMinutes: 480);
+    expect(results, [false, true]);
+    expect(phone.store.cards().map((row) => row['text']), ['今天聊到了船票。']);
+    expect(outcome, CompanionMemoryWork.committed);
+    expect(phone.db.select('SELECT state FROM memory_agent_maintenance_claims').single['state'], 'finished');
+  });
+
   test('organize reuses an applied memory after the missing diary has recovered', () async {
     final dir = Directory.systemTemp.createTempSync('organize-replay-');
     addTearDown(() => dir.deleteSync(recursive: true));

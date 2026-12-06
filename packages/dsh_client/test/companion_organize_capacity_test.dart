@@ -140,4 +140,126 @@ void main() {
       });
     }
   }
+
+  for (final sameId in [false, true]) {
+    test('recovery receipts preserve a superseded creation (same failed call: $sameId)', () {
+      final db = sqlite3.openInMemory();
+      final now = DateTime.utc(2026, 11, 21, 1).millisecondsSinceEpoch;
+      final store = CompanionMemoryStore(db, nowMilliseconds: () => now);
+      addTearDown(store.close);
+      store.submitMessage(id: 's', sessionId: 'light', text: '蓝信封里放着船票。',
+          saidAtUtc: now - Duration.millisecondsPerDay, offsetMinutes: 0);
+      final claim = store.nextAgentMaintenance(kind: 'organize', offsetMinutes: 0, estimateTokens: (_) => 1)!;
+      final turn = store.beginAgentMaintenance(kind: 'organize', claimId: claim['id'] as String)['id'] as String;
+      _charge(store, turn);
+      CompanionAgentMemoryResult write(String id, String tool, MemoryRow input) =>
+          store.applyAgentMemoryTool(turnId: turn, callId: id, toolName: tool, input: input);
+      const create = {'text': '票在蓝信封里。', 'source': 's'};
+      final card = write('first', 'remember', create).targetId!;
+      expect(write('edit', 'revise', {'card': card, 'text': '船票收在蓝信封。', 'source': 's'}).applied, isTrue);
+      _fillTool(db, "BEFORE INSERT ON memory_cards");
+      expect(() => write('failed', 'remember', create), throwsA(_full));
+      db.execute('DROP TRIGGER fill_tool');
+      final id = sameId ? 'failed' : 'alias';
+      final recovered = write(id, 'remember', create);
+      expect([recovered.applied, recovered.replayed, recovered.callId, recovered.targetId], [true, true, id, card]);
+      expect(store.cards().map((row) => row['text']), ['船票收在蓝信封。']);
+      store.finishAgentMaintenance(turnId: turn, complete: true);
+      // The retry has its own physical identity even after the turn is closed.
+      final replay = write(id, 'remember', create);
+      expect([replay.applied, replay.replayed, replay.callId, replay.targetId], [true, true, id, card]);
+      expect(db.select('SELECT state FROM memory_agent_maintenance_claims WHERE id=?', [claim['id']]).single['state'],
+          'finished');
+    });
+  }
+
+  for (final blockJournal in [false, true]) {
+    test('a failed diary keeps its original day across an unrelated correction (full journal: $blockJournal)', () {
+      final dir = Directory.systemTemp.createTempSync('organize-unrelated-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      var now = DateTime.utc(2026, 11, 21, 1).millisecondsSinceEpoch;
+      var db = sqlite3.open(path);
+      var store = CompanionMemoryStore(db, nowMilliseconds: () => now);
+      store.submitMessage(id: 's', sessionId: 'light', text: '我保留了蓝信封。',
+          saidAtUtc: now - Duration.millisecondsPerDay, offsetMinutes: 0);
+      MemoryRow? next() => store.nextAgentMaintenance(kind: 'organize', offsetMinutes: 0, estimateTokens: (_) => 1);
+      final claim = next()!;
+      final turn = store.beginAgentMaintenance(kind: 'organize', claimId: claim['id'] as String)['id'] as String;
+      _charge(store, turn);
+      var attempted = false;
+      db.createFunction(functionName: 'attempted', argumentCount: const AllowedArgumentCount(0),
+          function: (_) => attempted ? 1 : 0);
+      db.createFunction(functionName: 'record_attempt', argumentCount: const AllowedArgumentCount(0),
+          function: (_) { attempted = true; return 1; });
+      _fillTool(db, 'BEFORE INSERT ON memory_cards', before: 'SELECT record_attempt();');
+      if (blockJournal) {
+        for (final (name, target) in [
+          ('receipt', 'INSERT ON memory_agent_calls'),
+          if (db.select("SELECT 1 FROM sqlite_master WHERE name='memory_organize_repair'").isNotEmpty)
+            ('repair', 'UPDATE ON memory_organize_repair'),
+        ]) {
+          db.execute('CREATE TEMP TRIGGER full_$name BEFORE $target WHEN attempted()=1 '
+              'BEGIN INSERT INTO pressure VALUES(zeroblob(4194304)); END');
+        }
+      }
+      const diary = {'text': '今天收好了信封。', 'sources': ['s']};
+      expect(() => store.applyAgentMemoryTool(turnId: turn, callId: 'daily', toolName: 'diary', input: diary),
+          throwsA(_full));
+      expect(attempted, isTrue);
+      // End the process without a normal finish. Neither post-rollback record
+      // could be written in the second case.
+      store.close();
+      now += Duration.millisecondsPerDay + 1;
+      db = sqlite3.open(path);
+      store = CompanionMemoryStore(db, nowMilliseconds: () => now);
+      addTearDown(store.close);
+      store.submitMessage(id: 'other', sessionId: 'light', text: '另一件事。', saidAtUtc: now, offsetMinutes: 0);
+      store.editMessage(id: 'other', expectedSourceRev: 1, text: '另一件已经办好的事。');
+      final recovered = next();
+      expect(recovered?['id'], claim['id']);
+      expect(recovered?['local_day'], claim['local_day']);
+      final resumed = store.beginAgentMaintenance(kind: 'organize', claimId: claim['id'] as String);
+      expect(resumed['id'], turn);
+      expect((resumed['sources'] as List<MemoryRow>).map((row) => row['id']), ['s']);
+      _charge(store, turn);
+      expect(store.applyAgentMemoryTool(turnId: turn, callId: 'restored', toolName: 'diary', input: diary).applied, isTrue);
+      store.finishAgentMaintenance(turnId: turn, complete: true);
+      expect(store.cards().single['local_day'], claim['local_day']);
+    });
+  }
+
+  test('the resumed first request prices a previously created card before offering it', () {
+    final db = sqlite3.openInMemory();
+    var now = DateTime.utc(2026, 11, 21, 1).millisecondsSinceEpoch;
+    final store = CompanionMemoryStore(db, nowMilliseconds: () => now);
+    addTearDown(store.close);
+    store.submitMessage(id: 's', sessionId: 'light', text: '船票收在蓝信封。', saidAtUtc: now - Duration.millisecondsPerDay, offsetMinutes: 0);
+    int price(MemoryRow context) => (context['cards'] as List).isEmpty ? 10 : memoryBatchInputTokens + 1;
+    MemoryRow? next() => store.nextAgentMaintenance(kind: 'organize', offsetMinutes: 0, estimateTokens: (_) => 1, estimateContextTokens: price);
+    final claim = next()!;
+    MemoryRow begin() => store.beginAgentMaintenance(kind: 'organize', claimId: claim['id'] as String);
+    final turn = begin()['id'] as String;
+    _charge(store, turn);
+    expect(store.applyAgentMemoryTool(turnId: turn, callId: 'fact', toolName: 'remember', input: {'text': '蓝信封里的船票。', 'source': 's'}).applied, isTrue);
+    _fillTool(db, "BEFORE INSERT ON memory_cards WHEN NEW.collection='diary'");
+    expect(() => store.applyAgentMemoryTool(turnId: turn, callId: 'daily', toolName: 'diary', input: {'text': '今天聊了船票。', 'sources': ['s']}), throwsA(_full));
+    store.finishAgentMaintenance(turnId: turn, complete: true);
+    now += Duration.millisecondsPerDay + 1;
+    expect(next()?['id'], claim['id']);
+    final resumed = begin();
+    expect(resumed['id'], turn);
+    expect(price(resumed), lessThanOrEqualTo(memoryBatchInputTokens));
+    expect((resumed['sources'] as List<MemoryRow>).single['id'], 's');
+    expect(store.cards().single['text'], '蓝信封里的船票。');
+  });
+}
+
+Matcher get _full => isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_FULL);
+
+void _fillTool(Database db, String event, {String before = ''}) {
+  db.execute('CREATE TABLE pressure(data BLOB)');
+  final pages = db.select('PRAGMA page_count').single.values.single as int;
+  db.execute('PRAGMA max_page_count=${pages + 12}');
+  db.execute('CREATE TEMP TRIGGER fill_tool $event BEGIN $before INSERT INTO pressure VALUES(zeroblob(4194304)); END');
 }
