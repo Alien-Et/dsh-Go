@@ -2664,7 +2664,11 @@ void main() {
     const words = '画面里的蓝色小车到了吗？';
     final visit = await _Visit.open([http.Response('temporary failure', 503), _message(words: '手机答复。')],
         connection: HostConnection(client: peer.client, isLocal: true));
-    await visit.container.read(companionSessionsProvider.notifier).ready;
+    final resident = _screenStoryResident(visit, _AmbientUi());
+    await resident.openMemory();
+    final bindings = visit.container.read(companionSessionsProvider.notifier);
+    await bindings.ready;
+    expect(bindings.ofCharacter(HostRef.local, companionBundledCharacterKey)?.sessionId, 'auxiliary-room');
     await visit.attachment.submit(words);
     expect(visit.ui.failures.single.retry, words);
     final original = visit.userSource;
