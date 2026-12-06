@@ -643,9 +643,12 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
               SELECT 1 FROM json_each(?4) old WHERE old.value IS NOT 1)))
               AND NOT EXISTS(SELECT 1 FROM json_each(?4) proof LEFT JOIN memory_cards m ON m.id=proof.key
                 WHERE proof.value IS NULL OR m.row_rev IS NOT proof.value)))
-            AND (?5 OR NOT EXISTS(SELECT 1 FROM memory_agent_calls later,
-              json_each(later.changed_cards) x,json_each(c.changed_cards) prior WHERE later.turn_id=c.turn_id
-              AND later.item_no>c.item_no AND later.state='applied' AND x.value=prior.value))
+            AND (?5 OR NOT EXISTS(SELECT 1 FROM memory_agent_calls later WHERE later.state='applied'
+              AND later.before_control_revision!=later.after_control_revision
+              AND later.after_control_revision>c.after_control_revision
+              AND (later.target_id=c.target_id OR EXISTS (
+                SELECT value FROM json_each(later.changed_cards) INTERSECT SELECT value FROM json_each(c.changed_cards)
+              ))))
           ORDER BY c.item_no DESC LIMIT 1
         ''', [turnId, toolName, call['input_sha256'], references, creating ? 1 : 0]);
         if (applied.isNotEmpty) {
