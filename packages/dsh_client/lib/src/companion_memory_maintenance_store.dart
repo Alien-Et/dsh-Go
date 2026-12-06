@@ -792,11 +792,15 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         if (oldTerminal != null && oldTerminal != terminal && !interrupted) return;
         final sentAt = row['sent_at_ms'] ?? saved['observed_sent_at_ms'];
         final released = notSent && sentAt == null;
+        final turn = row['category'] == 'organize' ? _agentTurn(saved['turn_id'] as String) : null;
+        final unexamined = released || (terminal == 'http_error' && usage['http_status'] == 429);
+        final mayReopen = !unexamined || turn == null || turn['closed'] == 0 ||
+            !_capturedScreenScope(turn) || _ownsPendingScreenScope(turn['id'] as String);
         if (released) {
           _recordUnsentUsage(row, usage);
           // A first reader may already have retired the claim while the
           // journal was busy. Other sent children still own their daily slot.
-          _db.execute('''UPDATE memory_agent_maintenance_claims SET state='not_sent' WHERE id=? AND state='interrupted'
+          if (mayReopen) _db.execute('''UPDATE memory_agent_maintenance_claims SET state='not_sent' WHERE id=? AND state='interrupted'
             AND changed_cards='[]' AND NOT EXISTS(SELECT 1 FROM memory_requests WHERE batch_id=?
               AND category IN ('extract','organize') AND state!='released'
               AND (sent_at_ms IS NOT NULL OR uncertain_at_ms IS NOT NULL))''', [row['batch_id'], row['batch_id']]);
@@ -810,12 +814,14 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
             row['id'],
           ]);
         }
-        final unexamined = released || (terminal == 'http_error' && usage['http_status'] == 429);
-        if (row['category'] == 'organize' && (unexamined || sentAt != null || terminal != 'preflight_error')) {
-          _settlePendingCardReview(saved['turn_id'] as String, unexamined: unexamined);
+        if (turn != null && (unexamined || sentAt != null || terminal != 'preflight_error')) {
+          final turnId = turn['id'] as String;
+          _settlePendingCardReview(turnId, unexamined: unexamined);
+          if ((!unexamined || !_agentMaintenanceEffectPossible(turn)) && _ownsPendingScreenScope(turnId)) {
+            _db.execute('DELETE FROM memory_agent_pending_screen_scopes WHERE turn_id=?', [turnId]);
+          }
         }
-        if (row['category'] == 'organize' && unexamined) {
-          final turn = _agentTurn(saved['turn_id'] as String);
+        if (turn != null && unexamined && mayReopen) {
           final role = turn['character_id'] as String?;
           if (turn['closed'] != 0 && role != null && !_agentMaintenanceEffectPossible(turn)) {
             // A cold reader may already have retired this scope before the
@@ -1421,12 +1427,35 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     }
   }
 
+  bool _capturedScreenScope(Row turn) => _db.select('''
+    SELECT 1 FROM memory_agent_maintenance_claims p JOIN json_each(p.source_revisions) captured
+      JOIN memory_messages m ON m.id=captured.key
+    WHERE p.id=? AND m.role='assistant' AND m.character_id IS ? AND substr(m.id,1,7)='screen:' LIMIT 1
+  ''', [turn['claim_id'], turn['character_id']]).isNotEmpty;
+
+  bool _ownsPendingScreenScope(String turnId) =>
+      _db.select("SELECT 1 FROM sqlite_master WHERE name='memory_agent_pending_screen_scopes'").isNotEmpty &&
+      _db.select('SELECT 1 FROM memory_agent_pending_screen_scopes WHERE turn_id=?', [turnId]).isNotEmpty;
+
+  void _rememberPendingScreenScope(Row turn) {
+    // Older v24 readers rewrite these columns on opt-out, even if a completed
+    // role makes the resulting JSON identical. A later receipt cannot reinstate it.
+    _db.execute('''CREATE TABLE IF NOT EXISTS memory_agent_pending_screen_scopes(
+      turn_id TEXT PRIMARY KEY REFERENCES memory_agent_turns(id) ON DELETE CASCADE,
+      claim_id TEXT NOT NULL REFERENCES memory_agent_maintenance_claims(id) ON DELETE CASCADE);
+      CREATE INDEX IF NOT EXISTS memory_agent_pending_screen_claim ON memory_agent_pending_screen_scopes(claim_id);
+      CREATE TRIGGER IF NOT EXISTS memory_agent_retire_pending_screen_scope
+        AFTER UPDATE OF source_revisions,event_sequences ON memory_agent_maintenance_claims
+        BEGIN DELETE FROM memory_agent_pending_screen_scopes WHERE claim_id=NEW.id; END''');
+    _db.execute('INSERT OR IGNORE INTO memory_agent_pending_screen_scopes VALUES(?,?)', [turn['id'], turn['claim_id']]);
+  }
+
   void _markAgentOrganizeExamined(Row turn, {bool successful = false}) {
     // Only this actually served scope, never the parent's unserved roles.
     final cards = _agentRevisions(turn['shown_cards'] as String);
-    final provisional = !successful && cards.isNotEmpty &&
-        !_agentMaintenanceEffectPossible(turn, includeMissingUsage: false);
-    if (provisional) {
+    final provisional = !successful && !_agentMaintenanceEffectPossible(turn, includeMissingUsage: false);
+    if (provisional && _capturedScreenScope(turn)) _rememberPendingScreenScope(turn);
+    if (provisional && cards.isNotEmpty) {
       _db.execute('''CREATE TABLE IF NOT EXISTS memory_agent_pending_card_reviews(
         turn_id TEXT NOT NULL REFERENCES memory_agent_turns(id) ON DELETE CASCADE,
         card_id TEXT NOT NULL REFERENCES memory_cards(id) ON DELETE CASCADE,
