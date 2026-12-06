@@ -271,12 +271,16 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     void Function()? onIsolated,
   }) {
     if (_mainFile.isEmpty) return false;
-    return _accessUsageJournal(path ?? '$_mainFile.host-usage.sqlite', action, create: create, onIsolated: onIsolated);
+    return _accessUsageJournal(path ?? '$_mainFile.host-usage.sqlite', action, create: create, onIsolated: onIsolated,
+        beforeMovingMixedJournal: path == '$_mainFile.screen-usage.sqlite'
+            ? (journal) => _replayOriginals(journal, salvaging: true,
+                pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const {}) : null);
   }
 
   static bool _accessUsageJournal(String file, void Function(Database) action, {
     required bool create,
     void Function()? onIsolated,
+    bool Function(Database)? beforeMovingMixedJournal,
   }) {
     Database? journal;
     try {
@@ -293,7 +297,13 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       if (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB) {
         journal?.close();
         journal = null;
-        if (_isolateUnreadableUsageJournal(file, error.resultCode)) onIsolated?.call();
+        try {
+          if (_isolateUnreadableUsageJournal(file, error.resultCode, checkWholeJournal: true,
+              beforeIsolatingOriginals: beforeMovingMixedJournal)) onIsolated?.call();
+        } on SqliteException {
+          // The main archive may still be unable to accept a readable original.
+          if (create) rethrow;
+        }
       } else {
         log('Host usage journal failed with SQLite code ${error.extendedResultCode}', name: 'companion.usage');
       }
@@ -305,38 +315,30 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     }
   }
 
-  static bool _isolateUnreadableUsageJournal(String path, int code, {bool originals = false}) {
+  static bool _isolateUnreadableUsageJournal(String path, int code, {
+    bool checkWholeJournal = false, bool Function(Database)? beforeIsolatingOriginals,
+  }) {
     // An original replay also writes to the main archive. Verify the side
     // independently, and leave it with a peer that still has a write transaction.
     Database? probe;
     var locked = false;
+    var readableCatalog = false;
     try {
       try {
         probe = sqlite3.open(path, mode: OpenMode.readWrite);
         probe.execute('PRAGMA locking_mode=EXCLUSIVE');
         probe.execute('BEGIN EXCLUSIVE');
         locked = true;
-        if (path.endsWith('.screen-usage.sqlite')) {
+        if (beforeIsolatingOriginals != null) {
           final tables = probe.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
             ('shown_screen_lines','completed_chat_replies','confirmed_host_replies','original_receipt_order')""");
-          var damagedOriginal = false;
-          for (final row in tables) {
-            final table = row['name'] as String;
-            try {
-              if (probe.select("PRAGMA quick_check('$table')").first.values.single != 'ok') {
-                damagedOriginal = true;
-              } else if (table != 'original_receipt_order' && probe.select('SELECT 1 FROM $table LIMIT 1').isNotEmpty) {
-                // A readable original may still need a dispatch receipt or its live display callback.
-                return false;
-              }
-            } on SqliteException catch (error) {
-              if (error.resultCode != SqlError.SQLITE_CORRUPT && error.resultCode != SqlError.SQLITE_NOTADB) rethrow;
-              damagedOriginal = true;
-            }
+          readableCatalog = true;
+          if (!checkWholeJournal &&
+              tables.every((row) => probe!.select("PRAGMA quick_check('${row['name']}')").first.values.single == 'ok')) {
+            return false;
           }
-          if (originals && !damagedOriginal) return false;
         }
-        if (!originals && probe.select('PRAGMA quick_check(1)').first.values.single == 'ok') {
+        if (checkWholeJournal && probe.select('PRAGMA quick_check(1)').first.values.single == 'ok') {
           return false;
         }
       } on SqliteException catch (error) {
@@ -345,6 +347,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         // writer lock. A peer may still be using the rollback journal or WAL.
         if (!locked && ['-journal', '-wal', '-shm'].any((suffix) => File('$path$suffix').existsSync())) return false;
       }
+      if (readableCatalog && !beforeIsolatingOriginals!(probe!)) return false;
       return _moveUnreadableUsageJournal(path, code);
     } finally {
       probe?.close();
