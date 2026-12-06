@@ -3474,7 +3474,10 @@ class CompanionMemoryStore {
       return;
     }
     if (row['sent_at_ms'] == null && row['uncertain_at_ms'] != null) return;
-    if (row['terminal'] != null) return;
+    // Another owner may already have recovered this sent request as interrupted.
+    final completedAfterReopen = row['state'] == 'interrupted' && row['terminal'] == 'interrupted' &&
+        _completedRequestTerminal(row) == terminal;
+    if (row['terminal'] != null && !completedAfterReopen) return;
     _db.execute('UPDATE memory_requests SET state=?,terminal=? WHERE id=?', [
       row['sent_at_ms'] == null ? 'released' : 'finished',
       terminal,
