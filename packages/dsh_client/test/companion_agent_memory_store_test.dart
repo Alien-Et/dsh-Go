@@ -7943,7 +7943,7 @@ void main() {
       });
     }
 
-    for (final outcome in ['closed', 'owner stopped', 'role source', 'source deleted', 'opted out']) {
+    for (final outcome in ['closed', 'clock moved back', 'owner stopped', 'role source', 'source deleted', 'opted out']) {
       test('a captured diary waits for the previous day to finish ($outcome)', () {
         const day = Duration.millisecondsPerDay;
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
@@ -7969,9 +7969,11 @@ void main() {
         final retry = begin(next()!);
         expect(retry['local_day'], '2026-10-01');
         final retryId = retry['id']! as String;
+        if (outcome == 'clock moved back') now += 2 * Duration.millisecondsPerMinute;
         observed(reserve(retryId));
         expect(call(retryId, 'first-diary', 'diary', {'source': first, 'text': '蓝塔亮了。'}).applied, isTrue);
         store.finishAgentMaintenance(turnId: retryId, complete: true);
+        if (outcome == 'clock moved back') now -= Duration.millisecondsPerMinute;
         final waiting = begin(next()!);
         expect(waiting['local_day'], '2026-10-02');
         expect((waiting['sources'] as List<MemoryRow>).map((row) => row['id']), [second]);
@@ -7992,6 +7994,7 @@ void main() {
 
         now += day;
         reopen();
+        if (outcome == 'clock moved back') now += Duration.millisecondsPerMinute + 1;
         final offered = next();
         if (outcome == 'source deleted' || outcome == 'opted out') {
           expect(offered, isNull);
