@@ -133,10 +133,10 @@ class CompanionScreenPace {
   static const _directionMark = r'[\u061C\u200E\u200F]?';
   static const _decimal = r'(?:[0-9]+(?:[.,:][0-9]+)*|(?<![.．])\.[0-9]+)';
   // In adjacent columns "18 %22" puts the rate on 22, while "18 % 22" puts it on 18.
-  static const _suffixRate = '(?:($_rateUnit)|$_rateSpace($_rateUnit)(?![.]?[0-9]))?';
+  static const _suffixRate = '(?:($_rateUnit)|$_rateSpace($_rateUnit)(?![\u00a0\u202f]*[.]?[0-9]))?';
   static final _number = RegExp(
     '$_scoreStart([0-9]+|$_hanSide)|'
-    '$_directionMark([-−]?)(?:($_rateUnit)$_rateSpace($_decimal)|($_decimal)$_suffixRate)$_directionMark',
+    '$_directionMark([-−]?)$_directionMark(?:($_rateUnit)$_rateSpace($_decimal)|($_decimal)$_suffixRate)$_directionMark',
     unicode: true,
   );
 
