@@ -326,8 +326,9 @@ void main() {
       if (blockJournal) {
         for (final (name, target) in [
           ('receipt', 'INSERT ON memory_agent_calls'),
-          if (db.select("SELECT 1 FROM sqlite_master WHERE name='memory_organize_repair'").isNotEmpty)
-            ('repair', 'UPDATE ON memory_organize_repair'),
+          for (final table in ['memory_organize_repair', 'memory_organize_write_outcomes'])
+            if (db.select("SELECT 1 FROM sqlite_master WHERE name=?", [table]).isNotEmpty)
+              ('repair_$table', 'UPDATE ON $table'),
         ]) {
           db.execute(
             'CREATE TEMP TRIGGER full_$name BEFORE $target WHEN attempted()=1 '
@@ -354,6 +355,12 @@ void main() {
       store.submitMessage(id: 'other', sessionId: 'light', text: '另一件事。', saidAtUtc: now, offsetMinutes: 0);
       store.editMessage(id: 'other', expectedSourceRev: 1, text: '另一件已经办好的事。');
       final recovered = next();
+      if (blockJournal) {
+        expect(recovered?['id'], isNot(claim['id']));
+        expect(store.cards(), isEmpty);
+        expect(store.requests().map((row) => row['input_uncached']), [6]);
+        return;
+      }
       expect(recovered?['id'], claim['id']);
       expect(recovered?['local_day'], claim['local_day']);
       final resumed = store.beginAgentMaintenance(kind: 'organize', claimId: claim['id'] as String);
@@ -478,6 +485,34 @@ void main() {
     expect(store.cards().single['text'], '蓝信封里的船票。');
   });
 
+  test('an interrupted diary with an armed legacy slot has no confirmed full write', () {
+    final dir = Directory.systemTemp.createTempSync('organize-before-tool-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    var now = DateTime.utc(2026, 11, 21, 1).millisecondsSinceEpoch;
+    final db = sqlite3.open(path);
+    var store = CompanionMemoryStore(db, nowMilliseconds: () => now);
+    store.submitMessage(id: 'source', sessionId: 'light', text: '信封里有一张船票。',
+        saidAtUtc: now - Duration.millisecondsPerDay, offsetMinutes: 0);
+    MemoryRow? next() => store.nextAgentMaintenance(kind: 'organize', offsetMinutes: 0, estimateTokens: (_) => 1);
+    final claim = next()!;
+    final turn = store.beginAgentMaintenance(kind: 'organize', claimId: claim['id']! as String)['id']! as String;
+    _charge(store, turn);
+    // A v24 writer committed this slot immediately before its tool transaction.
+    db.execute("CREATE TABLE IF NOT EXISTS memory_organize_repair (turn_id TEXT PRIMARY KEY, phase TEXT NOT NULL)");
+    db.execute("INSERT OR REPLACE INTO memory_organize_repair VALUES(?,'full')", [turn]);
+    expect(db.select("SELECT 1 FROM memory_agent_calls WHERE code='storage_full'"), isEmpty);
+    store.close();
+
+    now += Duration.millisecondsPerDay + 1;
+    final reopened = sqlite3.open(path);
+    store = CompanionMemoryStore(reopened, nowMilliseconds: () => now);
+    addTearDown(store.close);
+    expect(next()?['id'], isNot(claim['id']));
+    expect(reopened.select('SELECT 1 FROM memory_organize_repair WHERE turn_id=?', [turn]), isEmpty);
+    expect(store.requests().map((row) => row['input_uncached']), [6]);
+  });
+
   test('a private scope removed with screen memory is not resumed over a finished claim', () {
     final db = sqlite3.openInMemory();
     var now = DateTime.utc(2026, 11, 21, 1).millisecondsSinceEpoch;
@@ -528,6 +563,7 @@ void main() {
     final later = next();
     expect(later?['id'], isNot(claim['id']));
     expect(later?['scope_characters'], [null]);
+    expect(db.select('SELECT 1 FROM memory_organize_repair WHERE turn_id=?', [private]), isEmpty);
   });
 }
 
