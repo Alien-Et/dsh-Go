@@ -823,18 +823,21 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
 
   /// A rolled-back tool has no normal receipt. Keep its original identity and
   /// input digest, without copying source or diary text into another queue.
-  void _recordFullOrganizeWrite(String turnId, String callId, String tool, MemoryRow input) => _transaction(() {
-    final turn = _agentTurn(turnId);
-    _agentCheckCurrent(turn);
-    final (call, _) = _agentCall(turn, callId, tool, input);
-    if (call['state'] != 'pending' && call['code'] != 'storage_full') return;
-    final revision = archive['control_revision'] as int;
-    _finishAgentCall(turnId, callId, state: 'ignored', before: revision, after: revision, code: 'storage_full');
-  });
+  void _recordFullOrganizeWrite(String turnId, String callId, String tool, MemoryRow input) {
+    _transaction(() {
+      final turn = _agentTurn(turnId);
+      _agentCheckCurrent(turn);
+      final (call, _) = _agentCall(turn, callId, tool, input);
+      if (call['state'] != 'pending' && call['code'] != 'storage_full' && call['code'] != 'storage_full_retry') return;
+      final revision = archive['control_revision'] as int;
+      _finishAgentCall(turnId, callId, state: 'ignored', before: revision, after: revision, code: 'storage_full');
+    });
+    _repairingOrganizeTurn = turnId;
+  }
 
   void _finishFullOrganizeWrite(String turnId, String tool, String digest) {
     _db.execute("UPDATE memory_agent_calls SET code='storage_full_recovered' WHERE turn_id=? "
-        "AND tool_name=? AND input_sha256=? AND code='storage_full'", [turnId, tool, digest]);
+        "AND tool_name=? AND input_sha256=? AND code IN ('storage_full','storage_full_retry')", [turnId, tool, digest]);
   }
 
   bool hasFullOrganizeWrite(String turnId) => _db.select(
@@ -862,7 +865,10 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     if (rows.isEmpty) return null;
     final row = rows.single;
     _db.execute("UPDATE memory_agent_maintenance_claims SET state='claimed' WHERE id=?", [row['claim_id']]);
-    _db.execute('UPDATE memory_agent_turns SET closed=0 WHERE id=?', [row['turn_id']]);
+    final turnId = row['turn_id'] as String;
+    _db.execute('UPDATE memory_agent_turns SET closed=0 WHERE id=?', [turnId]);
+    _db.execute("UPDATE memory_agent_calls SET code='storage_full_retry' WHERE turn_id=? AND code='storage_full'", [turnId]);
+    _repairingOrganizeTurn = turnId;
     return _agentClaimView(_agentClaim(row['claim_id'] as String));
   }
 
@@ -907,6 +913,13 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         );
       }
       _advanceCursor();
+    }
+    if (turn['origin_kind'] == 'organize' && _repairingOrganizeTurn == turnId) {
+      // A completed fresh assessment can choose different words or no write.
+      // Another actual FULL, or interruption, keeps the old opportunity open.
+      final reviewed = successful && !hasFullOrganizeWrite(turnId);
+      _db.execute("UPDATE memory_agent_calls SET code=? WHERE turn_id=? AND code='storage_full_retry'",
+          [reviewed ? 'storage_full_reviewed' : 'storage_full', turnId]);
     }
     final deferred = turn['origin_kind'] == 'organize' && hasFullOrganizeWrite(turnId);
     final examined = !deferred && (successful || _agentMaintenanceEffectPossible(turn));
@@ -1029,8 +1042,10 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
 
   void _retireAgentMaintenanceOnOpen() {
     for (final turn in _db.select("SELECT * FROM memory_agent_turns WHERE origin_kind!='chat' AND closed=0")) {
-      if (turn['origin_kind'] == 'organize' && !hasFullOrganizeWrite(turn['id'] as String) &&
-          _agentMaintenanceEffectPossible(turn)) {
+      if (turn['origin_kind'] != 'organize') continue;
+      final turnId = turn['id'] as String;
+      _db.execute("UPDATE memory_agent_calls SET code='storage_full' WHERE turn_id=? AND code='storage_full_retry'", [turnId]);
+      if (!hasFullOrganizeWrite(turnId) && _agentMaintenanceEffectPossible(turn)) {
         _markAgentOrganizeExamined(turn);
       }
     }

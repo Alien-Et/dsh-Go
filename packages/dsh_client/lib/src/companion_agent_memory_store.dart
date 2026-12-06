@@ -602,23 +602,23 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         runtimeState = turn['origin_kind'] == 'chat' ? 'unavailable' : 'maintenance';
       }
       final (call, repeated) = _agentCall(turn, callId, toolName, input);
-      final revisiting = turn['origin_kind'] == 'organize' && turn['closed'] == 0 && hasFullOrganizeWrite(turnId) &&
+      final revisiting = turn['origin_kind'] == 'organize' && turn['closed'] == 0 && _repairingOrganizeTurn == turnId &&
           turn['control_revision'] == archive['control_revision'] && _agentParentCurrent(_agentClaim(turn['claim_id'] as String));
       if (revisiting && !repeated && !const {'recall', 'related'}.contains(toolName)) {
         final applied = _db.select('''
           SELECT c.* FROM memory_agent_calls c WHERE c.turn_id=? AND c.tool_name=? AND c.input_sha256=?
-            AND c.state='applied' AND c.after_control_revision=? AND NOT EXISTS(SELECT 1 FROM memory_agent_calls later,
+            AND c.state='applied' AND NOT EXISTS(SELECT 1 FROM memory_agent_calls later,
               json_each(later.changed_cards) x,json_each(c.changed_cards) prior WHERE later.turn_id=c.turn_id
               AND later.item_no>c.item_no AND later.state='applied' AND x.value=prior.value)
           ORDER BY c.item_no DESC LIMIT 1
-        ''', [turnId, toolName, call['input_sha256'], turn['control_revision']]);
+        ''', [turnId, toolName, call['input_sha256']]);
         if (applied.isNotEmpty) {
           _db.execute("DELETE FROM memory_agent_calls WHERE turn_id=? AND call_id=? AND state='pending'", [turnId, callId]);
           _finishFullOrganizeWrite(turnId, toolName, call['input_sha256'] as String);
           return _agentResult(applied.single, replayed: true);
         }
       }
-      if (repeated && call['code'] != 'storage_full') {
+      if (repeated && call['code'] != 'storage_full' && call['code'] != 'storage_full_retry') {
         MemorySelection? selection;
         MemoryRow? control;
         List<MemoryRow>? related;
