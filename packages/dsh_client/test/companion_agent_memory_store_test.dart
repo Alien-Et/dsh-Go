@@ -76,6 +76,20 @@ void main() {
     },
   );
 
+  void withFullCardWrite(String operation, void Function() write) {
+    database.execute('CREATE TABLE IF NOT EXISTS storage_pressure(data BLOB)');
+    database.execute('CREATE TEMP TRIGGER full_card BEFORE $operation ON memory_cards '
+        'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+    final pages = database.select('PRAGMA page_count').single.values.single as int;
+    database.execute('PRAGMA max_page_count=${pages + 8}');
+    try {
+      expect(write, throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_FULL)));
+    } finally {
+      database.execute('DROP TRIGGER full_card');
+      database.execute('PRAGMA max_page_count=2147483646');
+    }
+  }
+
   void observed(String requestId, {int input = 100, int output = 10}) {
     store.markRequestSent(requestId);
     store.recordUsage(requestId, {
@@ -327,20 +341,6 @@ void main() {
         expect(replay.changedCardIds.isNotEmpty, changed);
         expect(store.cards().where((row) => row['text'] == input['text']), hasLength(1));
       });
-    }
-
-    void withFullCardWrite(String operation, void Function() write) {
-      database.execute('CREATE TABLE IF NOT EXISTS storage_pressure(data BLOB)');
-      database.execute('CREATE TEMP TRIGGER full_card BEFORE $operation ON memory_cards '
-          'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
-      final pages = database.select('PRAGMA page_count').single.values.single as int;
-      database.execute('PRAGMA max_page_count=${pages + 8}');
-      try {
-        expect(write, throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_FULL)));
-      } finally {
-        database.execute('DROP TRIGGER full_card');
-        database.execute('PRAGMA max_page_count=2147483646');
-      }
     }
 
     for (final groupEditsParent in [true, false]) {
@@ -7943,7 +7943,7 @@ void main() {
       });
     }
 
-    for (final outcome in ['closed', 'legacy retry', 'clock moved back', 'owner stopped', 'role source', 'source deleted', 'opted out']) {
+    for (final outcome in ['closed', 'legacy retry', 'legacy full repair', 'clock moved back', 'owner stopped', 'role source', 'source deleted', 'opted out']) {
       test('a captured diary waits for the previous day to finish ($outcome)', () {
         const day = Duration.millisecondsPerDay;
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
@@ -7955,10 +7955,15 @@ void main() {
         show(first, '蓝塔亮了。');
         now += day;
         final firstTurn = begin(next()!)['id']! as String;
-        final refused = reserve(firstTurn);
-        store.markRequestSent(refused);
-        store.recordUsage(refused, {'terminal': 'http_error', 'http_status': 429});
-        store.finishRequest(refused, terminal: 'http_error');
+        if (outcome == 'legacy full repair') {
+          observed(reserve(firstTurn));
+          withFullCardWrite('INSERT', () => call(firstTurn, 'full-diary', 'diary', {'source': first, 'text': '蓝塔亮了。'}));
+        } else {
+          final refused = reserve(firstTurn);
+          store.markRequestSent(refused);
+          store.recordUsage(refused, {'terminal': 'http_error', 'http_status': 429});
+          store.finishRequest(refused, terminal: 'http_error');
+        }
         store.finishAgentMaintenance(turnId: firstTurn, complete: false);
         now++;
         final role = outcome == 'role source' ? character('local:canoe-viewer') : null;
@@ -7973,7 +7978,7 @@ void main() {
         observed(reserve(retryId));
         expect(call(retryId, 'first-diary', 'diary', {'source': first, 'text': '蓝塔亮了。'}).applied, isTrue);
         store.finishAgentMaintenance(turnId: retryId, complete: true);
-        if (outcome == 'legacy retry') {
+        if (outcome == 'legacy retry' || outcome == 'legacy full repair') {
           // The previous v24 writer had neither table when it finished this diary.
           database.execute('DROP TABLE memory_organize_resumed_claims');
           database.execute('DROP TABLE memory_organize_quota_wait');
