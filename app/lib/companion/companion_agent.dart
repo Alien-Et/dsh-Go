@@ -760,7 +760,7 @@ class CompanionAgent extends ChangeNotifier {
         } finally {
           try {
             if (pendingUsage case final usage?) {
-              run.memory.settleScreenReceipt(requestId, () => recordUsage(usage));
+              run.memory.finishChatWrite(() => recordUsage(usage));
             } else if (request.notSentProven && !request.sent) {
               run.memory.store.finishRequest(requestId, terminal: 'not_sent');
             } else if (!request.finalized) {
@@ -799,18 +799,30 @@ class CompanionAgent extends ChangeNotifier {
       return;
     }
     final id = 'reply:${run.source['id']}:${request.id}';
-    _save(run, id, request.text);
+    final words = request.text;
+    final range = (start: run.text.length - words.length, end: run.text.length);
+    final revision = run.controlRevision;
+    final now = DateTime.now();
+    run.memory.finishChatWrite(() {
+      try {
+        _save(run, id, words, saidAt: now, expectedControlRevision: revision);
+      } on DshRemoteException catch (error) {
+        if (error.code == 'companion/conflict' && !run.memory.store.hasControlRevision(revision)) return;
+        rethrow;
+      }
+      run.unpresentedReplies[id] = range;
+    });
     request.saved = true;
-    run.unpresentedReplies[id] = (start: run.text.length - request.text.length, end: run.text.length);
   }
 
-  void _save(_CompanionAgentRun run, String id, String words) {
-    final now = DateTime.now();
+  void _save(_CompanionAgentRun run, String id, String words, {DateTime? saidAt, int? expectedControlRevision}) {
+    final now = saidAt ?? DateTime.now();
     run.memory.store.submitMessage(
       id: id,
       sessionId: run.source['session_id'] as String,
       role: 'assistant',
       text: words,
+      expectedControlRevision: expectedControlRevision,
       saidAtUtc: now.toUtc().millisecondsSinceEpoch,
       offsetMinutes: now.timeZoneOffset.inMinutes,
       characterId: run.source['character_id'] as String?,

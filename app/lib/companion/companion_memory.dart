@@ -89,6 +89,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
     retainReceipt: retainReceipt,
   );
   late final hostTasks = CompanionHostTasks(store: store, changed: changed, retainReceipt: retainReceipt);
+  final _chatWrites = <void Function()>[];
+  Future<void>? _chatWriteRetry;
+  bool _flushingChatWrites = false;
   Future<bool>? _localMigration;
   Future<bool>? _widgetClear;
   final Map<DshClient, Future<bool>> _hostMigrations = {};
@@ -374,6 +377,59 @@ class CompanionMemoryOwner extends ChangeNotifier {
     }
     store.retryDeferredScreenUsage();
   }
+
+  /// A completed chat still owns its local writes after the window leaves.
+  void finishChatWrite(void Function() write) {
+    _chatWrites.add(write);
+    retryChatWrites();
+  }
+
+  void retryChatWrites() {
+    try {
+      flushChatWrites();
+    } on SqliteException catch (error) {
+      if (!_chatWriteBusy(error)) rethrow;
+      if (_chatWriteRetry == null) retainReceipt(_chatWriteRetry = _retryChatWrites());
+    }
+  }
+
+  void flushChatWrites() {
+    if (_flushingChatWrites) return;
+    _flushingChatWrites = true;
+    try {
+      while (_chatWrites.isNotEmpty) {
+        final write = _chatWrites.removeAt(0);
+        try {
+          write();
+        } on SqliteException catch (error) {
+          if (_chatWriteBusy(error)) _chatWrites.insert(0, write);
+          rethrow;
+        }
+      }
+    } finally {
+      _flushingChatWrites = false;
+    }
+  }
+
+  Future<void> _retryChatWrites() async {
+    var delay = Duration.zero;
+    try {
+      while (_chatWrites.isNotEmpty) {
+        await Future<void>.delayed(delay);
+        try {
+          flushChatWrites();
+        } on SqliteException catch (error) {
+          if (!_chatWriteBusy(error)) rethrow;
+          delay = Duration(seconds: (delay.inSeconds * 2).clamp(1, 60));
+        }
+      }
+    } finally {
+      _chatWriteRetry = null;
+    }
+  }
+
+  bool _chatWriteBusy(SqliteException error) =>
+      error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED;
 
   /// Chat usage and explicit task commands can finish after leaving the
   /// room. Register their drain before dispatch so disposal cannot close

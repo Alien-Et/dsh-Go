@@ -570,6 +570,7 @@ class _CompanionAgentVisit {
 
   Future<CompanionMemoryOwner> openMemory() {
     final current = opening;
+    memory?.retryChatWrites();
     if (current != null) return current;
     late final Future<CompanionMemoryOwner> next;
     next = readMemory().catchError((Object error) {
@@ -804,6 +805,7 @@ class _CompanionAgentVisit {
           // Never guess an IANA zone from the local numeric offset.
         }
       }
+      owner.flushChatWrites();
       if (!current()) return;
       final source = retrySource = reuse
           ? previous
