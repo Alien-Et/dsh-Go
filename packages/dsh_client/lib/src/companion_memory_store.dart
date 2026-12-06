@@ -1138,11 +1138,9 @@ class CompanionMemoryStore {
               AND message_id=? AND source_rev=? LIMIT 1
           ''', [id, expectedSourceRev - 1]).isNotEmpty);
       final equivalentText = normalizeMemoryText(rows.single['text'] as String) == normalizeMemoryText(text);
-      // An opt-in applies to new screen content; rewording the same retired line
-      // keeps its earlier decision, including across successive equivalent edits.
-      final retiredReason = equivalentText && !pendingRevision && rows.single['extraction_state'] == 'skipped'
-          ? rows.single['extraction_reason'] as String?
-          : null;
+      // A completed extraction can still lose its pending daily use on opt-out.
+      final screenOptOut = equivalentText && rows.single['extraction_reason'] == 'screen_memory_disabled';
+      final retiredAtCutoff = equivalentText && skippedAtCutoff && !pendingRevision;
       final previous = Map<String, Object?>.from(rows.single)
         ..remove('extraction_state')
         ..remove('extraction_reason')
@@ -1185,9 +1183,7 @@ class CompanionMemoryStore {
         scope: previous['scope'] as String,
         firstSeq: previous['first_seq'] as int,
         pendingRevision: pendingRevision,
-        retiredReason: retiredReason == 'screen_memory_disabled'
-            ? retiredReason
-            : retiredReason == 'history_cutoff' || fullyExcluded ? 'history_cutoff' : null,
+        retiredReason: screenOptOut ? 'screen_memory_disabled' : retiredAtCutoff || fullyExcluded ? 'history_cutoff' : null,
         excludedFacts: jsonEncode(excluded),
         at: at,
       );
