@@ -299,7 +299,9 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         journal = null;
         try {
           if (_isolateUnreadableUsageJournal(file, error.resultCode, checkWholeJournal: true,
-              beforeIsolatingOriginals: beforeMovingMixedJournal)) onIsolated?.call();
+              beforeIsolatingOriginals: beforeMovingMixedJournal)) {
+            onIsolated?.call();
+          }
         } on SqliteException {
           // The main archive may still be unable to accept a readable original.
           if (create) rethrow;
