@@ -618,6 +618,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
 
     final previous = _pendingHostUsageSaves[_chatArchive];
     if (previous == null && save()) return;
+    final waiting = Stopwatch()..start();
     Future<void> persist() async {
       if (previous != null) {
         // The same physical receipt can arrive under two deliveries, even across a clock change.
@@ -626,10 +627,13 @@ class CompanionMemoryOwner extends ChangeNotifier {
         } on Object {
           // A rejected observation has finished and cannot hold up the next receipt.
         }
+        // Always try when this observation reaches the front, even after a long wait.
+        if (save()) return;
       }
-      // An immediate attempt above counts toward the same finite budget as queued observations.
-      for (var attempt = previous == null ? 1 : 0; attempt < _hostUsageRefresh.inSeconds; attempt++) {
-        if (attempt != 0) await Future<void>.delayed(const Duration(seconds: 1));
+      // Time behind earlier observations also counts toward this observation's retry window.
+      const interval = Duration(seconds: 1);
+      while (waiting.elapsed + interval < _hostUsageRefresh) {
+        await Future<void>.delayed(interval);
         if (save()) return;
       }
       debugPrint('Companion Host usage could not be saved while both files remained busy.');
