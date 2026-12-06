@@ -12,6 +12,7 @@ import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show CharacterRange, StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -590,7 +591,7 @@ Iterable<String> companionSystemSpeechParts(String text, {int limit = _systemSpe
 class CompanionPhoneLines {
   int _steps = 0;
   int _said = 0;
-  int _lineFrom = 0;
+  int _stepCharacters = 0;
   String _words = '';
 
   ({String line, String say}) read(String words, {required int steps, required bool running}) {
@@ -599,18 +600,19 @@ class CompanionPhoneLines {
     // What was read holds up to the first change. A retry can take words
     // back, and what was said stays said; the Host's saved reply can rewrite
     // them ("东。" saved as "西。"), and that is read again from the change.
-    final read = min(max(_said, _lineFrom), min(words.length, _words.length));
+    final lineFrom = words.characters.take(_stepCharacters).string.length;
+    final read = min(max(_said, lineFrom), min(words.length, _words.length));
     var same = 0;
     while (same < read && words.codeUnitAt(same) == _words.codeUnitAt(same)) {
       same++;
     }
-    // Never between an emoji's two halves: "😀" rewritten as "😁" shares the first.
-    if (same > 0 && words.codeUnitAt(same - 1) & 0xFC00 == 0xD800) same--;
+    // A correction may add or remove part of what was one visible character.
+    same = min(CharacterRange.at(_words, same).stringBeforeLength, CharacterRange.at(words, same).stringBeforeLength);
     _words = words;
     final (say, said) = companionSpeakable(words, min(_said, same), final_: !running || stepped);
     _said = said;
-    final line = words.substring(min(_lineFrom, same)).trim();
-    if (stepped) _lineFrom = words.length;
+    final line = words.substring(min(lineFrom, same)).trim();
+    if (stepped) _stepCharacters = words.characters.length;
     return (line: line, say: say);
   }
 }
