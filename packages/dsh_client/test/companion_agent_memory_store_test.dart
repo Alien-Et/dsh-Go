@@ -531,6 +531,38 @@ void main() {
     }
   }
 
+  test('a rollback can read the exact removed Unicode clause for its own source revision', () {
+    const body = '宇航员👩🏽‍🚀摘了紫色头盔';
+    const title = '《引言\u2028$body\u2029终章》';
+    final target = seed('$body。');
+    final mixed = say('mixed', '$title。灯塔亮了\u2028$body\u2029船回港。');
+
+    void check(int rev, String words) {
+      final row = database.select('SELECT excluded_facts FROM memory_events WHERE message_id=? AND source_rev=?',
+          ['mixed', rev]).single;
+      final fact = (jsonDecode(row['excluded_facts'] as String) as List).single as Map;
+      expect(fact['v19_rev'], rev, reason: 'older readers accept exact spans only on their original revision');
+      final ranges = (fact['v19_spans'] as List).cast<List>();
+      expect(ranges, [[words.lastIndexOf(body), words.lastIndexOf(body) + body.length]]);
+      final view = store.nextBatch(forceTail: true, estimateTokens: (t) => t.length)!.sources.single;
+      expect(view['text'], contains(title));
+      expect((view['text'] as String).split(body).length, 2, reason: 'only the protected title still contains these words');
+    }
+
+    store.deleteCard(id: target['id'] as String, expectedRowRev: 1);
+    reopen();
+    check(1, mixed['text'] as String);
+    const edited = '新开场👩🏽‍🚀。$title。灯塔亮了\u2028$body\u2029船回港。';
+    store.editMessage(id: 'mixed', expectedSourceRev: 1, text: edited);
+    reopen();
+    check(2, edited);
+    const onlyTitle = '新开场👩🏽‍🚀。$title。灯塔亮了\u2028船回港。';
+    store.editMessage(id: 'mixed', expectedSourceRev: 2, text: onlyTitle);
+    reopen();
+    final view = store.nextBatch(forceTail: true, estimateTokens: (t) => t.length)!.sources.single;
+    expect(view['text'], onlyTitle, reason: 'an old offset cannot transfer to a book containing the same words');
+  });
+
   test('a mixed pending message excludes a punctuated fact and keeps a longer sentence', () {
     final target = seed('I like tea.');
     const raw = 'Before? I like tea! I like tea with milk.\r\nI like tea？ After.';
