@@ -486,6 +486,7 @@ class CompanionMemoryStore {
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_request_budget_clock
           ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
       });
+      _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       retryDeferredScreenUsage();
     } catch (_) {
