@@ -8,7 +8,7 @@
     },
     {
       "path": "app/test/companion/companion_host_usage_owner_test.dart",
-      "sha256": "e9c670fa23d56a1b24616e7fb7755e8807d38d89c821aed2391efa69e97e91f1"
+      "sha256": "7d2ee53e93fd2a8e16859c75918354ac9b012836d01afda441fddc79e3bb2560"
     },
     {
       "path": "app/test/companion/companion_initiative_owner_test.dart",

@@ -317,10 +317,26 @@ void main() {
         return _snapshot(deliveries[query['requestId']]!);
       };
       await f.open();
-      final pull = f.pull();
+      final resume = Completer<void>();
+      var firstRetry = true;
+      final pull = count == 1 ? f.pull() : runZoned(f.pull, zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, delay, callback) {
+          if (delay != const Duration(seconds: 1)) return parent.createTimer(zone, delay, callback);
+          if (firstRetry) {
+            firstRetry = false;
+            return parent.createTimer(zone, Duration.zero, () => unawaited(resume.future.then((_) => zone.run(callback))));
+          }
+          return parent.createTimer(zone, const Duration(milliseconds: 10), callback);
+        },
+      ));
       await lastResponse.future;
       try {
         f.disposeOwner();
+        if (count == 2) {
+          // The second GET has returned while its predecessor's first retry is still pending.
+          await Future<void>.delayed(const Duration(seconds: 16));
+          resume.complete();
+        }
         await Future.wait([pull, f.store.closed.future]).timeout(const Duration(seconds: 20));
         expect(f.store.atClose, isEmpty);
         expect(f.methods, List.filled(count, 'GET'));
@@ -328,6 +344,10 @@ void main() {
         mainLock.execute('COMMIT');
         sideLock.execute('COMMIT');
       }
+      final reopened = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at);
+      addTearDown(reopened.close);
+      expect(reopened.requests().expand((row) => row['delivery_ids'] as List<Object?>),
+          unorderedEquals(deliveries.values.map((row) => row['id'])));
     });
   }
 
