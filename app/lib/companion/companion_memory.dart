@@ -122,6 +122,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
   // Only the contiguous prefix is durable. Followers cannot pass a receipt
   // whose auxiliary database was briefly busy too.
   int _durableShownLines = 0;
+  // Settled callbacks and their text can go while the receipt file is busy.
+  final _shownReceiptsToDiscard = <({String archiveId, String sourceId})>{};
 
   final _presentingPhoneScreenIds = <String>{};
 
@@ -861,8 +863,10 @@ class CompanionMemoryOwner extends ChangeNotifier {
       } on SqliteException catch (error) {
         if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
       }
-      _shownLinesDrained = Completer<void>();
-      retainReceipt(_shownLinesDrained!.future);
+      if (_shownLinesDrained == null) {
+        _shownLinesDrained = Completer<void>();
+        retainReceipt(_shownLinesDrained!.future);
+      }
     }
     _shownScreenLines.add((save: save, phoneId: phoneId, original: original, displayGrant: displayGrant));
     _journalShownScreenLines();
@@ -880,7 +884,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   }
 
   void flushShownScreenLines({bool beforeUserMessage = false}) {
-    if (_savingShownLines || _shownScreenLines.isEmpty) return;
+    if (_savingShownLines || _shownLinesDrained == null) return;
     _savingShownLines = true;
     try {
       while (_shownScreenLines.isNotEmpty) {
@@ -900,26 +904,37 @@ class CompanionMemoryOwner extends ChangeNotifier {
         }
         if (_durableShownLines > 0) {
           _durableShownLines--;
-          if (settled && queued.original != null) store.discardShownScreenReceipt(queued.original!);
+          final original = queued.original;
+          if (settled && original != null) {
+            _shownReceiptsToDiscard.add((archiveId: original.history.id, sourceId: original.id));
+          }
         }
         _shownScreenLines.removeAt(0);
       }
-      _shownLineRetry?.cancel();
-      _shownLineRetry = null;
-      _shownRetrySeconds = 1;
-      _shownLinesDrained!.complete();
-      _shownLinesDrained = null;
     } on SqliteException {
-      // The owner outlives the visit. Keep the locked write and its order.
-      _shownLineRetry ??= Timer(Duration(seconds: _shownRetrySeconds), () {
-        _shownLineRetry = null;
-        _shownRetrySeconds = (_shownRetrySeconds * 2).clamp(1, 60);
-        _journalShownScreenLines();
-        flushShownScreenLines();
-      });
+      // Uncommitted originals keep their order ahead of the next user message.
       if (beforeUserMessage) rethrow;
     } finally {
       _savingShownLines = false;
+      while (_shownReceiptsToDiscard.isNotEmpty) {
+        final id = _shownReceiptsToDiscard.first;
+        if (!store.discardShownScreenReceipt(archiveId: id.archiveId, sourceId: id.sourceId)) break;
+        _shownReceiptsToDiscard.remove(id);
+      }
+      if (_shownScreenLines.isEmpty && _shownReceiptsToDiscard.isEmpty) {
+        _shownLineRetry?.cancel();
+        _shownLineRetry = null;
+        _shownRetrySeconds = 1;
+        _shownLinesDrained!.complete();
+        _shownLinesDrained = null;
+      } else {
+        _shownLineRetry ??= Timer(Duration(seconds: _shownRetrySeconds), () {
+          _shownLineRetry = null;
+          _shownRetrySeconds = (_shownRetrySeconds * 2).clamp(1, 60);
+          _journalShownScreenLines();
+          flushShownScreenLines();
+        });
+      }
     }
   }
 

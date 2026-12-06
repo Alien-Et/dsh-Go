@@ -139,11 +139,11 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   bool _withScreenUsageJournal(void Function(Database) action, {
-    required bool create, void Function(SqliteException)? onFailure,
+    required bool create, bool ifMissing = false, void Function(SqliteException)? onFailure,
   }) {
-    if (_mainFile.isEmpty) return false;
+    if (_mainFile.isEmpty) return ifMissing;
     final path = '$_mainFile.screen-usage.sqlite';
-    if (!create && !File(path).existsSync()) return false;
+    if (!create && !File(path).existsSync()) return ifMissing;
     Database? journal;
     try {
       journal = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);

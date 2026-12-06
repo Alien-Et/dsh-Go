@@ -69,12 +69,12 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
     journal.execute('COMMIT');
   });
 
-  void discardShownScreenReceipt(CompanionShownScreenLine line) {
-    _withScreenUsageJournal(create: false, (journal) {
-      journal.execute('PRAGMA secure_delete=ON');
-      journal.execute('DELETE FROM shown_screen_lines WHERE archive_id=? AND source_id=?', [line.history.id, line.id]);
-    });
-  }
+  bool discardShownScreenReceipt({required String archiveId, required String sourceId}) =>
+      _withScreenUsageJournal(create: false, ifMissing: true, (journal) {
+        if (journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shown_screen_lines'").isEmpty) return;
+        journal.execute('PRAGMA secure_delete=ON');
+        journal.execute('DELETE FROM shown_screen_lines WHERE archive_id=? AND source_id=?', [archiveId, sourceId]);
+      });
 
   void _replayShownScreenLine(Database journal, MemoryRow current, Row row) {
     final archiveId = current['id']! as String;
