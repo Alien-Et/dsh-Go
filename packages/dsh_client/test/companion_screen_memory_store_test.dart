@@ -290,6 +290,57 @@ void main() {
     expect(store.screenMessageAnswered('screen::second'), isTrue);
   });
 
+  for (final opportunity in ['owner', 'user', 'release', 'cold', 'assistant', 'bound', 'story', 'malformed']) {
+    test('a new room leaves only live earlier phone writes to their owner before $opportunity', () {
+      // The second writer opened before the display, so it cannot have replayed it at startup.
+      final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
+      const earlier = 'screen::old-room', other = 'screen::peer', fresh = 'screen::new-room';
+      final line = (history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+        id: earlier, sessionId: 'light:screen', characterId: character as String?, hostKey: null as String?,
+        words: '老码头还亮着灯。', saidAtUtc: now, offsetMinutes: 0, saw: null as String?, appLabel: null as String?);
+      final pending = {earlier};
+      try {
+        expect(store.deferShownScreenOriginal(line), isTrue);
+        store.keepPendingEarlierPhoneScreens({earlier}, () => pending);
+        expect(peer.deferShownScreenOriginal((
+          history: line.history, id: other, sessionId: line.sessionId, characterId: line.characterId,
+          hostKey: null, words: '另一间房看见了旗。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+        )), isTrue);
+      } finally {
+        peer.close();
+      }
+      say(fresh, '新房独木舟靠岸。', offset: 0);
+      List<Object?> ids() => store.messages().map((row) => row['id']).toList();
+      expect(ids(), [other, fresh]);
+      final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite');
+      try {
+        expect(side.select('SELECT source_id FROM shown_screen_lines').map((row) => row['source_id']), [earlier]);
+      } finally {
+        side.close();
+      }
+      if (opportunity == 'owner') {
+        store.saveShownScreenOriginal(line);
+        expect(ids(), [other, fresh, earlier]);
+      } else if (opportunity == 'cold') {
+        store.close();
+        open();
+        expect(ids(), [other, fresh, earlier]);
+      } else {
+        if (opportunity == 'release') pending.clear();
+        final id = switch (opportunity) {
+          'bound' => 'screen:harbor:next',
+          'story' || 'release' => 'screen::after-room',
+          'malformed' => 'screen::harbor:next',
+          _ => 'next',
+        };
+        store.submitMessage(id: id, text: '我也看见了。', sessionId: 'light:screen', characterId: character,
+            role: opportunity == 'user' ? 'user' : 'assistant', scope: opportunity == 'story' ? 'story' : 'real',
+            saidAtUtc: now, offsetMinutes: 0);
+        expect(ids(), [other, fresh, earlier, id]);
+      }
+    });
+  }
+
   test('an already open reader settles dispatch evidence before restoring a completed chat reply', () {
     final question = say('user::earlier', '海边有什么？', role: 'user', offset: 0);
     final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
