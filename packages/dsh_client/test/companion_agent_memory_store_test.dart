@@ -7787,6 +7787,35 @@ void main() {
     expect(database.select('SELECT * FROM memory_initiative_spends'), isEmpty);
   });
 
+  test('a displayed question remains answerable when the wall clock moves back before its frame', () {
+    final role = character('local:scoreboard');
+    final opening = sayAs('user::opening', '看屏上这两队。', role);
+    final question = sayAs('assistant::question', '你看好哪一队？', role, role: 'assistant');
+    now -= const Duration(hours: 1).inMilliseconds;
+    final shownAt = now;
+    store.recordCompanionPresentation(
+      characterId: role, presentationId: 'frame', kind: 'assistant',
+      assistantSourceId: question['id']! as String, presentedAtMs: shownAt,
+    );
+    now += 1000;
+    final answer = sayAs('user::answer', '我看好客队。', role);
+    reopen();
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    )!;
+    final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String, characterId: role);
+    CompanionAgentMemoryResult classify(MemoryRow source) => call(
+      turn['id']! as String, source['id']! as String, 'relationship',
+      {'kind': 'answered_question', 'source': source['id'], 'presentation': 'frame'},
+    );
+    expect(classify(opening).code, 'presentation_not_current');
+    expect(classify(answer).applied, isTrue);
+    expect(database.select('SELECT presented_at_ms FROM memory_affinity_presentations').single['presented_at_ms'],
+        shownAt);
+    expect(database.select("SELECT source_id FROM memory_affinity_events WHERE kind='answered_question'")
+        .map((row) => row['source_id']), [answer['id']]);
+  });
+
   for (final rollback in [Duration.zero, const Duration(hours: 1)]) {
     test('an earlier utterance cannot answer a later question after a clock change of $rollback', () {
       final role = character('local:dialogue');
