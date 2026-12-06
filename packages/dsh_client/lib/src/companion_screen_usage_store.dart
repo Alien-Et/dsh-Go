@@ -33,21 +33,27 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       archive_id TEXT NOT NULL, request_id TEXT NOT NULL, provider TEXT NOT NULL,
       model TEXT NOT NULL, raw_usage TEXT NOT NULL, checksum TEXT NOT NULL, PRIMARY KEY(archive_id, request_id)
     )''');
-    final receipt = [archiveId, requestId, provider, model, jsonEncode(payload)];
-    // An exact repeat is a no-op. A different payload for the same key
-    // violates the primary key and rolls back the whole journal transaction.
-    journal.execute('''INSERT INTO $table
-      SELECT ?1,?2,?3,?4,?5,?6 WHERE NOT EXISTS (
-        SELECT 1 FROM $table WHERE archive_id=?1 AND request_id=?2 AND provider=?3
-          AND model=?4 AND raw_usage=?5 AND checksum=?6
-      )''', [...receipt, _screenUsageChecksum(receipt)]);
+    final identity = [archiveId, requestId, provider, model];
+    final saved = journal.select('''SELECT raw_usage,checksum FROM $table
+      WHERE archive_id=? AND request_id=? AND provider=? AND model=?''', identity);
+    if (saved.isNotEmpty) {
+      final stored = saved.single['raw_usage'] as String;
+      if (_screenUsageChecksum([...identity, stored]) == saved.single['checksum'] &&
+          _sameReceiptPayload(stored, payload)) {
+        return;
+      }
+    }
+    // A different payload or route for this primary key aborts the entire
+    // journal transaction. An equivalent retry keeps the original bytes.
+    final receipt = [...identity, jsonEncode(payload)];
+    journal.execute('INSERT INTO $table VALUES(?,?,?,?,?,?)', [...receipt, _screenUsageChecksum(receipt)]);
   }
 
   /// The Host proved this request never left preflight. Keep its observed
   /// receipt and release the reservation in one primary transaction.
   void recordUnsentUsage(String id, Map<String, Object?> usage) => _transaction(() {
     final row = _request(id);
-    if (row['state'] == 'released' && row['terminal'] == 'not_sent' && row['raw_usage'] == jsonEncode(usage)) return;
+    if (row['state'] == 'released' && row['terminal'] == 'not_sent' && _sameReceiptPayload(row['raw_usage'], usage)) return;
     if (row['sent_at_ms'] != null) throw _conflict;
     _recordUnsentUsage(row, usage);
   });
@@ -99,7 +105,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         if (rows.isEmpty) return;
         final row = rows.single;
         if (row['state'] == 'released' || (row['sent_at_ms'] == null && row['uncertain_at_ms'] == null)) return;
-        if (row['raw_usage'] != null && row['raw_usage'] != jsonEncode(usage)) {
+        if (row['raw_usage'] != null && !_sameReceiptPayload(row['raw_usage'], usage)) {
           // A legacy reader may already have consumed the bare receipt. Keep
           // the contradictory proof for an unresolved request.
           retainUnsentProof = notSent && row['sent_at_ms'] == null;
