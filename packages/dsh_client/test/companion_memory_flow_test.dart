@@ -2473,6 +2473,40 @@ void main() {
       expect(store.retryDeferredHostChatUsage(), isFalse);
     });
 
+    test('a closed store journals the original Host observation when the local files recover', () async {
+      final first = delivery();
+      final path = store.databasePath, archive = store.archiveId;
+      final observed = hostSnapshot(first, [hostReceipt()]);
+      final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');
+      database.execute('PRAGMA busy_timeout=0');
+      main.execute('BEGIN IMMEDIATE');
+      side.execute('BEGIN EXCLUSIVE');
+      var closed = false;
+      try {
+        expect(store.retainObservedHostChatUsage(first, observed, now), isNull);
+        store.close();
+        closed = true;
+        main.execute('COMMIT');
+        side.execute('COMMIT');
+        final clock = Stopwatch()..start();
+        bool durable() =>
+            side.select("SELECT 1 FROM sqlite_schema WHERE name='observed_host_usage'").isNotEmpty &&
+            side.select('SELECT 1 FROM observed_host_usage WHERE archive_id=? AND delivery_id=?',
+                [archive, first['id']]).isNotEmpty;
+        while (!durable() && clock.elapsed < const Duration(seconds: 5)) {
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        }
+        expect(durable(), isTrue, reason: 'the owner is closed and there is no new bridge or database reader');
+      } finally {
+        if (!main.autocommit) main.execute('ROLLBACK');
+        if (!side.autocommit) side.execute('ROLLBACK');
+        main.close();
+        side.close();
+        if (closed) open();
+      }
+      expect(store.requests().single['delivery_ids'], [first['id']]);
+    });
+
     for (final recovery in ['local retry', 'reopen', 'next observation']) {
       test('Host usage outlives a caller that stopped retrying both locked files: $recovery', () {
         final first = delivery();
