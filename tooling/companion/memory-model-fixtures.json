@@ -52,7 +52,7 @@
     },
     {
       "path": "app/test/companion/companion_memory_worker_test.dart",
-      "sha256": "43d165d5bc6f36c04f074f3a63653089ea279b83b687eb0916d4b9e82ed1faab"
+      "sha256": "2606fd327360c7b2fa4c5a1fbfcb13b27e67cc318c67b9aab3bd65ff17130b60"
     },
     {
       "path": "app/test/companion/companion_page_test.dart",
