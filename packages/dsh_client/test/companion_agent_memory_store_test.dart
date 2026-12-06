@@ -344,9 +344,9 @@ void main() {
     }
 
     for (final groupEditsParent in [true, false]) {
-      for (final laterEdit in [false, true]) {
+      for (final (laterEdit, retry) in [(false, false), (false, true), (true, false)]) {
         test('a full replay checks the parent revision produced by its own group '
-            '(group edits parent: $groupEditsParent, later edit: $laterEdit)', () {
+            '(group edits parent: $groupEditsParent, later edit: $laterEdit, retry: $retry)', () {
           final parent = seed('周末去画展。')['id'] as String;
           final child = seed('有一幅蓝色的画。')['id'] as String;
           say('exhibit', '我们看了周末画展里的蓝色作品。');
@@ -366,6 +366,11 @@ void main() {
           }
           final revision = actualCard(parent)['row_rev'];
           withFullCardWrite('UPDATE', () => call(turn, 'full', 'revise', input));
+          if (retry) {
+            final replayed = call(turn, 'repeat', 'revise', input);
+            expect(replayed.applied, isTrue, reason: replayed.code);
+            expect(replayed.changedCardIds, isEmpty);
+          }
           final complete = store.finishAgentMaintenance(
             turnId: turn, complete: true, storageFullWrites: [(tool: 'revise', input: input)],
           );
