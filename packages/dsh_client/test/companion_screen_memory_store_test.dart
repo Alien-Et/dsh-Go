@@ -434,6 +434,83 @@ void main() {
     expect(store.messages().map((row) => row['id']), ['screen::first', 'screen::second', 'user::reply']);
   });
 
+  void damageOriginalTable(String path, String table) {
+    final side = sqlite3.open(path);
+    final page = side.select('SELECT rootpage FROM sqlite_schema WHERE name=?', [table]).single['rootpage'] as int;
+    final size = side.select('PRAGMA page_size').single.values.single as int;
+    side.close();
+    final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
+    try {
+      file.setPositionSync((page - 1) * size);
+      file.writeByteSync(0xff);
+    } finally {
+      file.closeSync();
+    }
+  }
+
+  test('readable originals precede a new input while a peer owns the damaged journal', () {
+    final question = say('user::source', '灯亮了吗？', role: 'user');
+    expect(store.deferConfirmedHostReply(source: question, requestId: 'host',
+        controlRevision: store.archive['control_revision']! as int, text: '看到了。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true)), isTrue);
+    deferScreen('screen::first');
+    deferScreen('screen::second');
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final setup = sqlite3.open(path);
+    setup.select('PRAGMA journal_mode=WAL');
+    setup.close();
+    damageOriginalTable(path, 'confirmed_host_replies');
+    final peer = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+    try {
+      say('user::after', '我也看到了。', role: 'user');
+      expect(store.messages().map((row) => row['id']), [question['id'], 'screen::first', 'screen::second', 'user::after']);
+      expect(File(path).existsSync(), isTrue);
+      peer.execute('COMMIT');
+    } finally {
+      peer.close();
+    }
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), [question['id'], 'screen::first', 'screen::second', 'user::after']);
+    expect(File(path).existsSync(), isFalse);
+  });
+
+  test('a cold archive waits for dispatch evidence before isolating a damaged original table', () {
+    final question = say('user::original', '灯在哪儿？', role: 'user');
+    final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'whale',
+        inputTokens: 10, outputTokens: 10)!;
+    store.markRequestUncertain(request);
+    final usage = {'terminal': 'complete', 'input_tokens': 3};
+    expect(store.deferCompletedChatReply(source: question, requestId: request,
+        controlRevision: store.archive['control_revision']! as int, text: '灯在东面。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local', model: 'whale',
+        usage: usage), isTrue);
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request, provider: 'local', model: 'whale',
+        observedSentAtMs: now, usage: usage), isTrue);
+    final main = store.databasePath;
+    final side = '$main.screen-usage.sqlite';
+    expect(store.deferConfirmedHostReply(source: question, requestId: 'host',
+        controlRevision: store.archive['control_revision']! as int, text: '天亮了。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true)), isTrue);
+    damageOriginalTable(side, 'confirmed_host_replies');
+    database.execute('CREATE TABLE storage_pressure(data BLOB)');
+    store.close();
+    database = sqlite3.open(main);
+    database.execute('CREATE TEMP TRIGGER full_usage BEFORE UPDATE OF raw_usage ON memory_requests '
+        'WHEN NEW.raw_usage IS NOT NULL BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+    final pages = database.select('PRAGMA page_count').single.values.single as int;
+    database.execute('PRAGMA max_page_count=${pages + 8}');
+    store = CompanionMemoryStore(database, nowMilliseconds: () => now);
+    expect(() => say('user::later', '我也看到了。', role: 'user'),
+        throwsA(isA<SqliteException>().having((e) => e.resultCode, 'full', SqlError.SQLITE_FULL)));
+    expect(File(side).existsSync(), isTrue);
+    expect(store.requests().single['sent_at_ms'], isNull);
+    database.execute('DROP TRIGGER full_usage');
+    say('user::later', '我也看到了。', role: 'user');
+    expect(store.requests().single['sent_at_ms'], now);
+    expect(store.messages().map((row) => row['id']), [question['id'], 'reply:user::original:$request', 'user::later']);
+  });
+
   for (final broken in ['shown_screen_lines', 'completed_chat_replies', 'confirmed_host_replies']) {
     for (final restart in [false, true]) {
       test('healthy confirmations survive a damaged $broken table (restart: $restart)', () {
@@ -450,17 +527,7 @@ void main() {
             provider: 'local', model: 'model', usage: {'terminal': 'complete'}), isTrue);
         deferScreen('screen::last');
         final path = '${store.databasePath}.screen-usage.sqlite';
-        final side = sqlite3.open(path);
-        final page = side.select('SELECT rootpage FROM sqlite_schema WHERE name=?', [broken]).single['rootpage'] as int;
-        final size = side.select('PRAGMA page_size').single.values.single as int;
-        side.close();
-        final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
-        try {
-          file.setPositionSync((page - 1) * size);
-          file.writeByteSync(0xff);
-        } finally {
-          file.closeSync();
-        }
+        damageOriginalTable(path, broken);
         final probe = sqlite3.open(path);
         try {
           expect(() => probe.select('SELECT * FROM $broken'), throwsA(isA<SqliteException>().having(
