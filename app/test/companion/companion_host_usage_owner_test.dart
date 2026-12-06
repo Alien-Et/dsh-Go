@@ -790,6 +790,57 @@ void main() {
     });
   }
 
+  test('a later Host observation saves both receipts when the archive has already unlocked', () async {
+    final dir = Directory.systemTemp.createTempSync('host-usage-available-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final f = _Fixture(path: path);
+    final first = f.delivery('first');
+    f.now++;
+    final second = f.delivery('second');
+    final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');
+    addTearDown(main.close);
+    addTearDown(side.close);
+    f.database.execute('PRAGMA busy_timeout=0');
+    f.answer = (query) async {
+      if (query['requestId'] == 'first') {
+        main.execute('BEGIN IMMEDIATE');
+        side.execute('BEGIN EXCLUSIVE');
+        return _snapshot(first);
+      }
+      side.execute('COMMIT');
+      main.execute('COMMIT');
+      return _snapshot(second);
+    };
+    await f.open();
+    void Function()? resume;
+    try {
+      await runZoned(f.pull, zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, delay, callback) {
+          if (delay == const Duration(seconds: 1) && resume == null) {
+            final timer = parent.createTimer(zone, const Duration(minutes: 1), callback);
+            resume = () {
+              if (timer.isActive) {
+                timer.cancel();
+                zone.run(callback);
+              }
+            };
+            return timer;
+          }
+          return parent.createTimer(zone, delay, callback);
+        },
+      ));
+      expect(resume, isNotNull);
+      final rows = f.store.requests();
+      expect(f.queries.map((query) => query['requestId']), ['first', 'second']);
+      expect(rows.expand((row) => row['delivery_ids'] as List<Object?>), unorderedEquals([first['id'], second['id']]));
+    } finally {
+      if (!main.autocommit) main.execute('ROLLBACK');
+      if (!side.autocommit) side.execute('ROLLBACK');
+      resume?.call();
+    }
+  });
+
   for (final shared in [false, true]) {
     test('a snapshot waiting for two files does not delay the next Host GET: shared $shared', () async {
       final dir = Directory.systemTemp.createTempSync('host-usage-independent-');
