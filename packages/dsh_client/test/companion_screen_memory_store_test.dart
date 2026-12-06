@@ -234,6 +234,26 @@ void main() {
     }
   }
 
+  test('an equivalent edit after re-enabling screen memory keeps its original retirement', () {
+    const id = 'screen::lamp';
+    say(id, 'Lamp 亮了。');
+    store.setScreenMemoryEnabled(false);
+    store.setScreenMemoryEnabled(true);
+
+    for (final (revision, text) in [(1, 'LAMP  亮了。'), (2, 'lamp 亮了。')]) {
+      store.editMessage(id: id, expectedSourceRev: revision, text: text);
+      final visible = store.messages().single;
+      expect([visible['text'], visible['source_rev']], [text, revision + 1]);
+      expect([visible['extraction_state'], visible['extraction_reason']], ['skipped', 'screen_memory_disabled']);
+      expect(store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0,
+          estimateTokens: (text) => text.length, forceTail: true), isNull);
+    }
+
+    store.editMessage(id: id, expectedSourceRev: 3, text: 'Lamp 熄灭了。');
+    final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+    expect(sources.map((source) => source['id']), [id]);
+  });
+
   for (final (label, first, second, pairs) in [
     ('same saved host', 'local:one', 'local:one', true),
     ('different saved hosts', 'local:one', 'ssh:two', false),
