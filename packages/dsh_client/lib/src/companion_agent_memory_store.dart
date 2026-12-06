@@ -621,6 +621,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     // of disk. On failure even its rollback receipt may be unwritable.
     final phase = toolName == 'recall' || toolName == 'related' ? null : _armOrganizeWrite(turnId, callId);
     Row? extraction;
+    var ownerChanged = false;
     CompanionAgentMemoryResult apply() {
       final turn = _agentTurn(turnId);
       if (turn['origin_kind'] == 'extract') extraction = turn;
@@ -808,6 +809,10 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
           _finishFullOrganizeWrite(turnId, toolName, call['input_sha256'] as String);
         }
       } on _AgentMemoryRejected catch (error) {
+        if (error.code == 'card_not_in_turn' && turn['origin_kind'] == 'extract' &&
+            (toolName == 'revise' || toolName == 'quiet' || input['card'] != null)) {
+          _repeatedExtractionWrite(turn, call, input, onOwnerChanged: () => ownerChanged = true);
+        }
         _finishAgentCall(turnId, callId, state: 'ignored', before: before, after: before, code: error.code);
       }
       if (rawPlan != null && _agentStoredCall(turnId, callId)['state'] == 'applied') {
@@ -865,7 +870,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       }
       rethrow;
     }
-    if (result.code == 'owner_changed' && extraction != null) {
+    if ((ownerChanged || result.code == 'owner_changed') && extraction != null) {
       _overriddenExtractionWrites.putIfAbsent(turnId, () => {}).add((toolName, _canonicalJson(input)));
     }
     if (repaired != null) _unrecordedOrganizeWrites.remove(repaired);
@@ -1141,7 +1146,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     return (changed: {id}, target: id);
   }
 
-  bool _repeatedExtractionWrite(Row turn, Row call, MemoryRow input) {
+  bool _repeatedExtractionWrite(Row turn, Row call, MemoryRow input, {void Function()? onOwnerChanged}) {
     if (turn['origin_kind'] != 'extract') return false;
     final claim = _agentClaim(turn['claim_id'] as String);
     final events = _agentRevisions(claim['event_sequences'] as String);
@@ -1162,7 +1167,8 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     }
     return _priorExtractionCall(turn, tool, call['input_sha256'] as String, revisions, proofs, events, owners,
         sameTurn: _fullExtractionWrites.containsKey(turn['id']), editsCard: tool == 'revise' || tool == 'quiet' || input['card'] != null,
-        at: _extractionWritePosition(turn, tool, input), expectedMode: input['mode'], replaying: true);
+        at: _extractionWritePosition(turn, tool, input), expectedMode: input['mode'],
+        onOwnerChanged: onOwnerChanged ?? () => throw const _AgentMemoryRejected('owner_changed'));
   }
 
   bool _appliedScreenExtraction(Row turn, _AgentEntryWrite write, MemoryRow input, String inputDigest) {

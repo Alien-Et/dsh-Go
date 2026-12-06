@@ -13,7 +13,7 @@ const _unreplacedAgentCall = '''
   )
 ''';
 
-typedef _ExtractionWritePosition = ({String shownCards, int controlRevision, String? topicMode});
+typedef _ExtractionWritePosition = ({String shownCards, String omittedTargets, int controlRevision, String? topicMode});
 
 // The query already fixes phone conversation, character and immediate order.
 // Capture the host session name in source IDs; a later extraction route proves none of
@@ -963,7 +963,23 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     final topic = tool == 'quiet' && id is String ? _db.select('''
       SELECT mode FROM memory_topics WHERE id=COALESCE(?, (SELECT topic_id FROM memory_cards WHERE id=?))
     ''', [input['topic'] == null ? null : id, id]).firstOrNull : null;
-    return (shownCards: turn['shown_cards'] as String, controlRevision: turn['control_revision'] as int,
+    // Read an omitted target only as internal settlement evidence. This does
+    // not grant it, reveal it to the model, or let it serve as a reference.
+    final shown = turn['shown_cards'] as String;
+    final missing = <String>{};
+    if (tool == 'revise' || input['card'] != null) {
+      final granted = _agentRevisions(shown);
+      final changes = input['changes'];
+      for (final entry in changes is List ? changes.whereType<Map>() : [input]) {
+        final target = entry['card'];
+        if (target is String && !granted.containsKey(target)) missing.add(target);
+      }
+    }
+    final omitted = missing.isEmpty ? '{}' : jsonEncode({
+      for (final row in _db.select('SELECT id,row_rev FROM memory_cards WHERE id IN (SELECT value FROM json_each(?))',
+          [jsonEncode(missing.toList())])) row['id'] as String: row['row_rev'] as int,
+    });
+    return (shownCards: shown, omittedTargets: omitted, controlRevision: turn['control_revision'] as int,
         topicMode: topic?['mode'] as String?);
   }
 
@@ -972,7 +988,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   bool _priorExtractionCall(Row turn, String tool, String digest, Map<String, int> revisions,
       ({Set<String> sources, Set<String> references}) proofs, Map<String, int> events, Set<String> owners,
       {required bool sameTurn, required bool editsCard, required _ExtractionWritePosition at,
-      Object? expectedMode, bool replaying = false}) {
+      Object? expectedMode, void Function()? onOwnerChanged}) {
     if (owners.isEmpty) return false;
     final shown = _agentRevisions(at.shownCards);
     if (!proofs.references.every(shown.containsKey)) return false;
@@ -1010,11 +1026,12 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     // therefore include an owner's intervening edit. Topic mode can change
     // without revising a card, so compare the mode at the attempted write.
     final previous = _agentRevisions(receipt['shown_cards'] as String);
+    final omitted = _agentRevisions(at.omittedTargets);
     final replaced = tool == 'quiet'
         ? at.topicMode != expectedMode
         : receipt['turn_id'] != turn['id'] &&
-            _agentIds(receipt['changed_cards'] as String).any((id) => shown[id] != previous[id]);
-    if (replaced && replaying) throw const _AgentMemoryRejected('owner_changed');
+            _agentIds(receipt['changed_cards'] as String).any((id) => (shown[id] ?? omitted[id]) != previous[id]);
+    if (replaced) onOwnerChanged?.call();
     return !replaced;
   }
 
