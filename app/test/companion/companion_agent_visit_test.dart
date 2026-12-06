@@ -1382,16 +1382,21 @@ void main() {
     () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
   );
 
-  for (final lock in ['none', 'receipt', 'through drain', 'new owner']) {
+  for (final lock in ['none', 'receipt', 'through drain', 'new owner', 'new owner with both locks']) {
     test('a reply to a shown screen line keeps the completed chat receipt (lock: $lock)', () async {
       final directory = Directory.systemTemp.createTempSync('screen-follow-up-');
       addTearDown(() => directory.deleteSync(recursive: true));
       final path = '${directory.path}/memory.sqlite';
       final writer = sqlite3.open(path);
       addTearDown(writer.close);
+      final side = lock == 'new owner with both locks' ? sqlite3.open('$path.screen-usage.sqlite') : null;
+      if (side != null) addTearDown(side.close);
       var locked = false;
       void unlock() {
-        if (locked) writer.execute('ROLLBACK');
+        if (locked) {
+          writer.execute('ROLLBACK');
+          side?.execute('ROLLBACK');
+        }
         locked = false;
       }
       late _Visit visit;
@@ -1399,6 +1404,7 @@ void main() {
         beforeReply: (_) async {
           if (lock == 'none') return;
           writer.execute('BEGIN IMMEDIATE');
+          side?.execute('BEGIN IMMEDIATE');
           locked = true;
           visit.database.trace = SqliteTraceCallback((event) {
             if (lock == 'receipt' && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
@@ -1416,7 +1422,7 @@ void main() {
       expect(visit.requests, hasLength(1));
       expect(visit.attachment.error, isNull);
       expect(visit.attachment.text, '我也看见船头那只鲸了。');
-      if (lock == 'new owner') {
+      if (lock.startsWith('new owner')) {
         await pumpEventQueue();
         await visit.close();
         unlock();
