@@ -472,13 +472,18 @@ class CompanionMemoryOwner extends ChangeNotifier {
 
   Future<void> _saveObservedHostChatUsage(MemoryRow delivery, Map<String, Object?> snapshot) async {
     final id = delivery['id']! as String;
+    final observedAt = _now();
     while (true) {
       try {
-        if (store.importHostChatUsage(deliveryId: id, snapshot: snapshot)) changed();
+        // A concurrent GET may have returned the same physical receipt for another delivery.
+        if (store.retryDeferredHostChatUsage()) changed();
+        if (store.importHostChatUsage(deliveryId: id, snapshot: snapshot, observedAtMs: observedAt)) changed();
         return;
       } on SqliteException catch (error) {
         if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
-        if (store.deferHostChatUsage(archiveId: delivery['archive_id']! as String, deliveryId: id, snapshot: snapshot)) {
+        if (store.deferHostChatUsage(
+          archiveId: delivery['archive_id']! as String, deliveryId: id, snapshot: snapshot, observedAtMs: observedAt,
+        )) {
           return;
         }
       }
