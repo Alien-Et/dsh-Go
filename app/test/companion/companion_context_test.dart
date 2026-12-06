@@ -33,11 +33,11 @@ void main() {
     for (final observed in [false, true]) {
       for (final glyph in ['🇲🇽', '👍🏾', 'e\u0301', '👩‍👩‍👧‍👦']) {
         for (final remaining in [glyph.runes.length - 1, glyph.runes.length]) {
-          final detail = '${'蓝' * (20 - remaining)}${glyph}门';
+          final detail = '${'蓝' * (20 - remaining)}$glyph门';
           final seen = '${'蓝' * (20 - remaining)}${remaining == glyph.runes.length ? glyph : ''}';
           final opening = '你看着对方的屏幕${observed ? '（看到：$seen）' : ''}主动说了：「';
           final prefix = '灯' * (158 - opening.runes.length - remaining);
-          final line = '$prefix${glyph}再往前走。';
+          final line = '$prefix$glyph再往前走。';
           final retained = remaining == glyph.runes.length ? glyph : '';
           final note = companionScreenNote(line, saw: observed ? detail : null);
           expect(note, '$opening$prefix$retained…」');
