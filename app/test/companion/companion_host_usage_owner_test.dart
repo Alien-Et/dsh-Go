@@ -166,6 +166,73 @@ Map<String, Object?> _unknown(MemoryRow delivery, {String instance = 'new-instan
 };
 
 void main() {
+  test('a permanently unavailable usage write releases the failed delivery and polls the next', () async {
+    final dir = Directory.systemTemp.createTempSync('failed-usage-write-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final f = _Fixture(path: path);
+    final a = f.delivery('a');
+    f.now++;
+    final b = f.delivery('b');
+    final blockedPath = Directory('$path.host-usage.sqlite')..createSync();
+    final lock = sqlite3.open(path);
+    addTearDown(lock.close);
+    f.database.execute('PRAGMA busy_timeout=0');
+    f.answer = (query) async {
+      if (query['requestId'] == 'a') {
+        lock.execute('BEGIN IMMEDIATE');
+        return _snapshot(a);
+      }
+      if (!lock.autocommit) lock.execute('COMMIT');
+      return _snapshot(b);
+    };
+    await f.open();
+    try {
+      await f.pull().timeout(const Duration(seconds: 3));
+      expect(f.queries.map((q) => q['requestId']), ['a', 'b']);
+      expect(f.store.requests().single['delivery_ids'], [b['id']]);
+      expect(f.store.pendingHostChatDeliveries(_host).single['id'], a['id']);
+      f.disposeOwner();
+      await f.store.closed.future.timeout(const Duration(seconds: 2));
+    } finally {
+      if (blockedPath.existsSync()) blockedPath.deleteSync();
+      if (!lock.autocommit) lock.execute('ROLLBACK');
+    }
+  });
+
+  test('two persistently locked usage files eventually release the receipt owner', () async {
+    final dir = Directory.systemTemp.createTempSync('host-usage-busy-owner-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final f = _Fixture(path: path);
+    final delivery = f.delivery();
+    final mainLock = sqlite3.open(path);
+    final sideLock = sqlite3.open('$path.host-usage.sqlite');
+    final firstResponse = Completer<void>();
+    addTearDown(mainLock.close);
+    addTearDown(sideLock.close);
+    f.database.execute('PRAGMA busy_timeout=0');
+    f.answer = (_) async {
+      mainLock.execute('BEGIN IMMEDIATE');
+      sideLock.execute('BEGIN EXCLUSIVE');
+      firstResponse.complete();
+      return _snapshot(delivery);
+    };
+    await f.open();
+    final pull = f.pull();
+    await firstResponse.future;
+    try {
+      f.disposeOwner();
+      await pull.timeout(const Duration(seconds: 20));
+      await f.store.closed.future.timeout(const Duration(seconds: 2));
+      expect(f.store.atClose, isEmpty);
+      expect(f.methods, ['GET']);
+    } finally {
+      mainLock.execute('COMMIT');
+      sideLock.execute('COMMIT');
+    }
+  });
+
   for (final legacy in [false, true]) {
     test('an unreadable usage journal leaves the remaining Host receipts reachable: legacy $legacy', () async {
       final dir = Directory.systemTemp.createTempSync('unreadable-usage-');
