@@ -82,6 +82,63 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  void deferScreen(String id) {
+    expect(store.deferShownScreenOriginal((
+      history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+      id: id, sessionId: 'light:screen', characterId: character, hostKey: null,
+      words: '灯是蓝色的。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+    )), isTrue);
+  }
+
+  for (final kind in ['extract', 'organize']) {
+    test('a locked transcript defers the $kind claim even with another eligible source', () {
+      say('user::earlier', '我们昨天一起散步。', role: 'user', offset: 0);
+      deferScreen('screen::yesterday');
+      final path = store.databasePath;
+      store.close();
+      final lock = sqlite3.open('$path.screen-usage.sqlite')..execute('BEGIN EXCLUSIVE');
+      now += Duration.millisecondsPerDay;
+      MemoryRow? next() => store.nextAgentMaintenance(
+        kind: kind, forceTail: true, offsetMinutes: 0, estimateTokens: (text) => text.length,
+      );
+      try {
+        open();
+        expect(next(), isNull);
+      } finally {
+        lock.close();
+      }
+      final parent = next()!;
+      final turn = begin(parent, role: kind == 'extract' ? character : null);
+      final sources = (turn['sources']! as List).cast<MemoryRow>();
+      expect(sources.map((source) => source['id']), ['user::earlier', 'screen::yesterday']);
+    });
+  }
+
+  test('a partly recovered transcript retries the remaining original after storage frees up', () {
+    deferScreen('screen::first');
+    deferScreen('screen::second');
+    final path = store.databasePath;
+    store.close();
+    final side = sqlite3.open('$path.screen-usage.sqlite')..execute('BEGIN EXCLUSIVE');
+    try {
+      open();
+    } finally {
+      side.close();
+    }
+    database.execute('CREATE TABLE storage_pressure(data BLOB)');
+    database.execute("CREATE TEMP TRIGGER fill_second BEFORE INSERT ON memory_messages WHEN NEW.id='screen::second' "
+        'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+    final pages = database.select('PRAGMA page_count').single.values.single as int;
+    database.execute('PRAGMA max_page_count=${pages + 8}');
+    store.retryDeferredScreenUsage();
+    expect(store.messages().map((row) => row['id']), ['screen::first']);
+    expect(() => say('user::reply', '看到了。', role: 'user'),
+        throwsA(isA<SqliteException>().having((e) => e.resultCode, 'full', SqlError.SQLITE_FULL)));
+    database.execute('DROP TRIGGER fill_second');
+    say('user::reply', '看到了。', role: 'user');
+    expect(store.messages().map((row) => row['id']), ['screen::first', 'screen::second', 'user::reply']);
+  });
+
   test('a damaged screen receipt does not block the next original on reopen', () {
     final path = store.databasePath;
     for (final id in ['damaged', 'sound']) {
@@ -107,6 +164,7 @@ void main() {
       test('shown original keeps display permission: delayed=$delayed, $permission', () {
         const id = 'screen::draw', words = '蓝色抽屉里有一张画。';
         final path = store.databasePath;
+        if (permission == 'unrelated edit') say('other', '另一条普通聊天。');
         if (permission == 'off at display') store.setScreenMemoryEnabled(false);
         final line = (
           history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
@@ -130,7 +188,6 @@ void main() {
           if (permission.startsWith('turn off')) store.setScreenMemoryEnabled(false);
           if (permission == 'turn off and on') store.setScreenMemoryEnabled(true);
           if (permission == 'unrelated edit') {
-            say('other', '另一条普通聊天。');
             store.editMessage(id: 'other', expectedSourceRev: 1, text: '改过的普通聊天。');
           }
         } finally {

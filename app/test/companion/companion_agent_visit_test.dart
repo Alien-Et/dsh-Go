@@ -1555,6 +1555,11 @@ void main() {
       try {
         visit = await _Visit.open([_message(words: '灯还亮着。')], memoryPath: path);
         await _screenStoryResident(visit, _AmbientUi()).openMemory();
+        if (nextAction == 'submit') {
+          await visit.attachment.submit(newer);
+          expect(visit.attachment.error, isNotNull);
+          expect(visit.requests, isEmpty);
+        }
         expect(visit.memory.store.messages(), isEmpty);
       } finally {
         side.close();
