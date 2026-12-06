@@ -201,6 +201,34 @@ void main() {
     });
   }
 
+  test('a newer writer after the last migration keeps its startup changes', () {
+    final path = '${directory.path}/concurrent.sqlite';
+    final before = sqlite3.open(path);
+    final previous = CompanionMemoryStore(before, nowMilliseconds: () => now);
+    restoreOldMemorySchema(before, 23);
+    previous.close();
+
+    final db = sqlite3.open(path);
+    final peer = sqlite3.open(path);
+    addTearDown(peer.close);
+    var writes = 0;
+    db.trace = SqliteTraceCallback((event) {
+      if (event is SqliteTraceStatement && event.sql == 'BEGIN IMMEDIATE' && ++writes == 2) {
+        // v24 has committed. The peer wins the next lock, before normal startup writes.
+        peer.execute('BEGIN IMMEDIATE');
+        peer.execute('DROP INDEX IF EXISTS memory_request_budget_clock');
+        peer.execute('PRAGMA user_version=25');
+        peer.execute('COMMIT');
+      }
+      return 0;
+    }, row: false, profile: false);
+
+    expect(() => CompanionMemoryStore(db, nowMilliseconds: () => now).close(),
+        throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', 'companion/newer-store')));
+    expect(peer.userVersion, 25);
+    expect(peer.select("SELECT name FROM sqlite_master WHERE name='memory_request_budget_clock'"), isEmpty);
+  });
+
   test('opening a v22 archive recreates both screen message indexes', () {
     const indexes = ['memory_messages_recent_screen', 'memory_messages_screen_history'];
     Map<String, String> screenIndexes() => {
