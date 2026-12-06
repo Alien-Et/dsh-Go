@@ -781,7 +781,7 @@ void main() {
     });
   }
 
-  for (final view in ['model', 'delivery', 'extract', 'organize']) {
+  for (final view in ['model', 'display log', 'delivery', 'extract', 'organize']) {
     test('a damaged screen text leaves its neighboring originals available for $view', () {
       const healthy = 'screen::lamp', bad = 'screen::unreadable', user = 'user::next';
       say(healthy, '左边的蓝灯亮了。', offset: 0);
@@ -795,6 +795,9 @@ void main() {
       if (view == 'model') {
         expect(store.modelMessages(sessionId: 'light:screen', characterId: character, idPrefix: 'screen::', limit: 1)
             .map((r) => r['id']), [healthy]);
+      } else if (view == 'display log') {
+        expect(store.screenMessagesForLog(hostSessionId: 'room', phoneSessionId: 'light:screen', characterId: character)
+            .map((r) => r['id']), [healthy]);
       } else if (view == 'delivery') {
         expect(store.screenLineTextForDelivery(bad, archiveId: store.archiveId), isNull);
         expect(store.screenLineTextForDelivery(healthy, archiveId: store.archiveId), '左边的蓝灯亮了。');
@@ -806,6 +809,40 @@ void main() {
       }
       expect(store.messages().map((r) => r['id']), [healthy, bad, user]);
       expect(database.select('SELECT typeof(text) AS type FROM memory_messages WHERE id=?', [bad]).single['type'], 'blob');
+    });
+  }
+
+  for (final action in ['edit', 'equivalent retired edit', 'changed retired edit', 'invalid retired edit', 'delete']) {
+    test('a damaged screen text can be explicitly repaired or removed: $action', () {
+      const id = 'screen::bad';
+      final correction = action == 'equivalent retired edit' ? 'lamp   亮了。' : '远处又亮起一盏灯。';
+      say(id, 'Lamp 亮了。');
+      if (action.endsWith('retired edit')) {
+        store.setScreenMemoryEnabled(false);
+        store.setScreenMemoryEnabled(true);
+      }
+      if (action.startsWith('equivalent') || action.startsWith('changed')) {
+        database.execute('UPDATE memory_messages SET text=CAST(text AS BLOB) WHERE id=?', [id]);
+      } else {
+        database.execute("UPDATE memory_messages SET text=x'FF80' WHERE id=?", [id]);
+      }
+      store.close();
+      open();
+      if (action == 'delete') {
+        store.deleteMessage(id: id, expectedSourceRev: 1);
+        expect(store.messages(), isEmpty);
+        return;
+      }
+      expect(store.editMessage(id: id, expectedSourceRev: 1, text: correction)['source_rev'], 2);
+      expect(store.messages().single['text'], correction);
+      final parent = store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0,
+          estimateTokens: (s) => s.length, forceTail: true);
+      if (action == 'equivalent retired edit') {
+        expect(parent, isNull);
+      } else {
+        final sources = (begin(parent!, role: character)['sources']! as List).cast<MemoryRow>();
+        expect(sources.single['text'], correction);
+      }
     });
   }
 
