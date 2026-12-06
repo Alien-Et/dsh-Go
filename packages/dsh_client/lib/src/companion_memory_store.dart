@@ -458,8 +458,8 @@ class CompanionMemoryStore {
         _db.execute('''
           CREATE INDEX IF NOT EXISTS memory_agent_applied_extraction_digest ON memory_agent_calls(input_sha256,tool_name)
             WHERE state='applied';
-          CREATE INDEX IF NOT EXISTS memory_agent_card_write_revision ON memory_agent_calls(after_control_revision)
-            WHERE state='applied' AND changed_cards!='[]';
+          CREATE INDEX IF NOT EXISTS memory_agent_applied_control_revision ON memory_agent_calls(after_control_revision)
+            WHERE state='applied' AND before_control_revision!=after_control_revision;
           CREATE TABLE IF NOT EXISTS memory_agent_extraction_context (
             claim_id TEXT PRIMARY KEY REFERENCES memory_agent_maintenance_claims(id) ON DELETE CASCADE,
             owners TEXT NOT NULL

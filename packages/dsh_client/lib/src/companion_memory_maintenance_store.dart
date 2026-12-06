@@ -940,6 +940,19 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     return owners;
   }
 
+  // A write after this receipt and before the attempted retry can replace a card
+  // or a topic control. A write after the failure cannot undo a completed retry.
+  static const _unreplacedExtractionCall = '''
+    NOT EXISTS (
+      SELECT 1 FROM memory_agent_calls later
+      WHERE later.state='applied' AND later.before_control_revision!=later.after_control_revision
+        AND later.after_control_revision>c.after_control_revision AND later.after_control_revision<=:through
+        AND (later.target_id=c.target_id OR EXISTS (
+          SELECT value FROM json_each(later.changed_cards) INTERSECT SELECT value FROM json_each(c.changed_cards)
+        ))
+    )
+  ''';
+
   // A previous claim must have seen the same revisions of *all* named proofs,
   // including optional context, while owning the same queued originals.
   bool _priorExtractionCall(Row turn, String tool, String digest, Map<String, int> revisions,
@@ -966,14 +979,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           JOIN memory_card_references r ON r.card_id=original.id
           WHERE original.id=c.target_id AND original.row_rev=1
         )))
-        -- A creation remains a committed creation after an edit. A repeated edit
-        -- can use that receipt only while no later write has replaced its effect.
-        AND (?10=0 OR NOT EXISTS (
-          SELECT 1 FROM memory_agent_calls later
-          WHERE later.state='applied' AND later.changed_cards!='[]'
-            AND later.after_control_revision>c.after_control_revision AND later.after_control_revision<=?11
-            AND EXISTS (SELECT value FROM json_each(later.changed_cards) INTERSECT SELECT value FROM json_each(c.changed_cards))
-        ))
+        AND (?10=0 OR $_unreplacedExtractionCall)
       LIMIT 1
     ''', [tool, digest, sameTurn ? turn['id'] : null, turn['archive_id'], turn['character_id'],
       jsonEncode({for (final id in proofs.sources) id: revisions[id]}), originals, proofs.sources.isEmpty ? 1 : 0,
@@ -988,19 +994,20 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     final failed = <String>{};
     for (final call in failures) {
       final digest = sha256.convert(utf8.encode(_canonicalJson(call.input))).toString();
+      // A single input can fail against different grants during the same turn.
+      final attempts = _fullExtractionWrites[turn['id']]?[(call.tool, digest)] ?? {_extractionWritePosition(turn)};
       final proofs = _fullWriteProofs(call.tool, call.input, scope);
       if (proofs == null) {
-        if (_db.select("SELECT 1 FROM memory_agent_calls WHERE turn_id=? AND tool_name=? AND input_sha256=? "
-            "AND state='applied' LIMIT 1", [turn['id'], call.tool, digest]).isNotEmpty) {
+        if (attempts.every((at) => _db.select('''
+          SELECT 1 FROM memory_agent_calls c WHERE c.turn_id=? AND c.tool_name=? AND c.input_sha256=?
+            AND c.state='applied' AND $_unreplacedExtractionCall LIMIT 1
+        ''', [turn['id'], call.tool, digest, at.controlRevision]).isNotEmpty)) {
           continue;
         }
         return scope;
       }
       final owners = _fullWriteOwners(claim, proofs.sources, events, sources);
       if (call.tool != 'ask_later') {
-        // One input may have failed against two different grants. Each must have a matching commit.
-        final attempts = _fullExtractionWrites[turn['id']]?[(call.tool, digest)] ??
-            {_extractionWritePosition(turn)};
         if (attempts.every((at) => _priorExtractionCall(turn, call.tool, digest, revisions, proofs, events, owners,
             sameTurn: true, editsCard: call.tool == 'revise' || call.input['card'] != null, at: at))) {
           continue;
