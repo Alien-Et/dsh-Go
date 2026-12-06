@@ -8352,8 +8352,9 @@ void main() {
     });
   }
 
-  for (final journalMode in ['wal', 'delete']) {
-    test('a final checkpoint recorded before the settlement epoch counts that day ($journalMode)', () {
+  for (final (journalMode, releasing) in [('wal', false), ('delete', false), ('delete', true)]) {
+    final boundary = releasing ? 'at the rollback lock handoff' : 'before the settlement epoch';
+    test('a final checkpoint recorded $boundary counts that day ($journalMode)', () {
       now = DateTime.utc(2026, 11, 20, 12).millisecondsSinceEpoch;
       final start = now, ordinary = character('local:ordinary'), delayed = character('local:delayed');
       void checkpoint(CompanionMemoryStore target, String role, int elapsed) => target.recordCompanionPresence(
@@ -8373,17 +8374,18 @@ void main() {
       int? errorCode;
       database.trace = SqliteTraceCallback((event) {
         if (offered || event is! SqliteTraceStatement ||
-            !(event.sql ?? '').trimLeft().startsWith('SELECT 1 FROM memory_affinity WHERE')) {
+            !(event.sql ?? '').trimLeft().startsWith(releasing
+                ? 'PRAGMA main.locking_mode=NORMAL' : 'SELECT 1 FROM memory_affinity WHERE')) {
           return 0;
         }
         offered = true;
-        writer.execute('BEGIN IMMEDIATE');
+        if (!releasing) writer.execute('BEGIN IMMEDIATE');
         try {
           checkpoint(peer, delayed, 125000);
         } on SqliteException catch (error) {
           errorCode = error.resultCode;
         } finally {
-          writer.execute('ROLLBACK');
+          if (!releasing) writer.execute('ROLLBACK');
         }
         return 0;
       }, row: false, profile: false);
