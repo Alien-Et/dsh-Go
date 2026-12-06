@@ -166,7 +166,17 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
           // Pair it with its durable proof before discarding the first provider bytes.
           if (table == 'receipts' && hasUnsentProofs && row['raw_usage'] == null && row['sent_at_ms'] == null &&
               (row['state'] == 'reserved' || row['terminal'] == 'not_sent')) {
-            final proof = _savedUsageReceipt(journal, 'unsent_receipts', binding.sublist(0, 4));
+            final String? proof;
+            try {
+              proof = _savedUsageReceipt(journal, 'unsent_receipts', binding.sublist(0, 4));
+            } on SqliteException catch (error) {
+              if (error.resultCode != SqlError.SQLITE_CORRUPT) rethrow;
+              // Keep the bare receipt for this request until its proof is readable.
+              // Other requests can still have independent confirmation of dispatch.
+              disputed.add(requestId);
+              retain = true;
+              return;
+            }
             if (_sameReceiptPayload(proof, [false, usage])) {
               _recordUnsentUsage(row, usage);
             } else if (proof != null) {
