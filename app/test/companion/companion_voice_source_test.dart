@@ -69,6 +69,8 @@ class _PreviewSpeech implements DeepSeekSpeech {
   void close() => closes++;
 }
 
+class _PreviewLoopback extends HttpOverrides {}
+
 class _ObservedBridgeSpeech extends BridgeDeepSeekSpeech {
   _ObservedBridgeSpeech(DshConnection connection) : super(connection, DeepSeekSpeechRoute.hostKey);
   final ended = Completer<void>();
@@ -1055,7 +1057,9 @@ void main() {
 
     test('a stopped DeepSeek bridge preview ends the owned POST and keeps its Host connection', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final connection = DshConnection(Uri.parse('http://127.0.0.1:${server.port}'));
+      final wire = _PreviewLoopback().createHttpClient(null);
+      addTearDown(() => wire.close(force: true));
+      final connection = DshConnection(Uri.parse('http://127.0.0.1:${server.port}'), httpClient: wire);
       final bridge = _ObservedBridgeSpeech(connection);
       final held = Completer<void>();
       final release = Completer<void>();
@@ -1084,7 +1088,7 @@ void main() {
         await server.close(force: true);
       });
       final result = speaker.preview(deepseekPreview, '一条真实的本地请求。');
-      await held.future;
+      await held.future.timeout(const Duration(seconds: 4));
       speaker.stop();
       final drainedBeforeRelease = await bridge.ended.future.then((_) => true)
           .timeout(const Duration(seconds: 2), onTimeout: () => false);
