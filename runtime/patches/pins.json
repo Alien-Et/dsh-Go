@@ -823,8 +823,8 @@
     "ohos-provider-body-timeout.diff": {
       "0.2.2-rc.1": {
         "node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js": {
-          "after": "d922719f670a4ffaa6ad9f9f7828d5335c0b7000f3dbbc204f7083631406f015",
-          "before": "2459aefc98f686b2f6692842a5b85d2071abcae165f6f6e09d0affc552d329a3"
+          "after": "53c79909f120ce753d1d2d3e449bf5e1a07289381add057ddab7eda3bdf7d00a",
+          "before": "697a3678773531259d0d8086caa810b4d94777fc1c97a2ee90b1280c738d6a8b"
         }
       }
     },
