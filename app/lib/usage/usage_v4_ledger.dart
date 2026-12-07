@@ -277,7 +277,8 @@ class UsageV4Ledger {
         final plugins = delta('plugins', 16, 100000);
         if (counts == null || values == null || plugins == null) continue;
         if (sealedThrough case final sealed? when entry.key.compareTo(sealed) <= 0) continue;
-        if (counts[0] == 0 && plugins[0] == 0 && counts[12] == 0 && plugins[15] == 0) continue;
+        final missingLegacyValues = before is Map && before['legacyValues'] == true && values.any((n) => n > 0);
+        if (counts[0] == 0 && plugins[0] == 0 && counts[12] == 0 && plugins[15] == 0 && !missingLegacyValues) continue;
         final current = _record(now);
         final day = entry.key == today
             ? current
@@ -369,15 +370,15 @@ class UsageV4Ledger {
           if (entry.value case final Map<String, dynamic> rows) ledger._engineRows[entry.key] = rows;
         }
       } else if (watermark case {'epoch': final String epoch, 'rows': final Map<String, dynamic> rows}) {
-        // Old versions saved the whole last reply, even when a day had never
-        // received any engine work. Keep only days with credit in the ledger.
+        // Older versions saved an entire reply, including rows that were too
+        // early. Migrate only positions that the stored daily totals support.
         final credited = <String, dynamic>{};
         for (final entry in rows.entries) {
           final day = ledger.days[entry.key];
-          if (day == null) continue;
-          final counts = day.tokens[UsageTokenSource.engine]!.counts;
-          final plugins = day.operations[UsageOperation.pluginExecute];
-          if (counts[0] != 0 || counts[12] != 0 || plugins != null) credited[entry.key] = entry.value;
+          final row = entry.value;
+          if (day == null || row is! Map<String, dynamic>) continue;
+          final position = _legacyEnginePosition(day, row);
+          if (position.isNotEmpty) credited[entry.key] = position;
         }
         if (credited.isNotEmpty) ledger._engineRows[epoch] = credited;
       }
@@ -387,5 +388,43 @@ class UsageV4Ledger {
     } on Error {
       return UsageV4Ledger();
     }
+  }
+
+  // A legacy total includes all epochs. If a complete uncapped daily vector
+  // fits inside the last host vector, it bounds the part that could already
+  // have been credited. A larger or incomparable total cannot identify which
+  // epoch contributed it. Keep the old host position in that case.
+  static Map<String, dynamic> _legacyEnginePosition(UsageV4Day day, Map<String, dynamic> row) {
+    bool covers(String key, List<int> total) {
+      final vector = row[key];
+      if (vector is! List || vector.length != total.length) return false;
+      for (var i = 0; i < total.length; i++) {
+        final value = vector[i];
+        if (value is! int || value < total[i]) return false;
+      }
+      return true;
+    }
+
+    final position = <String, dynamic>{};
+    final tokens = day.tokens[UsageTokenSource.engine]!;
+    if (tokens.counts[0] > 0 || tokens.counts[12] > 0) {
+      if (tokens.counts[12] == 0 && covers('counts', tokens.counts) && covers('values', tokens.values)) {
+        position['counts'] = List.of(tokens.counts);
+        position['values'] = List.of(tokens.values);
+        // Equal event counts can still leave a provable deficit in token values.
+        final values = row['values'] as List;
+        if (Iterable<int>.generate(values.length).any((i) => values[i] > tokens.values[i])) {
+          position['legacyValues'] = true;
+        }
+      } else {
+        position['counts'] = row['counts'];
+        position['values'] = row['values'];
+      }
+    }
+    final plugins = day.operations[UsageOperation.pluginExecute];
+    if (plugins != null && (plugins[0] > 0 || plugins[15] > 0)) {
+      position['plugins'] = plugins[15] == 0 && covers('plugins', plugins) ? List.of(plugins) : row['plugins'];
+    }
+    return position;
   }
 }
