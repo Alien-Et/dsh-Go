@@ -341,6 +341,33 @@ void main() {
     });
   }
 
+  for (final kind in ['extract', 'organize']) {
+    for (final hasPeer in [false, true]) {
+      test('$kind leaves a pending phone screen to its owner (peer: $hasPeer)', () {
+        const held = 'screen::held', peer = 'screen::peer';
+        deferScreen(held);
+        final pending = {held};
+        store.keepPendingEarlierPhoneScreens({held}, () => pending);
+        if (hasPeer) {
+          deferScreen(peer);
+        }
+        now += Duration.millisecondsPerDay;
+
+        void poll() {
+          store.nextAgentMaintenance(kind: kind, offsetMinutes: 0, forceTail: true,
+              estimateTokens: (text) => text.length);
+        }
+        List<Object?> ids() => store.messages().map((row) => row['id']).toList();
+        poll();
+        expect(ids(), [if (hasPeer) peer]);
+
+        pending.clear();
+        poll();
+        expect(ids(), [if (hasPeer) peer, held]);
+      });
+    }
+  }
+
   test('an already open reader settles dispatch evidence before restoring a completed chat reply', () {
     final question = say('user::earlier', '海边有什么？', role: 'user', offset: 0);
     final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
