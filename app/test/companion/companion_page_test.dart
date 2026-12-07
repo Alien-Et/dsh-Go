@@ -3106,6 +3106,8 @@ void main() {
         expect(screen.single.messageId, isNull);
         expect(memory.store.messages().singleWhere((row) => row['id'] == id)['source_rev'], 2);
         expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 16));
       });
 
       for (final result in ['partial', 'empty', 'error']) {
