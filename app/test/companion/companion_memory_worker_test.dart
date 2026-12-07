@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:dsh_app/companion/companion_agent_tools.dart';
 import 'package:dsh_app/companion/companion_context.dart';
 import 'package:dsh_app/companion/companion_local.dart';
+import 'package:dsh_app/companion/companion_light.dart' show companionLightModel, companionLightModels;
 import 'package:dsh_app/companion/companion_lines.dart';
 import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_app/companion/companion_memory_worker.dart';
@@ -16,6 +17,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+void _changeModelAfterDispatch(String wireModel, Object? reservedModel) {
+  final original = companionLightModel;
+  expect(wireModel, original);
+  expect(reservedModel, wireModel);
+  addTearDown(() => companionLightModel = original);
+  companionLightModel = companionLightModels.firstWhere((model) => model != original);
+}
 
 const _usage = {
   'input_tokens': 20,
@@ -1127,10 +1136,14 @@ void main() {
   });
 
   for (final invitation in [true, false]) {
-    for (final locked in [false, true]) {
+    for (final (locked, changeModel, readOnly) in [
+      (false, false, false), (true, false, false), (true, true, false), (false, false, true),
+    ]) {
+      final archiveMode = readOnly ? ' on a read-only archive' : '';
+      final modelChange = changeModel ? ' after changing the Light model' : '';
       for (final retired in [true, false]) {
         test(
-          'a wording request keeps its receipt after closing (invitation: $invitation, locked: $locked, retired: $retired)',
+          'a wording request keeps its receipt after closing (invitation: $invitation, locked: $locked, retired: $retired)$modelChange$archiveMode',
           () async {
             final directory = Directory.systemTemp.createTempSync('companion-wording-');
             addTearDown(() => directory.deleteSync(recursive: true));
@@ -1141,10 +1154,12 @@ void main() {
             final started = Completer<void>();
             final answer = Completer<http.Response>();
             var posts = 0;
+            late String wireModel;
             final route = CompanionLightMemoryTransport(
               apiKey: () => 'test',
               client: () => MockClient((request) {
                 posts++;
+                wireModel = (jsonDecode(request.body) as Map)['model'] as String;
                 started.complete();
                 return answer.future;
               }),
@@ -1163,6 +1178,7 @@ void main() {
             await started.future.timeout(const Duration(seconds: 5));
             final original = phone.store.requests().single;
             expect(original['sent_at_ms'], isNotNull);
+            if (changeModel) _changeModelAfterDispatch(wireModel, original['model']);
             if (retired) {
               phone.store.deleteMessage(id: invitation ? 'invitation' : 'shared-topic-source', expectedSourceRev: 1);
             }
@@ -1171,6 +1187,7 @@ void main() {
             SqliteException? failure;
             try {
               if (locked) writer.execute('BEGIN IMMEDIATE');
+              if (readOnly) phone.db.execute('PRAGMA query_only=ON');
               answer.complete(_reply('{"action":"line","text":"那件事怎样了？"}'));
               try {
                 proposed = await wording;
@@ -1200,8 +1217,8 @@ void main() {
               expect((receipt['raw_usage']! as Map)['final_usage'], _usage);
               expect(posts, 1);
               // Under the lock the optional question is dropped; only its receipt survives.
-              expect(failure?.resultCode, locked ? SqlError.SQLITE_BUSY : null);
-              expect(proposed, retired || locked ? null : '那件事怎样了？');
+              expect(failure?.resultCode, readOnly ? SqlError.SQLITE_READONLY : (locked ? SqlError.SQLITE_BUSY : null));
+              expect(proposed, retired || locked || readOnly ? null : '那件事怎样了？');
               expect(cold.cards().isEmpty, retired);
               expect(cold.messages().isEmpty, retired);
               expect(coldDb.select('SELECT * FROM memory_initiative_spends'), isEmpty);
@@ -1211,6 +1228,82 @@ void main() {
           },
         );
       }
+    }
+  }
+
+  for (final kind in ['invitation', 'topic', 'extract', 'organize']) {
+    for (final initialModel in [companionLightModels.first, companionLightModels.last]) {
+      test('a worker sends its reserved model across a settings microtask ($kind, $initialModel)', () async {
+        final previous = companionLightModel;
+        addTearDown(() => companionLightModel = previous);
+        companionLightModel = initialModel;
+        final replacement = companionLightModels.firstWhere((value) => value != initialModel);
+        final directory = Directory.systemTemp.createTempSync('worker-reserved-model-');
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final path = '${directory.path}/memory.sqlite';
+        final phone = _Phone(sqlite3.open(path));
+        phone.db.execute('PRAGMA busy_timeout=0');
+        final capture = switch (kind) {
+          'invitation' => phone.invite(),
+          'topic' => phone.sharedTopic(),
+          _ => null,
+        };
+        if (capture == null) phone.say('ticket', '车票在蓝色信封里。');
+        if (kind == 'organize') phone.now += Duration.millisecondsPerDay;
+        final arrived = Completer<String>(), answer = Completer<http.Response>();
+        var posts = 0;
+        final route = CompanionLightMemoryTransport(apiKey: () => 'test', client: () {
+          final reserved = phone.store.requests().single;
+          expect([reserved['model'], reserved['sent_at_ms']], [initialModel, null]);
+          scheduleMicrotask(() => companionLightModel = replacement);
+          return MockClient((request) {
+            posts++;
+            arrived.complete((jsonDecode(request.body) as Map)['model'] as String);
+            return answer.future;
+          });
+        });
+        final room = Object();
+        phone.memory.enter(room, transport: () => route, estimateTokens: estimateCompanionMemoryTokens);
+        final running = switch (kind) {
+          'invitation' => phone.memory.followup(room, capture!, persona: '自然', offsetMinutes: 480, isCurrent: () => true),
+          'topic' => phone.memory.memoryInitiative(room, capture!, persona: '自然', offsetMinutes: 480, isCurrent: () => true),
+          'extract' => phone.memory.extract(room, forceTail: true, offsetMinutes: 480),
+          _ => phone.memory.consolidate(room, offsetMinutes: 480),
+        };
+        final wire = await arrived.future.timeout(const Duration(seconds: 5));
+        final original = phone.store.requests().single;
+        expect(original['sent_at_ms'], isNotNull);
+        final sourceId = kind == 'invitation' ? 'invitation' : (kind == 'topic' ? 'shared-topic-source' : 'ticket');
+        phone.store.deleteMessage(id: sourceId, expectedSourceRev: 1);
+        final writer = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+        try {
+          answer.complete(capture != null ? _reply('{"action":"line","text":"还去海边吗？"}') :
+              _tool('remember', jsonEncode({'text': '车票在蓝色信封里。', 'source': 'ticket'})));
+          try {
+            await running;
+          } on SqliteException catch (error) {
+            expect(error.resultCode, SqlError.SQLITE_BUSY);
+          }
+          phone.dispose();
+          await pumpEventQueue();
+          expect(() => phone.db.select('SELECT 1'), throwsStateError);
+        } finally {
+          writer.close();
+        }
+        final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => phone.now);
+        try {
+          final row = cold.requests().single;
+          expect([wire, original['model'], row['model']], [initialModel, initialModel, initialModel]);
+          expect((row['raw_usage']! as Map)['model'], initialModel);
+          expect([row['id'], row['sent_at_ms'], row['terminal'], row['input_uncached'], row['output_tokens']],
+              [original['id'], original['sent_at_ms'], 'complete', 20, 12]);
+          expect(companionLightModel, replacement);
+          expect(posts, 1);
+          expect(cold.messages(), isEmpty);
+        } finally {
+          cold.close();
+        }
+      });
     }
   }
 
@@ -2376,8 +2469,15 @@ void main() {
   }
 
   for (final (kind, erase) in [('extract', false), ('organize', false), ('extract', true), ('organize', true)]) {
-    for (final locked in [false, true]) {
-      test('a retired $kind keeps its late usage across archive close (locked: $locked, deleted: $erase)', () async {
+    for (final (locked, changeModel, readOnlyMode) in [
+      (false, false, null), (true, false, null), (true, true, null),
+      (false, false, 'connection'), (false, false, 'directory'),
+    ]) {
+      final readOnly = readOnlyMode != null;
+      final directoryReadOnly = readOnlyMode == 'directory';
+      final archiveMode = readOnly ? ' on a read-only archive ($readOnlyMode)' : '';
+      final modelChange = changeModel ? ' after changing the Light model' : '';
+      test('a retired $kind keeps its late usage across archive close (locked: $locked, deleted: $erase)$modelChange$archiveMode', () async {
         final directory = Directory.systemTemp.createTempSync('companion-late-usage-');
         addTearDown(() => directory.deleteSync(recursive: true));
         final path = '${directory.path}/memory.sqlite';
@@ -2388,8 +2488,10 @@ void main() {
         final started = Completer<void>();
         final answer = Completer<http.Response>();
         var posts = 0;
+        late String wireModel;
         final route = CompanionLightMemoryTransport(apiKey: () => 'test', client: () => MockClient((request) {
           posts++;
+          wireModel = (jsonDecode(request.body) as Map)['model'] as String;
           expect(_input(request)['kind'], kind);
           started.complete();
           return answer.future;
@@ -2402,25 +2504,51 @@ void main() {
         await started.future.timeout(const Duration(seconds: 5));
         final original = phone.store.requests().single;
         expect(original['sent_at_ms'], isNotNull);
+        if (changeModel) _changeModelAfterDispatch(wireModel, original['model']);
         if (erase) {
           phone.store.deleteMessage(id: 'ticket', expectedSourceRev: 1);
         } else {
           phone.store.editMessage(id: 'ticket', expectedSourceRev: 1, text: '车票在绿色信封里。');
         }
+        final originalMode = directory.statSync().mode & 511;
+        final journal = directoryReadOnly ? sqlite3.open('$path.screen-usage.sqlite') : null;
         final writer = sqlite3.open(path);
         CompanionMemoryWork? work;
+        SqliteException? readonlyFailure;
         try {
           if (locked) writer.execute('BEGIN IMMEDIATE');
+          if (readOnlyMode == 'connection') phone.db.execute('PRAGMA query_only=ON');
+          if (journal != null) {
+            journal.select('PRAGMA journal_mode=WAL');
+            journal.execute('CREATE TABLE receipt_test_probe (n INTEGER)');
+            expect(Process.runSync('chmod', ['0555', directory.path]).exitCode, 0);
+            expect(() => phone.db.execute('UPDATE memory_archive SET memory_revision=memory_revision+1'),
+                throwsA(isA<SqliteException>().having((e) => e.resultCode, 'resultCode', SqlError.SQLITE_READONLY)));
+            final peer = sqlite3.open('$path.screen-usage.sqlite');
+            try {
+              peer.execute('INSERT INTO receipt_test_probe VALUES(1)');
+            } finally {
+              peer.close();
+            }
+          }
           answer.complete(_tool('remember', jsonEncode({'text': '蓝色信封装着车票。', 'source': 'ticket'})));
           try {
             work = await running;
           } on SqliteException catch (error) {
-            if (error.resultCode != SqlError.SQLITE_BUSY) rethrow;
+            if (readOnly && error.resultCode == SqlError.SQLITE_READONLY) {
+              readonlyFailure = error;
+            } else if (error.resultCode != SqlError.SQLITE_BUSY) {
+              rethrow;
+            }
           }
           phone.dispose();
           await pumpEventQueue();
           expect(() => phone.db.select('SELECT 1'), throwsStateError);
         } finally {
+          if (journal != null) {
+            Process.runSync('chmod', [originalMode.toRadixString(8), directory.path]);
+            journal.close();
+          }
           if (locked) writer.execute('ROLLBACK');
           writer.close();
         }
@@ -2431,7 +2559,8 @@ void main() {
           expect([row['id'], row['category'], row['sent_at_ms']], [original['id'], kind, original['sent_at_ms']]);
           expect([row['state'], row['terminal'], row['input_uncached'], row['output_tokens']], ['finished', 'complete', 20, 12]);
           expect((row['raw_usage']! as Map)['final_usage'], _usage);
-          expect(work, CompanionMemoryWork.stale);
+          expect(readonlyFailure?.resultCode, readOnly ? SqlError.SQLITE_READONLY : null);
+          expect(work, readOnly ? null : CompanionMemoryWork.stale);
           expect(posts, 1);
           expect(cold.cards(), isEmpty);
           final pending = cold.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
@@ -2445,7 +2574,8 @@ void main() {
         } finally {
           cold.close();
         }
-      });
+      }, skip: directoryReadOnly && (Platform.isWindows ||
+        Process.runSync('id', ['-u']).stdout.toString().trim() == '0') ? 'Requires enforced POSIX permissions' : false);
     }
   }
 
