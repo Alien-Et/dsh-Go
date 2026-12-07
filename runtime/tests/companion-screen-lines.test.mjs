@@ -795,5 +795,16 @@ for (const latestDetail of [true, false]) {
     assert.deepEqual(select([marker, words]), newOnly);
     assert.deepEqual(select(oldOnly), oldOnly);
     assert.deepEqual(select(newOnly), newOnly);
+
+    const revised = screenEvents(agent.session)[1];
+    agent.session.append('user/message', f.input('旧消息仍在，移出后来的消息。'), {
+      surfaceOp: { op: 'replace', startSeq: revised.seq, endSeq: revised.seq }, sourceEventSeqs: [revised.seq],
+    });
+    await f.send(agent, '现在的上下文是什么？');
+    const sent = JSON.stringify(f.requests.at(-1).body.messages);
+    assert(sent.includes(old.text));
+    assert(sent.includes(old.saw));
+    assert(!sent.includes(correction.text));
+    assert(!sent.includes('新港口的蓝灯。'));
   });
 }
