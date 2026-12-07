@@ -2348,6 +2348,34 @@ void main() {
       );
     }
 
+    test('an unreadable Host snapshot body does not hold later usage behind it', () {
+      final first = delivery(), second = delivery(request: 'rpc-2');
+      final large = hostSnapshot(first, [
+        for (var i = 0; i < 60; i++) hostReceipt(id: 'older-$i', call: 'call-$i'),
+      ]);
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: first['id']! as String,
+        snapshot: large, delivery: first), isTrue);
+      final journal = File('${store.databasePath}.host-usage.sqlite');
+      final db = sqlite3.open(journal.path);
+      final size = db.select('PRAGMA page_size').single.values.single as int;
+      final pages = db.select('PRAGMA page_count').single.values.single as int;
+      db.close();
+      // The last pages hold the overflow of the large snapshot.
+      final file = journal.openSync(mode: FileMode.writeOnlyAppend);
+      try {
+        file.setPositionSync((pages - 2) * size);
+        file.writeFromSync(List.filled(4, 0xff));
+      } finally {
+        file.closeSync();
+      }
+      store.retryDeferredHostChatUsage();
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: second['id']! as String,
+        snapshot: hostSnapshot(second, [hostReceipt(id: 'newer', requestIds: ['rpc-2'])]), delivery: second), isTrue);
+      store.retryDeferredHostChatUsage();
+      expect(store.requests().map((row) => row['receipt_id']), ['newer']);
+      expect(directory.listSync().where((f) => f.path.contains('.unreadable-')), isNotEmpty);
+    });
+
     for (final damage in [false, true]) {
       test('new Host usage waits until its older journal is read or moved (damaged: $damage)', () async {
         database.select('PRAGMA journal_mode=WAL');
