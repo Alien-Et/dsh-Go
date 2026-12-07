@@ -4979,7 +4979,8 @@ void main() {
           case 'native stale':
             native.valid = false;
         }
-        native.releaseNote.complete();
+        final waitsOnOldNote = boundary == 'restart' || boundary == 'host route';
+        if (!waitsOnOldNote) native.releaseNote.complete();
         // Drain the held native callback and its async continuations. There is
         // no speech wait or presentation delay in this regression fixture.
         await Future<void>.delayed(Duration.zero);
@@ -4992,11 +4993,13 @@ void main() {
           expect(visit.requests, hasLength(2));
           expect(resident.recentMessages.map((row) => row['text']), ['先听我说这一件事。', '我在听。']);
         }
-        if (boundary == 'restart') {
-          // The same Observer and timer still work after the real 5-second
-          // live cadence; cancellation must not permanently disable watching.
+        if (waitsOnOldNote) {
+          // The new room can speak while the former native note is still pending.
           ambient.entered = Completer<void>();
-          await ambient.entered!.future.timeout(const Duration(seconds: 8));
+          final shown = await ambient.entered!.future.then((_) => true)
+              .timeout(const Duration(seconds: 8), onTimeout: () => false);
+          expect(shown, isTrue, reason: 'a retired observation cannot occupy the next room');
+          native.releaseNote.complete();
           await Future<void>.delayed(Duration.zero);
           expect(visit.requests, hasLength(2));
           expect(ambient.presented.single.text, freshQuip);
