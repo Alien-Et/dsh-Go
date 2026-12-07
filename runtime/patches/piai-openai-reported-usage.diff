@@ -12,9 +12,9 @@
 +	if (api === "openai-completions" || api === "openai-responses") {
 +		const chat = api === "openai-completions";
 +		const id = chat ? event?.id : event?.response?.id;
-+		// Responses resets its accumulator on these lifecycle frames, even
-+		// without usage. Chat Completions only observes chunks carrying usage.
-+		if (raw == null && (chat || !["response.created", "response.in_progress", "response.completed", "response.incomplete"].includes(event?.type))) return;
++		// Named Chat chunks and Responses lifecycle events delimit snapshots.
++		// An anonymous Chat chunk without usage carries no such evidence.
++		if (raw == null && (chat ? !id : !["response.created", "response.in_progress", "response.completed", "response.incomplete"].includes(event?.type))) return;
 +		if (!id || evidence.openAI?.id !== id) evidence.openAI = { id, counts: {} };
 +		const counts = evidence.openAI.counts;
 +		const input = chat ? raw?.prompt_tokens : raw?.input_tokens;
@@ -52,3 +52,29 @@
  	return {
  		inputTokens: usage.input,
  		outputTokens: usage.output,
+--- a/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
++++ b/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
+@@ -338,6 +338,7 @@
+                 return { block, state };
+             };
+             const observeUsage = cumulativeOpenAIUsage();
++            let lastUsage;
+             for await (const chunk of openaiStream) {
+                 await options?.onProviderStreamEvent?.(chunk, model);
+                 if (!chunk || typeof chunk !== "object")
+@@ -351,8 +352,13 @@
+                 const choice = Array.isArray(chunk.choices) ? chunk.choices[0] : undefined;
+                 // Some compatible providers attach usage to the choice instead.
+                 const usage = chunk.usage ?? choice?.usage;
+-                if (usage)
+-                    output.usage = parseChunkUsage(observeUsage(chunk.id, usage), model);
++                if (usage || chunk.id) {
++                    const current = observeUsage(chunk.id, usage);
++                    if (current !== lastUsage) {
++                        output.usage = parseChunkUsage(current ?? {}, model);
++                        lastUsage = current;
++                    }
++                }
+                 if (!choice)
+                     continue;
+                 if (choice.finish_reason) {
