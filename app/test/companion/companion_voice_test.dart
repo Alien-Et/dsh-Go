@@ -200,6 +200,37 @@ void main() {
       });
     }
 
+    test('appending a repeated old ending keeps the previously matched step', () {
+      final lines = CompanionPhoneLines();
+      lines.read('南。北。', steps: 1, running: true);
+      lines.read('大海。北。后', steps: 1, running: true);
+      expect(lines.read('大海。北。后。北。', steps: 1, running: true),
+          (line: '后。北。', say: '后。北。'));
+    });
+
+    test('the following sentence cannot move the revised stop back to the old offset', () {
+      final lines = CompanionPhoneLines();
+      lines.read('甲乙丙丁。', steps: 1, running: true);
+      lines.read('走！', steps: 1, running: true);
+      expect(lines.read('走！再去。', steps: 1, running: true), (line: '再去。', say: '再去。'));
+    });
+
+    test('a retained old sentence can settle a cut while its correction is still arriving', () {
+      final lines = CompanionPhoneLines();
+      lines.read('南。北。', steps: 1, running: true);
+      lines.read('大海。', steps: 1, running: true);
+      lines.read('大海。北。后', steps: 1, running: true);
+      expect(lines.read('大海。北。后。', steps: 1, running: true), (line: '后。', say: '后。'));
+    });
+
+    test('a late selector completes the observed stop before the next bubble', () {
+      final lines = CompanionPhoneLines();
+      lines.read('甲乙丙丁。', steps: 1, running: true);
+      lines.read('走！', steps: 1, running: true);
+      expect(lines.read('走！\uFE00再去。', steps: 1, running: true),
+          (line: '再去。', say: '！\uFE00再去。'));
+    });
+
     test('a repeated ending does not move the step boundary to its first occurrence', () {
       final lines = CompanionPhoneLines();
       lines.read('甲乙丙', steps: 1, running: true);
