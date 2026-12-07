@@ -344,7 +344,11 @@ class CompanionScreenPace {
     r'(不?)(?:可以|能)点(?:击)?(?:了)?(?:呀|啊)?$',
     unicode: true,
   );
-  static final _controlClauses = RegExp(r'([^，,。！？!?；;\n]+)([，,。！？!?；;\n]|$)');
+  // A confirmation tag questions the preceding claim. A dot before a digit stays in the number.
+  static final _controlClauses = RegExp(
+    r'((?:[^，,。！？!?；;\n.]|\.(?=[0-9]))+)'
+    r'([，,]\s*(?:对|是)(?:吗|吧)\s*[？?]|[，,。！？!?；;\n.]|$)',
+  );
   static final _indirectControl = RegExp(r'(?:说|问)(?:道|过)?$|假设|假如|如果|例如|比如');
   static const _closingQuote = {'“': '”', '「': '」', '『': '』', '"': '"'};
 
@@ -355,10 +359,10 @@ class CompanionScreenPace {
     var indirect = false;
     for (final part in _controlClauses.allMatches(text)) {
       final clause = part[1]!.trim();
-      final end = part[2];
+      final end = part[2]!;
       final reported = indirect || _indirectControl.hasMatch(clause);
       indirect = reported && (end == '，' || end == ',');
-      if (reported || end == '？' || end == '?') {
+      if (reported || end.endsWith('？') || end.endsWith('?')) {
         wording.add(clause);
         continue;
       }
