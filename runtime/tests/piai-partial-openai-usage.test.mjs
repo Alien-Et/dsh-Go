@@ -148,6 +148,17 @@ test('Codex Responses keeps the failed response usage and its original error', {
     input: ['text'], contextWindow: 8192, maxTokens: 128, cost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } };
   const account = { 'https://api.openai.com/auth': { chatgpt_account_id: 'loopback-fixture' } };
   const apiKey = 'local.' + Buffer.from(JSON.stringify(account)).toString('base64') + '.not-a-signature';
+  const { PiAiAdapter } = await import(pathToFileURL(resolve(prefix,
+    'node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js')));
+  const adapters = [];
+  for (const api of ['azure-openai-responses', 'openai-codex-responses']) {
+    const sdk = await import(pathToFileURL(resolve(prefix, 'node_modules/@earendil-works/pi-ai/dist/api/' + api + '.js')));
+    const profiles = new Map([['local', { modelErrors: new Map(), configuredMaxTokens: new Map(), streamIdleTimeoutMs: 5000 }]]);
+    const adapter = new PiAiAdapter({ profiles: () => profiles, resolveApiKey: async () => apiKey });
+    adapter.snapshot = { profiles, models: { getModel: () => ({ ...model, api }),
+      streamSimple: (model, context, options) => sdk.streamSimple(model, context, { ...options, transport: 'sse', azureBaseUrl: baseUrl }) } };
+    adapters.push(adapter);
+  }
   const bill = { input_tokens: 18, input_tokens_details: { cached_tokens: 3 }, output_tokens: 7, total_tokens: 25 };
   for (const [name, first, final, id, expected] of [
     ['failure repeats no counts', bill, undefined, 'a', [15, 3, 7, 25]],
@@ -168,5 +179,15 @@ test('Codex Responses keeps the failed response usage and its original error', {
     assert.equal(result.stopReason, 'error');
     assert.equal(result.errorMessage, 'Original provider failure');
     assert.deepEqual([result.usage.input, result.usage.cacheRead, result.usage.output, result.usage.totalTokens], expected);
+    for (const adapter of adapters) {
+      let reported;
+      for await (const chunk of adapter.stream({ provider: 'local', model: model.id, maxTokens: 16, tools: [],
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'Question' }] }] })) {
+        if (chunk.type === 'usage') reported = chunk.usage.reported;
+      }
+      const [inputTokens, cacheReadTokens, outputTokens] = expected;
+      assert.deepEqual(reported, id === 'b' ? {} : { inputTokens, cacheReadTokens, outputTokens, cacheWriteTokens: 0 });
+    }
+    assert.equal(requests, before + 3);
   });
 });
