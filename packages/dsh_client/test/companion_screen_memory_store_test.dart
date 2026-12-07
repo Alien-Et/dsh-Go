@@ -1515,6 +1515,54 @@ void main() {
     });
   }
 
+  for (final mark in ['[表情:开心]', '[动[表情:开心]作:点头]']) {
+    for (final editAfter in [false, true]) {
+      test('forgetting a displayed screen fact survives a direction edit: $mark after=$editAfter', () {
+        const fact = '栈桥边的灯。', screen = 'screen::lamp';
+        const left = '左岸🌉亮了，', right = '，右岸亮了。';
+        final seed = say('user::seed', fact, role: 'user');
+        final chat = store.beginAgentTurn(
+          messageId: seed['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+        );
+        final card = write(chat, 'save', 'remember', {'collection': 'our_story', 'text': fact});
+        expect(card.applied, isTrue);
+        store.closeAgentTurn(chat['id']! as String);
+        final text = '${left}栈桥${mark}边的灯$right';
+        say(screen, '${left}栈桥边的灯$right');
+        if (!editAfter) {
+          store.editMessage(id: screen, expectedSourceRev: 1, text: text);
+        }
+        store.deleteCard(id: card.targetId!, expectedRowRev: 1);
+        if (editAfter) {
+          store.editMessage(id: screen, expectedSourceRev: 1, text: text);
+        }
+        store.close();
+        open();
+        final turn = begin(claim(), role: character);
+        final source = (turn['sources']! as List).cast<MemoryRow>().single;
+        expect(source['text'], '$left\n$right');
+        expect(store.messages().singleWhere((row) => row['id'] == screen)['text'], text);
+        final denied = write(turn, 'old-fact', 'remember', {
+          'text': fact, 'collection': 'our_story', 'sources': [screen],
+        });
+        expect(denied.code, 'source_fact_forgotten');
+        final kept = write(turn, 'other-facts', 'remember', {
+          'text': '左岸和右岸都亮了。', 'collection': 'our_story', 'sources': [screen],
+        });
+        expect(kept.applied, isTrue);
+        final proof = (store.cards().singleWhere((row) => row['id'] == kept.targetId)['evidence']! as List)
+            .cast<MemoryRow>();
+        expect(proof.map((row) => row['quote']), unorderedEquals([left, right]));
+        expect(proof.map((row) => row['support_group']).toSet(), hasLength(1));
+        store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true);
+        store.close();
+        open();
+        expect(store.memoryRetrievalCandidates(characterId: character, input: fact).map((row) => row['text']),
+            isNot(contains(fact)));
+      });
+    }
+  }
+
   for (final storage in ['original bytes', 'invalid bytes', 'shorter bytes']) {
     test('a repaired screen source keeps a previously forgotten fact excluded: $storage', () {
       const id = 'screen::damaged', fact = '紫色头盔。';
