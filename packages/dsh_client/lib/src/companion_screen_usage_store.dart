@@ -219,6 +219,12 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   // Only this DELETE follows a completed or superseded primary write. Keep
   // its key for later without treating a read-only journal as a failed chat.
   void _deleteReplayedReceipt(Database journal, bool deferLockedCleanup, _ReplayedReceipt receipt) {
+    // Replay holds a read snapshot. Delete its settled copies together after
+    // that snapshot closes, so a busy cleanup commit cannot fail the chat.
+    if (!journal.autocommit) {
+      _settledReceiptCleanup.add(receipt);
+      return;
+    }
     try {
       _deleteReceiptCopy(journal, receipt);
       _settledReceiptCleanup.remove(receipt);
@@ -236,10 +242,11 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     final done = _withScreenUsageJournal(create: false, ifMissing: true, waitForLock: false, (journal) {
       journal.execute('PRAGMA secure_delete=ON');
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((entry) => entry['name']).toSet();
-      _settledReceiptCleanup.removeWhere((receipt) {
+      journal.execute('BEGIN IMMEDIATE');
+      for (final receipt in _settledReceiptCleanup) {
         if (tables.contains(receipt.table)) _deleteReceiptCopy(journal, receipt);
-        return true;
-      });
+      }
+      journal.execute('COMMIT');
     });
     if (done) _settledReceiptCleanup.clear(); // Includes a file removed in the meantime.
   }

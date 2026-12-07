@@ -669,6 +669,7 @@ class CompanionMemoryStore {
       }
       journal.execute('COMMIT');
     });
+    _retrySettledReceiptCleanup();
   }
 
   // NULL identifies requests with no dispatch observation. For every other
