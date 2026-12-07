@@ -2322,6 +2322,42 @@ void main() {
     });
   }
 
+  for (final classify in [true, false]) {
+    test('the reserved screen model reaches dispatch across an observation check (classify: $classify)', () async {
+      final originalModel = companionLightModel;
+      addTearDown(() => companionLightModel = originalModel);
+      final visit = await _Visit.open([_message(words: classify ? '{"scene":"reading"}' : '海面有一头鲸。')]);
+      await _screenStoryResident(visit, _AmbientUi()).openMemory();
+      final replacement = companionLightModels.firstWhere((model) => model != originalModel);
+      late final String requestId;
+      var changed = false;
+      Future<bool> stillCurrent() async {
+        if (!changed && visit.memory.store.requests().isNotEmpty) {
+          final reserved = visit.memory.store.requests().single;
+          expect(reserved['model'], originalModel);
+          expect(reserved['sent_at_ms'], isNull);
+          expect(visit.requests, isEmpty);
+          requestId = reserved['id']! as String;
+          changed = true;
+          companionLightModel = replacement;
+        }
+        return true;
+      }
+      final context = {'type': 'screen_observation', 'observed_at_ms': _now, 'capture_method': 'tree', 'text': '海面附近。'};
+      if (classify) {
+        final result = await visit.agent.classifyScreen(context: context, isCurrentObservation: stillCurrent);
+        expect(result?.source.model, originalModel);
+      } else {
+        expect(await visit.agent.observeScreen(context: context, isCurrentObservation: stillCurrent), isTrue);
+      }
+      expect(changed, isTrue);
+      final row = visit.memory.store.requests().single;
+      expect([row['id'], row['model'], visit.requests.single['model'], (row['raw_usage'] as Map)['model']],
+          [requestId, originalModel, originalModel, originalModel]);
+      expect(companionLightModel, replacement);
+    });
+  }
+
   test('a completed screen classification keeps its receipt across a short SQLite write lock', () async {
     final directory = Directory.systemTemp.createTempSync('screen-usage-');
     addTearDown(() => directory.deleteSync(recursive: true));
