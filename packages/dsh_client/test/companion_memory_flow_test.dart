@@ -2376,6 +2376,41 @@ void main() {
       expect(directory.listSync().where((f) => f.path.contains('.unreadable-')), isNotEmpty);
     });
 
+    test('a readable Host observation survives a broken overflow page in another observation', () {
+      final broken = delivery(), healthy = delivery(request: 'rpc-2');
+      final large = hostSnapshot(broken, [
+        for (var i = 0; i < 60; i++) hostReceipt(id: 'old-$i', call: 'call-$i'),
+      ]);
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: broken['id']! as String,
+        snapshot: large, delivery: broken), isTrue);
+      final path = '${store.databasePath}.host-usage.sqlite';
+      final db = sqlite3.open(path);
+      final size = db.select('PRAGMA page_size').single.values.single as int;
+      final pages = db.select('PRAGMA page_count').single.values.single as int;
+      db.close();
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: healthy['id']! as String,
+        snapshot: hostSnapshot(healthy, [hostReceipt(id: 'sound', requestIds: ['rpc-2'])]), delivery: healthy), isTrue);
+      final handle = File(path).openSync(mode: FileMode.writeOnlyAppend);
+      try {
+        handle.setPositionSync((pages - 2) * size);
+        handle.writeFromSync(List.filled(4, 0xff));
+      } finally {
+        handle.closeSync();
+      }
+      final probe = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        expect(() => probe.select('SELECT * FROM observed_host_usage WHERE delivery_id=?', [broken['id']]),
+            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'code', SqlError.SQLITE_CORRUPT)));
+        expect(probe.select('SELECT * FROM observed_host_usage WHERE delivery_id=?', [healthy['id']]), hasLength(1));
+      } finally {
+        probe.close();
+      }
+      store.retryDeferredHostChatUsage();
+      expect(store.requests().map((r) => r['receipt_id']), ['sound']);
+      store.retryDeferredHostChatUsage();
+      expect(store.requests(), hasLength(1));
+    });
+
     for (final damage in [false, true]) {
       test('new Host usage waits until its older journal is read or moved (damaged: $damage)', () async {
         database.select('PRAGMA journal_mode=WAL');
