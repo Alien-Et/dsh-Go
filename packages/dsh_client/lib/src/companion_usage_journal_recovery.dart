@@ -131,7 +131,10 @@ _JournalReply? _journalReply(Row row, {required bool host}) {
   return null;
 }
 
-bool _hasVerifiedOriginal(Database journal, String table) => _readableUsageRows(journal, table).any((row) {
+bool _hasVerifiedOriginal(Database journal, String table) =>
+    _readableUsageRows(journal, table).any((row) => _verifiedOriginalRow(table, row));
+
+bool _verifiedOriginalRow(String table, Row row) {
   if (table != 'shown_screen_lines') {
     final reply = _journalReply(row, host: table == 'confirmed_host_replies');
     if (reply == null || reply.at < 0 || reply.at > 8640000000000000) return false;
@@ -144,7 +147,7 @@ bool _hasVerifiedOriginal(Database journal, String table) => _readableUsageRows(
       (line.hostKey == null || line.hostKey!.isNotEmpty && line.hostKey!.trim() == line.hostKey) &&
       (line.saw == null || line.saw!.trim() == line.saw && line.saw!.runes.length <= 20 && _recoverableOriginalText(line.saw!)) &&
       (line.appLabel == null || _recoverableOriginalText(line.appLabel!)) && _recoverableOriginalText(line.words);
-});
+}
 
 bool _recoverableOriginalText(String text) {
   try {

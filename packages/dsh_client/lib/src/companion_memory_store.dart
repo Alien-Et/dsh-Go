@@ -646,6 +646,7 @@ class CompanionMemoryStore {
     final tracked = tables.contains('original_receipt_order');
     SqliteException? unreadable;
     var canIsolate = true;
+    var missingOrder = false;
     final legacy = <bool Function()>[];
     final pending = <({int sequence, bool Function() replay})>[];
     for (final (table, apply) in [
@@ -657,7 +658,8 @@ class CompanionMemoryStore {
       if (!tables.contains(table)) continue;
       final order = tracked ? 'o.rowid' : 'NULL';
       final join = tracked ? "LEFT JOIN original_receipt_order o ON o.receipt_table='$table' AND o.slot=r.rowid" : '';
-      ResultSet rows;
+      Iterable<Row> rows;
+      var orderLost = false;
       try {
         rows = journal.select(
           'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
@@ -666,17 +668,12 @@ class CompanionMemoryStore {
       } on SqliteException catch (error) {
         if (!_damagedJournal(error)) rethrow;
         unreadable ??= error;
-        if (salvaging && tracked) {
-          // A damaged order index can hide intact originals from the join.
-          try {
-            if (journal.select('SELECT * FROM $table WHERE archive_id=? LIMIT 1', [current['id']]).isNotEmpty) {
-              canIsolate = false;
-            }
-          } on SqliteException catch (probeError) {
-            if (!_damagedJournal(probeError)) rethrow;
-          }
-        }
-        continue;
+        if (!tracked) continue;
+        // Reading a receipt does not need its cross-table order index. A
+        // single surviving original has no relative position to reconstruct.
+        orderLost = true;
+        rows = _readableUsageRows(journal, table).where((row) =>
+            row['archive_id'] == current['id'] && _verifiedOriginalRow(table, row));
       }
       for (final row in rows) {
         if (table == 'shown_screen_lines' && row['source_id'] != throughId &&
@@ -700,13 +697,20 @@ class CompanionMemoryStore {
           return throughId != null && throughId == (table == 'shown_screen_lines' ? row['source_id']
               : "reply:${row['source_id']}:${row['request_id']}");
         }
-        if (row['receipt_sequence'] case final int sequence) {
+        if (orderLost) missingOrder = true;
+        final sequence = orderLost ? null : row['receipt_sequence'];
+        if (sequence is int) {
           pending.add((sequence: sequence, replay: replay));
         } else {
           // Older files recorded order within each table only.
           legacy.add(replay);
         }
       }
+    }
+    if (missingOrder && legacy.length + pending.length > 1) {
+      // Keep the readable rows together for a later repair of their order.
+      if (!salvaging && unreadable != null) throw unreadable;
+      return false;
     }
     pending.sort((a, b) => a.sequence.compareTo(b.sequence));
     final ordered = legacy.followedBy(pending.map((receipt) => receipt.replay)).iterator;
