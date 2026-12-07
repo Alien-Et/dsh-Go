@@ -90,6 +90,16 @@ void main() {
     });
   }
 
+  test('phone screen corrections show only the words left after stage directions', () {
+    final at = DateTime.utc(2026, 12, 1);
+    final log = companionLogFromChat(const [], phoneScreenLines: [
+      (id: 'screen:host:unspoken', at: at, text: '[emotion:calm]\u2060'),
+      (id: 'screen:host:spoken', at: at, text: '[emotion:calm]水鸟。'),
+    ]);
+    expect(log.map((entry) => entry.text), ['水鸟。']);
+    expect(log.single.screen, isTrue);
+  });
+
   test('phone-only screen history survives and canonical IDs remove only its host copy', () {
     final at = DateTime.utc(2026, 12, 1, 12);
     final log = companionLogFromChat(
