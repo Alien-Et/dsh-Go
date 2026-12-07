@@ -2375,7 +2375,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       }
       // Whole sentences as they complete, the rest once she acts on the phone
       // or the reply is in.
-      final (sentences, to) = companionSpeakable(reply.words, _spokenPrefix.length, final_: !running || stepped);
+      final (sentences, to) = companionSpeakable(reply.words, _spokenPrefix.length, final_: !running || stepped || reply.endsHardLine);
       if (to != _spokenPrefix.length) _spokenPrefix = reply.words.substring(0, to);
       // On the phone her next line can come before the last is out: rather
       // than fall behind what she is doing, she goes on with the newest.
