@@ -112,7 +112,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         return updated || prior.changed;
       } on SqliteException catch (error) {
         if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED &&
-            error.resultCode != SqlError.SQLITE_FULL) {
+            error.resultCode != SqlError.SQLITE_FULL && error.resultCode != SqlError.SQLITE_READONLY) {
           rethrow;
         }
       }
