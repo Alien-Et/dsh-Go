@@ -976,6 +976,36 @@ void main() {
     expect(sources.map((row) => row['id']), ['user:duplicate:latest']);
   });
 
+  for (final (label, rest, visible) in [
+    ('zero-width space', '\u200b', false),
+    ('word joiner', '\u2060', false),
+    ('joiner and selector', '\u200d\ufe0f', false),
+    ('directional isolates', '\u2066\u2069', false),
+    ('emoji', '🏳️‍🌈', true),
+    ('Persian word', 'می‌خواهم', true),
+    ('CJK variation', '葛\u{E0100}', true),
+  ]) {
+    test('only visible evidence survives forgetting screen words after reopen: $label', () {
+      const fact = '鲸鱼', screen = 'screen:host:remainder';
+      final first = say('user:host:seed', fact, role: 'user');
+      final turn = store.beginAgentTurn(
+        messageId: first['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+      );
+      final card = write(turn, 'save-whale', 'remember', {'collection': 'our_story', 'text': fact});
+      expect(card.applied, isTrue);
+      store.closeAgentTurn(turn['id']! as String);
+      say(screen, '鲸鱼，$rest');
+      store.deleteCard(id: card.targetId!, expectedRowRev: 1);
+      store.close();
+      open();
+      say('user:host:survives', '码头上还有一条船。', role: 'user');
+      final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+      expect(sources.map((row) => row['id']), [if (visible) screen, 'user:host:survives']);
+      if (visible) expect(sources.first['quote_parts'], ['，$rest']);
+      expect(store.messages().singleWhere((row) => row['id'] == screen)['text'], '鲸鱼，$rest');
+    });
+  }
+
   test('screen speech queues once by its existing ID; ordinary assistant speech stays out', () {
     const text = '这么晚还在改代码，我陪你再看一会。';
     say('screen:host:one', text);
