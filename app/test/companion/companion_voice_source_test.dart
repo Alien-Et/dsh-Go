@@ -10,6 +10,8 @@ import 'dart:typed_data';
 import 'package:dsh_app/companion/companion_state.dart';
 import 'package:dsh_app/companion/companion_voice.dart';
 import 'package:dsh_app/companion/companion_voice_source.dart';
+import 'package:dsh_app/speech/deepseek_speech.dart';
+import 'package:dsh_client/dsh_client.dart' show DshConnection;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -40,6 +42,42 @@ Uint8List _wav({int quiet = 200, int loud = 200, int rate = 16000}) {
     data.setInt16(44 + i * 2, samples[i], Endian.little);
   }
   return data.buffer.asUint8List();
+}
+
+class _PreviewSpeech implements DeepSeekSpeech {
+  _PreviewSpeech(this.audio);
+  final Stream<Uint8List> Function() audio;
+  var starts = 0;
+  var closes = 0;
+
+  @override
+  DeepSeekSpeechRoute get route => DeepSeekSpeechRoute.apiKey;
+
+  @override
+  Stream<Uint8List> synthesize(String text, {String voice = 'stella'}) {
+    starts++;
+    return audio();
+  }
+
+  @override
+  Future<String> transcribe(Uint8List wav) => throw UnimplementedError();
+
+  @override
+  void close() => closes++;
+}
+
+class _ObservedBridgeSpeech extends BridgeDeepSeekSpeech {
+  _ObservedBridgeSpeech(DshConnection connection) : super(connection, DeepSeekSpeechRoute.hostKey);
+  final ended = Completer<void>();
+
+  @override
+  Stream<Uint8List> synthesize(String text, {String voice = 'stella'}) async* {
+    try {
+      yield* super.synthesize(text, voice: voice);
+    } finally {
+      ended.complete();
+    }
+  }
 }
 
 void main() {
@@ -756,6 +794,114 @@ void main() {
       }
       expect(await first, isNull);
       await until(() => !files[0].existsSync());
+    });
+
+    const deepseekPreview = CompanionVoiceSettings(on: true, source: CompanionVoiceSource.deepseek);
+
+    for (final dispose in [false, true]) {
+      test('a retired DeepSeek preview releases a late speech resolver without synthesizing (dispose=$dispose)', () async {
+        final entered = Completer<void>();
+        final resolved = Completer<DeepSeekSpeech?>();
+        final speech = _PreviewSpeech(() => Stream.value(Uint8List(2)));
+        final speaker = CompanionSpeaker(CompanionVoice(), http.Client.new, () async => folder, () {
+          entered.complete();
+          return resolved.future;
+        });
+        if (!dispose) addTearDown(speaker.dispose);
+        final result = speaker.preview(deepseekPreview, '试听一句。');
+        await entered.future;
+        if (dispose) {
+          speaker.dispose();
+        } else {
+          speaker.stop();
+        }
+        final beforeResolution = await Future.any([result, Future<String?>.delayed(Duration.zero, () => 'still waiting')]);
+        resolved.complete(speech);
+        final outcome = await result;
+        await until(() => speech.closes != 0);
+        expect(beforeResolution, 'cancelled');
+        expect(outcome, 'cancelled');
+        expect(speech.starts, 0);
+        expect(speech.closes, 1);
+        expect(calls.where((c) => c.method == 'play'), isEmpty);
+      });
+    }
+
+    for (final partial in [false, true]) {
+      test('stopping a DeepSeek preview cancels its live PCM subscription (partial=$partial)', () async {
+        final started = Completer<void>();
+        var cancellations = 0;
+        final body = StreamController<Uint8List>(
+          onListen: started.complete,
+          onCancel: () { cancellations++; },
+        );
+        final original = _PreviewSpeech(() => body.stream);
+        final next = _PreviewSpeech(() => Stream.value(Uint8List.fromList([1, 0])));
+        var requests = 0;
+        final speaker = CompanionSpeaker(CompanionVoice(), http.Client.new, () async => folder,
+            () async => requests++ == 0 ? original : next);
+        addTearDown(speaker.dispose);
+        final result = speaker.preview(deepseekPreview, '第一句。');
+        await started.future;
+        if (partial) body.add(Uint8List.fromList([1, 0]));
+        await Future<void>.delayed(Duration.zero);
+        speaker.stop();
+        final beforeEnd = await Future.any([result, Future<String?>.delayed(Duration.zero, () => 'still waiting')]);
+        final closesBeforeEnd = original.closes;
+        final cancelsBeforeEnd = cancellations;
+        await body.close();
+        expect(await result, 'cancelled');
+        expect(beforeEnd, 'cancelled');
+        expect([closesBeforeEnd, cancelsBeforeEnd, original.closes], [1, 1, 1]);
+        expect(calls.where((c) => c.method == 'play'), isEmpty);
+        expect(await speaker.preview(deepseekPreview, '第二句。'), isNull);
+        expect(next.starts, 1);
+        expect(calls.where((c) => c.method == 'play'), hasLength(1));
+      });
+    }
+
+    test('a stopped DeepSeek bridge preview ends the owned POST and keeps its Host connection', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final connection = DshConnection(Uri.parse('http://127.0.0.1:${server.port}'));
+      final bridge = _ObservedBridgeSpeech(connection);
+      final held = Completer<void>();
+      final release = Completer<void>();
+      final posted = <String>[];
+      server.listen((request) async {
+        if (request.method == 'POST') {
+          final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+          posted.add(body['text']! as String);
+          held.complete();
+          await release.future;
+        }
+        try {
+          request.response.add([2, 0]);
+          await request.response.close();
+        } on HttpException {
+          // The owning preview can abort the request before any response headers.
+        } on SocketException {
+          // The same boundary is reported as a socket close on some platforms.
+        }
+      });
+      final speaker = CompanionSpeaker(CompanionVoice(), http.Client.new, () async => folder, () async => bridge);
+      addTearDown(() async {
+        if (!release.isCompleted) release.complete();
+        speaker.dispose();
+        connection.close(force: true);
+        await server.close(force: true);
+      });
+      final result = speaker.preview(deepseekPreview, '一条真实的本地请求。');
+      await held.future;
+      speaker.stop();
+      final drainedBeforeRelease = await bridge.ended.future.then((_) => true)
+          .timeout(const Duration(seconds: 2), onTimeout: () => false);
+      final health = await connection.get('/still-open');
+      release.complete();
+      expect(await result, 'cancelled');
+      expect(drainedBeforeRelease, isTrue);
+      expect(health.statusCode, 200);
+      expect(posted, ['一条真实的本地请求。']);
+      expect(calls.where((c) => c.method == 'play'), isEmpty);
     });
 
     test('stop: nothing queued plays after it', () async {
