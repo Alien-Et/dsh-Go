@@ -469,6 +469,23 @@ void main() {
     });
   }
 
+  for (final (intro, numeric) in [
+    ('客队进了两球，最终共进二十球，主队以', '31:20分'),
+    ('上半场客队进了二十球，上半场落后的主队下半场以', '31:2十分'),
+    ('上半场客队射门两次，但下半场进了二十球，主队上半场以', '31:2十分'),
+    ('有人误报客队进了两球，主队以', '31:20分'),
+  ]) {
+    test('only the stated opponent total and scoring period resolve 十分: $intro', () {
+      final spoken = '${intro}三十一比二十分轻松获胜';
+      final digits = '$intro${numeric}轻松获胜';
+      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isTrue);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), isFalse);
+      }
+    });
+  }
+
   test('short tally clauses distinguish a degree from a point total', () {
     for (final (before, after, repeats) in [
       ('第三局客队进了十分漂亮的一球', '第三局客队进了非常漂亮的一球', true),
