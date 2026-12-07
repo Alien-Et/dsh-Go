@@ -115,6 +115,20 @@ void main() {
     });
   }
 
+  test('invisible controls around screen punctuation leave the aside available', () {
+    final pace = CompanionScreenPace();
+    for (final words in ['！\u2060', '\u200d……', '（\ufe0f）']) {
+      final sample = CompanionScreenReading.parse({'salience': 1, 'quip': words})!;
+      expect(pace.quipIsNew(sample.quip), isFalse);
+      expect(pace.seriousDue(0, sample, userBusy: false), isTrue);
+    }
+    for (final words in ['👩‍🚀！', '❤️', '新进展\u2060！']) {
+      final sample = CompanionScreenReading.parse({'salience': 1, 'quip': words})!;
+      expect(pace.quipIsNew(sample.quip), isTrue);
+      expect(pace.seriousDue(0, sample, userBusy: false), isFalse);
+    }
+  });
+
   test('a real quip or its repetition does not start a second request', () {
     final pace = CompanionScreenPace();
     final sample = CompanionScreenReading.parse({'salience': 1, 'quip': '🐋！'})!;
