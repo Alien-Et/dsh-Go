@@ -581,7 +581,7 @@ Iterable<String> companionSystemSpeechParts(String text, {int limit = _systemSpe
   if (from >= words.length) return ('', words.length.clamp(0, from));
   final rest = words.substring(from);
   if (final_) return (rest.trim(), words.length);
-  final end = RegExp(r'[。！？!?…~～\n]').allMatches(rest).lastOrNull?.end;
+  final end = RegExp(r'[。！？!?…~～\n\v\f\u2028\u2029]').allMatches(rest).lastOrNull?.end;
   if (end == null) return ('', from);
   return (rest.substring(0, end).trim(), from + end);
 }
