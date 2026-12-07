@@ -738,7 +738,10 @@ class CompanionAgent extends ChangeNotifier {
             try {
               recordUsage(usage);
             } on SqliteException catch (error) {
-              if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+              final readOnly = error.resultCode == SqlError.SQLITE_READONLY;
+              if (!readOnly && error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) {
+                rethrow;
+              }
               // The provider already answered. Let its stream and the reply finish.
               pendingUsage = usage;
               if (request.completedReply != null) {
@@ -749,6 +752,8 @@ class CompanionAgent extends ChangeNotifier {
                   provider: source.provider, model: source.model, usage: usage,
                 );
               }
+              // Preserve the returned evidence before reporting the primary write failure.
+              if (readOnly) rethrow;
             }
             if (!_disposed) _onUsage?.call(CompanionUsage.fromReceipt(usage));
           },
