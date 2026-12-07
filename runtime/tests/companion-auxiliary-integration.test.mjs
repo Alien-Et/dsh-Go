@@ -904,6 +904,9 @@ integration('Anthropic screen replies retain previously observed input across nu
     ['cache writes revised to zero', start, { cache_creation_input_tokens: 0 }, 11, 7, 0, 18],
     ['explicit zeros', start, { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, 0, 0, 0, 0],
     ['no previous cache counts', { input_tokens: 11, output_tokens: 1 }, nullable, 11, undefined, undefined, 11],
+    ['nullable starting cache counts', { ...start, cache_read_input_tokens: null, cache_creation_input_tokens: null },
+      nullable, 11, undefined, undefined, 11],
+    ['invalid starting input', { ...start, input_tokens: null }, nullable, -1, 7, 3, 0],
     ['invalid cache count', start, { ...nullable, cache_read_input_tokens: -2 }, 11, -1, 3, 0],
   ]) await t.test(name, async () => {
     const frames = await send(name, [
