@@ -12,6 +12,7 @@ import 'package:dsh_app/companion/companion_voice.dart';
 import 'package:dsh_app/companion/companion_voice_source.dart';
 import 'package:dsh_app/speech/deepseek_speech.dart';
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_client/dsh_client.dart' show DshClient, DshConnection, DshHttpAbort, DshHttpCarrier;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
@@ -69,6 +70,11 @@ class _PreviewSpeech implements DeepSeekSpeech {
 
   @override
   void close() => closes++;
+}
+
+class _PreviewSettings extends SettingsController {
+  @override
+  AppSettings build() => const AppSettings();
 }
 
 class _PreviewLoopback extends HttpOverrides {}
@@ -1064,6 +1070,7 @@ void main() {
         final host = DshClient.withCarrier(DshHttpCarrier(connection));
         final scope = ProviderContainer(overrides: [
           activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: host, isLocal: true))),
+          settingsProvider.overrideWith(_PreviewSettings.new),
         ]);
         final entered = Completer<void>();
         final release = Completer<void>();
