@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -223,11 +224,12 @@ void main() {
     expect(row.toString(), isNot(contains(_say['text'])));
   });
 
-  for (final (status, readOnly, fullUsage) in [
-    (200, false, true), (200, false, false), (429, false, false),
-    (200, true, true), (200, true, false), (429, true, false),
+  for (final (status, readOnly, fullUsage, changeBeforeDispatch) in [
+    (200, false, true, false), (200, false, false, false), (429, false, false, false),
+    (200, true, true, false), (200, true, false, false), (429, true, false, false),
+    (200, false, true, true), (429, false, false, true),
   ]) {
-    test('a returned notice receipt survives closing the archive after HTTP $status (readOnly: $readOnly, full usage: $fullUsage)', () async {
+    test('a returned notice receipt survives closing the archive after HTTP $status (readOnly: $readOnly, full usage: $fullUsage, switch before dispatch: $changeBeforeDispatch)', () async {
       final directory = await Directory.systemTemp.createTemp('companion-notice-receipt-');
       addTearDown(() => directory.delete(recursive: true));
       final path = '${directory.path}/memory.sqlite';
@@ -248,7 +250,10 @@ void main() {
         profile: () => const CompanionContextProfile(),
         defaultPersona: () => '',
         loadPrompt: () async => '',
-        client: () => MockClient((request) async {
+        client: () {
+          final replacement = companionLightModels.firstWhere((name) => name != originalModel);
+          if (changeBeforeDispatch) scheduleMicrotask(() => companionLightModel = replacement);
+          return MockClient((request) async {
           posts++;
           wireModel = (jsonDecode(request.body) as Map)['model'] as String;
           if (readOnly) {
@@ -256,7 +261,7 @@ void main() {
           } else {
             writer.execute('BEGIN IMMEDIATE');
           }
-          companionLightModel = companionLightModels.lastWhere((name) => name != wireModel);
+          if (!changeBeforeDispatch) companionLightModel = replacement;
           if (status == 429) return http.Response('{}', status);
           final events = [
             {
@@ -285,7 +290,8 @@ void main() {
             utf8.encode(events.map((event) => 'data: ${jsonEncode(event)}\n\n').join()),
             status,
           );
-        }),
+          });
+        },
       );
       final classification = model.classify(
         _batch(),
@@ -328,6 +334,8 @@ void main() {
             row['output_tokens'],
           ], status == 200 ? ['complete', fullUsage ? 11 : null, 7] : ['http_error', null, null]);
           final raw = row['raw_usage']! as Map;
+          expect(wireModel, originalModel);
+          expect(raw['model'], wireModel);
           expect(raw['http_status'], status);
           if (status == 200) {
             expect(raw['start_usage'], {'input_tokens': 11});
