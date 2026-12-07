@@ -1427,20 +1427,35 @@ void main() {
       late final String requestId;
       late final String model;
       int? primaryError;
-      visit = await _Visit.open([
-        if (rejected) http.Response('busy', 429)
-        else _message(words: classifier ? '{"scene":"reading"}' : '红色的船刚靠岸。'),
-      ], memoryPath: path, beforeReply: (body) async {
-        final sent = visit.memory.store.requests().single;
-        requestId = sent['id']! as String;
-        model = body['model']! as String;
-        visit.database.execute('PRAGMA query_only=ON');
-        try {
-          visit.database.execute('UPDATE memory_requests SET state=state WHERE id=?', [requestId]);
-        } on SqliteException catch (error) {
-          primaryError = error.resultCode;
+      final parent = Zone.current;
+      final opened = Completer<_Visit>();
+      var closing = false;
+      final shutdownErrors = <SqliteException>[];
+      // Riverpod reports failures from disposal to the zone where the owning
+      // container was created. Keep the primary read-only failure observable.
+      runZonedGuarded(() {
+        _Visit.open([
+          if (rejected) http.Response('busy', 429)
+          else _message(words: classifier ? '{"scene":"reading"}' : '红色的船刚靠岸。'),
+        ], memoryPath: path, beforeReply: (body) async {
+          final sent = visit.memory.store.requests().single;
+          requestId = sent['id']! as String;
+          model = body['model']! as String;
+          visit.database.execute('PRAGMA query_only=ON');
+          try {
+            visit.database.execute('UPDATE memory_requests SET state=state WHERE id=?', [requestId]);
+          } on SqliteException catch (error) {
+            primaryError = error.resultCode;
+          }
+        }).then(opened.complete, onError: opened.completeError);
+      }, (error, stack) {
+        if (closing && error is SqliteException && error.resultCode == SqlError.SQLITE_READONLY) {
+          shutdownErrors.add(error);
+        } else {
+          parent.handleUncaughtError(error, stack);
         }
       });
+      visit = await opened.future;
       await _screenStoryResident(visit, _AmbientUi()).openMemory();
       try {
         if (classifier) {
@@ -1460,12 +1475,14 @@ void main() {
       } on SqliteException catch (error) {
         expect(error.resultCode, SqlError.SQLITE_READONLY);
       } finally {
+        closing = true;
         try {
           await visit.close();
         } on SqliteException catch (error) {
           expect(error.resultCode, SqlError.SQLITE_READONLY);
         }
       }
+      if (!classifier && !aside) expect(shutdownErrors, isNotEmpty);
       expect(visit.requests, hasLength(1));
       expect(primaryError, SqlError.SQLITE_READONLY);
 
