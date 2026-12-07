@@ -65,6 +65,14 @@ void main() {
       expect(credited(ledger, today), [3, 25, 13, 3]);
     });
 
+    test('a time-skewed poll cannot retire credit for a day still on disk', () {
+      final rows = {today: row(1, 18, 7)};
+      var ledger = UsageV4Ledger()..engineSnapshot(midnight, 'host', rows);
+      ledger.engineSnapshot(midnight.add(const Duration(days: 30)), 'host', rows);
+      ledger = UsageV4Ledger.decode(ledger.encode())..engineSnapshot(midnight, 'host', rows);
+      expect(credited(ledger, today), [1, 18, 7, 0]);
+    });
+
     test('legacy disk rows for a credited day and a never-credited future day migrate separately', () {
       final base = UsageV4Ledger()..engineSnapshot(midnight, 'A', {today: row(1, 18, 7)});
       final raw = jsonDecode(base.encode()) as Map<String, dynamic>;

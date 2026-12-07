@@ -191,7 +191,7 @@ class UsageV4Ledger {
   bool _hadForeground = false;
   String? _latestDay;
   int exitCursor = 0;
-  Map<String, dynamic> engineWatermark = {};
+  final _engineRows = <String, Map<String, dynamic>>{};
   String? sealedThrough;
 
   /// The full statistics are switching off: a copy that keeps only what daily
@@ -249,7 +249,7 @@ class UsageV4Ledger {
   void engineSnapshot(DateTime now, String epoch, Map<String, dynamic> rows) {
     final today = usageV4Day(now);
     final oldest = usageV4Day(now.subtract(const Duration(days: usageBackfillDays)));
-    final previous = engineWatermark['epoch'] == epoch ? engineWatermark['rows'] as Map<String, dynamic> : {};
+    final previous = _engineRows[epoch] ?? <String, dynamic>{};
     for (final entry in rows.entries) {
       if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(entry.key) ||
           entry.key.compareTo(oldest) < 0 ||
@@ -265,8 +265,8 @@ class UsageV4Ledger {
           final result = <int>[];
           for (var i = 0; i < length; i++) {
             final v = values[i];
-            final n = old is List && old.length == length ? old[i] as int : 0;
-            if (v is! int || v < n || v > limit) return null;
+            final n = old is List && old.length == length ? old[i] : 0;
+            if (n is! int || n < 0 || v is! int || v < n || v > limit) return null;
             result.add(v - n);
           }
           return result;
@@ -285,6 +285,12 @@ class UsageV4Ledger {
             ? null
             : days.putIfAbsent(entry.key, () => UsageV4Day(current.iid));
         if (day == null || day.snapshot != null) continue;
+        // Commit the cumulative position only with the day it actually credits.
+        // A later pull can retry a future row, including after a phone restart.
+        _engineRows[epoch] = previous;
+        previous[entry.key] = {
+          for (final key in ['counts', 'values', 'plugins']) key: List.of(row[key] as List),
+        };
         day.tokens[UsageTokenSource.engine]!.merge(counts, values);
         if (plugins[0] == 0 && plugins[15] == 0) continue;
         final bins = day.operations.putIfAbsent(UsageOperation.pluginExecute, () => List<int>.filled(16, 0));
@@ -298,7 +304,6 @@ class UsageV4Ledger {
         }
       }
     }
-    engineWatermark = {'epoch': epoch, 'rows': rows};
   }
 
   List<String> due(DateTime now) {
@@ -306,6 +311,13 @@ class UsageV4Ledger {
     if (_latestDay == null || today.compareTo(_latestDay!) > 0) _latestDay = today;
     final oldest = usageV4Day(now.subtract(const Duration(days: usageBackfillDays)));
     days.removeWhere((day, _) => day.compareTo(oldest) < 0);
+    // Retire positions together with their totals. A transient future clock
+    // on a collect request must not forget credit for a day still on disk.
+    final sealed = sealedThrough;
+    for (final rows in _engineRows.values) {
+      rows.removeWhere((day, _) => !days.containsKey(day) || (sealed != null && day.compareTo(sealed) <= 0));
+    }
+    _engineRows.removeWhere((_, rows) => rows.isEmpty);
     return days.keys.where((day) => day.compareTo(today) < 0).toList()..sort();
   }
 
@@ -316,7 +328,7 @@ class UsageV4Ledger {
     'latestDay': _latestDay,
     'exitCursor': exitCursor,
     'sealedThrough': sealedThrough,
-    'engineWatermark': engineWatermark,
+    'engineWatermark': {'epochs': _engineRows},
     'days': days.map((key, value) => MapEntry(key, value.json)),
   });
 
@@ -331,7 +343,6 @@ class UsageV4Ledger {
       ledger._latestDay = data['latestDay'] as String?;
       ledger.exitCursor = data['exitCursor'] as int? ?? 0;
       ledger.sealedThrough = data['sealedThrough'] as String?;
-      ledger.engineWatermark = data['engineWatermark'] as Map<String, dynamic>? ?? {};
       final days = data['days'] as Map<String, dynamic>;
       for (final entry in days.entries) {
         final item = entry.value as Map<String, dynamic>;
@@ -351,6 +362,24 @@ class UsageV4Ledger {
         }
         day.snapshot = item['snapshot'] as String?;
         ledger.days[entry.key] = day;
+      }
+      final watermark = data['engineWatermark'];
+      if (watermark case {'epochs': final Map<String, dynamic> epochs}) {
+        for (final entry in epochs.entries) {
+          if (entry.value case final Map<String, dynamic> rows) ledger._engineRows[entry.key] = rows;
+        }
+      } else if (watermark case {'epoch': final String epoch, 'rows': final Map<String, dynamic> rows}) {
+        // Old versions saved the whole last reply, even when a day had never
+        // received any engine work. Keep only days with credit in the ledger.
+        final credited = <String, dynamic>{};
+        for (final entry in rows.entries) {
+          final day = ledger.days[entry.key];
+          if (day == null) continue;
+          final counts = day.tokens[UsageTokenSource.engine]!.counts;
+          final plugins = day.operations[UsageOperation.pluginExecute];
+          if (counts[0] != 0 || counts[12] != 0 || plugins != null) credited[entry.key] = entry.value;
+        }
+        if (credited.isNotEmpty) ledger._engineRows[epoch] = credited;
       }
       return ledger;
     } on Exception {
