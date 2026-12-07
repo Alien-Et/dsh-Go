@@ -397,10 +397,11 @@ class CompanionMemoryWorker {
     try {
       final route = await transport();
       if (cancelled.isCompleted || !current() || route == null || !route.configured) return null;
+      final requestModel = route.model;
       final requestId = store.reserveRequest(
         category: 'followup',
         provider: route.provider,
-        model: route.model,
+        model: requestModel,
         inputTokens: inputLimit,
         outputTokens: outputLimit,
         batchId: batchId,
@@ -446,7 +447,7 @@ class CompanionMemoryWorker {
             requestId: requestId,
             batchId: batchId,
             provider: route.provider,
-            model: route.model,
+            model: requestModel,
             usage: usage,
             observedSentAtMs: pendingHostSentAt,
           );
@@ -702,10 +703,11 @@ class CompanionMemoryWorker {
     // The physical request still reserves its full input cost below.
     final budgetTokens = messages.length == 1 ? inputTokens : inputTokens - _inputTokens([messages.first], definitions);
     if (budgetTokens > memoryBatchInputTokens) throw const _MemoryRequestBudget();
+    final requestModel = route.model;
     final id = store.reserveAgentMaintenanceRequest(
       turnId: turnId,
       provider: route.provider,
-      model: route.model,
+      model: requestModel,
       inputTokens: inputTokens,
       outputTokens: memoryBatchOutputTokens,
     );
@@ -795,7 +797,7 @@ class CompanionMemoryWorker {
                     turnId: turnId,
                     requestId: id,
                     provider: route.provider,
-                    model: route.model,
+                    model: requestModel,
                     usage: usage,
                     observedSentAtMs: pendingHostSentAt,
                     notSent: notSent,
