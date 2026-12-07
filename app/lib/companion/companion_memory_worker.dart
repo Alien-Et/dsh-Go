@@ -643,15 +643,13 @@ class CompanionMemoryWorker {
     } on DshClosedException {
       return CompanionMemoryWork.stale;
     } on SqliteException catch (error) {
-      if (_retryDrainedReceipt == null ||
-          (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
-        rethrow;
-      }
-      final retired = !current();
-      // The drained receipt now owns this turn's eventual close.
+      if (_retryDrainedReceipt == null || !_canJournalWorkerUsage(error)) rethrow;
+      final retiredUnderLock = error.resultCode != SqlError.SQLITE_READONLY && !current();
+      // The drained receipt owns the eventual close. A second close here can
+      // mask READONLY with a conflict while the request is still open.
       ownedTurnId = null;
       tools = null;
-      if (!retired) rethrow;
+      if (!retiredUnderLock) rethrow;
       return CompanionMemoryWork.stale;
     } on CompanionAuxiliaryError catch (error) {
       if (cancelled.isCompleted) return CompanionMemoryWork.stale;
