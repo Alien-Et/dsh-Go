@@ -676,16 +676,16 @@ void main() {
       final code = separator.codeUnitAt(0).toRadixString(16);
       test('a displayed hard break speaks the completed line once (U+$code)', () {
         final lines = CompanionPhoneLines();
-        final partial = '第一行${separator}下一';
+        final partial = '第一行$separator下一';
         expect(lines.read(partial, steps: 0, running: true).say, '第一行');
         expect(lines.read(partial, steps: 0, running: true).say, isEmpty);
-        expect(lines.read('${partial}句话', steps: 0, running: false).say, '下一句话');
+        expect(lines.read('$partial句话', steps: 0, running: false).say, '下一句话');
       });
     }
 
     test('inline whitespace does not finish an utterance while its line is arriving', () {
       for (final separator in [' ', '\t', '\r', '\u0085', '\u00a0']) {
-        final words = '第一行${separator}下一';
+        final words = '第一行$separator下一';
         expect(companionSpeakable(words, 0, final_: false), ('', 0));
         expect(companionSpeakable(words, 0, final_: true), (words, words.length));
       }
