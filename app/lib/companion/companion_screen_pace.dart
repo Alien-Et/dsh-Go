@@ -201,18 +201,22 @@ class CompanionScreenPace {
     if (!text.contains('十分')) return text;
     String subject(String line, int at) => _words(line.substring(0, at).split(_clauseBreak).last);
     String predicate(String line, int at) => line.substring(at).split(_clauseBreak).first.trim();
-    // In a matching clause an explicit 10分 establishes the numeric reading of
-    // 拿到十分锁定胜局. Without it, 十分 can still describe the following noun.
-    if (other.contains('10')) {
+    // The same clause can resolve 十分 as a tally (拿到10分锁定胜局)
+    // or as a degree (进了非常漂亮的一球), including in short observations.
+    if (other.contains('10') || other.contains('非常')) {
       final clauses = other
           .replaceAllMapped(_explicitTenPoints, (match) => '${match[1]}10分')
           .split(_clauseBreak)
           .map((clause) => clause.trim())
           .toSet();
       text = text.replaceAllMapped(_tenPoints, (match) {
-        final prefix = text.substring(0, match.start).split(_clauseBreak).last;
-        final tally = '${match[1]}10分';
-        return clauses.contains('$prefix$tally${predicate(text, match.end)}'.trim()) ? tally : match[0]!;
+        final prefix = text.substring(0, match.start).split(_clauseBreak).last.trimLeft();
+        final suffix = predicate(text, match.end);
+        final verb = match[1]!;
+        for (final reading in ['${verb}10分', '$verb非常']) {
+          if (clauses.contains('$prefix$reading$suffix')) return reading;
+        }
+        return match[0]!;
       });
     }
     final peers = _scoreBoundary.allMatches(other).iterator;
