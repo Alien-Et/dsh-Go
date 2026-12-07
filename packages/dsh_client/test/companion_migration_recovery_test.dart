@@ -452,6 +452,66 @@ void main() {
     expect(store.verifyLegacyImport(_read(revision: 4), [_oldCard]), isTrue);
   });
 
+  test('a migration insert from an already open older writer rolls back its stale transaction', () {
+    final oldWriter = sqlite3.open(store.databasePath);
+    addTearDown(oldWriter.close);
+    final current = _read(revision: 3, cards: []);
+    store.importLegacy(current);
+    oldWriter.execute('BEGIN IMMEDIATE');
+    try {
+      oldWriter.execute("INSERT INTO memory_topics(id) VALUES('old-topic')");
+      expect(
+        () => oldWriter.execute('''
+          INSERT INTO memory_migrations(legacy_store_id,legacy_card_id,read_revision,
+            local_card_id,result,source_fingerprint,cleanup_read_revision) VALUES(?,?,2,?,'imported',?,2)
+        ''', [_oldStore, _oldCard, 'old-card', 'sha256-v1:298541073299e45ff7571324f61cdc0d0ec20b90a8e66c5b452938c13daf9142']),
+        throwsA(isA<SqliteException>().having((error) => error.resultCode & 255, 'code', SqlError.SQLITE_CONSTRAINT)),
+      );
+      expect(oldWriter.autocommit, isTrue);
+      expect(database.select("SELECT 1 FROM memory_topics WHERE id='old-topic'"), isEmpty);
+    } finally {
+      if (!oldWriter.autocommit) oldWriter.execute('ROLLBACK');
+    }
+  });
+
+  test('a stale cleanup write from the old client cannot mark a surviving card done', () {
+    final oldWriter = sqlite3.open(store.databasePath);
+    addTearDown(oldWriter.close);
+    store.importLegacy(_read());
+    store.finishMissingLegacyCleanup(_read(revision: 4));
+    expect(() => oldWriter.execute("""
+      UPDATE memory_migrations SET cleanup_state='done'
+      WHERE legacy_store_id=? AND legacy_card_id=? AND cleanup_read_revision=2
+    """, [_oldStore, _oldCard]), throwsA(isA<SqliteException>()));
+    expect(mapping()['cleanup_state'], 'pending');
+  });
+
+  test('a complete newer source revision recorded by the old writer also fences an unknown card', () {
+    final oldWriter = sqlite3.open(store.databasePath);
+    addTearDown(oldWriter.close);
+    final sibling = _card(id: _otherCard);
+    store.importLegacy(_read(cards: [sibling]));
+    // The v24 full-list reader updates this column for every previously mapped
+    // card it sees. Its single conditional delete acknowledgement never advances it.
+    oldWriter.execute("""
+      UPDATE memory_migrations SET cleanup_read_revision=5,cleanup_state='pending'
+      WHERE legacy_store_id=? AND legacy_card_id=?
+    """, [_oldStore, _otherCard]);
+    reopen();
+    expect(store.importLegacy(_read(revision: 4)), isEmpty);
+    expect(store.cards(), hasLength(1));
+  });
+
+  test('a copy prepared for a v23 reader keeps its retained complete read when reopened', () {
+    store.importLegacy(_read(cards: [_card(id: _otherCard)]));
+    store.finishMissingLegacyCleanup(_read(revision: 7, cards: [_card(id: _otherCard)]));
+    // The rollback reader leaves compatible later tables and frame boundaries in place.
+    database.userVersion = 23;
+    reopen();
+    expect(store.importLegacy(_read(revision: 6)), isEmpty);
+    expect(store.cards(), hasLength(1));
+  });
+
   test('a v24 archive carries its latest proven full source read into the new store', () {
     final survivor = _card(id: _otherCard);
     store.importLegacy(_read(revision: 6, cards: [survivor]));

@@ -164,7 +164,7 @@
     },
     {
       "path": "packages/dsh_client/test/companion_migration_recovery_test.dart",
-      "sha256": "ccc0025ecf9a170fc3120f4aa183a47b8cec80d6adec301aec1e70d54a8f866a"
+      "sha256": "13222409a89e4e7895515f9a1fe69ce30210af2d8dc350d13f1e851f87b2c96e"
     },
     {
       "path": "packages/dsh_client/test/companion_prompt_commit_test.dart",
