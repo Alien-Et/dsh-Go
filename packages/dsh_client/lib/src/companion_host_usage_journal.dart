@@ -293,7 +293,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       return true;
     } on SqliteException catch (error) {
       if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED ||
-          (create && (error.resultCode == SqlError.SQLITE_FULL || error.resultCode == SqlError.SQLITE_CANTOPEN))) {
+          (create && error.resultCode == SqlError.SQLITE_FULL)) {
         return false;
       }
       if (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB) {
