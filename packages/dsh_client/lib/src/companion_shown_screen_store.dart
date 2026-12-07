@@ -80,10 +80,28 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
       });
 
   void _replayShownScreenLine(Database journal, MemoryRow current, Row row, bool deferLockedCleanup) {
-    final receipt = _journalShownLine(row);
-    if (receipt != null && receipt.line.history.id == current['id']) {
+    final archiveId = current['id']! as String;
+    final fields = [row['archive_id'], row['source_id'], row['cutoff'], row['session_id'], row['character_id'],
+      row['host_key'], row['words'], row['said_at'], row['offset_minutes'], row['saw'], row['app_label']];
+    final checksum = row['checksum'];
+    if (fields case [String _, final String id, final int cutoff, final String session, final String? role,
+        final String? host, final String words, final int at, final int offset, final String? saw,
+        final String? label] when id.startsWith('screen:') && checksum is String) {
+      final parts = checksum.split(':');
+      final grant = parts.length == 3 && parts.first == 'v2' ? int.tryParse(parts[1]) : null;
+      if (grant == null) {
+        // A legacy receipt proves what was shown, not whether the person
+        // allowed long-term memory at display or kept that permission.
+        if (checksum != _screenUsageChecksum(fields)) {
+          return;
+        }
+      } else if (checksum != 'v2:$grant:${_screenUsageChecksum([...fields, grant])}') {
+        return;
+      }
       try {
-        saveShownScreenOriginal(receipt.line, displayGrant: receipt.grant);
+        saveShownScreenOriginal((history: (id: archiveId, cutoff: cutoff), id: id, sessionId: session,
+          characterId: role, hostKey: host, words: words, saidAtUtc: at, offsetMinutes: offset, saw: saw, appLabel: label),
+            displayGrant: grant ?? -1);
       } on DshRemoteException catch (error) {
         // A control, correction, or tombstone committed since display wins.
         if (error.code != 'companion/conflict' && error.code != 'companion/deleted-source' &&
@@ -92,7 +110,7 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
         }
       }
       _deleteReplayedReceipt(journal, deferLockedCleanup,
-          (table: 'shown_screen_lines', id: receipt.line.id, hostRequest: null, checksum: row['checksum']! as String));
+          (table: 'shown_screen_lines', id: id, hostRequest: null, checksum: row['checksum']! as String));
     }
   }
 }

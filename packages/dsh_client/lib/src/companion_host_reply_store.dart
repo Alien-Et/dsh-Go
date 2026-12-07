@@ -26,9 +26,10 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
   }
 
   void _replayHostReply(Database journal, MemoryRow current, Row row, bool deferLockedCleanup) {
-    final reply = _journalReply(row, host: true);
-    if (reply != null) {
-      final (:input, :request, :rev, :control, :words, :at, :offset) = reply;
+    final saved = [row['archive_id'], row['source_id'], row['request_id'], row['source_rev'],
+      row['control_revision'], row['words'], row['said_at'], row['offset_minutes']];
+    if (saved case [String _, final String input, final String request, final int rev, final int control,
+        final String words, final int at, final int offset] when _screenUsageChecksum(saved) == row['checksum']) {
       // A forget within this turn can move the history cutoff past its own input.
       final id = 'reply:$input:$request';
       final source = _db.select('''SELECT session_id, character_id FROM memory_messages
