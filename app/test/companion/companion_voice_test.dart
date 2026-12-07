@@ -94,6 +94,24 @@ void main() {
       expect(lines.read('等一下。\uFE00等一下。', steps: 1, running: true), (line: '等一下。', say: '等一下。'));
     });
 
+    test('removing a decoration from a spoken stop does not speak that stop again', () {
+      final lines = CompanionPhoneLines();
+      lines.read('等一下。\uFE00', steps: 1, running: true);
+      expect(lines.read('等一下。', steps: 1, running: true), (line: '', say: ''));
+      expect(lines.read('等一下。', steps: 1, running: false), (line: '', say: ''));
+      expect(lines.read('等一下。下一句。', steps: 1, running: true), (line: '下一句。', say: '下一句。'));
+    });
+
+    for (final (whole, shorter) in [('👍🏽。', '👍'), ('e\u0301。', 'e'), ('👩‍🚀到了。', '👩')]) {
+      test('a completed rollback speaks the changed character only once ($shorter)', () {
+        final lines = CompanionPhoneLines();
+        lines.read(whole, steps: 1, running: true);
+        expect(lines.read(shorter, steps: 1, running: true), (line: shorter, say: ''));
+        expect(lines.read(shorter, steps: 1, running: false).say, shorter);
+        expect(lines.read(shorter, steps: 1, running: false).say, isEmpty);
+      });
+    }
+
     test('a retried round that took words back is not said again', () {
       final lines = CompanionPhoneLines();
       lines.read('好，点 7。', steps: 1, running: true);
