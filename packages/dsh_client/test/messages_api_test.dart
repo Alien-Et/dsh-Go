@@ -474,7 +474,7 @@ void _liveGroup() {
       expect(populated.parentSessionId, isNull);
       final row = listed.firstWhere((s) => s.sessionId == blank.sessionId);
       expect(row.isSubagent, isFalse);
-      expect(row.parentSessionId, source);
+      expect(row.parentSessionId, isNull, reason: 'an ordinary fork inherits events without a subagent parent');
       expect(row.blank, isTrue);
     });
 
