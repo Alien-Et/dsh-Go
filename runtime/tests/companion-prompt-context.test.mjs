@@ -187,6 +187,28 @@ for (const context of ['claimed', 'pending', 'restored']) {
   });
 }
 
+test('a brief forward wall correction does not spend an interaction’s remaining elapsed time', t => {
+  let elapsed = 10000;
+  t.mock.method(performance, 'now', () => elapsed);
+  const f = fixture(), s = f.service, minute = 60000;
+  s.prepare(input('s', 'clock', { events: [event('recent-pet')] }));
+  s.claim('s', message('clock'), 1);
+  s.commit('s', message('clock'), START);
+  elapsed += minute;
+  f.setTime(START + 25 * minute);
+  assert.match(s.render('s'), /recent-pet/);
+  f.setTime(START + minute);
+  s.render('s');
+  elapsed += 9 * minute;
+  f.setTime(START + 10 * minute);
+  assert.match(s.render('s'), /recent-pet/, 'both the elapsed age and every wall observation are under 30 minutes');
+  elapsed += 20 * minute;
+  f.setTime(START + 21 * minute);
+  assert.match(s.render('s'), /recent-pet/);
+  elapsed++;
+  assert.doesNotMatch(s.render('s'), /recent-pet/);
+});
+
 test('expired/future events and expired memory cannot become current facts', () => {
   const f = fixture(), s = f.service;
   s.prepare(input('s', 'a', { events: [event('future', START + 1000), event('old', START - 1800001)] }));
