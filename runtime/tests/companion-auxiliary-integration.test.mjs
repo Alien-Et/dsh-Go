@@ -781,6 +781,7 @@ for (const api of ['openai-completions', 'openai-responses']) {
     const chat = api === 'openai-completions';
     const input = chat ? 'prompt_tokens' : 'input_tokens', output = chat ? 'completion_tokens' : 'output_tokens';
     const known = { [input]: 15, [output]: 7 };
+    const cached = { ...known, [input + '_details']: { cached_tokens: 3 } };
     const image = { mediaType: 'image/jpeg', width: 1, height: 1, data: '/9j/wAALCAABAAEBAREA/9k=' };
     const cases = [
       ['same values', known, known, 15, 7],
@@ -793,16 +794,25 @@ for (const api of ['openai-completions', 'openai-responses']) {
       ['anonymous terminal without usage', known, undefined, chat ? 15 : undefined, chat ? 7 : undefined, 'terminal'],
       ['anonymous intermediate without usage', known, { [output]: null },
         chat ? 15 : undefined, chat ? 7 : undefined, 'intermediate'],
+      ['named replacement without usage', known, undefined, undefined, undefined, 'replacement'],
+      ['only replacement output', known, { [output]: 2 }, undefined, 2, 'replacement-middle'],
+      ['return to first id with input', cached, { [input]: 13 }, 13, undefined, 'returning'],
+      ['return to first id with output', cached, { [output]: 2 }, undefined, 2, 'returning'],
       ['all absent', undefined, undefined, undefined, undefined],
     ];
-    for (const [name, early, late, expectedInput, expectedOutput, anonymous] of cases) await t.test(name, async () => {
+    for (const [name, early, late, expectedInput, expectedOutput, identity] of cases) await t.test(name, async () => {
       const rows = (await piAiSse(api).text()).split('\n').filter(line => line.startsWith('data: {'))
         .map(line => JSON.parse(line.slice(6)));
       (chat ? rows[0] : rows[0].response).usage = early;
       const final = chat ? rows.at(-1) : rows.at(-1).response;
       final.usage = late;
-      if (anonymous === 'terminal') delete final.id;
-      if (anonymous === 'intermediate') {
+      if (identity === 'terminal') delete final.id;
+      if (identity === 'replacement' || identity === 'replacement-middle') final.id = 'replacement';
+      if (identity === 'replacement-middle' || identity === 'returning') {
+        rows.splice(1, 0, chat ? { id: 'replacement', object: 'chat.completion.chunk', choices: [] }
+          : { type: 'response.in_progress', response: { id: 'replacement', status: 'in_progress' } });
+      }
+      if (identity === 'intermediate') {
         rows.splice(1, 0, chat ? { object: 'chat.completion.chunk', choices: [] }
           : { type: 'response.in_progress', response: { status: 'in_progress' } });
       }
@@ -817,6 +827,10 @@ for (const api of ['openai-completions', 'openai-responses']) {
       assert.equal(finish.usage.output_tokens, null);
       const [usage] = finish.usage.runtime_normalized_usage;
       assert.deepEqual([usage.reported.inputTokens, usage.reported.outputTokens], [expectedInput, expectedOutput]);
+      if (identity === 'replacement' || identity === 'returning') {
+        assert.deepEqual([usage.inputTokens, usage.cacheReadTokens ?? 0, usage.outputTokens],
+          [expectedInput ?? 0, 0, expectedOutput ?? 0]);
+      }
       const ledger = createUsage(() => Date.parse('2026-12-07T12:00:00Z'));
       ledger.pull(true);
       ledger.observe({ type: 'assistant/message', data: { usage } });
