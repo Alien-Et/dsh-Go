@@ -9599,8 +9599,9 @@ void main() {
         expect(composer.running, isFalse, reason: 'discarding a stream must release the Stop state immediately');
         expect(composer.busy, isFalse);
 
+        expect(body.hasListener, isFalse, reason: 'clearing the chat must release the old response reader');
         body.add(utf8.encode(_sse(['旧回答的后半。'])));
-        await body.close();
+        await settleMixed(tester, body.close());
         await settleIo(tester);
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
         final memory = await memoryOf(tester);
