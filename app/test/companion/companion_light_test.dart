@@ -575,6 +575,30 @@ void main() {
       expect(result.usage.single.outputTokens, 2);
     });
 
+    test('cancelling before the headers settles without waiting for a late response', () async {
+      final sent = Completer<void>(), headers = Completer<http.StreamedResponse>(), released = Completer<void>();
+      final body = StreamController<List<int>>(onCancel: released.complete);
+      final client = MockClient.streaming((_, _) {
+        sent.complete();
+        return headers.future;
+      });
+      addTearDown(client.close);
+      final usage = <CompanionUsage>[];
+      final sub = streamCompanionReply(
+        client: client, apiKey: 'k', system: 's', lines: const [CompanionLine.user('hi')], onUsage: usage.add,
+      ).listen((_) {});
+      await sent.future;
+      final cancellation = sub.cancel();
+      final beforeHeaders = await cancellation.then((_) => true).timeout(const Duration(seconds: 2), onTimeout: () => false);
+      headers.complete(http.StreamedResponse(body.stream, 200));
+      body.add(utf8.encode(_sse([{'type': 'message_stop'}])));
+      await body.close();
+      await cancellation;
+      expect(beforeHeaders, isTrue);
+      expect(released.isCompleted, isTrue);
+      expect(usage.map((u) => (u.terminal, u.httpStatus)), [('cancelled', null)]);
+    });
+
     for (final withText in [false, true]) {
       test('cancelling an idle response releases its body and settles before EOF (text: $withText)', () async {
         final listening = Completer<void>(), stopped = Completer<void>(), firstText = Completer<void>();
@@ -597,15 +621,15 @@ void main() {
         // Let the reader return to waiting for a frame before the user leaves.
         await Future<void>.delayed(Duration.zero);
         final cancellation = sub.cancel();
-        try {
-          await cancellation.timeout(const Duration(seconds: 2));
-          expect(stopped.isCompleted, isTrue);
-          expect(usage.map((u) => u.terminal), ['cancelled']);
-          expect(usage.single.complete, isFalse);
-        } finally {
-          await body.close();
-          await cancellation;
-        }
+        final beforeEof = await cancellation.then((_) => true).timeout(const Duration(seconds: 2), onTimeout: () => false);
+        final bodyReleased = stopped.isCompleted;
+        if (!beforeEof) body.add(utf8.encode(_sse([{'type': 'message_stop'}])));
+        await body.close();
+        await cancellation;
+        expect(beforeEof, isTrue);
+        expect(bodyReleased, isTrue);
+        expect(usage.map((u) => u.terminal), ['cancelled']);
+        expect(usage.single.complete, isFalse);
       });
     }
 
