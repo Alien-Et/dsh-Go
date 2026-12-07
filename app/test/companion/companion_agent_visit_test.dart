@@ -1415,6 +1415,11 @@ class _ScreenSendVisit {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(
+    () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
+  );
+
   for (final classify in [false, true]) {
     test('old screen direction marks do not take the eight remembered lines (classify=$classify)', () async {
       final visit = await _Visit.open([
@@ -1439,18 +1444,23 @@ void main() {
             text: i.isEven ? '[表情:开心]' : '[动作:点头]\u2060');
         }
       }
+      visit.memory.changed();
+      await pumpEventQueue();
+      final failures = <String>[];
       final context = <String, Object?>{
         'type': 'screen_observation', 'observed_at_ms': _now, 'package_name': 'test.reader',
         'capture_method': 'tree', 'text': '月亮映在江面。',
       };
       if (classify) {
-        await visit.agent.classifyScreen(context: context);
+        await visit.agent.classifyScreen(context: context, onFailure: failures.add);
+        expect(visit.requests, hasLength(1), reason: failures.toString());
         final messages = visit.requests.single['messages'] as List;
         final input = jsonDecode((messages.single as Map)['content'] as String) as Map;
         final recent = (input['your_recent_screen_lines'] as List).cast<Map>();
         expect(recent.map((row) => row['text']), spoken.skip(1));
       } else {
-        await visit.agent.observeScreen(context: context, isCurrentObservation: () async => true);
+        await visit.agent.observeScreen(context: context, isCurrentObservation: () async => true, onFailure: failures.add);
+        expect(visit.requests, hasLength(1), reason: failures.toString());
         final system = visit.requests.single['system'] as String;
         expect(system, isNot(contains(spoken.first)));
         for (final words in spoken.skip(1)) {
@@ -1460,11 +1470,6 @@ void main() {
       }
     });
   }
-
-  TestWidgetsFlutterBinding.ensureInitialized();
-  setUp(
-    () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
-  );
 
   for (final control in ['keep', 'edit', 'delete']) {
     test('a fresh owner recovers only acknowledged screen originals after a locked display ($control)', () async {
