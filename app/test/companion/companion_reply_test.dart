@@ -38,7 +38,7 @@ void main() {
       for (final ending in ['\n', '\r\n', '\v', '\f', '\u2028', '\u2029', ' ', '\t', '\r', '\u0085']) {
         final hard = ['\n', '\r\n', '\v', '\f', '\u2028', '\u2029'].contains(ending);
         final reader = CompanionReplyStream();
-        for (final tail in ['', ending, '${ending}[动作:点头]', '${ending}[动作:点头][表情:']) {
+        for (final tail in ['', ending, '$ending[动作:点头]', '$ending[动作:点头][表情:']) {
           final raw = '夜航$tail';
           final full = parseCompanionReply(raw, streaming: true);
           final read = reader.read(raw, streaming: true);
@@ -47,7 +47,7 @@ void main() {
           expect(read.endsHardLine, full.endsHardLine);
           expect(read.wordRangesFrom(0, 2), [(start: 0, end: 2)]);
         }
-        expect(reader.read('夜航${ending}靠岸', streaming: true).endsHardLine, isFalse);
+        expect(reader.read('夜航$ending靠岸', streaming: true).endsHardLine, isFalse);
       }
     });
 
