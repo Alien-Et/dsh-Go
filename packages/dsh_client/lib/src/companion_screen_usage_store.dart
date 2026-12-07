@@ -69,7 +69,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
 
   void retryDeferredScreenUsage() {
     _retrySettledReceiptCleanup();
-    _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null);
+    _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null,
+        pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const <String>{});
   }
 
   void _retryDeferredScreenUsage({
@@ -220,12 +221,19 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   // Only this DELETE follows a completed or superseded primary write. Keep
   // its key for later without treating a read-only journal as a failed chat.
   void _deleteReplayedReceipt(Database journal, bool deferLockedCleanup, _ReplayedReceipt receipt) {
+    // Finish the read snapshot before cleaning its settled copies. A busy
+    // journal commit then leaves the original available to the next chat.
+    if (!journal.autocommit) {
+      _settledReceiptCleanup.add(receipt);
+      return;
+    }
     try {
       _deleteReceiptCopy(journal, receipt);
       _settledReceiptCleanup.remove(receipt);
     } on SqliteException catch (error) {
       if (!deferLockedCleanup ||
-          !const {SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_READONLY}.contains(error.resultCode)) {
+          !const {SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_READONLY, SqlError.SQLITE_FULL}
+              .contains(error.resultCode)) {
         rethrow;
       }
       _settledReceiptCleanup.add(receipt);
