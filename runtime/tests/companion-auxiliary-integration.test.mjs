@@ -790,13 +790,22 @@ for (const api of ['openai-completions', 'openai-responses']) {
       ['explicit zeros', known, { [input]: 0, [output]: 0 }, 0, 0],
       ['invalid counts', known, { [input]: -3, [output]: -2 }, -1, -1],
       ['valid correction after invalid counts', { [input]: -3, [output]: -2 }, known, 15, 7],
+      ['anonymous terminal without usage', known, undefined, chat ? 15 : undefined, chat ? 7 : undefined, 'terminal'],
+      ['anonymous intermediate without usage', known, { [output]: null },
+        chat ? 15 : undefined, chat ? 7 : undefined, 'intermediate'],
       ['all absent', undefined, undefined, undefined, undefined],
     ];
-    for (const [name, early, late, expectedInput, expectedOutput] of cases) await t.test(name, async () => {
+    for (const [name, early, late, expectedInput, expectedOutput, anonymous] of cases) await t.test(name, async () => {
       const rows = (await piAiSse(api).text()).split('\n').filter(line => line.startsWith('data: {'))
         .map(line => JSON.parse(line.slice(6)));
       (chat ? rows[0] : rows[0].response).usage = early;
-      (chat ? rows.at(-1) : rows.at(-1).response).usage = late;
+      const final = chat ? rows.at(-1) : rows.at(-1).response;
+      final.usage = late;
+      if (anonymous === 'terminal') delete final.id;
+      if (anonymous === 'intermediate') {
+        rows.splice(1, 0, chat ? { object: 'chat.completion.chunk', choices: [] }
+          : { type: 'response.in_progress', response: { status: 'in_progress' } });
+      }
       wire = rows.map(row => `data: ${JSON.stringify(row)}\n\n`).join('') + (chat ? 'data: [DONE]\n\n' : '');
       const before = f.requests.length;
       const result = await f.http('POST', { v: 1, instanceId: f.body.instanceId, requestId: name.replaceAll(' ', '-'),
