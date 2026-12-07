@@ -2996,6 +2996,52 @@ void main() {
         return settleMixed(tester, container.read(companionMemoryOwnerProvider(root.absolute.path).future));
       }
 
+      testWidgets('a Host commit withdrawing a stop selector keeps the room voice in flight', (tester) async {
+        _resumeApp(tester);
+        const channel = MethodChannel('dsh/companion_voice');
+        final spoken = <String>[];
+        var stops = 0;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'speak') spoken.add((call.arguments as Map)['text'] as String);
+          if (call.method == 'stop') stops++;
+          return call.method == 'ready' || call.method == 'speak' ? true : null;
+        });
+        final peer = (await tester.runAsync(NotesPeer.open))!;
+        peer.respond = (request, _) => NotesPeer.json(request, {
+          'error': {'code': 'companion/not-found'},
+        }, status: 404);
+        const question = '请报一下进展。';
+        final gate = Completer<void>();
+        final host = CompanionSessionPeer(peer.connection)
+          ..releaseCommit = gate
+          ..scriptedWords[question] = '发出。\uFE00'
+          ..committedWords[question] = '发出。';
+        addTearDown(() async {
+          if (!gate.isCompleted) gate.complete();
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(seconds: 16));
+          await tester.runAsync(host.closeAll);
+          await tester.runAsync(peer.close);
+        });
+        await openLight(tester, apiKey: '', client: MockClient((_) async => http.Response('', 500)),
+            connection: HostConnection(client: host, isLocal: true), extra: [
+              ..._hostRoom, companionEffectiveVoiceProvider.overrideWithValue(const CompanionVoiceSettings(on: true)),
+            ]);
+        final container = ProviderScope.containerOf(tester.element(find.byType(CompanionPage)));
+        await settleMixed(tester, container.read(companionInitiativeEnabledProvider.notifier).set(false));
+        await tester.enterText(find.byType(TextField), question);
+        await tester.pump();
+        await tester.tap(find.byIcon(AppIcons.send).last);
+        await _until2(tester, () => spoken.any((text) => text.startsWith('发出。')));
+        final first = spoken.indexWhere((text) => text.startsWith('发出。'));
+        final priorStops = stops;
+        gate.complete();
+        await settleMixed(tester, host.firstTurnEnded.future);
+        await _until2(tester, () => spoken.any((text) => text.contains('里面是')));
+        expect(spoken.skip(first).where((text) => text.contains('发出。')), ['发出。']);
+        expect(stops, priorStops);
+      });
+
       for (final result in ['partial', 'empty', 'error']) {
         testWidgets('a recovered full reply records only words shown in the room: $result', (tester) async {
           _resumeApp(tester);

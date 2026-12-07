@@ -32,6 +32,13 @@ const _channel = MethodChannel('dsh/companion_voice');
 
 void main() {
   group('companionSpeakable', () {
+    test('the room retains only the spoken stop when its selector arrives in the first frame', () {
+      final (first, cut) = companionSpeakable('发出。\uFE00', 0, final_: false);
+      expect((first, cut), ('发出。', 3));
+      expect(companionSpeakable('发出。', cut, final_: false), ('', 3));
+      expect(companionSpeakable('发出。下一句。', cut, final_: false), ('下一句。', 7));
+    });
+
     test('whole sentences while streaming, the rest once finished', () {
       expect(companionSpeakable('你好', 0, final_: false), ('', 0));
       expect(companionSpeakable('你好。今天', 0, final_: false), ('你好。', 3));
@@ -46,6 +53,22 @@ void main() {
   });
 
   group('CompanionPhoneLines', () {
+    test('a repeated old ending after a rewritten step keeps the whole following line', () {
+      final lines = CompanionPhoneLines();
+      for (final words in ['南。北。', '大海。北。后']) {
+        lines.read(words, steps: 1, running: true);
+      }
+      expect(lines.read('大海。北。后。北。', steps: 1, running: true), (line: '后。北。', say: '后。北。'));
+    });
+
+    test('an intact final sentence outranks a previously observed tail after a prefix rewrite', () {
+      final lines = CompanionPhoneLines();
+      for (final words in ['南。东。', '南。东。后', '西。东。东后']) {
+        lines.read(words, steps: 1, running: true);
+      }
+      expect(lines.read('西。东。东后再', steps: 1, running: true), (line: '东后再', say: ''));
+    });
+
     test('her line before a step is said as the step starts, even without a full stop', () {
       final lines = CompanionPhoneLines();
       // Streaming her first line: nothing whole to say yet.
