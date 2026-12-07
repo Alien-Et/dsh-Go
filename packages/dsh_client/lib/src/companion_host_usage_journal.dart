@@ -224,13 +224,16 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         // writer lock. A peer may still be using the rollback journal or WAL.
         if (!locked && ['-journal', '-wal', '-shm'].any((suffix) => File('$path$suffix').existsSync())) return false;
       }
-      return _moveUnreadableUsageJournal(path, code);
+      return _moveUnreadableUsageJournal(path, code, releaseProbe: () {
+        probe?.close();
+        probe = null;
+      });
     } finally {
       probe?.close();
     }
   }
 
-  bool _moveUnreadableUsageJournal(String path, int code) {
+  bool _moveUnreadableUsageJournal(String path, int code, {void Function()? releaseProbe}) {
     final aside = '$path.unreadable-${uuidV4()}';
     log('Isolating unreadable usage journal (SQLite $code)', name: 'companion.usage');
     final moved = <String>[];
@@ -243,13 +246,25 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         moved.add(suffix);
       }
       return true;
-    } on FileSystemException {
+    } on FileSystemException catch (error) {
+      var restored = true;
       for (final suffix in moved.reversed) {
         try {
           File('$aside$suffix').renameSync('$path$suffix');
         } on FileSystemException {
+          restored = false;
           log('A usage journal companion remains isolated', name: 'companion.usage');
         }
+      }
+      // Prefer moving under the exclusive SQLite lock. Windows SQLite handles
+      // do not share delete access, so our own probe can prevent that move.
+      // Restore any companions before releasing it. A live peer can still
+      // refuse the second move, which leaves the journal available for retry.
+      final errno = error.osError?.errorCode;
+      final sharingViolation = errno == 32 || (Platform.isWindows && (errno == 5 || errno == 33));
+      if (restored && sharingViolation && releaseProbe != null) {
+        releaseProbe();
+        return _moveUnreadableUsageJournal(path, code);
       }
       log('Could not move unreadable usage journal (SQLite $code)', name: 'companion.usage');
       return false;
