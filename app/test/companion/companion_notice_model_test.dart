@@ -222,13 +222,17 @@ void main() {
     expect(row.toString(), isNot(contains('替我运行工具')));
     expect(row.toString(), isNot(contains(_say['text'])));
   });
-  for (final status in [200, 429]) {
-    test('a returned notice receipt survives closing the write-locked archive after HTTP $status', () async {
+
+  for (final (status, readOnly) in [(200, false), (429, false), (200, true), (429, true)]) {
+    test('a returned notice receipt survives closing the archive after HTTP $status (readOnly: $readOnly)', () async {
       final directory = await Directory.systemTemp.createTemp('companion-notice-receipt-');
       addTearDown(() => directory.delete(recursive: true));
       final path = '${directory.path}/memory.sqlite';
       final database = sqlite3.open(path);
-      final owner = CompanionMemoryOwner(CompanionMemoryStore(database, nowMilliseconds: () => 10000), CompanionLocal.at(directory));
+      final owner = CompanionMemoryOwner(
+        CompanionMemoryStore(database, nowMilliseconds: () => 10000),
+        CompanionLocal.at(directory),
+      );
       final writer = sqlite3.open(path);
       final originalModel = companionLightModel;
       addTearDown(() => companionLightModel = originalModel);
@@ -244,25 +248,61 @@ void main() {
         client: () => MockClient((request) async {
           posts++;
           wireModel = (jsonDecode(request.body) as Map)['model'] as String;
-          writer.execute('BEGIN IMMEDIATE');
+          if (readOnly) {
+            database.execute('PRAGMA query_only=ON');
+          } else {
+            writer.execute('BEGIN IMMEDIATE');
+          }
           companionLightModel = companionLightModels.lastWhere((name) => name != wireModel);
           if (status == 429) return http.Response('{}', status);
           final events = [
-            {'type': 'message_start', 'message': {'usage': {'input_tokens': 11, 'unknown': unexpected}}},
-            {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': jsonEncode([_say, _ignore])}},
+            {
+              'type': 'message_start',
+              'message': {
+                'usage': {'input_tokens': 11, 'unknown': unexpected},
+              },
+            },
+            {
+              'type': 'content_block_start',
+              'index': 0,
+              'content_block': {
+                'type': 'text',
+                'text': jsonEncode([_say, _ignore]),
+              },
+            },
             {'type': 'content_block_stop', 'index': 0},
-            {'type': 'message_delta', 'delta': {'stop_reason': 'end_turn'}, 'usage': {'output_tokens': 7, 'unknown': unexpected}},
+            {
+              'type': 'message_delta',
+              'delta': {'stop_reason': 'end_turn'},
+              'usage': {'output_tokens': 7, 'unknown': unexpected},
+            },
             {'type': 'message_stop'},
           ];
-          return http.Response.bytes(utf8.encode(events.map((event) => 'data: ${jsonEncode(event)}\n\n').join()), status);
+          return http.Response.bytes(
+            utf8.encode(events.map((event) => 'data: ${jsonEncode(event)}\n\n').join()),
+            status,
+          );
         }),
       );
       final classification = model.classify(
-        _batch(), current: () => true, authorize: () async => true, reserve: () => true, fingerprint: (_, _) => 'hash',
+        _batch(),
+        current: () => true,
+        authorize: () async => true,
+        reserve: () => true,
+        fingerprint: (_, _) => 'hash',
       );
-      Map<String, Object?>? dispatched;
+      late final Map<String, Object?> dispatched;
       try {
-        await expectLater(classification, throwsA(isA<SqliteException>().having((e) => e.resultCode, 'code', SqlError.SQLITE_BUSY)));
+        await expectLater(
+          classification,
+          throwsA(
+            isA<SqliteException>().having(
+              (e) => e.resultCode,
+              'code',
+              readOnly ? SqlError.SQLITE_READONLY : SqlError.SQLITE_BUSY,
+            ),
+          ),
+        );
         dispatched = owner.store.requests().single;
         expect(dispatched['sent_at_ms'], isA<int>());
         owner.dispose();
@@ -275,10 +315,15 @@ void main() {
         final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => 12000);
         try {
           final row = cold.requests().single;
-          expect([row['id'], row['category'], row['model'], row['sent_at_ms']],
-              [dispatched['id'], 'notice', wireModel, dispatched['sent_at_ms']]);
-          expect([row['terminal'], row['input_uncached'], row['output_tokens']],
-              status == 200 ? ['complete', 11, 7] : ['http_error', null, null]);
+          expect(
+            [row['id'], row['category'], row['model'], row['sent_at_ms']],
+            [dispatched['id'], 'notice', wireModel, dispatched['sent_at_ms']],
+          );
+          expect([
+            row['terminal'],
+            row['input_uncached'],
+            row['output_tokens'],
+          ], status == 200 ? ['complete', 11, 7] : ['http_error', null, null]);
           final raw = row['raw_usage']! as Map;
           expect(raw['http_status'], status);
           expect(raw.toString(), isNot(contains(unexpected)));
