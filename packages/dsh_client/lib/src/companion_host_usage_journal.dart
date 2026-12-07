@@ -221,7 +221,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         probe.execute('BEGIN EXCLUSIVE');
         locked = true;
         usageTables = probe.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
-          ('receipts','confirmed_receipts','unsent_receipts','host_chat_snapshots','observed_host_usage',
+          ('receipts','confirmed_receipts','unsent_receipts','notice_receipts','host_chat_snapshots','observed_host_usage',
            'wording_receipts','maintenance_receipts','maintenance_unsent_receipts')""");
         if (path.endsWith('.screen-usage.sqlite')) {
           final tables = probe.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
