@@ -41,6 +41,13 @@ void main() {
       expect(companionSpeakable('发出。下一句。', cut, final_: false), ('下一句。', 7));
     });
 
+    test('accented stops retain a stable spoken prefix when a selector is withdrawn', () {
+      for (final tail in ['\u0301\uFE00', '\uFE00\u0301']) {
+        expect(companionSpeakable('发出。$tail', 0, final_: false), ('发出。', 3));
+        expect(companionSpeakable('发出。\u0301', 3, final_: false), ('', 3));
+      }
+    });
+
     test('whole sentences while streaming, the rest once finished', () {
       expect(companionSpeakable('你好', 0, final_: false), ('', 0));
       expect(companionSpeakable('你好。今天', 0, final_: false), ('你好。', 3));

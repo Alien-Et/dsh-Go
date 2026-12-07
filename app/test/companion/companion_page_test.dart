@@ -2996,7 +2996,12 @@ void main() {
         return settleMixed(tester, container.read(companionMemoryOwnerProvider(root.absolute.path).future));
       }
 
-      testWidgets('a Host commit withdrawing a stop selector keeps the room voice in flight', (tester) async {
+      for (final (name, streamed, committed, firstLine) in [
+        ('terminal', '发出。\uFE00', '发出。', '发出。'),
+        ('accented', '发出。\u0301\uFE00', '发出。\u0301', '发出。'),
+        ('interior', '发出。\uFE00快回。', '发出。快回。', '发出。\uFE00快回。'),
+      ])
+        testWidgets('a Host commit withdrawing a stop selector keeps the room voice in flight ($name)', (tester) async {
         _resumeApp(tester);
         const channel = MethodChannel('dsh/companion_voice');
         final spoken = <String>[];
@@ -3014,8 +3019,8 @@ void main() {
         final gate = Completer<void>();
         final host = CompanionSessionPeer(peer.connection)
           ..releaseCommit = gate
-          ..scriptedWords[question] = '发出。\uFE00'
-          ..committedWords[question] = '发出。';
+          ..scriptedWords[question] = streamed
+          ..committedWords[question] = committed;
         addTearDown(() async {
           if (!gate.isCompleted) gate.complete();
           await tester.pumpWidget(const SizedBox());
@@ -3038,7 +3043,7 @@ void main() {
         gate.complete();
         await settleMixed(tester, host.firstTurnEnded.future);
         await _until2(tester, () => spoken.any((text) => text.contains('里面有三行。')));
-        expect(spoken.skip(first).where((text) => text.contains('发出。')), ['发出。']);
+        expect(spoken.skip(first).where((text) => text.contains('发出。')), [firstLine]);
         expect(stops, priorStops);
         // Close the room before the widget binding checks the real HTTP idle timer.
         await tester.pumpWidget(const SizedBox());
