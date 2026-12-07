@@ -1127,10 +1127,11 @@ void main() {
   });
 
   for (final invitation in [true, false]) {
-    for (final locked in [false, true]) {
+    for (final (locked, readOnly) in [(false, false), (true, false), (false, true)]) {
+      final archiveMode = readOnly ? ' on a read-only archive' : '';
       for (final retired in [true, false]) {
         test(
-          'a wording request keeps its receipt after closing (invitation: $invitation, locked: $locked, retired: $retired)',
+          'a wording request keeps its receipt after closing (invitation: $invitation, locked: $locked, retired: $retired)$archiveMode',
           () async {
             final directory = Directory.systemTemp.createTempSync('companion-wording-');
             addTearDown(() => directory.deleteSync(recursive: true));
@@ -1171,6 +1172,7 @@ void main() {
             SqliteException? failure;
             try {
               if (locked) writer.execute('BEGIN IMMEDIATE');
+              if (readOnly) phone.db.execute('PRAGMA query_only=ON');
               answer.complete(_reply('{"action":"line","text":"那件事怎样了？"}'));
               try {
                 proposed = await wording;
@@ -1200,8 +1202,8 @@ void main() {
               expect((receipt['raw_usage']! as Map)['final_usage'], _usage);
               expect(posts, 1);
               // Under the lock the optional question is dropped; only its receipt survives.
-              expect(failure?.resultCode, locked ? SqlError.SQLITE_BUSY : null);
-              expect(proposed, retired || locked ? null : '那件事怎样了？');
+              expect(failure?.resultCode, readOnly ? SqlError.SQLITE_READONLY : (locked ? SqlError.SQLITE_BUSY : null));
+              expect(proposed, retired || locked || readOnly ? null : '那件事怎样了？');
               expect(cold.cards().isEmpty, retired);
               expect(cold.messages().isEmpty, retired);
               expect(coldDb.select('SELECT * FROM memory_initiative_spends'), isEmpty);
@@ -2376,8 +2378,9 @@ void main() {
   }
 
   for (final (kind, erase) in [('extract', false), ('organize', false), ('extract', true), ('organize', true)]) {
-    for (final locked in [false, true]) {
-      test('a retired $kind keeps its late usage across archive close (locked: $locked, deleted: $erase)', () async {
+    for (final (locked, readOnly) in [(false, false), (true, false), (false, true)]) {
+      final archiveMode = readOnly ? ' on a read-only archive' : '';
+      test('a retired $kind keeps its late usage across archive close (locked: $locked, deleted: $erase)$archiveMode', () async {
         final directory = Directory.systemTemp.createTempSync('companion-late-usage-');
         addTearDown(() => directory.deleteSync(recursive: true));
         final path = '${directory.path}/memory.sqlite';
@@ -2409,13 +2412,19 @@ void main() {
         }
         final writer = sqlite3.open(path);
         CompanionMemoryWork? work;
+        SqliteException? readonlyFailure;
         try {
           if (locked) writer.execute('BEGIN IMMEDIATE');
+          if (readOnly) phone.db.execute('PRAGMA query_only=ON');
           answer.complete(_tool('remember', jsonEncode({'text': '蓝色信封装着车票。', 'source': 'ticket'})));
           try {
             work = await running;
           } on SqliteException catch (error) {
-            if (error.resultCode != SqlError.SQLITE_BUSY) rethrow;
+            if (readOnly && error.resultCode == SqlError.SQLITE_READONLY) {
+              readonlyFailure = error;
+            } else if (error.resultCode != SqlError.SQLITE_BUSY) {
+              rethrow;
+            }
           }
           phone.dispose();
           await pumpEventQueue();
@@ -2431,7 +2440,8 @@ void main() {
           expect([row['id'], row['category'], row['sent_at_ms']], [original['id'], kind, original['sent_at_ms']]);
           expect([row['state'], row['terminal'], row['input_uncached'], row['output_tokens']], ['finished', 'complete', 20, 12]);
           expect((row['raw_usage']! as Map)['final_usage'], _usage);
-          expect(work, CompanionMemoryWork.stale);
+          expect(readonlyFailure?.resultCode, readOnly ? SqlError.SQLITE_READONLY : null);
+          expect(work, readOnly ? null : CompanionMemoryWork.stale);
           expect(posts, 1);
           expect(cold.cards(), isEmpty);
           final pending = cold.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
