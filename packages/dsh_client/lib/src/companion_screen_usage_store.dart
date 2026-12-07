@@ -69,15 +69,15 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
 
   void retryDeferredScreenUsage() {
     _retrySettledReceiptCleanup();
-    _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null,
-        pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const <String>{});
+    _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null);
   }
 
   void _retryDeferredScreenUsage({
     required bool recoverOriginals, String? throughId, bool opening = false, Set<String> pendingEarlierScreenIds = const {},
   }) {
     SqliteException? usageFailure;
-    void replay(Database journal) {
+    _withScreenUsageJournal(create: false, beforeIsolatingOriginals: recoverOriginals ? (_) => false : null,
+        onFailure: (error) => usageFailure = error, (journal) {
       final archiveId = archive['id']! as String;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((row) => row['name']).toSet();
       final disputed = <String>{};
@@ -98,19 +98,6 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         }
         _replayScreenUsage(journal, table, saved, disputed, hasUnsentProofs: tables.contains('unsent_receipts'),
             deferLockedCleanup: recoverOriginals);
-      }
-    }
-    _withScreenUsageJournal(create: false, beforeIsolatingOriginals: recoverOriginals ? (_) => false : null,
-        onFailure: (error) => usageFailure = error, (journal) {
-      if (recoverOriginals || !_pollingRecoveryJournal) return replay(journal);
-      // This optional usage pass precedes the ordinary maintenance write. A
-      // busy archive must not make both writes wait for the caller's timeout.
-      final timeout = _db.select('PRAGMA busy_timeout').single.values.single as int;
-      _db.execute('PRAGMA busy_timeout=0');
-      try {
-        replay(journal);
-      } finally {
-        _db.execute('PRAGMA busy_timeout=$timeout');
       }
     });
     if (!recoverOriginals) return;
