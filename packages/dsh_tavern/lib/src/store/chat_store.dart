@@ -246,6 +246,11 @@ class StoredAgentRun {
   Map<String, Object?> get result => jsonDecode(_result) as Map<String, Object?>;
 }
 
+/// Selects a swipe for event dispatch and returns the sibling, before any remembered descendants.
+extension ChatStoreSwipeSelection on ChatStore {
+  String selectSiblingForEvent(String chatId, String nodeId, int index) => _selectSibling(chatId, nodeId, index);
+}
+
 /// The SQLite owner. Methods are synchronous so a tree edit and its remembered
 /// path cannot be interleaved by a streaming callback on this isolate.
 ///
@@ -381,7 +386,9 @@ class ChatStore {
   // the unchanged FTS trigger's correct OLD values. Do not attach a previous
   // continuation's completed inspection or usage to a recovered partial body.
   void _recoverPendingNodes() {
-    if (_db.select('SELECT 1 FROM nodes WHERE stream_text IS NOT NULL OR deleted_by IS NOT NULL LIMIT 1').isEmpty &&
+    // Each arm can use its own partial index, even when both are empty.
+    if (_db.select('''SELECT 1 FROM nodes WHERE stream_text IS NOT NULL
+        UNION ALL SELECT 1 FROM nodes WHERE deleted_by IS NOT NULL LIMIT 1''').isEmpty &&
         _db.select('SELECT 1 FROM deleted_subtrees LIMIT 1').isEmpty &&
         !hasPendingToolRecords()) {
       return;
@@ -1790,16 +1797,20 @@ ORDER BY n.seq
     return reversed.reversed.toList();
   }
 
-  void selectSibling(String chatId, String nodeId, int index) {
-    transaction(() {
+  void selectSibling(String chatId, String nodeId, int index) => _selectSibling(chatId, nodeId, index);
+
+  String _selectSibling(String chatId, String nodeId, int index) {
+    return transaction(() {
       final row = _nodeRow(chatId, nodeId);
       final siblings = _db.select(
         'SELECT id FROM nodes WHERE chat_id = ? AND parent_id IS ? AND deleted_by IS NULL ORDER BY seq',
         [chatId, row['parent_id']],
       );
       RangeError.checkValidIndex(index, siblings, 'index');
-      _activate(chatId, siblings[index]['id'] as String);
+      final selected = siblings[index]['id'] as String;
+      _activate(chatId, selected);
       _touch(chatId, tree: true);
+      return selected;
     });
   }
 
@@ -2068,24 +2079,34 @@ ORDER BY n.seq
     });
   }
 
+  String? _replacementSibling(String chatId, String? parentId, int seq) {
+    final rows = _db.select(
+      '''SELECT COALESCE(
+        (SELECT id FROM nodes WHERE chat_id = ?1 AND parent_id IS ?2 AND seq > ?3 AND deleted_by IS NULL
+         ORDER BY seq LIMIT 1),
+        (SELECT id FROM nodes WHERE chat_id = ?1 AND parent_id IS ?2 AND seq < ?3 AND deleted_by IS NULL
+         ORDER BY seq DESC LIMIT 1)
+      ) AS id''',
+      [chatId, parentId, seq],
+    );
+    return rows.single['id'] as String?;
+  }
+
   /// Hides a subtree until undo or the next open, preserving every stored row
   /// and its state. User deletion uses this; failed-turn rollback uses the
   /// immediate [deleteFrom] below. The facade owns its runtime-state cleanup.
   String softDeleteFrom(String chatId, String nodeId) => transaction(() {
     final chat = _chatRow(chatId);
-    final target = _nodeRow(chatId, nodeId);
+    final target = _nodeRow(chatId, nodeId, columns: 'n.parent_id, n.seq');
     final parentId = target['parent_id'] as String?;
     final leafId = chat['current_leaf_id'] as String?;
     final changesCurrent = leafId != null && _isAncestor(chatId, nodeId, leafId);
     final selectedId = parentId == null
         ? chat['selected_root_id'] as String?
-        : _nodeRow(chatId, parentId)['selected_child_id'] as String?;
-    final siblings = _db.select(
-      'SELECT id FROM nodes WHERE chat_id = ? AND parent_id IS ? AND id != ? AND deleted_by IS NULL ORDER BY seq',
-      [chatId, parentId, nodeId],
-    );
-    final oldIndex = target['sibling_index'] as int;
-    final replacement = siblings.isEmpty ? null : siblings[min(oldIndex, siblings.length - 1)]['id'] as String;
+        : _nodeRow(chatId, parentId, columns: 'n.selected_child_id')['selected_child_id'] as String?;
+    final replacement = selectedId == nodeId || changesCurrent
+        ? _replacementSibling(chatId, parentId, target['seq'] as int)
+        : null;
     final token = _createId();
     _db.execute(
       '''INSERT INTO deleted_subtrees
@@ -2183,19 +2204,17 @@ ORDER BY n.seq
   void deleteFrom(String chatId, String nodeId) {
     transaction(() {
       final chat = _chatRow(chatId);
-      final target = _nodeRow(chatId, nodeId, includeDeleted: true);
+      final target = _nodeRow(chatId, nodeId, includeDeleted: true, columns: 'n.parent_id, n.seq');
       final parentId = target['parent_id'] as String?;
       final leafId = chat['current_leaf_id'] as String?;
       final changesCurrent = leafId != null && _isAncestor(chatId, nodeId, leafId);
       final selectedId = parentId == null
           ? chat['selected_root_id'] as String?
-          : _nodeRow(chatId, parentId, includeDeleted: true)['selected_child_id'] as String?;
-      final siblings = _db.select(
-        'SELECT id FROM nodes WHERE chat_id = ? AND parent_id IS ? AND id != ? AND deleted_by IS NULL ORDER BY seq',
-        [chatId, parentId, nodeId],
-      );
-      final oldIndex = target['sibling_index'] as int;
-      final replacement = siblings.isEmpty ? null : siblings[min(oldIndex, siblings.length - 1)]['id'] as String;
+          : _nodeRow(chatId, parentId, includeDeleted: true, columns: 'n.selected_child_id')['selected_child_id']
+                as String?;
+      final replacement = selectedId == nodeId || changesCurrent
+          ? _replacementSibling(chatId, parentId, target['seq'] as int)
+          : null;
       _db.execute(
         '''WITH RECURSIVE subtree(id) AS (
              SELECT id FROM nodes WHERE chat_id = ? AND id = ?
@@ -2460,27 +2479,33 @@ ORDER BY n.seq
     bool includeDeleted = false,
   }) {
     _ensureOpen();
-    if (_db.select(
-      'SELECT 1 FROM nodes WHERE chat_id = ? AND id = ? '
-      'AND (deleted_by IS NULL OR ? = 1)',
-      [chatId, nodeId, includeDeleted ? 1 : 0],
-    ).isEmpty) {
-      throw StateError('Node does not belong to chat: $nodeId');
-    }
     // Keep recursive rows stable so a corrupt cycle terminates in SQL before
     // the reconstruction below rejects it. A checkpoint still stops the walk.
-    final rows = _db.select(
-      '''WITH RECURSIVE states(id, parent_id, delta_json, full_json) AS (
-           SELECT n.id, n.parent_id, s.delta_json, s.full_json
-           FROM nodes n JOIN node_states s ON s.node_id = n.id WHERE n.chat_id = ? AND n.id = ?
-           UNION
-           SELECT n.id, n.parent_id, s.delta_json, s.full_json
-           FROM states p JOIN nodes n ON n.id = p.parent_id JOIN node_states s ON s.node_id = n.id
-           WHERE p.full_json IS NULL
-         ) SELECT char(1) || id AS id, char(1) || parent_id AS parent_id,
-             delta_json, full_json FROM states''',
-      [chatId, nodeId],
-    );
+    final ResultSet rows;
+    try {
+      rows = _db.select(
+        '''WITH RECURSIVE states(id, parent_id, delta_json, full_json) AS (
+             SELECT n.id, n.parent_id, s.delta_json, s.full_json
+             FROM nodes n JOIN node_states s ON s.node_id = n.id WHERE n.chat_id = ? AND n.id = ?
+               AND (n.deleted_by IS NULL OR ? = 1)
+             UNION
+             SELECT n.id, n.parent_id, s.delta_json, s.full_json
+             FROM states p JOIN nodes n ON n.id = p.parent_id JOIN node_states s ON s.node_id = n.id
+             WHERE p.full_json IS NULL
+           ) SELECT char(1) || id AS id, char(1) || parent_id AS parent_id,
+               delta_json, full_json FROM states''',
+        [chatId, nodeId, includeDeleted ? 1 : 0],
+      );
+    } on SqliteException {
+      // If the state schema itself is unreadable, preserve the unavailable
+      // node error that the original visibility check would have raised first.
+      _nodeRow(chatId, nodeId, includeDeleted: includeDeleted, columns: '1');
+      rethrow;
+    }
+    if (rows.isEmpty) {
+      // A visible node without a state row reconstructs to empty state.
+      _nodeRow(chatId, nodeId, includeDeleted: includeDeleted, columns: '1');
+    }
     // Keep the prefix in these internal keys: UTF-8 decoding must not merge a
     // leading-BOM identity with an otherwise identical unprefixed identity.
     final byId = <String, Row>{for (final row in rows) row['id'] as String: row};
