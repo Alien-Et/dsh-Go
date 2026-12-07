@@ -2393,10 +2393,13 @@ void main() {
   }
 
   for (final (kind, erase) in [('extract', false), ('organize', false), ('extract', true), ('organize', true)]) {
-    for (final (locked, changeModel, readOnly) in [
-      (false, false, false), (true, false, false), (true, true, false), (false, false, true),
+    for (final (locked, changeModel, readOnlyMode) in [
+      (false, false, null), (true, false, null), (true, true, null),
+      (false, false, 'connection'), (false, false, 'directory'),
     ]) {
-      final archiveMode = readOnly ? ' on a read-only archive' : '';
+      final readOnly = readOnlyMode != null;
+      final directoryReadOnly = readOnlyMode == 'directory';
+      final archiveMode = readOnly ? ' on a read-only archive ($readOnlyMode)' : '';
       final modelChange = changeModel ? ' after changing the Light model' : '';
       test('a retired $kind keeps its late usage across archive close (locked: $locked, deleted: $erase)$modelChange$archiveMode', () async {
         final directory = Directory.systemTemp.createTempSync('companion-late-usage-');
@@ -2431,12 +2434,27 @@ void main() {
         } else {
           phone.store.editMessage(id: 'ticket', expectedSourceRev: 1, text: '车票在绿色信封里。');
         }
+        final originalMode = directory.statSync().mode & 511;
+        final journal = directoryReadOnly ? sqlite3.open('$path.screen-usage.sqlite') : null;
         final writer = sqlite3.open(path);
         CompanionMemoryWork? work;
         SqliteException? readonlyFailure;
         try {
           if (locked) writer.execute('BEGIN IMMEDIATE');
-          if (readOnly) phone.db.execute('PRAGMA query_only=ON');
+          if (readOnlyMode == 'connection') phone.db.execute('PRAGMA query_only=ON');
+          if (journal != null) {
+            journal.select('PRAGMA journal_mode=WAL');
+            journal.execute('CREATE TABLE receipt_test_probe (n INTEGER)');
+            expect(Process.runSync('chmod', ['0555', directory.path]).exitCode, 0);
+            expect(() => phone.db.execute('UPDATE memory_archive SET memory_revision=memory_revision+1'),
+                throwsA(isA<SqliteException>().having((e) => e.resultCode, 'resultCode', SqlError.SQLITE_READONLY)));
+            final peer = sqlite3.open('$path.screen-usage.sqlite');
+            try {
+              peer.execute('INSERT INTO receipt_test_probe VALUES(1)');
+            } finally {
+              peer.close();
+            }
+          }
           answer.complete(_tool('remember', jsonEncode({'text': '蓝色信封装着车票。', 'source': 'ticket'})));
           try {
             work = await running;
@@ -2451,6 +2469,10 @@ void main() {
           await pumpEventQueue();
           expect(() => phone.db.select('SELECT 1'), throwsStateError);
         } finally {
+          if (journal != null) {
+            Process.runSync('chmod', [originalMode.toRadixString(8), directory.path]);
+            journal.close();
+          }
           if (locked) writer.execute('ROLLBACK');
           writer.close();
         }
@@ -2476,7 +2498,8 @@ void main() {
         } finally {
           cold.close();
         }
-      });
+      }, skip: directoryReadOnly && (Platform.isWindows ||
+        Process.runSync('id', ['-u']).stdout.toString().trim() == '0') ? 'Requires enforced POSIX permissions' : false);
     }
   }
 
