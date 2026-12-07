@@ -2559,6 +2559,29 @@ void main() {
       expect(directory.listSync().where((f) => f.path.contains('.unreadable-')), isNotEmpty);
     });
 
+    for (final table in ['shown_screen_lines', 'completed_chat_replies', 'confirmed_host_replies']) {
+      test('an invalid $table receipt does not keep a damaged mixed journal in use', () {
+        expect(store.deferShownScreenOriginal((id: 'screen::light', history: (id: store.archiveId, cutoff: 0),
+          sessionId: store.lightSessionId, characterId: null, hostKey: null, words: '灯亮了。', saidAtUtc: now,
+          offsetMinutes: 0, saw: null, appLabel: null)), isTrue);
+        final side = File('${store.databasePath}.screen-usage.sqlite');
+        final db = sqlite3.open(side.path);
+        if (table == 'shown_screen_lines') {
+          db.execute("UPDATE shown_screen_lines SET checksum='invalid'");
+        } else {
+          db.execute('DELETE FROM shown_screen_lines');
+          db.execute('INSERT INTO $table VALUES(?,?,?,?,?,?,?,?,?)',
+              [store.archiveId, 'test-source', 'test-request', 1, 0, '灯亮了。', now, 0, 'invalid']);
+        }
+        db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+        db.close();
+        damageTable(side, 'host_chat_snapshots');
+        store.retryDeferredHostChatUsage();
+        expect(side.existsSync(), isFalse);
+        expect(directory.listSync().where((f) => f.path.contains('.unreadable-')), isNotEmpty);
+      });
+    }
+
     for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
       test('Host recovery keeps the last readable $table row in a mixed journal', () {
         final id = store.reserveRequest(category: 'chat', provider: 'p', model: 'm', inputTokens: 1, outputTokens: 1)!;
