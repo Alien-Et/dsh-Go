@@ -84,6 +84,19 @@ void main() {
       expect(credited(ledger, tomorrow), [1, 5, 3, 0]);
     });
 
+    test('legacy tokens and plugin executions only provide evidence for their own counters', () {
+      final both = {today: row(1, 18, 7, calls: 1)};
+      for (final first in [row(1, 18, 7), row(0, 0, 0, calls: 1)]) {
+        final ledger = UsageV4Ledger()..engineSnapshot(midnight, 'A', {today: first});
+        final disk = jsonDecode(ledger.encode()) as Map<String, dynamic>;
+        disk['engineWatermark'] = {'epoch': 'A', 'rows': both};
+        final restored = UsageV4Ledger.decode(jsonEncode(disk))..engineSnapshot(midnight, 'A', both);
+        expect(credited(restored, today), [1, 18, 7, 1]);
+        restored.engineSnapshot(midnight, 'A', both);
+        expect(credited(restored, today), [1, 18, 7, 1]);
+      }
+    });
+
     test('backfill includes day seven, and a sealed or expired date cannot reopen on replay', () {
       final seven = usageV4Day(midnight.subtract(const Duration(days: 7)));
       final eight = usageV4Day(midnight.subtract(const Duration(days: 8)));
