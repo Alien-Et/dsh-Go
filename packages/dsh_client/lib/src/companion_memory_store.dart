@@ -668,9 +668,8 @@ class CompanionMemoryStore {
       } on SqliteException catch (error) {
         if (!_damagedJournal(error)) rethrow;
         unreadable ??= error;
-        if (!tracked) continue;
-        // Reading a receipt does not need its cross-table order index. A
-        // single surviving original has no relative position to reconstruct.
+        // A failed archive or order lookup can still leave readable rows.
+        // A single surviving original has no relative position to reconstruct.
         orderLost = true;
         rows = _readableUsageRows(journal, table).where((row) =>
             row['archive_id'] == current['id'] && _verifiedOriginalRow(table, row));
