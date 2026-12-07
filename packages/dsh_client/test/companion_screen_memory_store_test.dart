@@ -113,6 +113,36 @@ void main() {
     return () => writeHeader(header);
   }
 
+  test('a damaged Host page keeps a readable Light reply available for later dispatch evidence', () {
+    final question = say('user::lamp', '灯塔在哪？', role: 'user', offset: 0);
+    final revision = store.archive['control_revision']! as int;
+    final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+    final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
+    store.markRequestUncertain(id);
+    expect(store.deferCompletedChatReply(source: question, requestId: id, controlRevision: revision,
+        text: '白灯亮了。', saidAt: at, provider: 'local', model: 'model',
+        usage: {'terminal': 'complete', 'input_tokens': 3, 'output_tokens': 2}), isTrue);
+    expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: revision,
+        text: '蓝灯在塔里。', saidAt: at), isTrue);
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final restore = damageUsagePage(path, 'confirmed_host_replies');
+    final side = sqlite3.open(path);
+    try {
+      expect(side.select('SELECT words FROM completed_chat_replies').single['words'], '白灯亮了。');
+      expect(() => side.select('SELECT * FROM confirmed_host_replies'),
+          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_CORRUPT)));
+    } finally {
+      side.close();
+    }
+    open();
+    expect(File(path).existsSync(), isTrue);
+    restore();
+    store.markRequestSent(id, observedAtMs: now);
+    say('user::next', '还有吗？', role: 'user');
+    expect(store.messages().where((row) => row['id'] == 'reply:user::lamp:$id').single['text'], '白灯亮了。');
+  });
+
   test('readable originals keep their order when a locked usage journal reopens with a damaged table', () {
     final question = say('user::original', '灯塔在哪？', role: 'user', offset: 0);
     final revision = store.archive['control_revision']! as int;
@@ -341,6 +371,65 @@ void main() {
     });
   }
 
+  for (final kind in ['extract', 'organize']) {
+    for (final hasPeer in [false, true]) {
+      test('$kind leaves a pending phone screen to its owner (peer: $hasPeer)', () {
+        const held = 'screen::held', peer = 'screen::peer';
+        deferScreen(held);
+        final pending = {held};
+        store.keepPendingEarlierPhoneScreens({held}, () => pending);
+        if (hasPeer) {
+          deferScreen(peer);
+        }
+        now += Duration.millisecondsPerDay;
+
+        void poll() {
+          store.nextAgentMaintenance(kind: kind, offsetMinutes: 0, forceTail: true,
+              estimateTokens: (text) => text.length);
+        }
+        List<Object?> ids() => store.messages().map((row) => row['id']).toList();
+        poll();
+        expect(ids(), [if (hasPeer) peer]);
+
+        pending.clear();
+        poll();
+        expect(ids(), [if (hasPeer) peer, held]);
+      });
+    }
+  }
+
+  for (final wake in ['maintenance', 'receipt retry', 'user input']) {
+    test('a blocked maintenance replay preserves screen order at the next $wake', () {
+      const held = 'screen::held', peer = 'screen::peer';
+      deferScreen(held);
+      final pending = {held};
+      store.keepPendingEarlierPhoneScreens({held}, () => pending);
+      deferScreen(peer);
+
+      void poll() {
+        store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0, forceTail: true,
+            estimateTokens: (text) => text.length);
+      }
+      final writer = sqlite3.open(store.databasePath)..execute('BEGIN IMMEDIATE');
+      try {
+        poll();
+      } finally {
+        writer.close();
+      }
+      expect(store.messages(), isEmpty);
+
+      if (wake == 'maintenance') {
+        poll();
+      } else if (wake == 'receipt retry') {
+        store.retryDeferredScreenUsage();
+      } else {
+        say('user::reply', '我也看到了。', role: 'user', offset: 0);
+      }
+      expect(store.messages().map((row) => row['id']),
+          wake == 'user input' ? [held, peer, 'user::reply'] : [peer]);
+    });
+  }
+
   test('an already open reader settles dispatch evidence before restoring a completed chat reply', () {
     final question = say('user::earlier', '海边有什么？', role: 'user', offset: 0);
     final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
@@ -440,6 +529,41 @@ void main() {
       writable.close();
     }
   }, skip: Platform.isLinux || Platform.isMacOS ? false : 'POSIX file permissions');
+
+  test('a full usage receipt cleanup leaves the next chat input writable', () {
+    final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'm',
+        inputTokens: 3, outputTokens: 3)!;
+    store.markRequestSent(request);
+    final usage = {'terminal': 'complete', 'input_tokens': 2};
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request,
+        provider: 'local', model: 'm', usage: usage), isTrue);
+    deferScreen('screen::light');
+    final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite');
+    try {
+      side.execute('''CREATE TABLE saturated(id INTEGER PRIMARY KEY AUTOINCREMENT);
+        INSERT INTO saturated VALUES(9223372036854775807);
+        CREATE TRIGGER no_space BEFORE DELETE ON receipts BEGIN
+          INSERT INTO saturated VALUES(NULL);
+        END''');
+      expect(() => side.execute('DELETE FROM receipts WHERE request_id=?', [request]),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'full', SqlError.SQLITE_FULL)));
+      store.close();
+      open();
+      expect(store.requests().single['raw_usage'], usage);
+      say('user::reply', '我也看到那盏灯了。', role: 'user');
+      expect(store.messages().map((row) => row['id']), ['screen::light', 'user::reply']);
+      expect(side.select('SELECT request_id FROM receipts').single['request_id'], request);
+      side.execute('DROP TRIGGER no_space');
+      store.retryDeferredScreenUsage();
+      expect(side.select('SELECT request_id FROM receipts'), isEmpty);
+    } finally {
+      side.close();
+    }
+    store.close();
+    open();
+    expect(store.requests().single['raw_usage'], usage);
+    expect(store.messages().map((row) => row['id']), ['screen::light', 'user::reply']);
+  });
 
   test('a read-only primary archive keeps the original ahead of the next hot input', () {
     deferScreen('screen::permission');
@@ -569,6 +693,72 @@ void main() {
     }
   }
 
+  test('a reader holding the journal commit leaves settled originals available to chat', () {
+    const ids = ['screen::first', 'screen::second'];
+    for (final id in ids) {
+      deferScreen(id);
+    }
+    final sidePath = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final reader = sqlite3.open(sidePath);
+    try {
+      expect(reader.select('PRAGMA journal_mode=DELETE').single.values.single, 'delete');
+      reader.execute('BEGIN');
+      expect(reader.select('SELECT source_id FROM shown_screen_lines'), hasLength(2));
+      open();
+      expect(store.messages().map((row) => row['id']), ids);
+      say('user::reply', '两盏灯都亮了。', role: 'user');
+      expect(store.messages().map((row) => row['id']), [...ids, 'user::reply']);
+    } finally {
+      reader.close();
+    }
+    store.retryDeferredScreenUsage();
+    final journal = sqlite3.open(sidePath);
+    try {
+      expect(journal.select('SELECT source_id FROM shown_screen_lines'), isEmpty);
+    } finally {
+      journal.close();
+    }
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), [...ids, 'user::reply']);
+  });
+
+  test('a damaged original cleanup leaves independently settled usage removable', () {
+    const line = 'screen::first';
+    final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'm',
+        inputTokens: 3, outputTokens: 3)!;
+    store.markRequestSent(request);
+    final usage = {'terminal': 'complete', 'input_tokens': 2};
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request, provider: 'local',
+        model: 'm', usage: usage), isTrue);
+    deferScreen(line);
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final reader = sqlite3.open(path);
+    try {
+      reader.execute('BEGIN');
+      expect(reader.select('SELECT source_id FROM shown_screen_lines'), hasLength(1));
+      open();
+      expect(store.messages().map((r) => r['id']), [line]);
+      expect(store.requests().single['raw_usage'], usage);
+    } finally {
+      reader.close();
+    }
+
+    final side = sqlite3.open(path);
+    try {
+      // Only the screen table's delete trigger needs the missing order table.
+      side.execute('DROP TABLE original_receipt_order');
+      expect(side.select('SELECT request_id FROM receipts'), hasLength(1));
+      say('user::reply', '都看到了。', role: 'user');
+      expect(side.select('SELECT request_id FROM receipts'), isEmpty);
+      expect(side.select('SELECT source_id FROM shown_screen_lines'), hasLength(1));
+    } finally {
+      side.close();
+    }
+  });
+
   test('a partly recovered transcript retries the remaining original after storage frees up', () {
     deferScreen('screen::first');
     deferScreen('screen::second');
@@ -593,6 +783,318 @@ void main() {
     say('user::reply', '看到了。', role: 'user');
     expect(store.messages().map((row) => row['id']), ['screen::first', 'screen::second', 'user::reply']);
   });
+
+  void damageOriginalTable(String path, String table) {
+    final side = sqlite3.open(path);
+    final page = side.select('SELECT rootpage FROM sqlite_schema WHERE name=?', [table]).single['rootpage'] as int;
+    final size = side.select('PRAGMA page_size').single.values.single as int;
+    side.close();
+    final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
+    try {
+      file.setPositionSync((page - 1) * size);
+      file.writeByteSync(0xff);
+    } finally {
+      file.closeSync();
+    }
+  }
+
+  test('unreadable receipt order does not isolate independently readable originals', () {
+    final question = say('user::lamp', '岸边是什么？', role: 'user', offset: 0);
+    final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
+    store.markRequestUncertain(id);
+    expect(store.deferCompletedChatReply(source: question, requestId: id,
+        controlRevision: store.archive['control_revision']! as int, text: '白鹭。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local', model: 'model',
+        usage: {'terminal': 'complete'}), isTrue);
+    deferScreen('screen::shore');
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final before = sqlite3.open(path);
+    final index = before.select("PRAGMA index_list('original_receipt_order')").single['name'] as String;
+    before.close();
+    final fixTable = damageUsagePage(path, 'original_receipt_order');
+    final fixIndex = damageUsagePage(path, index);
+    final side = sqlite3.open(path);
+    try {
+      expect(side.select('SELECT words FROM completed_chat_replies').single['words'], '白鹭。');
+      expect(side.select('SELECT source_id FROM shown_screen_lines').single['source_id'], 'screen::shore');
+      expect(() => side.select('''SELECT o.rowid FROM completed_chat_replies r LEFT JOIN original_receipt_order o
+        ON o.receipt_table='completed_chat_replies' AND o.slot=r.rowid'''),
+          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'SQLite result', SqlError.SQLITE_CORRUPT)));
+    } finally {
+      side.close();
+    }
+    open();
+    expect(File(path).existsSync(), isTrue);
+    fixIndex();
+    fixTable();
+    store.markRequestSent(id, observedAtMs: now);
+    say('user::next', '几只？', role: 'user');
+    expect(store.messages().map((row) => row['id']),
+        [question['id'], 'reply:user::lamp:$id', 'screen::shore', 'user::next']);
+  });
+
+  test('readable originals precede a new input while a peer owns the damaged journal', () {
+    final question = say('user::source', '灯亮了吗？', role: 'user');
+    expect(store.deferConfirmedHostReply(source: question, requestId: 'host',
+        controlRevision: store.archive['control_revision']! as int, text: '看到了。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true)), isTrue);
+    deferScreen('screen::first');
+    deferScreen('screen::second');
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final setup = sqlite3.open(path);
+    setup.select('PRAGMA journal_mode=WAL');
+    setup.close();
+    damageOriginalTable(path, 'confirmed_host_replies');
+    final peer = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+    try {
+      say('user::after', '我也看到了。', role: 'user');
+      expect(store.messages().map((row) => row['id']), [question['id'], 'screen::first', 'screen::second', 'user::after']);
+      expect(File(path).existsSync(), isTrue);
+      peer.execute('COMMIT');
+    } finally {
+      peer.close();
+    }
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), [question['id'], 'screen::first', 'screen::second', 'user::after']);
+    expect(File(path).existsSync(), isFalse);
+  });
+
+  test('a cold archive waits for dispatch evidence before isolating a damaged original table', () {
+    final question = say('user::original', '灯在哪儿？', role: 'user');
+    final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'whale',
+        inputTokens: 10, outputTokens: 10)!;
+    store.markRequestUncertain(request);
+    final usage = {'terminal': 'complete', 'input_tokens': 3};
+    expect(store.deferCompletedChatReply(source: question, requestId: request,
+        controlRevision: store.archive['control_revision']! as int, text: '灯在东面。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local', model: 'whale',
+        usage: usage), isTrue);
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request, provider: 'local', model: 'whale',
+        observedSentAtMs: now, usage: usage), isTrue);
+    final main = store.databasePath;
+    final side = '$main.screen-usage.sqlite';
+    expect(store.deferConfirmedHostReply(source: question, requestId: 'host',
+        controlRevision: store.archive['control_revision']! as int, text: '天亮了。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true)), isTrue);
+    damageOriginalTable(side, 'confirmed_host_replies');
+    database.execute('CREATE TABLE storage_pressure(data BLOB)');
+    store.close();
+    database = sqlite3.open(main);
+    database.execute('CREATE TEMP TRIGGER full_usage BEFORE UPDATE OF raw_usage ON memory_requests '
+        'WHEN NEW.raw_usage IS NOT NULL BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+    final pages = database.select('PRAGMA page_count').single.values.single as int;
+    database.execute('PRAGMA max_page_count=${pages + 8}');
+    store = CompanionMemoryStore(database, nowMilliseconds: () => now);
+    expect(() => say('user::later', '我也看到了。', role: 'user'),
+        throwsA(isA<SqliteException>().having((e) => e.resultCode, 'full', SqlError.SQLITE_FULL)));
+    expect(File(side).existsSync(), isTrue);
+    expect(store.requests().single['sent_at_ms'], isNull);
+    database.execute('DROP TRIGGER full_usage');
+    say('user::later', '我也看到了。', role: 'user');
+    expect(store.requests().single['sent_at_ms'], now);
+    expect(store.messages().map((row) => row['id']), [question['id'], 'reply:user::original:$request', 'user::later']);
+  });
+
+  String legacyHostJournal() {
+    final revision = store.archive['control_revision']! as int;
+    final history = store.archive['history_after_seq']! as int;
+    final delivery = store.rememberHostChatDelivery(hostKey: 'host', instanceId: 'instance', sessionId: 'bay',
+        requestId: 'rpc', archiveId: store.archiveId, controlRevision: revision,
+        historyAfterSeq: history, observedAt: now);
+    expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: delivery['id']! as String,
+        delivery: delivery, snapshot: {
+          'v': 1, 'instanceId': 'instance', 'sessionId': 'bay', 'requestId': 'rpc',
+          'binding': {'archiveId': store.archiveId, 'controlRevision': revision, 'historyAfterSeq': history},
+          'state': 'settled', 'complete': false, 'revision': 5, 'gaps': ['no-call-observed'],
+          'observedAdapterCalls': 0, 'activeCalls': 0, 'physicalRequests': null, 'receipts': <MemoryRow>[],
+        }), isTrue);
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    File('${store.databasePath}.host-usage.sqlite').renameSync(path);
+    return path;
+  }
+
+  test('a legacy Host recovery leaves earlier-room speech to its live display callback', () {
+    final path = legacyHostJournal();
+    final earlier = (history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+      id: 'screen::old-quay', sessionId: 'light:screen', characterId: character as String?, hostKey: null as String?,
+      words: '旧灯塔亮着。', saidAtUtc: now, offsetMinutes: 0, saw: null as String?, appLabel: null as String?);
+    expect(store.deferShownScreenOriginal(earlier), isTrue);
+    final pending = {earlier.id};
+    store.keepPendingEarlierPhoneScreens(pending, () => pending);
+    damageOriginalTable(path, 'observed_host_usage');
+    store.retryDeferredHostChatUsage();
+    expect(store.messages(), isEmpty);
+    expect(File(path).existsSync(), isTrue);
+    say('screen::new-quay', '新码头有人挥手。', offset: 0);
+    store.saveShownScreenOriginal(earlier);
+    pending.clear();
+    store.retryDeferredHostChatUsage();
+    store.close();
+    open();
+    expect(store.messages().map((r) => r['text']), ['新码头有人挥手。', '旧灯塔亮着。']);
+    expect(File(path).existsSync(), isFalse);
+  });
+
+  test('an older Host usage table cannot isolate a healthy pending Light reply', () {
+    final q = say('user::estuary', '海湾里有什么？', role: 'user', offset: 0);
+    final revision = store.archive['control_revision']! as int;
+    final path = legacyHostJournal();
+    final light = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 10, outputTokens: 10)!;
+    store.markRequestUncertain(light);
+    expect(store.deferCompletedChatReply(source: q, requestId: light, controlRevision: revision,
+        text: '有两只白鹭。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+        provider: 'local', model: 'model', usage: {'terminal': 'complete'}), isTrue);
+    deferScreen('screen::estuary');
+    store.close();
+    damageOriginalTable(path, 'observed_host_usage');
+    final reader = sqlite3.open(path);
+    try {
+      expect(() => reader.select('SELECT * FROM observed_host_usage'),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'legacy usage page', SqlError.SQLITE_CORRUPT)));
+      expect(reader.select('SELECT request_id FROM completed_chat_replies').single['request_id'], light);
+    } finally {
+      reader.close();
+    }
+    open();
+    say('user::next', '看见蓝灯了。', role: 'user', offset: 0);
+    expect(store.messages().map((r) => r['text']), ['海湾里有什么？', '灯是蓝色的。', '看见蓝灯了。']);
+    expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), isEmpty);
+    store.close();
+    open();
+    expect(File(path).existsSync(), isTrue);
+    final retained = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      expect(retained.select('''SELECT request_id FROM completed_chat_replies r JOIN original_receipt_order o
+        ON o.receipt_table='completed_chat_replies' AND o.slot=r.rowid''').single['request_id'], light);
+    } finally {
+      retained.close();
+    }
+    store.markRequestSent(light, observedAtMs: now);
+    say('user::after', '它们飞起来了。', role: 'user', offset: 0);
+    store.close();
+    open();
+    expect(store.messages().map((r) => r['text']), ['海湾里有什么？', '灯是蓝色的。', '看见蓝灯了。', '有两只白鹭。', '它们飞起来了。']);
+    expect(directory.listSync().whereType<File>().where((f) => f.path.contains('.unreadable-') &&
+        !f.path.endsWith('-wal') && !f.path.endsWith('-shm') && !f.path.endsWith('-journal')), hasLength(1));
+  });
+
+  for (final broken in ['shown_screen_lines', 'confirmed_host_replies']) {
+    for (final deleted in [false, true]) {
+      test('a damaged $broken and usage page preserve a pending Light reply (deleted: $deleted)', () {
+        final question = say('user::origin', '河口有什么？', role: 'user', offset: 0);
+        final control = store.archive['control_revision']! as int;
+        final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+        final light = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+            inputTokens: 10, outputTokens: 10)!;
+        store.markRequestUncertain(light);
+        expect(store.deferCompletedChatReply(source: question, requestId: light, controlRevision: control,
+            text: '远处有一艘渡船。', saidAt: at, provider: 'local', model: 'model',
+            usage: {'terminal': 'complete'}), isTrue);
+        expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: control,
+            text: '岸边有一盏灯。', saidAt: at), isTrue);
+        deferScreen('screen::river');
+        final path = '${store.databasePath}.screen-usage.sqlite';
+        store.close();
+        for (final table in ['receipts', broken]) {
+          damageOriginalTable(path, table);
+        }
+        final probe = sqlite3.open(path);
+        try {
+          for (final table in ['receipts', broken]) {
+            expect(() => probe.select('SELECT * FROM $table'), throwsA(isA<SqliteException>().having(
+                (e) => e.resultCode, 'damaged page', SqlError.SQLITE_CORRUPT)));
+          }
+          expect(probe.select('SELECT * FROM original_receipt_order'), hasLength(3));
+        } finally {
+          probe.close();
+        }
+        open();
+        say('user::later', '我也看见了。', role: 'user', offset: 0);
+        final words = ['河口有什么？', broken == 'shown_screen_lines' ? '岸边有一盏灯。' : '灯是蓝色的。', '我也看见了。'];
+        for (var read = 0; read < 2; read++) {
+          expect(store.messages().map((r) => r['text']), words);
+          if (broken != 'shown_screen_lines') expect(store.screenMessageAnswered('screen::river'), isTrue);
+          expect(File(path).existsSync(), isTrue);
+          expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), isEmpty);
+          final reader = sqlite3.open(path, mode: OpenMode.readOnly);
+          try {
+            final remaining = reader.select('''SELECT r.request_id, r.words FROM completed_chat_replies r
+              JOIN original_receipt_order o ON o.receipt_table='completed_chat_replies' AND o.slot=r.rowid''');
+            expect(remaining.map((r) => [r['request_id'], r['words']]), [[light, '远处有一艘渡船。']]);
+          } finally {
+            reader.close();
+          }
+          if (read == 0) {
+            store.close();
+            open();
+          }
+        }
+        if (deleted) {
+          store.deleteMessage(id: 'user::origin', expectedSourceRev: 1);
+        }
+        store.markRequestSent(light, observedAtMs: now);
+        say('user::after', '那边亮了。', role: 'user', offset: 0);
+        store.close();
+        open();
+        expect(store.messages().map((r) => r['text']), [
+          if (!deleted) words.first, ...words.skip(1), if (!deleted) '远处有一艘渡船。', '那边亮了。',
+        ]);
+        expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), hasLength(1));
+      });
+    }
+  }
+
+  for (final broken in ['shown_screen_lines', 'completed_chat_replies', 'confirmed_host_replies']) {
+    for (final restart in [false, true]) {
+      test('healthy confirmations survive a damaged $broken table (restart: $restart)', () {
+        final question = say('user::original', '灯塔在什么地方？', role: 'user');
+        final revision = store.archive['control_revision']! as int;
+        final light = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+            inputTokens: 10, outputTokens: 10)!;
+        store.markRequestSent(light);
+        expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: revision,
+            text: '在港口。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true)), isTrue);
+        deferScreen('screen::first');
+        expect(store.deferCompletedChatReply(source: question, requestId: light, controlRevision: revision,
+            text: '在北边。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+            provider: 'local', model: 'model', usage: {'terminal': 'complete'}), isTrue);
+        deferScreen('screen::last');
+        final path = '${store.databasePath}.screen-usage.sqlite';
+        damageOriginalTable(path, broken);
+        final probe = sqlite3.open(path);
+        try {
+          expect(() => probe.select('SELECT * FROM $broken'), throwsA(isA<SqliteException>().having(
+              (e) => e.resultCode, 'damaged original table', SqlError.SQLITE_CORRUPT)));
+          expect(probe.select('SELECT * FROM original_receipt_order'), hasLength(4));
+          final healthy = broken == 'shown_screen_lines' ? 'confirmed_host_replies' : 'shown_screen_lines';
+          expect(probe.select('SELECT * FROM $healthy'), isNotEmpty);
+        } finally {
+          probe.close();
+        }
+        if (restart) {
+          store.close();
+          open();
+        }
+        say('user::after', '说下去。', role: 'user');
+        final expected = [
+          question['id'],
+          if (broken != 'confirmed_host_replies') 'reply:user::original:host',
+          if (broken != 'shown_screen_lines') 'screen::first',
+          if (broken != 'completed_chat_replies') 'reply:user::original:$light',
+          if (broken != 'shown_screen_lines') 'screen::last',
+          'user::after',
+        ];
+        expect(store.messages().map((row) => row['id']), expected);
+        expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), hasLength(1));
+        store.close();
+        open();
+        expect(store.messages().map((row) => row['id']), expected);
+      });
+    }
+  }
 
   test('screen and confirmed chat receipts keep their common order across process restarts', () {
     final question = say('user::original', '灯塔在什么地方？', role: 'user');
@@ -815,6 +1317,177 @@ void main() {
     });
   }
 
+  for (final view in ['model', 'display log', 'delivery', 'extract', 'organize']) {
+    test('a damaged screen text leaves its neighboring originals available for $view', () {
+      const healthy = 'screen::lamp', bad = 'screen::unreadable', user = 'user::next';
+      say(healthy, '左边的蓝灯亮了。', offset: 0);
+      say(bad, '旧记录。', offset: 0);
+      say(user, '我看到了。', role: 'user', offset: 0);
+      // SQLite can still read a structurally valid record whose text cell lost its storage type.
+      database.execute("UPDATE memory_messages SET text=CAST(text AS BLOB) WHERE id=?", [bad]);
+      store.close();
+      open();
+      expect(database.select('PRAGMA integrity_check').single.values.single, 'ok');
+      if (view == 'model') {
+        expect(store.modelMessages(sessionId: 'light:screen', characterId: character, idPrefix: 'screen::', limit: 1)
+            .map((r) => r['id']), [healthy]);
+      } else if (view == 'display log') {
+        expect(store.screenMessagesForLog(hostSessionId: 'room', phoneSessionId: 'light:screen', characterId: character)
+            .map((r) => r['id']), [healthy]);
+      } else if (view == 'delivery') {
+        expect(store.screenLineTextForDelivery(bad, archiveId: store.archiveId), isNull);
+        expect(store.screenLineTextForDelivery(healthy, archiveId: store.archiveId), '左边的蓝灯亮了。');
+      } else {
+        if (view == 'organize') now += Duration.millisecondsPerDay;
+        final parent = claim(kind: view);
+        final role = (parent['scope_characters']! as List).first as String?;
+        expect((begin(parent, role: role)['sources']! as List).cast<MemoryRow>().map((r) => r['id']), [healthy, user]);
+      }
+      if (view == 'extract') {
+        expect(store.messages().singleWhere((r) => r['id'] == bad)['extraction_reason'], 'unreadable_screen_text');
+      }
+      expect(store.messages().map((r) => r['id']), [healthy, bad, user]);
+      expect(database.select('SELECT typeof(text) AS type FROM memory_messages WHERE id=?', [bad]).single['type'], 'blob');
+    });
+  }
+
+  for (final action in ['edit', 'equivalent retired edit', 'changed retired edit', 'invalid retired edit', 'delete']) {
+    test('a damaged screen text can be explicitly repaired or removed: $action', () {
+      const id = 'screen::bad';
+      final correction = action == 'equivalent retired edit' ? 'lamp   亮了。' : '远处又亮起一盏灯。';
+      say(id, 'Lamp 亮了。');
+      if (action.endsWith('retired edit')) {
+        store.setScreenMemoryEnabled(false);
+        store.setScreenMemoryEnabled(true);
+      }
+      if (action.startsWith('equivalent') || action.startsWith('changed')) {
+        database.execute('UPDATE memory_messages SET text=CAST(text AS BLOB) WHERE id=?', [id]);
+      } else {
+        database.execute("UPDATE memory_messages SET text=x'FF80' WHERE id=?", [id]);
+      }
+      store.close();
+      open();
+      if (action == 'delete') {
+        store.deleteMessage(id: id, expectedSourceRev: 1);
+        expect(store.messages(), isEmpty);
+        return;
+      }
+      expect(store.editMessage(id: id, expectedSourceRev: 1, text: correction)['source_rev'], 2);
+      expect(store.messages().single['text'], correction);
+      final parent = store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0,
+          estimateTokens: (s) => s.length, forceTail: true);
+      if (action == 'equivalent retired edit') {
+        expect(parent, isNull);
+      } else {
+        final sources = (begin(parent!, role: character)['sources']! as List).cast<MemoryRow>();
+        expect(sources.single['text'], correction);
+      }
+    });
+  }
+
+  for (final storage in ['original bytes', 'invalid bytes', 'shorter bytes']) {
+    test('a repaired screen source keeps a previously forgotten fact excluded: $storage', () {
+      const id = 'screen::damaged', fact = '紫色头盔。';
+      final row = say(id, '$fact灯塔亮了。');
+      final old = jsonEncode([{
+        'text': fact, 'after_seq': row['first_seq'], 'v19_rev': 1, 'v19_spans': [[0, fact.length]],
+      }]);
+      database.execute('UPDATE memory_events SET excluded_facts=? WHERE seq=?', [old, row['event_seq']]);
+      if (storage == 'original bytes') {
+        database.execute('UPDATE memory_messages SET text=CAST(text AS BLOB) WHERE id=?', [id]);
+      } else if (storage == 'invalid bytes') {
+        database.execute("UPDATE memory_messages SET text=x'FF80' WHERE id=?", [id]);
+      } else {
+        database.execute("UPDATE memory_messages SET text=CAST('短' AS BLOB) WHERE id=?", [id]);
+      }
+      store.close();
+      open();
+      store.editMessage(id: id, expectedSourceRev: 1, text: '$fact窗边亮了蓝灯。');
+      final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+      expect(sources.single['text'], contains('窗边亮了蓝灯'));
+      expect(sources.single['text'], isNot(contains('紫色头盔')));
+      expect(store.messages().single['source_rev'], 2);
+    });
+  }
+
+  for (final kind in ['extract', 'organize']) {
+    for (final mixed in [false, true]) {
+      test('old silent screen originals do not buy a maintenance turn: $kind mixed=$mixed', () {
+        const hidden = 'screen::old-blank', user = 'user::reply';
+        say(hidden, '\u200b\u2060', offset: 0);
+        if (mixed) say(user, '我看到了。', role: 'user', offset: 0);
+        store.close();
+        open();
+        now += kind == 'organize' ? Duration.millisecondsPerDay : 130000;
+        MemoryRow? poll() => store.nextAgentMaintenance(kind: kind, offsetMinutes: 0, estimateTokens: (s) => s.length);
+        final parent = poll();
+        if (mixed) {
+          expect(parent, isNotNull);
+          for (final role in (parent!['scope_characters']! as List).cast<String?>()) {
+            final turn = begin(parent, role: role);
+            expect((turn['sources']! as List).cast<MemoryRow>().map((r) => r['id']), [user]);
+            expect(store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true), isTrue);
+          }
+        } else {
+          expect(parent, isNull);
+          expect(poll(), isNull);
+        }
+        expect(store.messages().map((r) => r['id']), [hidden, if (mixed) user]);
+        if (kind == 'extract') {
+          expect(store.archive['cursor_seq'], store.messages().last['event_seq']);
+          store.editMessage(id: hidden, expectedSourceRev: 1, text: '灯亮了❤️。');
+          now += 130000;
+          final corrected = begin(poll()!, role: character);
+          expect((corrected['sources']! as List).cast<MemoryRow>().map((r) => r['id']), [hidden]);
+        }
+      });
+    }
+  }
+
+  for (final (label, intervening, expected) in [
+    ('old invisible screen', 'screen:room:hidden', true),
+    ('ordinary assistant', 'assistant:room:aside', false),
+    ('other visible screen', 'screen:room:other', false),
+  ]) {
+    test('screen response after restart crosses only an old invisible screen: $label', () {
+      const visible = 'screen:room:lamp', user = 'user:room:answer';
+      say(visible, '门口亮起了蓝灯。', sourceHostKey: 'host:a');
+      say(intervening, label == 'other visible screen' ? '另一盏灯。' : '\u2060\u200b', sourceHostKey: 'host:a');
+      final first = begin(claim(), role: character);
+      store.finishAgentMaintenance(turnId: first['id']! as String, complete: true);
+      now += 3000;
+      say(user, '那盏蓝灯我也看到了。', role: 'user', sourceHostKey: 'host:a');
+      store.close();
+      open();
+
+      final turn = begin(claim(), role: character);
+      final ids = (turn['sources']! as List).cast<MemoryRow>().map((r) => r['id']).toList();
+      expect([store.screenMessageAnswered(visible), store.screenMessageAnswered(intervening), ids], [
+        expected, label == 'other visible screen', [if (expected) visible, if (label == 'other visible screen') intervening, user],
+      ]);
+      expect(store.messages().map((r) => r['id']), [visible, intervening, user]);
+    });
+  }
+
+  test('screen response keeps the visible presented line when later receipts carry no text', () {
+    const screen = 'screen::lantern', hidden = 'screen::blank', user = 'user::answer';
+    for (final (id, words) in [(screen, '桥头亮着红灯。'), (hidden, '\u200d\ufe0f')]) {
+      say(id, words);
+      store.recordCompanionPresentation(characterId: character, presentationId: 'ticket-$id',
+          kind: 'assistant', presentedAtMs: now, assistantSourceId: id);
+    }
+    final first = begin(claim(), role: character);
+    store.finishAgentMaintenance(turnId: first['id']! as String, complete: true);
+    now += 3000;
+    say(user, '我也看到了。', role: 'user');
+    store.close();
+    open();
+
+    final turn = begin(claim(), role: character);
+    expect((turn['sources']! as List).cast<MemoryRow>().map((r) => r['id']), [screen, user]);
+    expect((turn['presentations']! as List).cast<MemoryRow>().map((r) => r['id']), ['ticket-$screen']);
+  });
+
   for (final (label, first, second, pairs) in [
     ('same saved host', 'local:one', 'local:one', true),
     ('different saved hosts', 'local:one', 'ssh:two', false),
@@ -975,6 +1648,62 @@ void main() {
     final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
     expect(sources.map((row) => row['id']), ['user:duplicate:latest']);
   });
+
+  for (final (label, rest, visible) in [
+    ('zero-width space', '\u200b', false),
+    ('word joiner', '\u2060', false),
+    ('joiner and selector', '\u200d\ufe0f', false),
+    ('directional isolates', '\u2066\u2069', false),
+    ('emoji', '🏳️‍🌈', true),
+    ('Persian word', 'می‌خواهم', true),
+    ('CJK variation', '葛\u{E0100}', true),
+  ]) {
+    test('only visible evidence survives forgetting screen words after reopen: $label', () {
+      const fact = '鲸鱼', screen = 'screen:host:remainder';
+      final first = say('user:host:seed', fact, role: 'user');
+      final turn = store.beginAgentTurn(
+        messageId: first['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+      );
+      final card = write(turn, 'save-whale', 'remember', {'collection': 'our_story', 'text': fact});
+      expect(card.applied, isTrue);
+      store.closeAgentTurn(turn['id']! as String);
+      say(screen, '鲸鱼，$rest');
+      store.deleteCard(id: card.targetId!, expectedRowRev: 1);
+      store.close();
+      open();
+      say('user:host:survives', '码头上还有一条船。', role: 'user');
+      final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+      expect(sources.map((row) => row['id']), [if (visible) screen, 'user:host:survives']);
+      if (visible) expect(sources.first['text'], '，$rest');
+      expect(store.messages().singleWhere((row) => row['id'] == screen)['text'], '鲸鱼，$rest');
+    });
+  }
+
+  for (final neighbor in [false, true]) {
+    test('a pending exclusion from an older writer leaves only live sources after reopen: $neighbor', () {
+      final seed = say('user:host:seed', '鲸鱼', role: 'user');
+      final turn = store.beginAgentTurn(
+        messageId: seed['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+      );
+      final card = write(turn, 'remember-whale', 'remember', {'collection': 'our_story', 'text': '鲸鱼'});
+      store.closeAgentTurn(turn['id']! as String);
+      final screen = say('screen:host:old', '鲸鱼，\u2060');
+      store.deleteCard(id: card.targetId!, expectedRowRev: 1);
+      // Earlier writers retained the exclusions but left this event pending.
+      database.execute("UPDATE memory_events SET state='pending', reason=NULL WHERE seq=?", [screen['event_seq']]);
+      store.close();
+      open();
+      if (neighbor) {
+        say('user:host:later', '潮水正在上涨。', role: 'user');
+        final next = begin(claim(), role: character);
+        expect((next['sources'] as List).cast<MemoryRow>().map((s) => s['id']), ['user:host:later']);
+      } else {
+        expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
+      }
+      final saved = store.messages().singleWhere((s) => s['id'] == screen['id']);
+      expect([saved['text'], saved['source_rev'], saved['extraction_state']], [screen['text'], 1, 'skipped']);
+    });
+  }
 
   test('screen speech queues once by its existing ID; ordinary assistant speech stays out', () {
     const text = '这么晚还在改代码，我陪你再看一会。';
