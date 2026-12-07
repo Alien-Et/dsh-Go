@@ -766,31 +766,38 @@ void main() {
     }
   }
 
-  test('a single confirmed original is restored when its receipt order is unreadable', () {
-    deferScreen('screen::only');
-    final path = '${store.databasePath}.screen-usage.sqlite';
-    store.close();
-    final before = sqlite3.open(path);
-    final index = before.select("PRAGMA index_list('original_receipt_order')").single['name'] as String;
-    before.close();
-    damageOriginalTable(path, 'original_receipt_order');
-    damageOriginalTable(path, index);
-    final side = sqlite3.open(path, mode: OpenMode.readOnly);
-    try {
-      expect(side.select('SELECT source_id FROM shown_screen_lines').single['source_id'], 'screen::only');
-      expect(() => side.select('''SELECT o.rowid FROM shown_screen_lines r LEFT JOIN original_receipt_order o
-        ON o.receipt_table='shown_screen_lines' AND o.slot=r.rowid'''), throwsA(isA<SqliteException>()
-            .having((error) => error.resultCode, 'damaged order', SqlError.SQLITE_CORRUPT)));
-    } finally {
-      side.close();
-    }
-    open();
-    expect(store.messages().map((row) => row['id']), ['screen::only']);
-    expect(store.messages().single['text'], '灯是蓝色的。');
-    store.close();
-    open();
-    expect(store.messages().map((row) => row['id']), ['screen::only']);
-  });
+  for (final invalidSibling in [false, true]) {
+    test('a single confirmed original is restored when its receipt order is unreadable (invalid sibling: $invalidSibling)', () {
+      deferScreen('screen::only');
+      if (invalidSibling) deferScreen('screen::never');
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      store.close();
+      final before = sqlite3.open(path);
+      final index = before.select("PRAGMA index_list('original_receipt_order')").single['name'] as String;
+      if (invalidSibling) {
+        before.execute("UPDATE shown_screen_lines SET checksum='incomplete' WHERE source_id='screen::never'");
+      }
+      before.close();
+      damageOriginalTable(path, 'original_receipt_order');
+      damageOriginalTable(path, index);
+      final side = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        expect(side.select("SELECT source_id FROM shown_screen_lines WHERE source_id='screen::only'").single['source_id'],
+            'screen::only');
+        expect(() => side.select('''SELECT o.rowid FROM shown_screen_lines r LEFT JOIN original_receipt_order o
+          ON o.receipt_table='shown_screen_lines' AND o.slot=r.rowid'''), throwsA(isA<SqliteException>()
+              .having((error) => error.resultCode, 'damaged order', SqlError.SQLITE_CORRUPT)));
+      } finally {
+        side.close();
+      }
+      open();
+      expect(store.messages().map((row) => row['id']), ['screen::only']);
+      expect(store.messages().single['text'], '灯是蓝色的。');
+      store.close();
+      open();
+      expect(store.messages().map((row) => row['id']), ['screen::only']);
+    });
+  }
 
   test('unreadable receipt order does not isolate independently readable originals', () {
     final question = say('user::lamp', '岸边是什么？', role: 'user', offset: 0);
