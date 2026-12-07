@@ -116,11 +116,13 @@ void main() {
     const words = '    水鸟\n  飞过。  ';
     final log = companionLogFromChat(const [], phoneScreenLines: [
       (id: 'screen:host:silent', at: at, text: mark),
+      (id: 'screen:host:action', at: at, text: '[action:\u0000]'),
+      (id: 'screen:host:spacing', at: at, text: 'A[action:nod]\u0000  B'),
       (id: 'screen:host:said', at: at, text: '    水\u0000鸟$mark\n  飞过。  '),
     ]);
-    expect(log.map((entry) => entry.text), [words]);
+    expect(log.map((entry) => entry.text), ['A  B', words]);
     final restored = companionLogFromChat(const [], phoneScreenLines: [
-      (id: 'screen:host:said', at: at, text: log.single.text),
+      (id: 'screen:host:said', at: at, text: log.last.text),
     ]);
     expect(restored.single.text, words);
   });
