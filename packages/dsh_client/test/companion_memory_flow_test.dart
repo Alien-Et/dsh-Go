@@ -2862,6 +2862,27 @@ void main() {
       expect(clock.elapsedMilliseconds, greaterThanOrEqualTo(1000));
       expect(store.requests(), isEmpty);
       expect(File('$path.host-usage.sqlite').existsSync(), isFalse);
+      store.close();
+      final replacement = Directory('${directory.path}/replacement')..createSync();
+      for (final file in directory.listSync().whereType<File>()) {
+        file.renameSync('${replacement.path}/${file.uri.pathSegments.last}');
+      }
+      for (final file in saved.listSync().whereType<File>()) {
+        file.renameSync('${directory.path}/${file.uri.pathSegments.last}');
+      }
+      final journal = sqlite3.open('$path.host-usage.sqlite', mode: OpenMode.readOnly);
+      try {
+        bool durable() => journal.select("SELECT 1 FROM sqlite_schema WHERE name='observed_host_usage'").isNotEmpty &&
+            journal.select('SELECT 1 FROM observed_host_usage WHERE archive_id=? AND delivery_id=?', [oldArchive, first['id']]).isNotEmpty;
+        final restored = Stopwatch()..start();
+        while (!durable() && restored.elapsed < const Duration(seconds: 18)) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        expect(durable(), isTrue, reason: 'the parked receipt follows its own archive when it returns');
+      } finally {
+        journal.close();
+        open();
+      }
     });
 
     test('a closed store journals the original Host observation when the local files recover', () async {

@@ -206,6 +206,39 @@ void main() {
     });
   }
 
+  test('a journaled Host observation settles when only the main write lock ends', () async {
+    final dir = await Directory.systemTemp.createTemp('host-durable-retry-');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final f = _Fixture(path: path);
+    final delivery = f.delivery();
+    f.database.execute('PRAGMA busy_timeout=0');
+    f.answer = (_) async => _snapshot(delivery);
+    await f.open();
+    final main = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+    final notified = Completer<void>();
+    f.owner.addListener(() {
+      if (!notified.isCompleted && f.store.requests().isNotEmpty) notified.complete();
+    });
+    try {
+      await f.pull();
+      final side = sqlite3.open('$path.host-usage.sqlite', mode: OpenMode.readOnly);
+      try {
+        expect(side.select('SELECT delivery_id FROM observed_host_usage').single['delivery_id'], delivery['id']);
+      } finally {
+        side.close();
+      }
+      expect(f.store.requests(), isEmpty);
+      main.execute('COMMIT');
+      await notified.future.timeout(const Duration(seconds: 5));
+      expect(f.store.requests().single['delivery_ids'], [delivery['id']]);
+      expect(f.queries, hasLength(1));
+    } finally {
+      if (!main.autocommit) main.execute('ROLLBACK');
+      main.close();
+    }
+  });
+
   for (final lateUnlock in [false, true]) {
     test('active Host usage listeners see the saved observation after the bridge leaves (late: $lateUnlock)', () async {
       final dir = await Directory.systemTemp.createTemp('host-usage-listener-');
