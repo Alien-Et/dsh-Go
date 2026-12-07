@@ -214,21 +214,31 @@ void main() {
         IOOverrides.runZoned(owner.retryDeferredHostChatUsage, createFile: (path) {
           final file = parent.run(() => File(path));
           return path == broken.path ? _JournalWithoutDeleteSharing(file, beforeRename: () {
-            if (++attempts == 2) beforeMove?.call();
+            if (++attempts == 2) {
+              beforeMove?.call();
+            }
           }) : file;
         });
       }
       retry(store, beforeMove: () {
-        if (attempted) return;
+        if (attempted) {
+          return;
+        }
         attempted = true;
         parent.run(() {
-          if (!partial) retry(peer);
+          if (!partial) {
+            retry(peer);
+          }
           saved = peer.deferShownScreenOriginal(line);
         });
       });
-      if (!partial) expect(attempted, isTrue);
-      if (!saved) expect(peer.deferShownScreenOriginal(line), isTrue);
-      store.retryDeferredScreenUsage();
+      if (!partial) {
+        expect(attempted, isTrue);
+      }
+      if (!saved) {
+        expect(peer.deferShownScreenOriginal(line), isTrue);
+      }
+      say('user::next', '我也看见了。', role: 'user');
       expect(store.messages().where((row) => row['id'] == line.id).map((row) => row['text']), [line.words]);
     }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
   }
