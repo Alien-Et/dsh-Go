@@ -607,7 +607,7 @@ const _systemSpeechLimit = 3999;
 final companionSpokenContent = RegExp(r'[^\s\p{P}\p{Cc}\p{Default_Ignorable_Code_Point}~～]', unicode: true);
 final companionSentenceEnd = RegExp(r'[。！？!?…~～]');
 final _speechBreaks = RegExp(r'[。！？!?…~～\n]+');
-final _speechSelectors = RegExp(r'^\p{Variation_Selector}+$', unicode: true);
+final _speechSelectors = RegExp(r'\p{Variation_Selector}', unicode: true);
 final _clausePause = RegExp(r'[,，;；:：、]');
 
 /// Lossless, bounded text for the phone synthesizer. Keep a written character
@@ -639,6 +639,27 @@ int? _extendedStopEnd(String words, int from) {
   return words.length - current.stringAfterLength;
 }
 
+/// The offset occupied by already queued words in the Host's current text.
+/// A stop's presentation selector can change when the streamed text is saved;
+/// letters, accents and other graphemes still have to agree.
+int? companionSpokenPrefixEnd(String words, String queued) {
+  if (words.startsWith(queued)) return queued.length;
+  if (!_speechSelectors.hasMatch(queued) && !_speechSelectors.hasMatch(words)) return null;
+  final old = queued.characters.iterator;
+  final current = words.characters.iterator;
+  while (old.moveNext()) {
+    if (!current.moveNext()) return null;
+    if (old.current == current.current) continue;
+    if (_speechBreaks.matchAsPrefix(old.current) == null || _speechBreaks.matchAsPrefix(current.current) == null) {
+      return null;
+    }
+    final before = old.current.replaceAll(_speechSelectors, '');
+    final after = current.current.replaceAll(_speechSelectors, '');
+    if (before != after) return null;
+  }
+  return words.length - current.stringAfterLength;
+}
+
 /// The sentences ready to be read aloud in [words] after [from]: up to the last
 /// sentence end, or all of it once [final_] (a reply that has finished).
 (String, int) companionSpeakable(String words, int from, {required bool final_}) {
@@ -653,7 +674,7 @@ int? _extendedStopEnd(String words, int from) {
   final stop = _speechBreaks.matchAsPrefix(range.current);
   // A presentation selector may disappear in the Host's committed text.
   // It does not belong to the stable prefix kept by the room's speech queue.
-  final to = stop != null && _speechSelectors.hasMatch(range.current.substring(stop.end))
+  final to = stop != null
       ? range.stringBeforeLength + stop.end
       : words.length - range.stringAfterLength;
   return (to <= start ? '' : words.substring(start, to).trim(), to);

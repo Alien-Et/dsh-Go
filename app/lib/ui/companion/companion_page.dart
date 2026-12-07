@@ -2366,9 +2366,12 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     if (aloud) {
       // A durable Session message can correct a sentence already queued for
       // speech. Retire that voice and its callbacks before reading the correction.
-      if (!reply.words.startsWith(_spokenPrefix)) {
+      final queuedTo = companionSpokenPrefixEnd(reply.words, _spokenPrefix);
+      if (queuedTo == null) {
         _hush();
         _spokenPrefix = '';
+      } else if (queuedTo != _spokenPrefix.length || !reply.words.startsWith(_spokenPrefix)) {
+        _spokenPrefix = reply.words.substring(0, queuedTo);
       }
       // Whole sentences as they complete, the rest once she acts on the phone
       // or the reply is in.
