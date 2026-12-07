@@ -289,7 +289,7 @@ async function* decodeResponse(response, request, model) {
   }
   let failure, observedUsage, completedUsage, emptyResponseCompleted = false
   const cumulative = cumulativeOpenAIUsage()
-  const observeUsage = snapshot => reportedUsage(cumulative(snapshot?.id, snapshot?.usage))
+  const observeUsage = (snapshot, includeUsage = true) => reportedUsage(cumulative(snapshot?.id, includeUsage ? snapshot?.usage : undefined))
   const disconnect = (message, code) => {
     const error = new LlmError(message, code)
     if (observedUsage) error[Symbol.for('dsh-go.reportedResponseUsage')] = observedUsage
@@ -297,8 +297,10 @@ async function* decodeResponse(response, request, model) {
   }
   const decoded = processResponsesStream(responsesEvents(response, request.signal, observeUsage, disconnect), output, events, model, {
     onProviderStreamEvent(event) {
-      if ((event.type === 'response.created' || event.type === 'response.in_progress') && event.response?.status === 'in_progress') {
-        observedUsage = observeUsage(event.response)
+      if (event.type === 'response.created' || event.type === 'response.in_progress' || event.type === 'response.queued') {
+        // A new response can be identified before it has published any usage.
+        const inProgress = event.type !== 'response.queued' && event.response?.status === 'in_progress'
+        observedUsage = observeUsage(event.response, inProgress)
       }
       if (event.type === 'response.completed') {
         completedUsage = observeUsage(event.response)
