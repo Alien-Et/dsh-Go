@@ -799,6 +799,38 @@ void main() {
     });
   }
 
+  test('a legacy journal with an unreadable index restores its only valid screen line', () {
+    deferScreen('screen::invalid');
+    deferScreen('screen::shore');
+    final archive = store.archiveId;
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final side = sqlite3.open(path);
+    side.execute("UPDATE shown_screen_lines SET checksum='' WHERE source_id='screen::invalid'");
+    // Earlier journals only had the original table and its primary key.
+    side.execute('''DROP TABLE completed_chat_replies; DROP TABLE confirmed_host_replies;
+      DROP TRIGGER shown_screen_lines_record_order; DROP TRIGGER shown_screen_lines_discard_order;
+      DROP TABLE original_receipt_order''');
+    final index = side.select("PRAGMA index_list('shown_screen_lines')").single['name'] as String;
+    side.close();
+    damageUsagePage(path, index);
+    final probe = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      expect(() => probe.select('SELECT * FROM shown_screen_lines WHERE archive_id=? ORDER BY rowid', [archive]),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'archive lookup', SqlError.SQLITE_CORRUPT)));
+      expect(probe.select('SELECT words FROM shown_screen_lines NOT INDEXED WHERE source_id=?', ['screen::shore'])
+          .single['words'], '灯是蓝色的。');
+    } finally {
+      probe.close();
+    }
+    open();
+    expect(store.messages().map((row) => row['id']), ['screen::shore']);
+    expect(store.messages().single['text'], '灯是蓝色的。');
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), ['screen::shore']);
+  });
+
   test('unreadable receipt order does not isolate independently readable originals', () {
     final question = say('user::lamp', '岸边是什么？', role: 'user', offset: 0);
     final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
