@@ -2480,7 +2480,7 @@ class CompanionMemoryStore {
     final quotes = <String>[];
     void keep(int start, int end) {
       final quote = text.substring(start, end).trim();
-      if (RegExp(r'[^\p{P}\s]', unicode: true).hasMatch(quote)) quotes.add(quote);
+      if (RegExp(r'[^\p{P}\s\p{Cc}\p{Default_Ignorable_Code_Point}]', unicode: true).hasMatch(quote)) quotes.add(quote);
     }
     var cursor = 0;
     for (final span in spans) {
