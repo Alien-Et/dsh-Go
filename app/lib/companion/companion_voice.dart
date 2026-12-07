@@ -663,6 +663,7 @@ class CompanionPhoneLines {
   int _steps = 0;
   int _said = 0;
   int _lineFrom = 0;
+  int? _rollbackLength;
   String _words = '';
 
   ({String text, int cut, _StepCut? mapped})? _beforeEdit;
@@ -775,7 +776,11 @@ class CompanionPhoneLines {
     var lineStart = CharacterRange.at(words, min(_lineFrom, same)).stringBeforeLength;
     // A prefix rollback can end inside the finished step. Its intact text
     // still identifies that step when the stream restores or edits it.
+    final rollback = _rollbackLength;
+    final visiblePrefix = rollback == null ? null : _commonPrefix(_words, words, min(rollback, words.length));
     final rolledBack = !stepped && words.length < _lineFrom && _words.startsWith(words);
+    // Keep the step anchor, but show the words restored since the last visible frame.
+    _rollbackLength = rolledBack ? words.length : null;
     if (!rolledBack) {
       final extendingEdit = _beforeEdit != null && words.startsWith(_words);
       if (!extendingEdit) {
@@ -817,7 +822,7 @@ class CompanionPhoneLines {
     }
     final (say, said) = companionSpeakable(words, appended ? _said : min(_said, same), final_: !running || stepped);
     _said = said;
-    final line = words.substring(lineStart).trim();
+    final line = words.substring(visiblePrefix == null ? lineStart : min(visiblePrefix, lineStart)).trim();
     return (line: line, say: say);
   }
 }
