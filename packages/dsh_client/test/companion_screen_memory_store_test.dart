@@ -113,6 +113,36 @@ void main() {
     return () => writeHeader(header);
   }
 
+  test('a damaged Host page keeps a readable Light reply available for later dispatch evidence', () {
+    final question = say('user::lamp', '灯塔在哪？', role: 'user', offset: 0);
+    final revision = store.archive['control_revision']! as int;
+    final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+    final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
+    store.markRequestUncertain(id);
+    expect(store.deferCompletedChatReply(source: question, requestId: id, controlRevision: revision,
+        text: '白灯亮了。', saidAt: at, provider: 'local', model: 'model',
+        usage: {'terminal': 'complete', 'input_tokens': 3, 'output_tokens': 2}), isTrue);
+    expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: revision,
+        text: '蓝灯在塔里。', saidAt: at), isTrue);
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final restore = damageUsagePage(path, 'confirmed_host_replies');
+    final side = sqlite3.open(path);
+    try {
+      expect(side.select('SELECT words FROM completed_chat_replies').single['words'], '白灯亮了。');
+      expect(() => side.select('SELECT * FROM confirmed_host_replies'),
+          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_CORRUPT)));
+    } finally {
+      side.close();
+    }
+    open();
+    expect(File(path).existsSync(), isTrue);
+    restore();
+    store.markRequestSent(id, observedAtMs: now);
+    say('user::next', '还有吗？', role: 'user');
+    expect(store.messages().where((row) => row['id'] == 'reply:user::lamp:$id').single['text'], '白灯亮了。');
+  });
+
   test('readable originals keep their order when a locked usage journal reopens with a damaged table', () {
     final question = say('user::original', '灯塔在哪？', role: 'user', offset: 0);
     final revision = store.archive['control_revision']! as int;

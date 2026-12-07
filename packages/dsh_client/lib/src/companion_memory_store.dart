@@ -1,6 +1,7 @@
 /// The phone owns one memory database. Network work stays outside transactions.
 library;
 
+import 'dart:async' show Timer;
 import 'dart:convert';
 import 'dart:developer' show log;
 import 'dart:io' show File, FileSystemEntity, FileSystemEntityType, FileSystemException, PathNotFoundException;
@@ -583,7 +584,7 @@ class CompanionMemoryStore {
   bool _hasNewTranscriptOriginal({Set<String> pendingEarlierScreenIds = const {}, String? throughId}) {
     _retrySettledReceiptCleanup();
     var found = false;
-    _withScreenUsageJournal(create: false, waitForLock: false, (journal) {
+    _withScreenUsageJournal(checkOriginals: true, create: false, waitForLock: false, (journal) {
       final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
         ('shown_screen_lines','completed_chat_replies','confirmed_host_replies')""");
       for (final row in tables) {
@@ -609,7 +610,7 @@ class CompanionMemoryStore {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
-    _withScreenUsageJournal(create: false, onFailure: (error) {
+    _withScreenUsageJournal(checkOriginals: true, create: false, onFailure: (error) {
       // Only a lock or a full archive clears up later. A damaged journal must
       // not keep every new message out for good.
       if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
@@ -718,6 +719,7 @@ class CompanionMemoryStore {
 
   void close() {
     _pendingEarlierPhoneScreens = null;
+    _parkUnwrittenHostUsage();
     invalidateRawErase();
     _controlRevisionQuery?.close();
     _db.close();
@@ -3651,8 +3653,8 @@ class CompanionMemoryStore {
       if (category == 'extract' && sameKind.length >= requestBudget.dailyExtractRequests) return null;
       if (category == 'organize' && sameKind.isNotEmpty) {
         if (maintenanceClaimId != null) {
-          // Capture causality while the reservation is denied. A later retry of
-          // the older day can have an earlier wall-clock time after a rollback.
+          // Keep the blocker even after a retry reserves: it can still be proven unsent.
+          // A later retry of the older day can precede this capture after a clock rollback.
           for (final held in sameKind) {
             if (held['batch_id'] == null || held['terminal'] == null) continue;
             // An old shared turn can leave two charged attempts and evidence of
@@ -3701,10 +3703,6 @@ class CompanionMemoryStore {
           if (monthly > monthlyLimit) return null;
         }
       }
-    }
-    if (category == 'organize' && maintenanceClaimId != null) {
-      _db.execute('UPDATE memory_organize_quota_wait SET request_id=NULL WHERE claim_id=? AND request_id IS NOT NULL',
-          [maintenanceClaimId]);
     }
     final id = _createId();
     _db.execute(
