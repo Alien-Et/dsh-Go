@@ -107,7 +107,7 @@ class CompanionNoticeModel implements CompanionNoticeModelTransport {
       outputTokens: maxTokens,
     );
     if (id == null) throw const CompanionNoticeFailure('budget');
-    final request = _active = CompanionAgentModelRequest(id);
+    final request = _active = CompanionAgentModelRequest(id, lightModel: model);
     owner.retainReceipt(request.settled.future);
     try {
       final message = await request.read(
