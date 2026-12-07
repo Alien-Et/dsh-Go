@@ -543,7 +543,8 @@ void main() {
         history: history, id: 'screen:shared:$suffix', sessionId: phoneSession, characterId: null, hostKey: host,
         words: words, saidAtUtc: _at, offsetMinutes: 480, saw: '海图', appLabel: '地图',
       );
-      final first = shown('blue', 'ssh:first', '蓝船进港了。'), second = shown('gold', 'ssh:second', '金船起航了。');
+      final first = shown('cd46d1a9-9ed2-4774-b029-000000000001', 'ssh:first', '蓝船进港了。');
+      final second = shown('cd46d1a9-9ed2-4774-b029-000000000002', 'ssh:second', '金船起航了。');
       final side = sqlite3.open('$path.screen-usage.sqlite');
       final mode = folder.statSync().mode & 511;
       try {
