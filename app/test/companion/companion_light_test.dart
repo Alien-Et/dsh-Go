@@ -595,6 +595,45 @@ void main() {
       expect(result.usage.single.outputTokens, 2);
     });
 
+    for (final agent in [false, true]) {
+      test('a cancelled receipt waits for the first body cleanup (agent: $agent)', () async {
+        final seen = Completer<void>(), cancelling = Completer<void>(), release = Completer<void>();
+        final body = StreamController<List<int>>(onCancel: () {
+          cancelling.complete();
+          return release.future;
+        });
+        final client = MockClient.streaming((_, _) async => http.StreamedResponse(body.stream, 200));
+        addTearDown(client.close);
+        addTearDown(() async {
+          if (!release.isCompleted) release.complete();
+          await body.close();
+        });
+        final receipts = <CompanionUsage>[];
+        final settled = <bool>[];
+        void onSettled(Map<String, Object?> usage, {required bool partial}) => settled.add(partial);
+        final stream = agent
+            ? streamCompanionAgentReply(client: client, apiKey: 'k', system: 's',
+                messages: const [], tools: const [], onMessage: (_) {}, onUsage: receipts.add, onUsageSettled: onSettled)
+            : streamCompanionReply(client: client, apiKey: 'k', system: 's',
+                lines: const [CompanionLine.user('hi')], onUsage: receipts.add, onUsageSettled: onSettled);
+        final subscription = stream.listen((_) => seen.complete());
+        body.add(utf8.encode(_sse([
+          {'type': 'message_start', 'message': {'usage': {'input_tokens': 12}}},
+          _text('等一下'),
+        ])));
+        await seen.future;
+        final cancellation = subscription.cancel();
+        await cancelling.future;
+        await Future<void>.delayed(Duration.zero);
+        expect(receipts, isEmpty);
+        expect(settled, isEmpty);
+        release.complete();
+        await cancellation;
+        expect(receipts.map((r) => (r.terminal, r.startUsage?['input_tokens'])), [('cancelled', 12)]);
+        expect(settled, [true]);
+      });
+    }
+
     test('cancelling before the headers settles without waiting for a late response', () async {
       final sent = Completer<void>(), headers = Completer<http.StreamedResponse>(), released = Completer<void>();
       final body = StreamController<List<int>>(onCancel: released.complete);
