@@ -9199,9 +9199,10 @@ void main() {
         await part('先看。', '先看。');
         await part('发出。', '发出。');
         await part('\uFE00', '。\uFE00');
+        await part('！？', '！？');
         await part('等一下。', '等一下。');
         expect(calls.map((args) => (args['text'], args['flush'])), [
-          ('先看。', false), ('发出。', false), ('。\uFE00', false), ('等一下。', true),
+          ('先看。', false), ('发出。', false), ('。\uFE00', false), ('！？', false), ('等一下。', true),
         ]);
         stream.add(utf8.encode(_sse(const [])));
         await settleMixed(tester, stream.close());
