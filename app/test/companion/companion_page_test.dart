@@ -9150,6 +9150,8 @@ void main() {
       testWidgets('completing only a spoken stop during phone work keeps its queued lines', (tester) async {
         const voice = MethodChannel('dsh/companion_voice');
         const phone = MethodChannel('dsh/phone');
+        const phoneEvents = MethodChannel('dsh/phone/events');
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(phoneEvents, (_) async => null);
         final calls = <Map<String, Object?>>[];
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(voice, (call) async {
           if (call.method == 'speak') calls.add(Map<String, Object?>.from(call.arguments as Map));
@@ -9182,6 +9184,7 @@ void main() {
           client.close();
           tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(voice, null);
           tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(phone, null);
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(phoneEvents, null);
         });
         await openLight(tester, apiKey: 'sk-test', client: client, extra: [
           companionEffectiveVoiceProvider.overrideWithValue(const CompanionVoiceSettings(on: true)),
