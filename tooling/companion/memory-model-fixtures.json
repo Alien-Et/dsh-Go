@@ -144,7 +144,7 @@
     },
     {
       "path": "packages/dsh_client/test/companion_memory_flow_test.dart",
-      "sha256": "bffd3fa5c50e912d31f1922ad26a3541813f6bc21fb0a8b16d668e5db13c3a14"
+      "sha256": "b72788b8fd4452739770b388f10576a6d12cff7c6e7619bb98feb6b8ebce2b61"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_merge_rules_test.dart",
