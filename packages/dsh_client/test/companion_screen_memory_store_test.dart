@@ -10,8 +10,9 @@ import 'package:test/test.dart';
 /// Windows SQLite handles do not share delete access. On Linux the same
 /// condition can be checked against the SQLite file descriptors in this process.
 class _JournalWithoutDeleteSharing implements File {
-  _JournalWithoutDeleteSharing(this.file);
+  _JournalWithoutDeleteSharing(this.file, {this.beforeRename});
   final File file;
+  final void Function()? beforeRename;
 
   @override
   String get path => file.path;
@@ -21,15 +22,18 @@ class _JournalWithoutDeleteSharing implements File {
 
   @override
   File renameSync(String newPath) {
-    for (final link in Directory('/proc/self/fd').listSync(followLinks: false).whereType<Link>()) {
-      String target;
-      try {
-        target = link.targetSync();
-      } on FileSystemException {
-        continue;
-      }
-      if (target == path) {
-        throw FileSystemException('A live handle does not share delete access', path, const OSError('Sharing violation', 32));
+    beforeRename?.call();
+    if (Platform.isLinux) {
+      for (final link in Directory('/proc/self/fd').listSync(followLinks: false).whereType<Link>()) {
+        String target;
+        try {
+          target = link.targetSync();
+        } on FileSystemException {
+          continue;
+        }
+        if (target == path) {
+          throw FileSystemException('A live handle does not share delete access', path, const OSError('Sharing violation', 32));
+        }
       }
     }
     return file.renameSync(newPath);
@@ -184,6 +188,41 @@ void main() {
       expect(saved.single.readAsBytesSync(), original);
     }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
   }
+
+  test('a competing recovery never quarantines an acknowledged screen original', () {
+    final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
+    addTearDown(peer.close);
+    final broken = File('${store.databasePath}.screen-usage.sqlite');
+    broken.writeAsBytesSync(List.filled(1024, 0x51));
+    final line = (
+      history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+      id: 'screen::peer-recovery', sessionId: 'light:screen', characterId: character,
+      hostKey: null, words: '有船靠岸了。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+    );
+    final parent = Zone.current;
+    var attempted = false, saved = false;
+    void retry(CompanionMemoryStore owner, {void Function()? beforeMove}) {
+      var attempts = 0;
+      IOOverrides.runZoned(owner.retryDeferredHostChatUsage, createFile: (path) {
+        final file = parent.run(() => File(path));
+        return path == broken.path ? _JournalWithoutDeleteSharing(file, beforeRename: () {
+          if (++attempts == 2) beforeMove?.call();
+        }) : file;
+      });
+    }
+    retry(store, beforeMove: () {
+      if (attempted) return;
+      attempted = true;
+      parent.run(() {
+        retry(peer);
+        saved = peer.deferShownScreenOriginal(line);
+      });
+    });
+    expect(attempted, isTrue);
+    if (!saved) expect(peer.deferShownScreenOriginal(line), isTrue);
+    store.retryDeferredScreenUsage();
+    expect(store.messages().where((row) => row['id'] == line.id).map((row) => row['text']), [line.words]);
+  }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
 
   test('a damaged Host page keeps a readable Light reply available for later dispatch evidence', () {
     final question = say('user::lamp', '灯塔在哪？', role: 'user', offset: 0);
