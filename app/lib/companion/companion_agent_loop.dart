@@ -152,10 +152,9 @@ void _retireCompanionAgentExchanges(List<CompanionAgentExchange> exchanges) {
 /// One physical request. Its caller reserves and settles the real receipt;
 /// cancellation always drains the first StreamIterator cancellation future.
 class CompanionAgentModelRequest {
-  CompanionAgentModelRequest(this.id, {this.lightModel});
+  CompanionAgentModelRequest(this.id);
 
   final String id;
-  final String? lightModel;
 
   /// The Host input already encoded and measured for this request, if any.
   CompanionAgentInput? hostInput;
@@ -190,7 +189,6 @@ class CompanionAgentModelRequest {
     final iterator = stream = StreamIterator(
       streamCompanionAgentReply(
         client: client,
-        model: lightModel,
         apiKey: apiKey,
         system: system,
         messages: messages,

@@ -1,11 +1,5 @@
 part of 'companion_memory_store.dart';
 
-final _screenTextContent = RegExp(r'[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]', unicode: true);
-
-/// Joiners and variation selectors remain part of a word or emoji. A whole
-/// line made only of spacing and invisible controls has no screen speech.
-bool companionScreenHasText(String text) => _screenTextContent.hasMatch(text);
-
 /// Everything captured by the phone when the display acknowledged this line.
 typedef CompanionShownScreenLine = ({
   ({String id, int cutoff}) history, String id, String sessionId, String? characterId, String? hostKey,
@@ -85,7 +79,7 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
         journal.execute('DELETE FROM shown_screen_lines WHERE archive_id=? AND source_id=?', [archiveId, sourceId]);
       });
 
-  _ReplayedReceipt? _replayShownScreenLine(MemoryRow current, Row row) {
+  void _replayShownScreenLine(Database journal, MemoryRow current, Row row, bool deferLockedCleanup) {
     final archiveId = current['id']! as String;
     final fields = [row['archive_id'], row['source_id'], row['cutoff'], row['session_id'], row['character_id'],
       row['host_key'], row['words'], row['said_at'], row['offset_minutes'], row['saw'], row['app_label']];
@@ -99,10 +93,10 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
         // A legacy receipt proves what was shown, not whether the person
         // allowed long-term memory at display or kept that permission.
         if (checksum != _screenUsageChecksum(fields)) {
-          return null;
+          return;
         }
       } else if (checksum != 'v2:$grant:${_screenUsageChecksum([...fields, grant])}') {
-        return null;
+        return;
       }
       try {
         saveShownScreenOriginal((history: (id: archiveId, cutoff: cutoff), id: id, sessionId: session,
@@ -115,8 +109,8 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
           rethrow;
         }
       }
-      return (table: 'shown_screen_lines', id: id, hostRequest: null, checksum: row['checksum']! as String);
+      _deleteReplayedReceipt(journal, deferLockedCleanup,
+          (table: 'shown_screen_lines', id: id, hostRequest: null, checksum: row['checksum']! as String));
     }
-    return null;
   }
 }

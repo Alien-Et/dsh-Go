@@ -1,10 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:dsh_client/companion.dart' show CompanionScreenUsageStore;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-import 'package:sqlite3/sqlite3.dart' show SqlError, SqliteException;
 
 import 'companion_agent_loop.dart';
 import 'companion_context.dart';
@@ -98,16 +96,15 @@ class CompanionNoticeModel implements CompanionNoticeModelTransport {
       {'role': 'user', 'content': companionNoticeInput(batch)},
     ];
     final body = companionAgentRequestBody(system: system, messages: messages, maxTokens: maxTokens);
-    final model = companionLightModel;
     final id = owner.store.reserveRequest(
       category: 'notice',
       provider: 'deepseek',
-      model: model,
+      model: companionLightModel,
       inputTokens: estimateCompanionMemoryTokens(jsonEncode(body)),
       outputTokens: maxTokens,
     );
     if (id == null) throw const CompanionNoticeFailure('budget');
-    final request = _active = CompanionAgentModelRequest(id, lightModel: model);
+    final request = _active = CompanionAgentModelRequest(id);
     owner.retainReceipt(request.settled.future);
     try {
       final message = await request.read(
@@ -146,16 +143,8 @@ class CompanionNoticeModel implements CompanionNoticeModelTransport {
             'end_turn' || 'max_tokens' || 'refusal' || 'tool_use' => usage.stopReason,
             _ => null,
           };
-          try {
-            owner.store.recordUsage(id, receipt);
-            owner.store.finishRequest(id, terminal: usage.terminal);
-          } on SqliteException catch (error) {
-            if (request.sent && const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_READONLY]
-                .contains(error.resultCode)) {
-              request.finalized = owner.store.deferNoticeUsage(requestId: id, model: model, usage: receipt);
-            }
-            rethrow;
-          }
+          owner.store.recordUsage(id, receipt);
+          owner.store.finishRequest(id, terminal: usage.terminal);
           request.finalized = true;
           owner.changed();
           onUsage?.call(usage);

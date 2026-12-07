@@ -1,4 +1,4 @@
-import 'package:dsh_client/companion.dart' show companionGraphemePrefix, companionScalarText, companionScreenHasText;
+import 'package:dsh_client/companion.dart' show companionGraphemePrefix, companionScalarText;
 import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../pets/pet_name_alias.dart' show unicodeNfc;
@@ -134,8 +134,8 @@ class CompanionScreenPace {
     unicode: true,
   );
 
-  // 二十分 can be twenty points or two followed by the word 十分. Retain
-  // the shorter boundary until a tally or the predicate resolves the reading.
+  // 二十分 can be twenty points or two followed by the word 十分. Only
+  // split the score when the other clause identifies the same predicate.
   static const _beforeAdverb = r'(?=十分(?!钟|制|之|出(?:胜负|高下|输赢))\p{Script=Han})';
   static final _scoreBoundary = RegExp('$_scoreStart([0-9]+|$_hanSide$_beforeAdverb|$_hanSide)|[0-9]+:[0-9]+', unicode: true);
   static final _followingDegree = RegExp(
@@ -145,95 +145,32 @@ class CompanionScreenPace {
 
   static final _clauseBreak = RegExp(r'[，。！？；!?;\n]|[.,](?![0-9])');
 
-  static const _tallyVerb = '(?:打进|攻入|进|得到|拿到)了?|得了';
-  static final _tally = RegExp('($_tallyVerb)((?!$_beforeAdverb)$_hanSide|[0-9]+)(球|分(?!钟|之))', unicode: true);
-  static final _tenPoints = RegExp('($_tallyVerb)十分');
-  static final _explicitTenPoints = RegExp('($_tallyVerb)${_scoreSpace}10$_scoreSpace分', unicode: true);
-  static final _team = RegExp('主队|客队');
-  static const _periodWords = r'(?:[上下前后本这首末]|第[一二三四五六七八九十0-9]+)(?:半场|轮|场|节|局|盘)';
-  static final _period = RegExp(_periodWords);
-  static final _scoringTeam = RegExp('(主队|客队)(?:$_periodWords)?(?:最终|最后)?以\$');
-  static final _sentenceEnd = RegExp(r'[。！？；!?;\n]|[.](?![0-9])');
-  static final _actual = RegExp(r'但(?:是)?|却|实际(?:上)?');
-  static final _totalWords = RegExp(r'^(?:全场|最终|已(?:经)?|一共|总共|共|只|仅|才|合计|总计)*$');
-  static final _missed = RegExp(r'^(?:并|还)?(?:没(?:有)?|未(?:能)?|差(?:一)?点|险些)$');
-
-  // Only an opponent's stated tally for this period can decide between the
-  // two readings. A shot, an unmade goal or another period is not that tally.
-  static bool? _tallyUsesDegree(String text, Match score) {
-    final before = text.substring(0, score.start);
-    final clause = before.split(_clauseBreak).last;
-    final scoringTeam = _scoringTeam.firstMatch(clause)?[1];
-    if (scoringTeam == null) return null;
-    String? period(String words) {
-      final name = _period.firstMatch(words)?[0];
-      return name == '本场' || name == '这场' ? null : name;
-    }
-    final scoringPeriod = period(clause);
-    final sentence = before.split(_sentenceEnd).last + text.substring(score.start).split(_sentenceEnd).first;
-    final shorter = _scoreValue(score[2]!);
-    final possible = {shorter, _scoreValue(_number.matchAsPrefix(text, score.start)![2]!)};
-    final totals = <String>{};
-    String? side, tallyPeriod;
-    for (final words in sentence.split(_clauseBreak)) {
-      final teams = _team.allMatches(words).toList();
-      if (teams.isNotEmpty || _actual.matchAsPrefix(words) == null) {
-        side = teams.length == 1 ? teams.single[0] : null;
-        tallyPeriod = period(words);
-      }
-      if (side == null || side == scoringTeam || tallyPeriod != scoringPeriod) continue;
-      final start = teams.isEmpty ? 0 : teams.single.end;
-      for (final found in _tally.allMatches(words, start)) {
-        // A count followed by a condition or reported speech is not a stated total.
-        final tail = words.substring(found.end).trim();
-        if (tail.isNotEmpty && tail != '了') continue;
-        final intro = words.substring(start, found.start).split(_actual).last.replaceFirst(_period, '');
-        final value = _scoreValue(found[2]!);
-        if (_totalWords.hasMatch(intro)) totals.add(value);
-        if (_missed.hasMatch(intro)) possible.remove(value);
-      }
-    }
-    if (totals.length == 1) possible.retainAll(totals);
-    return possible.length == 1 ? possible.single == shorter : null;
-  }
-
-  static String _separateScoreWords(String text, String other) {
-    if (!text.contains('十分')) return text;
+  static ({String text, bool sameWording}) _separateScoreWords(String text, String other) {
+    if (!text.contains('十分')) return (text: text, sameWording: true);
     String subject(String line, int at) => _words(line.substring(0, at).split(_clauseBreak).last);
     String predicate(String line, int at) => line.substring(at).split(_clauseBreak).first.trim();
-    // The same clause can resolve 十分 as a tally (拿到10分锁定胜局)
-    // or as a degree (进了非常漂亮的一球), including in short observations.
-    if (other.contains('10') || other.contains('非常')) {
-      final clauses = other
-          .replaceAllMapped(_explicitTenPoints, (match) => '${match[1]}10分')
-          .split(_clauseBreak)
-          .map((clause) => clause.trim())
-          .toSet();
-      text = text.replaceAllMapped(_tenPoints, (match) {
-        final prefix = text.substring(0, match.start).split(_clauseBreak).last.trimLeft();
-        final suffix = predicate(text, match.end);
-        final verb = match[1]!;
-        for (final reading in ['${verb}10分', '$verb非常']) {
-          if (clauses.contains('$prefix$reading$suffix')) return reading;
-        }
-        return match[0]!;
-      });
-    }
     final peers = _scoreBoundary.allMatches(other).iterator;
-    return text.replaceAllMapped(_scoreBoundary, (match) {
+    var sameWording = true;
+    final separated = text.replaceAllMapped(_scoreBoundary, (match) {
       final score = match[0]!;
-      final peer = peers.moveNext() ? peers.current : null;
-      if (match[1] == null || !text.startsWith('十分', match.end)) return score;
-      // The named opponent's own goals or points can resolve 二十分 before
-      // another line supplies wording for the same team's predicate.
-      final usesDegree = _tallyUsesDegree(text, match);
-      if (usesDegree != null) return usesDegree ? '$score ' : score;
-      if (peer == null || subject(text, match.start) != subject(other, peer.start)) return score;
+      if (!peers.moveNext() || match[1] == null || !text.startsWith('十分', match.end)) return score;
+      final peer = peers.current;
+      if (subject(text, match.start) != subject(other, peer.start)) return score;
       final peerScore = _number.matchAsPrefix(other, peer.start)!;
       final degree = _followingDegree.matchAsPrefix(other, peerScore.end);
-      if (degree == null || predicate(text, match.end + 2) != predicate(other, degree.end)) return score;
-      return '$score ';
+      if (degree == null) return score;
+      if (predicate(text, match.end + 2) != predicate(other, degree.end)) return score;
+
+      // Both clauses describe the same team and predicate. If the shorter
+      // score agrees, 十分 is the degree word in front of that predicate.
+      final peerValue = _numbers(peerScore[0]!);
+      if (_numbers(score) == peerValue) return '$score ';
+      // A full score can leave 分胶着, which cannot stand for 很胶着
+      // just because the lines share a long introduction or trailing clause.
+      sameWording = false;
+      return score;
     });
+    return (text: separated, sameWording: sameWording);
   }
 
   // Only a score label licenses dropping display padding or separator spaces.
@@ -312,10 +249,8 @@ class CompanionScreenPace {
       }
       return '${match[1]}${match[2] ?? match[3]}时刻';
     });
-    return withoutClocks
-        .replaceAllMapped(_tally, (m) => '${m[1]}${_scoreValue(m[2]!)}${m[3]}')
-        .replaceAllMapped(_labeledScore, (match) =>
-            '${match[1]}${match[2]!.replaceFirst(_scorePadding, '')}:${match[3]!.replaceFirst(_scorePadding, '')}');
+    return withoutClocks.replaceAllMapped(_labeledScore, (match) =>
+        '${match[1]}${match[2]!.replaceFirst(_scorePadding, '')}:${match[3]!.replaceFirst(_scorePadding, '')}');
   }
 
   /// The words of [text] with every number as one mark, so 18 and 1.8 read alike here.
@@ -329,64 +264,6 @@ class CompanionScreenPace {
       })
       .join(' ')
       .replaceAll('−', '-');
-
-  // A direct label or clickability claim can change by a single character.
-  // Compare only claims about the same control and the same property.
-  static const _controlReference =
-      r'(?:(?:页面|屏幕|标题|列表|窗口|这个|那个|左|右|上|下|该)[\p{Script=Han}0-9、]{0,24})?';
-  static final _labelState = RegExp(
-    '^($_controlReference(?:按钮|状态标签))(?:上)?(?:写着|显示(?:为)?)'
-    r'\s*(“|「|『|")(已经|已|尚未|未)([\p{Script=Han}]+)(”|」|』|")$',
-    unicode: true,
-  );
-  static final _buttonState = RegExp(
-    '^($_controlReference按钮)(?:现在|目前|已经|终于)?'
-    r'(不?)(?:可以|能)点(?:击)?(?:了)?(?:呀|啊)?$',
-    unicode: true,
-  );
-  // A confirmation tag questions the preceding claim. A dot before a digit stays in the number.
-  static final _controlClauses = RegExp(
-    r'((?:[^，,。！？!?；;\n.]|\.(?=[0-9]))+)'
-    r'([，,]\s*(?:对|是)(?:吗|吧)\s*[？?]|[，,。！？!?；;\n.]|$)',
-  );
-  static final _indirectControl = RegExp(r'(?:说|问)(?:道|过)?$|假设|假如|如果|例如|比如');
-  static const _closingQuote = {'“': '”', '「': '」', '『': '』', '"': '"'};
-
-  static ({Map<(String, String?), bool?> states, String wording}) _controlStates(String text) {
-    if (!text.contains('按钮') && !text.contains('状态标签')) return (states: const {}, wording: text);
-    final states = <(String, String?), bool?>{};
-    final wording = <String>[];
-    var indirect = false;
-    for (final part in _controlClauses.allMatches(text)) {
-      final clause = part[1]!.trim();
-      final end = part[2]!;
-      final reported = indirect || _indirectControl.hasMatch(clause);
-      indirect = reported && (end == '，' || end == ',');
-      if (reported || end.endsWith('？') || end.endsWith('?')) {
-        wording.add(clause);
-        continue;
-      }
-      final label = _labelState.firstMatch(clause);
-      final (String, String?) key;
-      final bool positive;
-      if (label != null && _closingQuote[label[2]] == label[5]) {
-        key = (label[1]!, label[4]!);
-        positive = label[3]!.startsWith('已');
-      } else {
-        final button = _buttonState.firstMatch(clause);
-        if (button == null) {
-          wording.add(clause);
-          continue;
-        }
-        key = (button[1]!, null);
-        positive = button[2]!.isEmpty;
-      }
-      wording.add(key.$2 == null ? '${key.$1}可以点击' : '${key.$1}写着${key.$2}');
-      // Conflicting statements about this control do not establish its state.
-      states.update(key, (old) => old == positive ? positive : null, ifAbsent: () => positive);
-    }
-    return (states: states, wording: wording.join('，'));
-  }
 
   static bool _alike(String left, String right) {
     if (left == right) return true;
@@ -410,31 +287,12 @@ class CompanionScreenPace {
     if (_normalize(line).isEmpty) return null;
     final current = _withoutClockTimes(line);
     final words = _words(current);
-    final controls = _controlStates(current);
     for (final old in earlier.toList().reversed) {
       final previous = _withoutClockTimes(old);
       final oldScore = _separateScoreWords(previous, current);
       final newScore = _separateScoreWords(current, previous);
-      var alike = _alike(_words(oldScore), newScore == current ? words : _words(newScore));
-      if (controls.states.isNotEmpty) {
-        final past = _controlStates(oldScore);
-        final opposite = past.states.entries.any((state) {
-          final now = controls.states[state.key];
-          return now != null && state.value != null && now != state.value;
-        });
-        // A short label may have too few matching bigrams after changing one
-        // character. The shared control and predicate identify its last state.
-        if (opposite) {
-          if (alike || _alike(_words(past.wording), _words(controls.wording))) return false;
-        } else if (!alike && past.states.length == controls.states.length) {
-          // For a short equivalent label, require every control state and all
-          // surrounding words to match. Numeric changes still count below.
-          alike = past.states.entries.every((state) => state.value != null && controls.states[state.key] == state.value)
-              && _words(past.wording) == _words(controls.wording);
-        }
-      }
-      if (alike) {
-        return _numbers(oldScore) == _numbers(newScore);
+      if (_alike(_words(oldScore.text), newScore.text == current ? words : _words(newScore.text))) {
+        return oldScore.sameWording && newScore.sameWording && _numbers(oldScore.text) == _numbers(newScore.text);
       }
     }
     return null;
@@ -451,7 +309,7 @@ String companionScreenLineWords(String text) {
   var words = text.replaceAll(_unpairedSurrogate, '\uFFFD');
   for (;;) {
     final next = companionWithoutMarks(words).replaceAll('\u0000', '');
-    if (next == words) return companionScreenHasText(next) ? next : '';
+    if (next == words) return next;
     words = next;
   }
 }

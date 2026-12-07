@@ -683,6 +683,25 @@ void main() {
       });
     }
 
+    test('displayed hard breaks keep the same step cut as a newline through streaming corrections', () {
+      for (final separator in ['\u000b', '\u000c', '\u2028', '\u2029']) {
+        final expected = CompanionPhoneLines();
+        final actual = CompanionPhoneLines();
+        for (final (words, steps, running) in [
+          ('南\n北\n', 1, true),
+          ('大海\n北\n后', 1, true),
+          ('大海\n北\n后\n北\n', 1, true),
+          ('大海\n北\n后\n北\n余下', 1, true),
+          ('大海\n北\n后\n北\n余下', 1, false),
+        ]) {
+          final reference = expected.read(words, steps: steps, running: running);
+          final replay = actual.read(words.replaceAll('\n', separator), steps: steps, running: running);
+          expect(replay.line.replaceAll(separator, '\n'), reference.line);
+          expect(replay.say.replaceAll(separator, '\n'), reference.say);
+        }
+      }
+    });
+
     test('inline whitespace does not finish an utterance while its line is arriving', () {
       for (final separator in [' ', '\t', '\r', '\u0085', '\u00a0']) {
         final words = '第一行$separator下一';

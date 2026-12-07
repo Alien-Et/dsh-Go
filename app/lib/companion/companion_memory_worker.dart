@@ -13,12 +13,6 @@ import 'companion_agent_loop.dart';
 import 'companion_agent_tools.dart';
 import 'companion_light.dart';
 
-// A returned receipt can still be journaled while the primary rejects writes.
-bool _canJournalWorkerUsage(SqliteException error) =>
-    error.resultCode == SqlError.SQLITE_BUSY ||
-    error.resultCode == SqlError.SQLITE_LOCKED ||
-    error.resultCode == SqlError.SQLITE_READONLY;
-
 enum CompanionMemoryWork { idle, waiting, configuration, stale, committed, invalid }
 
 typedef CompanionMemoryReadiness = ({bool available, String? reason});
@@ -57,7 +51,6 @@ abstract interface class CompanionMemoryTransport {
 
   Future<CompanionAuxiliaryReply> call({
     required String requestId,
-    String? reservedModel,
     required String category,
     required String system,
     required String input,
@@ -146,7 +139,6 @@ class CompanionLightMemoryTransport implements CompanionAgentModelTransport {
   @override
   Future<CompanionAuxiliaryReply> call({
     required String requestId,
-    String? reservedModel,
     required String category,
     required String system,
     required String input,
@@ -164,7 +156,6 @@ class CompanionLightMemoryTransport implements CompanionAgentModelTransport {
     try {
       await for (final delta in streamCompanionReply(
         client: client,
-        model: reservedModel,
         apiKey: apiKey(),
         system: system,
         lines: [CompanionLine.user(input)],
@@ -400,11 +391,10 @@ class CompanionMemoryWorker {
     try {
       final route = await transport();
       if (cancelled.isCompleted || !current() || route == null || !route.configured) return null;
-      final requestModel = route.model;
       final requestId = store.reserveRequest(
         category: 'followup',
         provider: route.provider,
-        model: requestModel,
+        model: route.model,
         inputTokens: inputLimit,
         outputTokens: outputLimit,
         batchId: batchId,
@@ -414,7 +404,6 @@ class CompanionMemoryWorker {
       final archiveId = store.archive['id']! as String;
       final reply = await route.call(
         requestId: requestId,
-        reservedModel: requestModel,
         category: 'followup',
         system: system,
         input: input,
@@ -451,7 +440,7 @@ class CompanionMemoryWorker {
             requestId: requestId,
             batchId: batchId,
             provider: route.provider,
-            model: requestModel,
+            model: route.model,
             usage: usage,
             observedSentAtMs: pendingHostSentAt,
           );
@@ -487,7 +476,7 @@ class CompanionMemoryWorker {
               if (pendingUsage case final usage?) store.recordUsage(id, usage);
               store.finishRequest(id, terminal: terminal);
             } on SqliteException catch (error) {
-              if (_canJournalWorkerUsage(error)) {
+              if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) {
                 preserveReceipt?.call();
               }
               rethrow;
@@ -647,13 +636,15 @@ class CompanionMemoryWorker {
     } on DshClosedException {
       return CompanionMemoryWork.stale;
     } on SqliteException catch (error) {
-      if (_retryDrainedReceipt == null || !_canJournalWorkerUsage(error)) rethrow;
-      final retiredUnderLock = error.resultCode != SqlError.SQLITE_READONLY && !current();
-      // The drained receipt owns the eventual close. A second close here can
-      // mask READONLY with a conflict while the request is still open.
+      if (_retryDrainedReceipt == null ||
+          (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
+        rethrow;
+      }
+      final retired = !current();
+      // The drained receipt now owns this turn's eventual close.
       ownedTurnId = null;
       tools = null;
-      if (!retiredUnderLock) rethrow;
+      if (!retired) rethrow;
       return CompanionMemoryWork.stale;
     } on CompanionAuxiliaryError catch (error) {
       if (cancelled.isCompleted) return CompanionMemoryWork.stale;
@@ -705,16 +696,15 @@ class CompanionMemoryWorker {
     // The physical request still reserves its full input cost below.
     final budgetTokens = messages.length == 1 ? inputTokens : inputTokens - _inputTokens([messages.first], definitions);
     if (budgetTokens > memoryBatchInputTokens) throw const _MemoryRequestBudget();
-    final requestModel = route.model;
     final id = store.reserveAgentMaintenanceRequest(
       turnId: turnId,
       provider: route.provider,
-      model: requestModel,
+      model: route.model,
       inputTokens: inputTokens,
       outputTokens: memoryBatchOutputTokens,
     );
     if (id == null) throw const _MemoryRequestBudget();
-    final request = _request = CompanionAgentModelRequest(id, lightModel: requestModel);
+    final request = _request = CompanionAgentModelRequest(id);
     Map<String, Object?>? receipt;
     int? pendingHostSentAt;
     void finish(Map<String, Object?>? usage, String terminal) {
@@ -793,13 +783,14 @@ class CompanionMemoryWorker {
                   finish(usage, terminal);
                 }
               } on SqliteException catch (error) {
-                if (usage != null && _canJournalWorkerUsage(error)) {
+                if (usage != null &&
+                    (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)) {
                   store.deferAgentMaintenanceUsage(
                     archiveId: archiveId,
                     turnId: turnId,
                     requestId: id,
                     provider: route.provider,
-                    model: requestModel,
+                    model: route.model,
                     usage: usage,
                     observedSentAtMs: pendingHostSentAt,
                     notSent: notSent,

@@ -57,13 +57,13 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   bool screenMessageAnswered(String id) {
     final screen = _db.select('''
       SELECT * FROM memory_messages WHERE id=? AND role='assistant' AND scope='real'
-        AND substr(id,1,7)='screen:' AND first_seq>? AND companion_screen_has_text(text)
+        AND substr(id,1,7)='screen:' AND first_seq>?
     ''', [id, archive['history_after_seq']]);
     if (screen.isEmpty) return false;
     final row = screen.single;
     final next = _db.select('''
-      SELECT m.* FROM memory_messages m WHERE m.session_id=? AND m.character_id IS ? AND m.scope='real'
-        AND m.first_seq>? AND $_conversationText ORDER BY m.first_seq ASC LIMIT 1
+      SELECT * FROM memory_messages WHERE session_id=? AND character_id IS ? AND scope='real'
+        AND first_seq>? ORDER BY first_seq ASC LIMIT 1
     ''', [row['session_id'], row['character_id'], row['first_seq']]);
     return next.isNotEmpty && next.single['role'] == 'user' &&
         _sameScreenReplyContext(Map<String, Object?>.from(next.single), Map<String, Object?>.from(row)) &&
@@ -82,9 +82,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     if (!const ['extract', 'organize'].contains(kind) || (offsetMinutes != null && offsetMinutes.abs() > 1440)) {
       throw ArgumentError('Invalid maintenance opportunity');
     }
-    final pendingEarlier = _pendingEarlierPhoneScreens?.call() ?? const <String>{};
-    final recoverOriginals = _originalRecoveryFailure != null ||
-        _hasNewTranscriptOriginal(pendingEarlierScreenIds: pendingEarlier);
+    final recoverOriginals = _originalRecoveryFailure != null || _hasNewTranscriptOriginal();
     if (recoverOriginals || _maintenanceRecoveryLocked) {
       // A normal opportunity must not wait on another writer or replay stale
       // material. Reconcile the existing receipt and transcript queues in order.
@@ -92,7 +90,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       try {
         if (_maintenanceRecoveryLocked) _retryMaintenanceUsage();
         if (recoverOriginals) {
-          _retryDeferredScreenUsage(recoverOriginals: true, pendingEarlierScreenIds: pendingEarlier);
+          _retryDeferredScreenUsage(recoverOriginals: true);
           if (_originalRecoveryFailure != null) return null;
         }
       } finally {
@@ -246,7 +244,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
             JOIN memory_messages m ON m.id=p.assistant_source_id JOIN memory_events e ON e.seq=m.event_seq
             WHERE p.character_id=? AND m.character_id=? AND m.session_id=?
               AND m.scope='real' AND m.role='assistant' AND m.first_seq>? AND m.first_seq<?
-              AND $_conversationText AND (p.answer_from_seq<=? OR (p.answer_from_seq IS NULL AND p.presented_at_ms<=?))
+              AND (p.answer_from_seq<=? OR (p.answer_from_seq IS NULL AND p.presented_at_ms<=?))
               ORDER BY m.first_seq DESC LIMIT 1
           ''',
             [
@@ -306,7 +304,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         for (final row in _db.select(
           '''
           SELECT m.*,e.reason AS extraction_reason FROM memory_messages m
-          JOIN memory_events e ON e.seq=m.event_seq WHERE m.scope='real' AND m.first_seq>? AND $_conversationText
+          JOIN memory_events e ON e.seq=m.event_seq WHERE m.scope='real' AND m.first_seq>?
             AND m.said_at_utc+m.offset_minutes*60000>=?
             AND m.said_at_utc+m.offset_minutes*60000<? ORDER BY m.first_seq DESC
         ''',
@@ -516,7 +514,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         SELECT m.*,e.reason AS extraction_reason FROM memory_messages m
         JOIN memory_events e ON e.seq=m.event_seq
         WHERE m.session_id=? AND m.character_id=? AND m.scope='real' AND m.first_seq>?
-          AND m.first_seq${after ? '>' : '<'}? AND $_conversationText ORDER BY m.first_seq ${after ? 'ASC' : 'DESC'} LIMIT 1
+          AND m.first_seq${after ? '>' : '<'}? ORDER BY m.first_seq ${after ? 'ASC' : 'DESC'} LIMIT 1
         ''',
         [user['session_id'], user['character_id'], cutoff, source['first_seq']],
       );
@@ -537,7 +535,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       SELECT m.id,m.first_seq,m.said_at_utc,e.reason AS extraction_reason FROM memory_messages m
       JOIN memory_events e ON e.seq=m.event_seq
       WHERE m.session_id=? AND m.character_id=? AND m.scope='real' AND m.role='assistant'
-        AND m.first_seq>? AND m.first_seq<? AND substr(m.id,1,7)='screen:' AND companion_screen_has_text(m.text)
+        AND m.first_seq>? AND m.first_seq<? AND substr(m.id,1,7)='screen:'
       ORDER BY m.first_seq DESC LIMIT 1
     ''', [user['session_id'], user['character_id'], cutoff, user['first_seq']]).firstOrNull;
     if (screen == null || !available(screen) || _screenSourceHost(screen['id']! as String, 'screen:') != host) {
@@ -819,7 +817,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
             (terminal == 'provider_error' && usage['http_status'] == 200 &&
              const {'rate_limit_error', 'overloaded_error'}.contains(usage['initial_provider_rejection']));
         final mayReopen = !unexamined || turn == null || turn['closed'] == 0 ||
-            !_screenScopeRequiresMarker(turn) || _ownsPendingScreenScope(turn['id'] as String);
+            !_capturedScreenScope(turn) || _ownsPendingScreenScope(turn['id'] as String);
         if (released) {
           _recordUnsentUsage(row, usage);
           // A first reader may already have retired the claim while the
@@ -1268,15 +1266,15 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       final day = claim['local_day'] as String;
       final zone = claim['zone_id'] as String;
       final sources = _agentMaintenanceSources(claim, role);
-      // Retry a rejected shared diary on its captured date when that scope
-      // still has sources, including ordinary conversation.
+      // A shared screen source belongs to its captured diary date. Reopen
+      // that original opportunity after cooldown instead of dating it anew.
       if (row['reason'] == 'quota') {
         // A private child may retain material that the shared context cannot use.
         final privateWork = unfinished.whereType<String>();
         if (sources.isEmpty && !privateWork.any((child) => _agentMaintenanceSources(claim, child).isNotEmpty)) {
           continue;
         }
-      } else if (!full && sources.isEmpty) {
+      } else if (!full && !sources.any((s) => s['character_id'] == null && isCompanionScreenMemorySource(s))) {
         continue;
       }
       final scopes = jsonDecode(claim['scope_card_revisions'] as String) as Map<String, dynamic>;
@@ -1562,9 +1560,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     }
   }
 
-  // Earlier readers only wrote a pending marker for a screen line with this
-  // exact role. A missing marker has no meaning for their other shared lines.
-  bool _screenScopeRequiresMarker(Row turn) => _db.select('''
+  bool _capturedScreenScope(Row turn) => _db.select('''
     SELECT 1 FROM memory_agent_maintenance_claims p JOIN json_each(p.source_revisions) captured
       JOIN memory_messages m ON m.id=captured.key
     WHERE p.id=? AND m.role='assistant' AND m.character_id IS ? AND substr(m.id,1,7)='screen:' LIMIT 1
@@ -1591,7 +1587,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     // Only this actually served scope, never the parent's unserved roles.
     final cards = _agentRevisions(turn['shown_cards'] as String);
     final provisional = !successful && !_agentMaintenanceEffectPossible(turn, includeMissingUsage: false);
-    if (provisional && _screenScopeRequiresMarker(turn)) _rememberPendingScreenScope(turn);
+    if (provisional && _capturedScreenScope(turn)) _rememberPendingScreenScope(turn);
     if (provisional && cards.isNotEmpty) {
       _db.execute('''CREATE TABLE IF NOT EXISTS memory_agent_pending_card_reviews(
         turn_id TEXT NOT NULL REFERENCES memory_agent_turns(id) ON DELETE CASCADE,
@@ -1702,7 +1698,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     for (final entry in captured.entries) {
       final rows = _db.select('SELECT m.*,e.reason AS extraction_reason FROM memory_messages m '
           'JOIN memory_events e ON e.seq=m.event_seq '
-          'WHERE m.id=? AND m.source_rev=? AND m.scope=? AND $_conversationText '
+          'WHERE m.id=? AND m.source_rev=? AND m.scope=? '
           'AND (m.first_seq>? OR (?=1 AND e.state=\'pending\'))', [
         entry.key,
         entry.value,
@@ -1782,7 +1778,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
                 ? (source['role'] == 'user' || isCompanionScreenMemorySource(source)) &&
                       (kind == 'organize' ? _agentSourceOnDay(source, localDay!) : source['character_id'] == null)
                 : source['character_id'] == characterId))
-          if (_memorySourceView(source) case final view when !_hasEmptyExcludedQuotes(view)) view,
+          _memorySourceView(source),
     ];
   }
 
