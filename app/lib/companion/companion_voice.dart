@@ -645,8 +645,8 @@ int? _extendedStopEnd(String words, int from) {
 int? companionSpokenPrefixEnd(String words, String queued) {
   if (words.startsWith(queued)) return queued.length;
   if (!_speechSelectors.hasMatch(queued) && !_speechSelectors.hasMatch(words)) return null;
-  final old = queued.characters.iterator;
-  final current = words.characters.iterator;
+  final old = CharacterRange(queued);
+  final current = CharacterRange(words);
   while (old.moveNext()) {
     if (!current.moveNext()) return null;
     if (old.current == current.current) continue;
