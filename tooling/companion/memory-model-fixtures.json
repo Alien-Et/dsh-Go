@@ -104,7 +104,7 @@
     },
     {
       "path": "app/test/support/companion_notes_peer.dart",
-      "sha256": "869963b1411be28b7b8fe0298b42ab910247a60d164e198d2c6d5cc94b6179b5"
+      "sha256": "8dafe139457fcbbfa42b4e75b89a89dea03a386bd49be6deb43fe8d7bb93eee0"
     },
     {
       "path": "app/test/support/companion_session_peer.dart",
