@@ -616,6 +616,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
     bool save() {
       final saved = store.retainObservedHostChatUsage(delivery, snapshot, observedAt);
       if (saved == true) changed();
+      if (saved != null) _retryUnwrittenHostUsage();
       return saved != null;
     }
 
@@ -651,7 +652,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   // The read's bounded retry budget need not keep its owner or bridge alive.
   // This owner can also pick up a previous owner's outstanding observations.
   void _retryUnwrittenHostUsage([Duration delay = const Duration(seconds: 1)]) {
-    if (_disposed || _hostUsageRetry != null || !store.hasUnwrittenHostChatUsage) return;
+    if (_disposed || _hostUsageRetry != null || !store.hasPendingHostChatUsage) return;
     _hostUsageRetry = Timer(delay, () {
       _hostUsageRetry = null;
       if (store.retryDeferredHostChatUsage()) changed();

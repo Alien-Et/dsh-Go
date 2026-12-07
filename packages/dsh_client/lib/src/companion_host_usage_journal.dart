@@ -8,6 +8,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
   static final _waiting = <(String, String), Map<_WaitingHostUsage, MemoryRow>>{};
   static final _parked = <(String, String), Timer>{};
   bool get hasUnwrittenHostChatUsage => _waiting.containsKey((_mainFile, archiveId));
+  bool get hasPendingHostChatUsage => _hostUsageAwaitingImport || hasUnwrittenHostChatUsage;
 
   bool deferHostChatUsage({
     required String archiveId,
@@ -22,10 +23,12 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     if (original['id'] != deliveryId || original['archive_id'] != archiveId) throw _conflict;
     _checkHostUsageBinding(original, incoming);
     final raw = _hostUsageSnapshot(incoming);
-    return _withHostUsageJournal(
+    final saved = _withHostUsageJournal(
       (journal) => _writeObservation(journal, archiveId, deliveryId, raw, observed),
       create: true,
     );
+    if (saved) _hostUsageAwaitingImport = true;
+    return saved;
   }
 
   String _hostUsageSnapshot(CompanionChatUsageSnapshot incoming) => _canonicalJson({
@@ -143,12 +146,10 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       try {
         // Reading an existing archive by its persisted id prevents a new phone
         // archive at the same path from inheriting the previous one's journal.
-        File(key.$1).openSync().closeSync();
         main = sqlite3.open(key.$1, mode: OpenMode.readOnly);
         final rows = main.select('SELECT id FROM memory_archive WHERE singleton=1');
         final identity = rows.length == 1 ? rows.first['id'] : null;
-        if (identity is String && identity.isNotEmpty) {
-          if (identity != key.$2) return;
+        if (identity == key.$2) {
           _accessUsageJournal('${key.$1}.host-usage.sqlite', (journal) {
             while (queue.isNotEmpty) {
               final item = queue.keys.first;
@@ -213,6 +214,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
             if (_importSavedHostUsage(archiveId, saved, timed: table == 'observed_host_usage')) changed = true;
           } on SqliteException {
             // The main transaction did not finish. Keep this observation available for replay.
+            _hostUsageAwaitingImport = true;
             return;
           } on Object catch (error) {
             if (error is FormatException || error is DshProtocolException) {
@@ -258,6 +260,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       ready = false;
       _withHostUsageJournal(replay, create: false, path: path, onIsolated: () => ready = true);
     }
+    if (ready) _hostUsageAwaitingImport = false;
     return (changed: changed, ready: ready);
   }
 
