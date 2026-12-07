@@ -1001,7 +1001,7 @@ void main() {
       say('user:host:survives', '码头上还有一条船。', role: 'user');
       final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
       expect(sources.map((row) => row['id']), [if (visible) screen, 'user:host:survives']);
-      if (visible) expect(sources.first['quote_parts'], ['，$rest']);
+      if (visible) expect(sources.first['text'], '，$rest');
       expect(store.messages().singleWhere((row) => row['id'] == screen)['text'], '鲸鱼，$rest');
     });
   }
