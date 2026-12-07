@@ -3161,7 +3161,7 @@ void main() {
         final key = (await settleMixed(tester, installedStore().characterKey()))!;
         final character = memory.store.ensureCompanionCharacter(sourceKey: key)['id']! as String;
         const id = 'screen::00000000-0000-4000-8000-000000000001';
-        const ghost = '[表情:开心]\u2060\u200d\u{e0100}';
+        const ghost = '[表情:开心][emo[action:nod]tion:calm]\u2060\u200d\u{e0100}';
         const corrected = '江边那只水鸟飞走了。';
         memory.store.submitMessage(
           id: id, sessionId: memory.store.lightSessionId, role: 'assistant', text: '原有的屏幕行。',
