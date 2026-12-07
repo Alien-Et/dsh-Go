@@ -129,6 +129,18 @@ void main() {
     }
   });
 
+  test('an old punctuation-only row does not match a visible subdivision flag', () {
+    const tags = '\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}';
+    const old = '！$tags';
+    const flag = '🏴$tags';
+    final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+    expect(pace.quipIsNew(flag), isTrue);
+    expect(companionScreenLineRepeats(flag, [(text: old, at: 0)]), isFalse);
+    pace.shown(1, reading(quip: flag), quip: true);
+    expect(pace.quipIsNew(flag), isFalse);
+    expect(companionScreenLineRepeats(flag, [(text: flag, at: 1)]), isTrue);
+  });
+
   test('a real quip or its repetition does not start a second request', () {
     final pace = CompanionScreenPace();
     final sample = CompanionScreenReading.parse({'salience': 1, 'quip': '🐋！'})!;
