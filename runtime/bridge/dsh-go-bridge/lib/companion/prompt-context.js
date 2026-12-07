@@ -131,12 +131,32 @@ export function validatePromptContext(value) {
   return out;
 }
 
+const expressionMark = /[\[【]\s*(?:表情|动作|emotion|action)\s*[:：]\s*[^\]】\n]{1,40}?\s*[\]】][ \t]*/gi;
+
+export function hasScreenWords(text) {
+  // Match the phone's complete expression marks. Removing one can expose another.
+  for (;;) {
+    const words = text.replace(expressionMark, '').replaceAll('\0', '');
+    if (words === text) return /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(words);
+    text = words;
+  }
+}
+
+export function legacyScreenDirection(message) {
+  return message.role === 'assistant' && message.id?.startsWith('screen:') && message.content.length === 1
+    && message.content[0].type === 'text' && !hasScreenWords(message.content[0].text);
+}
+
 // Match metadata to the assistant lines actually selected for this request.
 // The stored speech and Session events keep their original content.
 function withScreenDetails(session, options) {
-  const wanted = new Set(options.messages.filter(message =>
-    message.role === 'assistant' && message.id?.startsWith('screen:')).map(message => message.id));
-  if (!wanted.size) return options;
+  const screen = options.messages.filter(message => message.role === 'assistant' && message.id?.startsWith('screen:'));
+  if (!screen.length) return options;
+  const wanted = new Set(screen.map(message => message.id));
+  const spoken = new Set(screen.filter(message => !legacyScreenDirection(message)).map(message => message.id));
+  // Preserve the raw journal. Only hide a superseded direction when the
+  // corrected words are already selected for this actual model request.
+  const selected = options.messages.filter(message => !spoken.has(message.id) || !legacyScreenDirection(message));
   const notes = new Map();
   for (let seq = session.seq - 1; seq >= 0 && wanted.size; seq--) {
     const event = session.eventAt(seq);
@@ -145,8 +165,8 @@ function withScreenDetails(session, options) {
     if (typeof saw === 'string' && saw.trim()) notes.set(event.data.message.id,
       `<companion_context>${contextJson({ type: 'screen_utterance', saw, said_at_utc: saidAtUtc })}</companion_context>`);
   }
-  let changed = false;
-  const messages = options.messages.map(message => {
+  let changed = selected.length !== options.messages.length;
+  const messages = selected.map(message => {
     const note = notes.get(message.id);
     if (!note || message.content.some(part => part.type === 'text' && part.text === note)) return message;
     changed = true;
