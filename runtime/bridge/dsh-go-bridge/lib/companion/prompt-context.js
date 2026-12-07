@@ -256,8 +256,8 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
   }
   const owner = message => message?.source?.kind === 'user' && message.source.principal === undefined;
   const expired = lease => leaseClock - lease.at > RECENT_MS;
-  const recent = ({ event, firstWall, firstLease }, clock) => clock >= event.at &&
-    highWater - event.at <= RECENT_MS && leaseClock - firstLease <= RECENT_MS - (firstWall - event.at);
+  const recent = ({ event, observed }, clock) => clock >= event.at && highWater - event.at <= RECENT_MS &&
+    lastElapsed - observed.elapsed <= RECENT_MS - (observed.wall - event.at);
   function prune(value) {
     usage.expireUnclaimed(value.session, leaseClock - RECENT_MS);
     for (const map of [value.pending, value.parked]) {
@@ -418,10 +418,10 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
         throw new CompanionError(409, 'device-context-unsupported', 'The engine cannot attach device context to this request');
       }
       if (value.phoneMemory) preparePhone(current, value.phoneMemory);
+      // Keep the initial wall age even if an identical parked request must be reconstructed.
+      const observed = receipt?.observed ?? { wall: clock, elapsed: lastElapsed };
       if (!lease && !receipt?.committed) {
-        // Rebuilding a parked lease keeps the first observation's wall age and elapsed time.
-        const firstLease = receipt?.at ?? leaseClock, firstWall = receipt?.wallAt ?? clock;
-        lease = { at: firstLease, events: value.events.map(event => ({ event, firstWall, firstLease })),
+        lease = { at: receipt?.at ?? leaseClock, events: value.events.map(event => ({ event, observed })),
           memories: !current.memoryDisabled && !current.phone && ticket.epoch === current.memoryEpoch
             ? structuredClone(memories) : [], memoryEpoch: current.memoryEpoch,
           phoneMemory: value.phoneMemory, deviceContext: value.deviceContext &&
@@ -438,7 +438,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
           }
           current.profile = value.profile; current.revision++;
         }
-        current.receipts.set(value.requestId, { digest, at: leaseClock, wallAt: clock, committed: false });
+        current.receipts.set(value.requestId, { digest, at: leaseClock, observed, committed: false });
       }
       if (time(lastHumanAt) && (current.lastHumanAt === undefined || lastHumanAt > current.lastHumanAt)) {
         current.lastHumanAt = lastHumanAt;
