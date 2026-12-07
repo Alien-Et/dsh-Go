@@ -1670,14 +1670,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     if (_attachment.isAttached && attempt == _ttsAttempt) _ttsReady = ready;
   }
 
-  // A punctuation-only utterance can be queued, but cannot replace pending words.
-  static final _spokenContent = RegExp(r'[^\s\p{P}\p{Cc}\p{Default_Ignorable_Code_Point}~～]', unicode: true);
-
   /// Reads [text] aloud when her voice is on; false when it isn't (then her
   /// mouth keeps the text's rhythm). [flush] replaces whatever she is saying.
   bool _speakAloud(String text, {bool flush = false}) {
     if (!_attachment.isAttached || !_voiceOn || text.trim().isEmpty) return false;
-    final replaceQueue = flush && _spokenContent.hasMatch(text);
+    final replaceQueue = flush && companionSpokenContent.hasMatch(text);
     if (replaceQueue) _ttsPending.clear();
     // Native completion can follow the old window's stop after a new window
     // speaks. Reuse the room identity so its receipt cannot consume our ID.

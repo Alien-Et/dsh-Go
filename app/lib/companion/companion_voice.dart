@@ -603,6 +603,8 @@ final speechSpeakerProvider = Provider<CompanionSpeaker>((ref) {
 
 // Android 9 rejects even exactly getMaxSpeechInputLength() (4000 UTF-16 units).
 const _systemSpeechLimit = 3999;
+// Only an utterance with audible content may replace the sentences already queued.
+final companionSpokenContent = RegExp(r'[^\s\p{P}\p{Cc}\p{Default_Ignorable_Code_Point}~～]', unicode: true);
 final companionSentenceEnd = RegExp(r'[。！？!?…~～]');
 final _speechBreaks = RegExp(r'[。！？!?…~～\n]+');
 final _clausePause = RegExp(r'[,，;；:：、]');
@@ -673,7 +675,11 @@ class CompanionPhoneLines {
     while (same < limit && previous.codeUnitAt(same) == words.codeUnitAt(same)) {
       same++;
     }
-    return min(CharacterRange.at(previous, same).stringBeforeLength, CharacterRange.at(words, same).stringBeforeLength);
+    final left = CharacterRange.at(previous, same).stringBeforeLength;
+    final right = CharacterRange.at(words, same).stringBeforeLength;
+    // Removing the selector from an already heard stop does not make the stop new.
+    if (right == same && left < same && _speechBreaks.matchAsPrefix(previous, left) != null) return same;
+    return min(left, right);
   }
 
   _StepCut? _mappedLineStart(String previous, int cut, String words) {
@@ -777,6 +783,7 @@ class CompanionPhoneLines {
     // A prefix rollback can end inside the finished step. Its intact text
     // still identifies that step when the stream restores or edits it.
     final rollback = _rollbackLength;
+    final continuesSpoken = appended || (rollback != null && words.startsWith(_words.substring(0, rollback)));
     final visiblePrefix = rollback == null ? null : _commonPrefix(_words, words, min(rollback, words.length));
     final rolledBack = !stepped && words.length < _lineFrom && _words.startsWith(words);
     // Keep the step anchor, but show the words restored since the last visible frame.
@@ -820,7 +827,7 @@ class CompanionPhoneLines {
       }
       _words = words;
     }
-    final (say, said) = companionSpeakable(words, appended ? _said : min(_said, same), final_: !running || stepped);
+    final (say, said) = companionSpeakable(words, continuesSpoken ? _said : min(_said, same), final_: !running || stepped);
     _said = said;
     final line = words.substring(visiblePrefix == null ? lineStart : min(visiblePrefix, lineStart)).trim();
     return (line: line, say: say);
