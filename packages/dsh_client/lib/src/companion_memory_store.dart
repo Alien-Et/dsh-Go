@@ -2625,18 +2625,21 @@ class CompanionMemoryStore {
   List<List<Object?>> _v19Spans(MemoryRow fact, int sourceRev) =>
       fact['v19_rev'] == sourceRev ? (fact['v19_spans'] as List).cast<List<Object?>>() : const [];
 
+  List<({int start, int end})> _excludedSourceRanges(
+    MemoryRow source, String text, Iterable<MemoryRow> excluded, int sourceRev,
+  ) => [
+    for (final fact in excluded) ...[
+      ..._recordedFactSpans(text, fact),
+      ..._displayedFactSpans(source, text, fact, stored: true),
+      for (final range in _v19Spans(fact, sourceRev))
+        (start: range.first as int, end: range.last as int),
+    ],
+  ]..sort((a, b) => a.start.compareTo(b.start));
+
   // The retained pieces are contiguous original quotes; their display join is not itself proof.
   List<String> _remainingSourceQuotes(MemoryRow source, String text, Iterable<MemoryRow> excluded, int sourceRev) {
     if (excluded.isEmpty) return [text];
-    final spans = [
-      for (final fact in excluded) ...[
-        ..._recordedFactSpans(text, fact),
-        ..._displayedFactSpans(source, text, fact, stored: true),
-        for (final range in _v19Spans(fact, sourceRev))
-          (start: range.first as int, end: range.last as int),
-      ],
-    ]
-      ..sort((a, b) => a.start.compareTo(b.start));
+    final spans = _excludedSourceRanges(source, text, excluded, sourceRev);
     final quotes = <String>[];
     void keep(int start, int end) {
       final quote = text.substring(start, end).trim();
@@ -2671,6 +2674,40 @@ class CompanionMemoryStore {
     return view;
   }
 
+  // Only words that actually appeared on the screen can confirm a forgotten
+  // fact again. Mask the displayed units of the whole original: a cut through
+  // a hidden mark cannot turn the rest of its label into a new sentence.
+  Iterable<String> _restatementQuotes(MemoryRow source) sync* {
+    if (!isCompanionScreenMemorySource(source)) {
+      final view = _memorySourceView(source);
+      yield* view['quote_parts'] as List<String>? ?? [view['text'] as String];
+      return;
+    }
+    final rev = source['source_rev'] as int;
+    final raw = _db.select('SELECT text FROM memory_messages WHERE id=? AND source_rev=?', [source['id'], rev])
+        .firstOrNull?['text'];
+    if (raw is! String) return;
+    final excluded = _sourceExcludedFacts(source);
+    if (excluded.isEmpty) {
+      yield companionScreenLineWords(raw);
+      return;
+    }
+    final units = List<int>.generate(raw.length, (i) => i);
+    final words = _screenLineWords(raw, units);
+    final masks = _excludedSourceRanges(source, raw, excluded, rev);
+    var start = 0, mask = 0;
+    for (var i = 0; i < words.length; i++) {
+      while (mask < masks.length && masks[mask].end <= units[i]) {
+        mask++;
+      }
+      if (mask < masks.length && masks[mask].start <= units[i]) {
+        if (start < i) yield words.substring(start, i);
+        start = i + 1;
+      }
+    }
+    if (start < words.length) yield words.substring(start);
+  }
+
   bool _sourcesExcludeFact(String text, Iterable<MemoryRow> sources) {
     final current = sources.toList();
     final excluded = [for (final source in current) ..._sourceExcludedFacts(source)];
@@ -2679,10 +2716,7 @@ class CompanionMemoryStore {
       // A later independent original may explicitly supply the fact again.
       final restated = current.any((source) {
         if ((source['event_seq'] as int) <= (fact['after_seq'] as int)) return false;
-        final view = _memorySourceView(source);
-        final quotes = view['quote_parts'] as List<String>? ?? [view['text'] as String];
-        return quotes.any((quote) => _excludedFactSpans(quote, fact['text'] as String).isNotEmpty ||
-            _displayedFactSpans(source, quote, fact).isNotEmpty);
+        return _restatementQuotes(source).any((quote) => _excludedFactSpans(quote, fact['text'] as String).isNotEmpty);
       });
       if (!restated) return true;
     }
