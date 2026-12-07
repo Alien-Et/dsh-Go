@@ -3096,10 +3096,12 @@ void main() {
         final store = memory.store;
         const hidden = 'screen::00000000-0000-4000-8000-000000000011';
         const emoji = 'screen::00000000-0000-4000-8000-000000000012';
-        const ghost = '\u2060\u200d\u{e0100}';
+        const ghost = '[emo[action:nod]tion:calm]\u2060\u200d\u{e0100}';
+        const indented = '    第一行\n  第二行  ';
+        const layout = 'screen::00000000-0000-4000-8000-000000000013';
         const words = '山河\u2060依旧。';
         final now = DateTime.utc(2026, 11, 21, 10).millisecondsSinceEpoch;
-        for (final (id, text) in [(hidden, '此前的屏幕行。'), (emoji, '👩‍🚀'), ('ordinary-turn', words)]) {
+        for (final (id, text) in [(hidden, '此前的屏幕行。'), (emoji, '👩‍🚀'), (layout, indented), ('ordinary-turn', words)]) {
           store.submitMessage(
             id: id, sessionId: store.lightSessionId, role: 'assistant', text: text,
             saidAtUtc: now, offsetMinutes: 0,
@@ -3116,7 +3118,7 @@ void main() {
         await settleMixed(tester, CompanionLightHistory.at(root).load());
         await tester.pumpAndSettle();
         final entries = tester.widget<CompanionLog>(find.byType(CompanionLog)).entries;
-        expect(entries.where((entry) => entry.screen).map((entry) => entry.text), ['👩‍🚀']);
+        expect(entries.where((entry) => entry.screen).map((entry) => entry.text), ['👩‍🚀', indented]);
         expect(entries.where((entry) => !entry.screen).map((entry) => entry.text), contains(words));
         expect(store.messages().singleWhere((row) => row['id'] == hidden)['text'], ghost);
         expect(tester.takeException(), isNull);
@@ -3161,7 +3163,7 @@ void main() {
         final key = (await settleMixed(tester, installedStore().characterKey()))!;
         final character = memory.store.ensureCompanionCharacter(sourceKey: key)['id']! as String;
         const id = 'screen::00000000-0000-4000-8000-000000000001';
-        const ghost = '[表情:开心]\u2060\u200d\u{e0100}';
+        const ghost = '[表情:开心][emo[action:nod]tion:calm]\u2060\u200d\u{e0100}';
         const corrected = '江边那只水鸟飞走了。';
         memory.store.submitMessage(
           id: id, sessionId: memory.store.lightSessionId, role: 'assistant', text: '原有的屏幕行。',

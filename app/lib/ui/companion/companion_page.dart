@@ -2754,10 +2754,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         final ms = row['said_at_utc'];
         final at = ms is int ? DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true) : null;
         final screen = (row['id']! as String).startsWith(companionScreenLinePrefix);
-        if (screen && entry.speaker == CompanionLogSpeaker.her && !companionLogHasVisibleText(entry.text)) return null;
+        final words = screen && entry.speaker == CompanionLogSpeaker.her
+            ? companionLogScreenWords(row['text']! as String)
+            : entry.text;
+        if (screen && entry.speaker == CompanionLogSpeaker.her && !companionLogHasVisibleText(words)) return null;
         return switch (entry.speaker) {
           CompanionLogSpeaker.you => CompanionLogEntry.you(entry.text, at: at),
-          CompanionLogSpeaker.her => CompanionLogEntry.her(entry.text, who: entry.who, at: at, screen: screen),
+          CompanionLogSpeaker.her => CompanionLogEntry.her(words, who: entry.who, at: at, screen: screen),
           _ => entry,
         };
       }
@@ -2862,7 +2865,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
               hostScreenLineIds: {
                 for (final event in controller.events.whereType<AssistantMessageEvent>())
                   if (event.message.id.startsWith(companionScreenLinePrefix) &&
-                      companionLogHasVisibleText(companionWithoutMarks(event.message.text)))
+                      companionLogHasVisibleText(companionLogScreenWords(event.message.text)))
                     event.message.id,
               },
               artifacts: ref.watch(sessionArtifactsProvider(id)),
