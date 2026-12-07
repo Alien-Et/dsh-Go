@@ -2996,6 +2996,45 @@ void main() {
         return settleMixed(tester, container.read(companionMemoryOwnerProvider(root.absolute.path).future));
       }
 
+      testWidgets('a trailing hard line break in a streamed room reply speaks before the next words', (tester) async {
+        const voice = MethodChannel('dsh/companion_voice');
+        final spoken = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(voice, (call) async {
+          if (call.method == 'speak') spoken.add((call.arguments as Map)['text'] as String);
+          return call.method == 'ready' || call.method == 'speak' ? true : null;
+        });
+        final stream = StreamController<List<int>>();
+        final client = MockClient.streaming((_, bytes) async {
+          final request = jsonDecode(await bytes.transform(utf8.decoder).join()) as Map<String, Object?>;
+          if (!_isChat2(request)) return http.StreamedResponse(const Stream<List<int>>.empty(), 401);
+          return http.StreamedResponse(stream.stream, 200, headers: {'content-type': 'text/event-stream'});
+        });
+        addTearDown(() async {
+          if (!stream.isClosed) unawaited(stream.close());
+          await tester.pumpWidget(const SizedBox());
+          client.close();
+        });
+        await openLight(tester, apiKey: 'test-room-key', client: client, extra: [
+          companionEffectiveVoiceProvider.overrideWithValue(const CompanionVoiceSettings(on: true)),
+        ]);
+        await tester.enterText(find.byType(TextField), '请念给我听。');
+        await tester.pump();
+        await tester.tap(find.byIcon(AppIcons.send).last);
+        await _until2(tester, () => stream.hasListener);
+        void send(String chunk) => stream.add(utf8.encode(_sse([chunk], end: false)));
+        send('夜航 ');
+        await _until2(tester, () => find.text('夜航').evaluate().isNotEmpty);
+        expect(spoken, isNot(contains('夜航')));
+        send('\r\n');
+        await _until2(tester, () => spoken.contains('夜航'));
+        expect(find.text('夜航'), findsWidgets);
+        send('靠岸\u2028');
+        await _until2(tester, () => spoken.contains('靠岸'));
+        stream.add(utf8.encode(_sse(const [])));
+        await settleMixed(tester, stream.close());
+        expect(spoken.where((text) => text == '夜航' || text == '靠岸'), ['夜航', '靠岸']);
+      });
+
       for (final (name, streamed, committed, firstLine) in [
         ('terminal', '发出。\uFE00', '发出。', '发出。'),
         ('accented', '发出。\u0301\uFE00', '发出。\u0301', '发出。'),
