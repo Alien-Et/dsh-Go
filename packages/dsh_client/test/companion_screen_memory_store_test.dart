@@ -766,6 +766,32 @@ void main() {
     }
   }
 
+  test('a single confirmed original is restored when its receipt order is unreadable', () {
+    deferScreen('screen::only');
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final before = sqlite3.open(path);
+    final index = before.select("PRAGMA index_list('original_receipt_order')").single['name'] as String;
+    before.close();
+    damageOriginalTable(path, 'original_receipt_order');
+    damageOriginalTable(path, index);
+    final side = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      expect(side.select('SELECT source_id FROM shown_screen_lines').single['source_id'], 'screen::only');
+      expect(() => side.select('''SELECT o.rowid FROM shown_screen_lines r LEFT JOIN original_receipt_order o
+        ON o.receipt_table='shown_screen_lines' AND o.slot=r.rowid'''), throwsA(isA<SqliteException>()
+            .having((error) => error.resultCode, 'damaged order', SqlError.SQLITE_CORRUPT)));
+    } finally {
+      side.close();
+    }
+    open();
+    expect(store.messages().map((row) => row['id']), ['screen::only']);
+    expect(store.messages().single['text'], '灯是蓝色的。');
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), ['screen::only']);
+  });
+
   test('unreadable receipt order does not isolate independently readable originals', () {
     final question = say('user::lamp', '岸边是什么？', role: 'user', offset: 0);
     final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
@@ -883,6 +909,50 @@ void main() {
     return path;
   }
 
+  test('a damaged legacy Host table cannot overtake a temporarily full dispatch receipt', () {
+    final question = say('user::original', '灯在哪儿？', role: 'user');
+    final side = legacyHostJournal();
+    final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'whale',
+        inputTokens: 10, outputTokens: 10)!;
+    store.markRequestUncertain(request);
+    final usage = {'terminal': 'complete', 'input_tokens': 3};
+    expect(store.deferCompletedChatReply(source: question, requestId: request,
+        controlRevision: store.archive['control_revision']! as int, text: '灯在东面。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local', model: 'whale',
+        usage: usage), isTrue);
+    deferScreen('screen::later');
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request, provider: 'local', model: 'whale',
+        observedSentAtMs: now, usage: usage), isTrue);
+    final main = store.databasePath;
+    database.execute('CREATE TABLE storage_pressure(data BLOB)');
+    store.close();
+    damageOriginalTable(side, 'observed_host_usage');
+    final probe = sqlite3.open(side, mode: OpenMode.readOnly);
+    try {
+      expect(() => probe.select('SELECT * FROM observed_host_usage'), throwsA(isA<SqliteException>()
+          .having((error) => error.resultCode, 'damaged Host table', SqlError.SQLITE_CORRUPT)));
+      expect(probe.select('SELECT receipt_table FROM original_receipt_order ORDER BY rowid')
+          .map((row) => row['receipt_table']), ['completed_chat_replies', 'shown_screen_lines']);
+      expect(probe.select('SELECT * FROM confirmed_receipts'), hasLength(1));
+    } finally {
+      probe.close();
+    }
+    database = sqlite3.open(main);
+    database.execute('CREATE TEMP TRIGGER full_usage BEFORE UPDATE OF raw_usage ON memory_requests '
+        'WHEN NEW.raw_usage IS NOT NULL BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+    final pages = database.select('PRAGMA page_count').single.values.single as int;
+    database.execute('PRAGMA max_page_count=${pages + 8}');
+    store = CompanionMemoryStore(database, nowMilliseconds: () => now);
+    expect(() => say('user::next', '看到了。', role: 'user'), throwsA(isA<SqliteException>()
+        .having((error) => error.resultCode, 'full main archive', SqlError.SQLITE_FULL)));
+    expect(store.requests().where((row) => row['id'] == request).single['sent_at_ms'], isNull);
+    expect(store.messages().map((row) => row['id']), [question['id']]);
+    database.execute('DROP TRIGGER full_usage');
+    say('user::next', '看到了。', role: 'user');
+    expect(store.messages().map((row) => row['id']),
+        [question['id'], 'reply:user::original:$request', 'screen::later', 'user::next']);
+  });
+
   test('a legacy Host recovery leaves earlier-room speech to its live display callback', () {
     final path = legacyHostJournal();
     final earlier = (history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
@@ -929,7 +999,7 @@ void main() {
     open();
     say('user::next', '看见蓝灯了。', role: 'user', offset: 0);
     expect(store.messages().map((r) => r['text']), ['海湾里有什么？', '灯是蓝色的。', '看见蓝灯了。']);
-    expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), isEmpty);
+    expect(directory.listSync().where((f) => f.uri.pathSegments.last.startsWith('${File(path).uri.pathSegments.last}.unreadable-')), isEmpty);
     store.close();
     open();
     expect(File(path).existsSync(), isTrue);
@@ -986,7 +1056,7 @@ void main() {
           expect(store.messages().map((r) => r['text']), words);
           if (broken != 'shown_screen_lines') expect(store.screenMessageAnswered('screen::river'), isTrue);
           expect(File(path).existsSync(), isTrue);
-          expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), isEmpty);
+          expect(directory.listSync().where((f) => f.uri.pathSegments.last.startsWith('${File(path).uri.pathSegments.last}.unreadable-')), isEmpty);
           final reader = sqlite3.open(path, mode: OpenMode.readOnly);
           try {
             final remaining = reader.select('''SELECT r.request_id, r.words FROM completed_chat_replies r
@@ -1010,7 +1080,7 @@ void main() {
         expect(store.messages().map((r) => r['text']), [
           if (!deleted) words.first, ...words.skip(1), if (!deleted) '远处有一艘渡船。', '那边亮了。',
         ]);
-        expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), hasLength(1));
+        expect(directory.listSync().where((f) => f.uri.pathSegments.last.startsWith('${File(path).uri.pathSegments.last}.unreadable-')), hasLength(1));
       });
     }
   }
@@ -1056,7 +1126,7 @@ void main() {
           'user::after',
         ];
         expect(store.messages().map((row) => row['id']), expected);
-        expect(directory.listSync().where((f) => f.path.startsWith('$path.unreadable-')), hasLength(1));
+        expect(directory.listSync().where((f) => f.uri.pathSegments.last.startsWith('${File(path).uri.pathSegments.last}.unreadable-')), hasLength(1));
         store.close();
         open();
         expect(store.messages().map((row) => row['id']), expected);
