@@ -1679,6 +1679,32 @@ void main() {
     });
   }
 
+  for (final neighbor in [false, true]) {
+    test('a pending exclusion from an older writer leaves only live sources after reopen: $neighbor', () {
+      final seed = say('user:host:seed', '鲸鱼', role: 'user');
+      final turn = store.beginAgentTurn(
+        messageId: seed['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+      );
+      final card = write(turn, 'remember-whale', 'remember', {'collection': 'our_story', 'text': '鲸鱼'});
+      store.closeAgentTurn(turn['id']! as String);
+      final screen = say('screen:host:old', '鲸鱼，\u2060');
+      store.deleteCard(id: card.targetId!, expectedRowRev: 1);
+      // Earlier writers retained the exclusions but left this event pending.
+      database.execute("UPDATE memory_events SET state='pending', reason=NULL WHERE seq=?", [screen['event_seq']]);
+      store.close();
+      open();
+      if (neighbor) {
+        say('user:host:later', '潮水正在上涨。', role: 'user');
+        final next = begin(claim(), role: character);
+        expect((next['sources'] as List).cast<MemoryRow>().map((s) => s['id']), ['user:host:later']);
+      } else {
+        expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
+      }
+      final saved = store.messages().singleWhere((s) => s['id'] == screen['id']);
+      expect([saved['text'], saved['source_rev'], saved['extraction_state']], [screen['text'], 1, 'skipped']);
+    });
+  }
+
   test('screen speech queues once by its existing ID; ordinary assistant speech stays out', () {
     const text = '这么晚还在改代码，我陪你再看一会。';
     say('screen:host:one', text);
