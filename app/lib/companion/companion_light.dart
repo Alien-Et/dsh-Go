@@ -504,12 +504,7 @@ class _LightExchange {
           return;
         }
         abort.complete();
-        final drained = reader.cancel();
-        try {
-          await cancelBody();
-        } finally {
-          await drained;
-        }
+        await Future.wait([reader.cancel(), cancelBody()]);
       };
     return output.stream;
   }
@@ -529,6 +524,7 @@ Stream<String> _streamCompanionMessage({
   void Function(CompanionUsage usage)? onUsage,
   void Function(Map<String, Object?> usage, {required bool partial})? onUsageSettled,
 }) async* {
+  if (exchange.abort.isCompleted) return;
   if (apiKey.trim().isEmpty) throw const CompanionLightError(CompanionLightFailure.noKey);
   final model = companionLightModel;
   final request = http.AbortableRequest('POST', Uri.parse(companionLightEndpoint), abortTrigger: exchange.abort.future)
@@ -571,7 +567,9 @@ Stream<String> _streamCompanionMessage({
         429 => CompanionLightFailure.busy,
         _ => CompanionLightFailure.server,
       };
-      throw CompanionLightError(failure, '${response.statusCode} ${await _note(response.stream, exchange.abort.future)}');
+      final note = await _note(response.stream, exchange);
+      if (exchange.abort.isCompleted) return;
+      throw CompanionLightError(failure, '${response.statusCode} $note');
     }
     final events = _boundedMessageBytes(response.stream)
         .transform(utf8.decoder)
@@ -800,7 +798,7 @@ class _CompanionAgentMessageBuilder {
 }
 
 /// Up to [limit] bytes of an error body, within [wait]; never more, never longer.
-Future<String> _note(Stream<List<int>> body, Future<void> aborted, {int limit = 512, Duration wait = const Duration(seconds: 2)}) async {
+Future<String> _note(Stream<List<int>> body, _LightExchange exchange, {int limit = 512, Duration wait = const Duration(seconds: 2)}) async {
   final bytes = <int>[];
   final done = Completer<void>();
   late final StreamSubscription<List<int>> sub;
@@ -817,8 +815,13 @@ Future<String> _note(Stream<List<int>> body, Future<void> aborted, {int limit = 
     },
     cancelOnError: true,
   );
-  await Future.any([done.future, aborted]).timeout(wait, onTimeout: () {});
-  unawaited(sub.cancel().catchError((Object _) {}));
+  await Future.any([done.future, exchange.abort.future]).timeout(wait, onTimeout: () {});
+  final cleanup = sub.cancel();
+  if (exchange.abort.isCompleted) {
+    await cleanup;
+  } else {
+    cleanup.ignore();
+  }
   return utf8.decode(bytes, allowMalformed: true);
 }
 
