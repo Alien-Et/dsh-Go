@@ -478,6 +478,15 @@ Stream<List<int>> companionMessageBytesForTest(Stream<List<int>> source, {int ma
 class _LightExchange {
   final abort = Completer<void>();
   StreamIterator<String>? lines;
+  Future<void>? _bodyCleanup;
+
+  Future<void> cancelBody() {
+    final body = lines;
+    if (body == null) return Future<void>.value();
+    // StreamIterator forgets its subscription on the first cancel. Both
+    // the reader and its receipt must await that same cleanup future.
+    return _bodyCleanup ??= body.cancel();
+  }
 
   Stream<String> bind(Stream<String> source) {
     late final StreamSubscription<String> reader;
@@ -492,7 +501,7 @@ class _LightExchange {
         abort.complete();
         final drained = reader.cancel();
         try {
-          await lines?.cancel();
+          await cancelBody();
         } finally {
           await drained;
         }
@@ -662,7 +671,7 @@ Stream<String> _streamCompanionMessage({
     throw CompanionLightError(CompanionLightFailure.network, '$error');
   } finally {
     try {
-      await exchange.lines?.cancel();
+      await exchange.cancelBody();
     } finally {
       int? tokens(String key) {
         final value = finalUsage?[key];
