@@ -368,6 +368,38 @@ void main() {
     }
   }
 
+  for (final wake in ['maintenance', 'receipt retry', 'user input']) {
+    test('a blocked maintenance replay preserves screen order at the next $wake', () {
+      const held = 'screen::held', peer = 'screen::peer';
+      deferScreen(held);
+      final pending = {held};
+      store.keepPendingEarlierPhoneScreens({held}, () => pending);
+      deferScreen(peer);
+
+      void poll() {
+        store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0, forceTail: true,
+            estimateTokens: (text) => text.length);
+      }
+      final writer = sqlite3.open(store.databasePath)..execute('BEGIN IMMEDIATE');
+      try {
+        poll();
+      } finally {
+        writer.close();
+      }
+      expect(store.messages(), isEmpty);
+
+      if (wake == 'maintenance') {
+        poll();
+      } else if (wake == 'receipt retry') {
+        store.retryDeferredScreenUsage();
+      } else {
+        say('user::reply', '我也看到了。', role: 'user', offset: 0);
+      }
+      expect(store.messages().map((row) => row['id']),
+          wake == 'user input' ? [held, peer, 'user::reply'] : [peer]);
+    });
+  }
+
   test('an already open reader settles dispatch evidence before restoring a completed chat reply', () {
     final question = say('user::earlier', '海边有什么？', role: 'user', offset: 0);
     final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
