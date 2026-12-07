@@ -119,6 +119,12 @@ for (const [name, end] of [['EOF', 'eof'], ['DONE', 'done'], ['broken body', 'br
       ['explicit zero', [snapshot('in_progress', 'r', { output_tokens: 0 })], { outputTokens: 0 }],
       ['sparse updates', [snapshot('created', 'r', { input_tokens: 14 }),
         snapshot('in_progress', 'r', { output_tokens: 3 })], { inputTokens: 14, outputTokens: 3 }],
+      ['new queued response', [snapshot('created', 'old', { output_tokens: 9 }),
+        { type: 'response.queued', response: { id: 'new', status: 'queued', usage: { output_tokens: 73 } } }], undefined],
+      ['newly created queued response', [snapshot('created', 'old', { output_tokens: 9 }),
+        { type: 'response.created', response: { id: 'new', status: 'queued' } }], undefined],
+      ['same response still identified', [snapshot('created', 'old', { output_tokens: 9 }),
+        { type: 'response.queued', response: { id: 'old', status: 'queued' } }], { outputTokens: 9 }],
       ['replacement without counts', [snapshot('created', 'old', { output_tokens: 9 }),
         snapshot('in_progress', 'new')], undefined],
     ]) {
