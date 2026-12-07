@@ -647,8 +647,8 @@ class CompanionMemoryStore {
     SqliteException? unreadable;
     var canIsolate = true;
     var missingOrder = false;
-    final legacy = <bool Function()>[];
-    final pending = <({int sequence, bool Function() replay})>[];
+    final legacy = <({bool Function() replay, bool Function() valid})>[];
+    final pending = <({int sequence, bool Function() replay, bool Function() valid})>[];
     for (final (table, apply) in [
       ('shown_screen_lines', _replayShownScreenLine),
       ('completed_chat_replies', (MemoryRow current, Row row) =>
@@ -675,9 +675,10 @@ class CompanionMemoryStore {
             row['archive_id'] == current['id'] && _verifiedOriginalRow(table, row));
       }
       for (final row in rows) {
+        bool valid() => orderLost || _verifiedOriginalRow(table, row);
         if (table == 'shown_screen_lines' && row['source_id'] != throughId &&
             pendingEarlierScreenIds.contains(row['source_id'])) {
-          canIsolate = false;
+          if (valid()) canIsolate = false;
           continue;
         }
         bool replay() {
@@ -699,20 +700,24 @@ class CompanionMemoryStore {
         if (orderLost) missingOrder = true;
         final sequence = orderLost ? null : row['receipt_sequence'];
         if (sequence is int) {
-          pending.add((sequence: sequence, replay: replay));
+          pending.add((sequence: sequence, replay: replay, valid: valid));
         } else {
           // Older files recorded order within each table only.
-          legacy.add(replay);
+          legacy.add((replay: replay, valid: valid));
         }
       }
     }
-    if (missingOrder && legacy.length + pending.length > 1) {
-      // Keep the readable rows together for a later repair of their order.
-      if (!salvaging && unreadable != null) throw unreadable;
-      return false;
+    if (missingOrder) {
+      // An invalid row in a readable table has no place in the recovered order.
+      legacy.removeWhere((receipt) => !receipt.valid());
+      pending.removeWhere((receipt) => !receipt.valid());
+      if (legacy.length + pending.length > 1) {
+        if (!salvaging && unreadable != null) throw unreadable;
+        return false;
+      }
     }
     pending.sort((a, b) => a.sequence.compareTo(b.sequence));
-    final ordered = legacy.followedBy(pending.map((receipt) => receipt.replay)).iterator;
+    final ordered = legacy.map((receipt) => receipt.replay).followedBy(pending.map((receipt) => receipt.replay)).iterator;
     while (ordered.moveNext()) {
       if (ordered.current()) {
         if (ordered.moveNext()) return false;
