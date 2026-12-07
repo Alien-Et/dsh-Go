@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_client/companion.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
@@ -2839,9 +2840,8 @@ void main() {
       }
     });
 
-    test('a parked Host observation cannot enter a replacement archive at the same path', () async {
+    test('a parked Host observation cannot enter a replacement archive at the same path', () => fakeAsync((time) {
       final first = delivery(), path = store.databasePath, oldArchive = store.archiveId;
-      final clock = Stopwatch()..start();
       final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');
       database.execute('PRAGMA busy_timeout=0');
       main.execute('BEGIN IMMEDIATE');
@@ -2861,8 +2861,7 @@ void main() {
       }
       open();
       expect(store.archiveId, isNot(oldArchive));
-      await Future<void>.delayed(const Duration(milliseconds: 1200));
-      expect(clock.elapsedMilliseconds, greaterThanOrEqualTo(1000));
+      time.elapse(const Duration(seconds: 1));
       expect(store.requests(), isEmpty);
       expect(File('$path.host-usage.sqlite').existsSync(), isFalse);
       store.close();
@@ -2875,18 +2874,21 @@ void main() {
       }
       final journal = sqlite3.open('$path.host-usage.sqlite', mode: OpenMode.readOnly);
       try {
-        bool durable() => journal.select("SELECT 1 FROM sqlite_schema WHERE name='observed_host_usage'").isNotEmpty &&
-            journal.select('SELECT 1 FROM observed_host_usage WHERE archive_id=? AND delivery_id=?', [oldArchive, first['id']]).isNotEmpty;
-        final restored = Stopwatch()..start();
-        while (!durable() && restored.elapsed < const Duration(seconds: 18)) {
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+        List<(Object?, Object?)> committed() {
+          if (journal.select("SELECT 1 FROM sqlite_schema WHERE name='observed_host_usage'").isEmpty) {
+            return [];
+          }
+          return [for (final row in journal.select('SELECT archive_id,delivery_id FROM observed_host_usage'))
+            (row['archive_id'], row['delivery_id'])];
         }
-        expect(durable(), isTrue, reason: 'the parked receipt follows its own archive when it returns');
+        expect(committed(), isEmpty);
+        time.elapse(const Duration(seconds: 15));
+        expect(committed(), [(oldArchive, first['id'])]);
       } finally {
         journal.close();
         open();
       }
-    });
+    }));
 
     test('a closed store journals the original Host observation when the local files recover', () async {
       final first = delivery();
