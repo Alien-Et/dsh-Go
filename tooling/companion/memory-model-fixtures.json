@@ -24,7 +24,7 @@
     },
     {
       "path": "app/test/companion/companion_light_test.dart",
-      "sha256": "08ff60ab609bfd871ca1d1f1ea2dc14e76431b79d58164a5538af900bf4abd54"
+      "sha256": "942b47c6aa56f820c25c3b86ec7ef26fe4dd9f80f0d2bc60bd709ba02860a705"
     },
     {
       "path": "app/test/companion/companion_memory_control_replay_test.dart",
@@ -56,7 +56,7 @@
     },
     {
       "path": "app/test/companion/companion_page_test.dart",
-      "sha256": "8ca3690e046d80fe458cd9b097097013b591ab23d2d22f6e04098ceee856a5ed"
+      "sha256": "10c7dd0ca8aaa77b565ede7402882f67aa670ca3c871be3ea63a8c1eb176065e"
     },
     {
       "path": "app/test/companion/companion_recall_room_test.dart",
