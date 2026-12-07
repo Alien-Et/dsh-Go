@@ -575,6 +575,40 @@ void main() {
       expect(result.usage.single.outputTokens, 2);
     });
 
+    for (final withText in [false, true]) {
+      test('cancelling an idle response releases its body and settles before EOF (text: $withText)', () async {
+        final listening = Completer<void>(), stopped = Completer<void>(), firstText = Completer<void>();
+        final body = StreamController<List<int>>(onListen: listening.complete, onCancel: stopped.complete);
+        final client = MockClient.streaming((_, _) async => http.StreamedResponse(body.stream, 200));
+        addTearDown(client.close);
+        final usage = <CompanionUsage>[];
+        final sub = streamCompanionReply(
+          client: client,
+          apiKey: 'k',
+          system: 's',
+          lines: const [CompanionLine.user('hi')],
+          onUsage: usage.add,
+        ).listen((_) => firstText.complete());
+        await listening.future;
+        if (withText) {
+          body.add(utf8.encode(_sse([_text('等一下')])));
+          await firstText.future;
+        }
+        // Let the reader return to waiting for a frame before the user leaves.
+        await Future<void>.delayed(Duration.zero);
+        final cancellation = sub.cancel();
+        try {
+          await cancellation.timeout(const Duration(seconds: 2));
+          expect(stopped.isCompleted, isTrue);
+          expect(usage.map((u) => u.terminal), ['cancelled']);
+          expect(usage.single.complete, isFalse);
+        } finally {
+          await body.close();
+          await cancellation;
+        }
+      });
+    }
+
     test('cancelling after a text delta still emits exactly one unfinished receipt', () async {
       final body = StreamController<List<int>>();
       final client = MockClient.streaming((_, _) async => http.StreamedResponse(body.stream, 200));
