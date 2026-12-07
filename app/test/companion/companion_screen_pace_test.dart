@@ -416,6 +416,22 @@ void main() {
     });
   }
 
+  test('short tally clauses distinguish a degree from a point total', () {
+    for (final (before, after, repeats) in [
+      ('第三局客队进了十分漂亮的一球', '第三局客队进了非常漂亮的一球', true),
+      ('进了十分漂亮的一球', '进了非常漂亮的一球', true),
+      ('客队拿到十分漂亮的奖杯', '客队拿到非常漂亮的奖杯', true),
+      ('客队拿到十分锁定胜局', '客队拿到11分锁定胜局', false),
+      ('第三局客队进了十分漂亮的一球', '第三局客队进了非常漂亮的两球', false),
+    ]) {
+      for (final (old, next) in [(before, after), (after, before)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats, reason: '$old → $next');
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats, reason: '$old → $next');
+      }
+    }
+  });
+
   test('a reordered score belongs to its own team when reading tens', () {
     const first = '甲队比分二比二十分左右，乙队比分2:2很胶着，球迷仍在看台等待。';
     const second = '乙队比分2:2很胶着，甲队比分2:2分左右，球迷仍在看台等待。';
