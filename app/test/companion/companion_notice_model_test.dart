@@ -223,8 +223,11 @@ void main() {
     expect(row.toString(), isNot(contains(_say['text'])));
   });
 
-  for (final (status, readOnly) in [(200, false), (429, false), (200, true), (429, true)]) {
-    test('a returned notice receipt survives closing the archive after HTTP $status (readOnly: $readOnly)', () async {
+  for (final (status, readOnly, fullUsage) in [
+    (200, false, true), (200, false, false), (429, false, false),
+    (200, true, true), (200, true, false), (429, true, false),
+  ]) {
+    test('a returned notice receipt survives closing the archive after HTTP $status (readOnly: $readOnly, full usage: $fullUsage)', () async {
       final directory = await Directory.systemTemp.createTemp('companion-notice-receipt-');
       addTearDown(() => directory.delete(recursive: true));
       final path = '${directory.path}/memory.sqlite';
@@ -274,7 +277,7 @@ void main() {
             {
               'type': 'message_delta',
               'delta': {'stop_reason': 'end_turn'},
-              'usage': {'output_tokens': 7, 'unknown': unexpected},
+              'usage': {if (fullUsage) 'input_tokens': 11, 'output_tokens': 7, 'unknown': unexpected},
             },
             {'type': 'message_stop'},
           ];
@@ -323,9 +326,13 @@ void main() {
             row['terminal'],
             row['input_uncached'],
             row['output_tokens'],
-          ], status == 200 ? ['complete', 11, 7] : ['http_error', null, null]);
+          ], status == 200 ? ['complete', fullUsage ? 11 : null, 7] : ['http_error', null, null]);
           final raw = row['raw_usage']! as Map;
           expect(raw['http_status'], status);
+          if (status == 200) {
+            expect(raw['start_usage'], {'input_tokens': 11});
+            expect(raw['final_usage'], {if (fullUsage) 'input_tokens': 11, 'output_tokens': 7});
+          }
           expect(raw.toString(), isNot(contains(unexpected)));
           expect(raw.toString(), isNot(contains(_say['text'])));
           expect(posts, 1);
