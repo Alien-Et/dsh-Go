@@ -218,9 +218,9 @@ List<CompanionLogEntry> companionLogFromChat(
       if (item is AssistantChatItem && item.screenLine && item.time != null)
         ...(_read[item] ??= [?_entryOf(item, emotions, actions)]),
     for (final line in phoneScreenLines)
-      if (!hostScreenLineIds.contains(line.id) && companionLogHasVisibleText(line.text) &&
-          (!olderToCome || (start != null && !line.at.isBefore(start))))
-        CompanionLogEntry.her(line.text, at: line.at, screen: true),
+      if (!hostScreenLineIds.contains(line.id) && (!olderToCome || (start != null && !line.at.isBefore(start))))
+        if (companionWithoutMarks(line.text) case final words when companionLogHasVisibleText(words))
+          CompanionLogEntry.her(words, at: line.at, screen: true),
   ].indexed.toList()
     ..sort((a, b) {
       final time = a.$2.at!.compareTo(b.$2.at!);
