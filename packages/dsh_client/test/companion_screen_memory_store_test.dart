@@ -189,40 +189,49 @@ void main() {
     }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
   }
 
-  test('a competing recovery never quarantines an acknowledged screen original', () {
-    final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
-    addTearDown(peer.close);
-    final broken = File('${store.databasePath}.screen-usage.sqlite');
-    broken.writeAsBytesSync(List.filled(1024, 0x51));
-    final line = (
-      history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
-      id: 'screen::peer-recovery', sessionId: 'light:screen', characterId: character,
-      hostKey: null, words: '有船靠岸了。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
-    );
-    final parent = Zone.current;
-    var attempted = false, saved = false;
-    void retry(CompanionMemoryStore owner, {void Function()? beforeMove}) {
-      var attempts = 0;
-      IOOverrides.runZoned(owner.retryDeferredHostChatUsage, createFile: (path) {
-        final file = parent.run(() => File(path));
-        return path == broken.path ? _JournalWithoutDeleteSharing(file, beforeRename: () {
-          if (++attempts == 2) beforeMove?.call();
-        }) : file;
+  for (final partial in [false, true]) {
+    test('a competing recovery never quarantines an acknowledged screen original (partial=$partial)', () {
+      final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
+      addTearDown(peer.close);
+      final broken = File('${store.databasePath}.screen-usage.sqlite');
+      if (partial) {
+        final db = sqlite3.open(broken.path);
+        db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+        db.close();
+        damageUsagePage(broken.path, 'host_chat_snapshots');
+      } else {
+        broken.writeAsBytesSync(List.filled(1024, 0x51));
+      }
+      final line = (
+        history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+        id: 'screen::peer-recovery', sessionId: 'light:screen', characterId: character,
+        hostKey: null, words: '有船靠岸了。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+      );
+      final parent = Zone.current;
+      var attempted = false, saved = false;
+      void retry(CompanionMemoryStore owner, {void Function()? beforeMove}) {
+        var attempts = 0;
+        IOOverrides.runZoned(owner.retryDeferredHostChatUsage, createFile: (path) {
+          final file = parent.run(() => File(path));
+          return path == broken.path ? _JournalWithoutDeleteSharing(file, beforeRename: () {
+            if (++attempts == 2) beforeMove?.call();
+          }) : file;
+        });
+      }
+      retry(store, beforeMove: () {
+        if (attempted) return;
+        attempted = true;
+        parent.run(() {
+          if (!partial) retry(peer);
+          saved = peer.deferShownScreenOriginal(line);
+        });
       });
-    }
-    retry(store, beforeMove: () {
-      if (attempted) return;
-      attempted = true;
-      parent.run(() {
-        retry(peer);
-        saved = peer.deferShownScreenOriginal(line);
-      });
-    });
-    expect(attempted, isTrue);
-    if (!saved) expect(peer.deferShownScreenOriginal(line), isTrue);
-    store.retryDeferredScreenUsage();
-    expect(store.messages().where((row) => row['id'] == line.id).map((row) => row['text']), [line.words]);
-  }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
+      if (!partial) expect(attempted, isTrue);
+      if (!saved) expect(peer.deferShownScreenOriginal(line), isTrue);
+      store.retryDeferredScreenUsage();
+      expect(store.messages().where((row) => row['id'] == line.id).map((row) => row['text']), [line.words]);
+    }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
+  }
 
   test('a damaged Host page keeps a readable Light reply available for later dispatch evidence', () {
     final question = say('user::lamp', '灯塔在哪？', role: 'user', offset: 0);

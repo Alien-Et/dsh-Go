@@ -2407,6 +2407,36 @@ void main() {
       }, skip: Platform.isWindows ? 'Uses POSIX filesystem permissions' : false);
     }
 
+    test('a damaged legacy Host table leaves both readable observation queues reachable', () {
+      final first = delivery(), second = delivery(request: 'rpc-2');
+      void defer(MemoryRow row, String id) {
+        expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: row['id']! as String,
+          snapshot: hostSnapshot(row, [hostReceipt(id: id, requestIds: [row['request_id']! as String])]),
+          delivery: row), isTrue);
+      }
+      final regular = File('${store.databasePath}.host-usage.sqlite');
+      final mixed = File('${store.databasePath}.screen-usage.sqlite');
+      defer(first, 'older');
+      regular.renameSync(mixed.path);
+      defer(second, 'newer');
+      final db = sqlite3.open(mixed.path);
+      db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+      final page = db.select("SELECT rootpage FROM sqlite_schema WHERE name='host_chat_snapshots'").single['rootpage'] as int;
+      final size = db.select('PRAGMA page_size').single.values.single as int;
+      db.close();
+      final file = mixed.openSync(mode: FileMode.writeOnlyAppend);
+      try {
+        file.setPositionSync((page - 1) * size);
+        file.writeByteSync(0xa5);
+      } finally {
+        file.closeSync();
+      }
+      store.retryDeferredHostChatUsage();
+      expect(store.hostChatDeliveries().map((r) => r['state']), ['settled', 'settled']);
+      expect(store.requests(), hasLength(2));
+      expect(store.retryDeferredHostChatUsage(), isFalse);
+    });
+
     test('an open main archive waits for Host observations hidden by directory permissions', () async {
       database.select('PRAGMA journal_mode=WAL');
       final first = delivery(), second = delivery(request: 'rpc-2');
