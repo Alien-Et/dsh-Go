@@ -526,6 +526,37 @@ void main() {
     }
   }
 
+  for (final kind in ['extract', 'organize']) {
+    test('$kind settles usage while the only screen waits for its display callback', () {
+      const held = 'screen::held';
+      final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'whale',
+          inputTokens: 10, outputTokens: 5)!;
+      store.markRequestSent(request, observedAtMs: now);
+      final usage = {'terminal': 'complete', 'input_tokens': 4, 'output_tokens': 2};
+      expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request,
+          provider: 'local', model: 'whale', usage: usage), isTrue);
+      deferScreen(held);
+      final pending = {held};
+      store.keepPendingEarlierPhoneScreens(pending, () => pending);
+      MemoryRow? next() => store.nextAgentMaintenance(kind: kind, offsetMinutes: 0, forceTail: true,
+          estimateTokens: (text) => text.length);
+
+      expect(store.requests().single['raw_usage'], isNull);
+      next();
+      expect(store.messages(), isEmpty);
+      final journal = sqlite3.open('${store.databasePath}.screen-usage.sqlite', mode: OpenMode.readOnly);
+      try {
+        expect(journal.select('SELECT source_id FROM shown_screen_lines').single['source_id'], held);
+      } finally {
+        journal.close();
+      }
+      expect(store.requests().single['raw_usage'], usage);
+      pending.clear();
+      next();
+      expect(store.messages().map((row) => row['id']), [held]);
+    });
+  }
+
   for (final wake in ['maintenance', 'receipt retry', 'user input']) {
     test('a blocked maintenance replay preserves screen order at the next $wake', () {
       const held = 'screen::held', peer = 'screen::peer';
