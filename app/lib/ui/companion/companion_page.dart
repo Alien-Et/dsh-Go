@@ -2750,10 +2750,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       if (store == null) return const [];
       final role = _attachment.characterId;
       // When it was said, and whether about the screen, for the full log.
-      CompanionLogEntry timed(CompanionLogEntry entry, Map<String, Object?> row) {
+      CompanionLogEntry? timed(CompanionLogEntry entry, Map<String, Object?> row) {
         final ms = row['said_at_utc'];
         final at = ms is int ? DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true) : null;
         final screen = (row['id']! as String).startsWith(companionScreenLinePrefix);
+        if (screen && entry.speaker == CompanionLogSpeaker.her && !companionLogHasVisibleText(entry.text)) return null;
         return switch (entry.speaker) {
           CompanionLogSpeaker.you => CompanionLogEntry.you(entry.text, at: at),
           CompanionLogSpeaker.her => CompanionLogEntry.her(entry.text, who: entry.who, at: at, screen: screen),
@@ -2770,7 +2771,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                   ? CompanionLine.user(row['text']! as String)
                   : CompanionLine.her(row['text']! as String),
             ], legacy: row['character_id'] == null))
-              timed(entry, row),
+              ?timed(entry, row),
       ];
       if (!_logOpen) return project();
       // New/edited messages advance next_seq. Forget can remove older messages
@@ -2860,7 +2861,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
               phoneScreenLines: _screenLines(id),
               hostScreenLineIds: {
                 for (final event in controller.events.whereType<AssistantMessageEvent>())
-                  if (event.message.id.startsWith(companionScreenLinePrefix)) event.message.id,
+                  if (event.message.id.startsWith(companionScreenLinePrefix) &&
+                      companionLogHasVisibleText(companionWithoutMarks(event.message.text)))
+                    event.message.id,
               },
               artifacts: ref.watch(sessionArtifactsProvider(id)),
               olderToCome: chat.hasMoreHistory,
