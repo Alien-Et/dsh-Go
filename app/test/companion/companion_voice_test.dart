@@ -223,6 +223,19 @@ void main() {
       expect(lines.read('大海。北。后。', steps: 1, running: true), (line: '后。', say: '后。'));
     });
 
+    for (final (original, editedTail) in [('甲乙丙丁。', '去哪。'), ('南。北。', '北。')]) {
+      test('editing the following sentence leaves the confirmed cut in place ($editedTail)', () {
+        final lines = CompanionPhoneLines();
+        lines.read(original, steps: 1, running: true);
+        lines.read('走！', steps: 1, running: true);
+        lines.read('走！等', steps: 1, running: true);
+        expect(lines.read('走！$editedTail', steps: 1, running: true), (line: editedTail, say: editedTail));
+        expect(lines.read('走！$editedTail再', steps: 1, running: true), (line: '$editedTail再', say: ''));
+        lines.read('听。', steps: 1, running: true);
+        expect(lines.read('听。明天。', steps: 1, running: true), (line: '明天。', say: '明天。'));
+      });
+    }
+
     test('a late selector completes the observed stop before the next bubble', () {
       final lines = CompanionPhoneLines();
       lines.read('甲乙丙丁。', steps: 1, running: true);
