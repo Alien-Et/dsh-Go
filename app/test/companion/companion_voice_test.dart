@@ -266,7 +266,7 @@ void main() {
         lines.read('甲乙丙丁。', steps: 1, running: true);
         lines.read('甲乙', steps: 1, running: true);
         expect(lines.read('甲乙丙丁。$tail', steps: 1, running: true), (line: '丙丁。$tail', say: '丙丁。'));
-        expect(lines.read('甲乙丙丁。${tail}再', steps: 1, running: true), (line: '${tail}再', say: ''));
+        expect(lines.read('甲乙丙丁。$tail再', steps: 1, running: true), (line: '$tail再', say: ''));
       });
     }
 
