@@ -3037,7 +3037,7 @@ void main() {
         final priorStops = stops;
         gate.complete();
         await settleMixed(tester, host.firstTurnEnded.future);
-        await _until2(tester, () => spoken.any((text) => text.contains('里面是')));
+        await _until2(tester, () => spoken.any((text) => text.contains('里面有三行。')));
         expect(spoken.skip(first).where((text) => text.contains('发出。')), ['发出。']);
         expect(stops, priorStops);
       });
