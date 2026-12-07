@@ -83,7 +83,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       // The first format had no phone observation clock. Old code can read its own entries in either direction.
       for (final table in ['host_chat_snapshots', 'observed_host_usage']) {
         if (!tables.contains(table)) continue;
-        ResultSet savedRows;
+        Iterable<Row> savedRows;
         try {
           savedRows = journal.select('SELECT * FROM $table WHERE archive_id=? ORDER BY rowid', [archiveId]);
         } on SqliteException catch (error) {
@@ -91,7 +91,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
             rethrow;
           }
           unreadable ??= error;
-          continue;
+          savedRows = _readableUsageRows(journal, table).where((row) => row['archive_id'] == archiveId);
         }
         for (final saved in savedRows) {
           try {
@@ -147,21 +147,9 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
   }
 
   bool _importSavedHostUsage(Object? archiveId, Row saved, {required bool timed}) {
-    final id = saved['delivery_id'], raw = saved['snapshot'];
-    final observed = timed ? saved['observed_at_ms'] : null;
-    const invalid = FormatException('Invalid saved Host usage observation');
-    if (id is! String || raw is! String || (timed && observed is! int)) throw invalid;
-    if (_screenUsageChecksum([archiveId, id, raw, ?observed]) != saved['checksum']) throw invalid;
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map<String, Object?>) throw invalid;
-    if (observed is int) {
-      try {
-        _checkedNow(observed);
-      } on DshRemoteException {
-        throw invalid;
-      }
-    }
-    return importHostChatUsage(deliveryId: id, snapshot: decoded, observedAtMs: observed as int?);
+    final row = _journalHostUsage(saved, timed: timed);
+    if (row == null || saved['archive_id'] != archiveId) throw const FormatException('Invalid saved Host usage observation');
+    return importHostChatUsage(deliveryId: row.id, snapshot: row.snapshot, observedAtMs: row.observed);
   }
 
   bool _withHostUsageJournal(void Function(Database) action, {
@@ -171,9 +159,10 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
   }) {
     if (_mainFile.isEmpty) return false;
     final file = path ?? '$_mainFile.host-usage.sqlite';
-    Database? journal;
+    Database? journal, guard;
     try {
       journal = sqlite3.open(file, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
+      if (create) guard = _usageWriterGuard(file);
       if (file.endsWith('.screen-usage.sqlite')) journal.execute('PRAGMA busy_timeout=1000');
       if (create) journal.select('PRAGMA journal_mode=WAL');
       action(journal);
@@ -186,6 +175,8 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       if (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB) {
         journal?.close();
         journal = null;
+        guard?.close();
+        guard = null;
         if (_isolateUnreadableUsageJournal(file, error.resultCode)) onIsolated?.call();
       } else {
         log('Host usage journal failed with SQLite code ${error.extendedResultCode}', name: 'companion.usage');
@@ -195,6 +186,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       return false;
     } finally {
       journal?.close();
+      guard?.close();
     }
   }
 
@@ -207,8 +199,8 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     ResultSet? usageTables;
     try {
       // The pathname must still refer to the damaged journal after a Windows
-      // sharing violation makes us close our own probe. Only recovery opens
-      // this lock. SQLite releases it even if the recovering process dies.
+      // sharing violation makes us close our own probe. Only recovery takes
+      // this guard exclusively. SQLite releases it even if the recovering process dies.
       try {
         recovery = sqlite3.open('$path.recovery-lock');
         recovery.execute('BEGIN EXCLUSIVE');
@@ -232,7 +224,8 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
             try {
               if (probe.select("PRAGMA quick_check('$table')").first.values.single != 'ok') {
                 damagedOriginal = true;
-              } else if (table != 'original_receipt_order' && probe.select('SELECT 1 FROM $table LIMIT 1').isNotEmpty) {
+              }
+              if (table != 'original_receipt_order' && _hasVerifiedOriginal(probe, table)) {
                 // A readable original may still need a dispatch receipt or its live display callback.
                 return false;
               }
@@ -257,7 +250,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       if (usageTables != null) {
         for (final row in usageTables) {
           try {
-            if (probe!.select("SELECT 1 FROM ${row['name']} NOT INDEXED LIMIT 1").isNotEmpty) {
+            if (_hasVerifiedUsageRow(probe!, row['name'] as String)) {
               return false;
             }
           } on SqliteException catch (error) {
@@ -267,9 +260,8 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
           }
         }
       }
-      // With a readable catalog a peer can save a new row without recovering
-      // anything. Keep our SQLite lock for the move or leave that file in place.
-      return _moveUnreadableUsageJournal(path, code, releaseProbe: usageTables != null ? null : () {
+      // Keep the recovery guard exclusive across both rename attempts.
+      return _moveUnreadableUsageJournal(path, code, releaseProbe: () {
         probe?.close();
         probe = null;
       });
