@@ -33,7 +33,9 @@ _JournalUsage? _journalUsage(String table, Row row) {
   final at = wording ? row['sent_at_ms'] : maintenance ? row['observed_sent_at_ms'] : null;
   if (at != null && at is! int) return null;
   if (_screenUsageChecksum([...fields, if (wording || maintenance) at, if (table == 'maintenance_unsent_receipts') false])
-      != row['checksum']) return null;
+      != row['checksum']) {
+    return null;
+  }
   Object? payload;
   try {
     payload = jsonDecode(row['raw_usage'] as String);
@@ -47,7 +49,9 @@ _JournalUsage? _journalUsage(String table, Row row) {
     _ => (null, false, null),
   };
   if (usage == null || usage['terminal'] is! String ||
-      (usage['usage_semantics'] != null && usage['usage_semantics'] is! String)) return null;
+      (usage['usage_semantics'] != null && usage['usage_semantics'] is! String)) {
+    return null;
+  }
   return (usage: usage, sentAt: sentAt, notSent: notSent);
 }
 
@@ -56,7 +60,9 @@ _JournalUsage? _journalUsage(String table, Row row) {
   final observed = timed ? saved['observed_at_ms'] : null;
   if (archive is! String || id is! String || raw is! String ||
       timed && (observed is! int || observed < 0 || observed > 8640000000000000) ||
-      _screenUsageChecksum([archive, id, raw, ?observed]) != saved['checksum']) return null;
+      _screenUsageChecksum([archive, id, raw, ?observed]) != saved['checksum']) {
+    return null;
+  }
   try {
     final snapshot = jsonDecode(raw);
     if (snapshot is! Map<String, Object?>) return null;
