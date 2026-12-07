@@ -762,6 +762,50 @@ void main() {
       });
     }
 
+    for (final agent in [false, true]) {
+      test('cancelling before dispatch does not reserve or send (agent: $agent)', () async {
+        var sends = 0, reservations = 0;
+        final receipts = <CompanionUsage>[];
+        final client = MockClient((_) async {
+          sends++;
+          return http.Response('', 503);
+        });
+        addTearDown(client.close);
+        void reserve() => reservations++;
+        final reply = agent
+            ? streamCompanionAgentReply(client: client, apiKey: 'k', system: 's', messages: const [],
+                tools: const [], onMessage: (_) {}, onSent: reserve, onUsage: receipts.add)
+            : streamCompanionReply(client: client, apiKey: 'k', system: 's', lines: const [CompanionLine.user('hi')],
+                onSent: reserve, onUsage: receipts.add);
+        await reply.listen((_) {}).cancel();
+        expect((reservations, sends, receipts.length), (0, 0, 0));
+      });
+    }
+
+    for (final status in [401, 429]) {
+      test('cancelling during an HTTP $status note waits for cleanup without forwarding another error', () async {
+        final listening = Completer<void>(), cleaning = Completer<void>(), release = Completer<void>();
+        final body = StreamController<List<int>>(onListen: listening.complete, onCancel: () {
+          cleaning.complete();
+          return release.future;
+        });
+        final client = MockClient.streaming((_, _) async => http.StreamedResponse(body.stream, status));
+        addTearDown(client.close);
+        final receipts = <CompanionUsage>[];
+        final sub = streamCompanionReply(client: client, apiKey: 'k', system: 's',
+          lines: const [CompanionLine.user('hi')], onUsage: receipts.add).listen((_) {});
+        await listening.future;
+        final result = sub.cancel().then<Object?>((_) => null, onError: (Object error) => error);
+        await cleaning.future.timeout(const Duration(seconds: 4));
+        await Future<void>.delayed(Duration.zero);
+        final prematurelySettled = receipts.isNotEmpty;
+        release.complete();
+        expect(await result, isNull);
+        expect(prematurelySettled, isFalse);
+        expect(receipts.map((r) => (r.terminal, r.httpStatus)), [('http_error', status)]);
+      });
+    }
+
     test('cancelling after a text delta still emits exactly one unfinished receipt', () async {
       final body = StreamController<List<int>>();
       final client = MockClient.streaming((_, _) async => http.StreamedResponse(body.stream, 200));
