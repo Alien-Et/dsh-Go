@@ -100,6 +100,16 @@ void main() {
     expect(log.single.screen, isTrue);
   });
 
+  test('archived phone corrections retain their line breaks and indentation', () {
+    final at = DateTime.utc(2026, 12, 1);
+    const words = '    第一行\n  第二行  ';
+    final log = companionLogFromChat(const [], phoneScreenLines: [
+      (id: 'screen:host:plain', at: at, text: words),
+      (id: 'screen:host:corrected', at: at, text: '    第一行[action:nod]\n  第二行  '),
+    ]);
+    expect(log.map((entry) => entry.text), [words, words]);
+  });
+
   test('phone-only screen history survives and canonical IDs remove only its host copy', () {
     final at = DateTime.utc(2026, 12, 1, 12);
     final log = companionLogFromChat(
