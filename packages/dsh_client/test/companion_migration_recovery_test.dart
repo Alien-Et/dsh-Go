@@ -77,7 +77,9 @@ Future<List<String>> _overlapWithReader(String file, SendPort committing) =>
     Isolate.run(() => _overlap(file, newerWriter: true, committing: committing));
 
 Future<List<String>> _overlap(String file, {bool newerWriter = false, SendPort? committing}) async {
-  final gate = sqlite3.open(file);
+  // Match the archive connections: a snapshot reader can still be releasing
+  // its shared lock when the newer writer promotes its transaction to commit.
+  final gate = sqlite3.open(file)..execute('PRAGMA busy_timeout=1000');
   final port = ReceivePort();
   final started = Completer<void>();
   final finished = Completer<List<String>>();
