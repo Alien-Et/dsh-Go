@@ -101,6 +101,7 @@ class CompanionAlwaysOnOwner {
   String? _reply;
   String? _sentText;
   String? _sentWords;
+  bool _sentHardLine = false;
   bool? _sentRunning;
   int _sentSteps = 0;
   CompanionPhoneLines _phoneLines = CompanionPhoneLines();
@@ -285,7 +286,10 @@ class CompanionAlwaysOnOwner {
     if (reply == null || visible.isEmpty) return;
     // Her status can stay put while her words go on: those are still heard.
     final fresh = visible != _sentText || _sentRunning != agent.replyRunning || steps != _sentSteps;
-    if (!fresh && words == _sentWords) return;
+    final hardLine = steps > 0 &&
+        (parsed ?? parseCompanionReply(raw, streaming: agent.replyRunning)).endsHardLine;
+    if (!fresh && words == _sentWords && hardLine == _sentHardLine) return;
+    _sentHardLine = hardLine;
     _sentText = visible;
     _sentWords = words;
     _sentRunning = agent.replyRunning;
@@ -301,6 +305,7 @@ class CompanionAlwaysOnOwner {
         words ?? companionWithoutMarks(visible, streaming: agent.replyRunning),
         steps: steps,
         running: agent.replyRunning,
+        endsHardLine: hardLine,
       );
       // No new words since her last step: her status (waiting for you to
       // confirm) holds the bubble instead.

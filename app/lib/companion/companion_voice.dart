@@ -606,7 +606,7 @@ const _systemSpeechLimit = 3999;
 // Only an utterance with audible content may replace the sentences already queued.
 final companionSpokenContent = RegExp(r'[^\s\p{P}\p{Cc}\p{Default_Ignorable_Code_Point}~～]', unicode: true);
 final companionSentenceEnd = RegExp(r'[。！？!?…~～]');
-final _speechBreaks = RegExp(r'[。！？!?…~～\n]+');
+final _speechBreaks = RegExp(r'[。！？!?…~～\n\v\f\u2028\u2029]+');
 final _speechSelectors = RegExp(r'\p{Variation_Selector}', unicode: true);
 final _clausePause = RegExp(r'[,，;；:：、]');
 
@@ -796,7 +796,7 @@ class CompanionPhoneLines {
     return foundTail ? (offset: CharacterRange.at(words, tailAt).stringBeforeLength, evidence: _StepEvidence.retained) : null;
   }
 
-  ({String line, String say}) read(String words, {required int steps, required bool running}) {
+  ({String line, String say}) read(String words, {required int steps, required bool running, bool endsHardLine = false}) {
     final stepped = steps > _steps;
     _steps = steps;
     // What was read holds up to the first change. A retry can take words
@@ -854,7 +854,7 @@ class CompanionPhoneLines {
       }
       _words = words;
     }
-    final (say, said) = companionSpeakable(words, continuesSpoken ? _said : min(_said, same), final_: !running || stepped);
+    final (say, said) = companionSpeakable(words, continuesSpoken ? _said : min(_said, same), final_: !running || stepped || endsHardLine);
     _said = said;
     final line = words.substring(visiblePrefix == null ? lineStart : min(visiblePrefix, lineStart)).trim();
     return (line: line, say: say);
