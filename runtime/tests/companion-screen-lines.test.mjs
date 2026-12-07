@@ -770,3 +770,30 @@ test('a legacy direction removed from the active Host history stays removed', op
   await f.send(agent, '现在呢？');
   assert(!JSON.stringify(f.requests.at(-1).body.messages).includes(words));
 });
+
+for (const latestDetail of [true, false]) {
+  test(`screen metadata belongs to the selected legacy or corrected message (new detail: ${latestDetail})`, options, async t => {
+    const f = await fixture(t), old = { ...line(f.agent.id, '[动作:点头]'), saw: '旧窗台上的花。' };
+    assert.equal((await f.agent.dshGoAppendScreenLine(old)).status, 'appended');
+    await f.disposeAgent();
+    const { agent } = await f.ctx.agents.resume({ resumeSessionId: old.sessionId, agentOptions: f.route,
+      setup: async ac => { await f.ctx.agentPresets.mount(ac, 'dsh-go-companion-full'); } });
+    const correction = { ...old, text: '港口的灯亮了。', saidAtUtc: old.saidAtUtc + 321 };
+    if (latestDetail) correction.saw = '新港口的蓝灯。';
+    else delete correction.saw;
+    assert.equal((await f.screen.append(correction)).status, 'appended');
+    const [marker, words] = screenEvents(agent.session).map(event => event.data.message);
+    const select = messages => f.promptContext.forRequest(agent, { sessionId: agent.id, messages }).messages;
+    const oldOnly = select([marker]), newOnly = select([words]);
+    const oldText = JSON.stringify(oldOnly), newText = JSON.stringify(newOnly);
+    assert(oldText.includes(old.saw));
+    assert(oldText.includes(String(old.saidAtUtc)));
+    assert(!oldText.includes(String(correction.saidAtUtc)));
+    assert(!newText.includes(old.saw));
+    assert.equal(newText.includes('新港口的蓝灯。'), latestDetail);
+    assert.equal(newText.includes(String(correction.saidAtUtc)), latestDetail);
+    assert.deepEqual(select([marker, words]), newOnly);
+    assert.deepEqual(select(oldOnly), oldOnly);
+    assert.deepEqual(select(newOnly), newOnly);
+  });
+}
