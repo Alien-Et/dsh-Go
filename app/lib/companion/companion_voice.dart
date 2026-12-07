@@ -365,7 +365,11 @@ class CompanionSpeaker {
 
   Future<CompanionVoiceAudio> _download(CompanionVoiceSettings settings, String text) async {
     if (settings.source == CompanionVoiceSource.deepseek) {
-      return fetchDeepSeekCompanionVoice(settings, text, _deepseek, stopped: _stops.stream);
+      try {
+        return await fetchDeepSeekCompanionVoice(settings, text, _deepseek, stopped: _stops.stream);
+      } on http.ClientException catch (error) {
+        throw CompanionVoiceError(error.message);
+      }
     }
     final download = _VoiceDownload(_client());
     try {

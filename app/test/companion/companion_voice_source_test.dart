@@ -1070,6 +1070,14 @@ void main() {
       });
     }
 
+    test('a DeepSeek preview reports a transport failure from its speech resolver', () async {
+      final speaker = CompanionSpeaker(CompanionVoice(), http.Client.new, () async => folder,
+          () async => throw http.ClientException('credential probe failed'));
+      addTearDown(speaker.dispose);
+      expect(await speaker.preview(deepseekPreview, '试听一句。'), 'credential probe failed');
+      expect(calls.where((c) => c.method == 'play'), isEmpty);
+    });
+
     for (final partial in [false, true]) {
       test('stopping a DeepSeek preview cancels its live PCM subscription (partial=$partial)', () async {
         final started = Completer<void>();
