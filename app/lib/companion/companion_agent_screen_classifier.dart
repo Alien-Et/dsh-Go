@@ -248,7 +248,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       if (id != null) owner.store.finishRequest(id, terminal: 'not_sent');
       return null;
     }
-    final request = _asideRequest = CompanionAgentModelRequest(id);
+    final request = _asideRequest = CompanionAgentModelRequest(id, lightModel: source.model);
     owner.retainReceipt(request.settled.future);
     var modelAttempted = false;
     var completeReceipt = false;

@@ -678,7 +678,7 @@ class CompanionAgent extends ChangeNotifier {
         inputTokens: estimateTokens(input.json).ceil(),
         outputTokens: 800,
       )!;
-      final request = _CompanionAgentRequest(requestId);
+      final request = _CompanionAgentRequest(requestId, lightModel: source.model);
       run.request = request;
       run.memory.retainReceipt(request.settled.future);
       final priorText = run.text;
@@ -1023,7 +1023,7 @@ class _CompanionAgentRun {
 }
 
 class _CompanionAgentRequest extends CompanionAgentModelRequest {
-  _CompanionAgentRequest(super.id);
+  _CompanionAgentRequest(super.id, {super.lightModel});
 
   ({String provider, String model, Map<String, Object?> usage, DateTime saidAt})? completedReply;
   bool replyJournaled = false;

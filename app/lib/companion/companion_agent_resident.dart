@@ -303,7 +303,7 @@ extension CompanionAgentAmbient on CompanionAgent {
       outputTokens: 800,
     );
     if (id == null) return false;
-    final request = _asideRequest = CompanionAgentModelRequest(id);
+    final request = _asideRequest = CompanionAgentModelRequest(id, lightModel: source.model);
     owner.retainReceipt(request.settled.future);
     int? pendingHostSentAt;
     void recordHostDispatch() {
