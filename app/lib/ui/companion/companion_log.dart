@@ -219,7 +219,7 @@ List<CompanionLogEntry> companionLogFromChat(
         ...(_read[item] ??= [?_entryOf(item, emotions, actions)]),
     for (final line in phoneScreenLines)
       if (!hostScreenLineIds.contains(line.id) && (!olderToCome || (start != null && !line.at.isBefore(start))))
-        if (companionWithoutMarks(line.text) case final words when companionLogHasVisibleText(words))
+        if (companionWithoutCompleteMarks(line.text) case final words when companionLogHasVisibleText(words))
           CompanionLogEntry.her(words, at: line.at, screen: true),
   ].indexed.toList()
     ..sort((a, b) {
