@@ -33,7 +33,7 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
     });
   }
 
-  _ReplayedReceipt? _replayCompletedChatReply(MemoryRow current, Row row, {required void Function() onMissingDispatch}) {
+  void _replayCompletedChatReply(Database journal, MemoryRow current, Row row, bool deferLockedCleanup) {
     final reply = _journalReply(row, host: false);
     if (reply != null) {
       final (input: source, :request, :rev, control: revision, :words, :at, :offset) = reply;
@@ -48,10 +48,7 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
         [request, source, rev, id, id]);
       if (input.isNotEmpty && current['control_revision'] == revision) {
         // An unresolved request can still acquire dispatch evidence after the original stream completes.
-        if (input.single['sent_at_ms'] == null) {
-          onMissingDispatch();
-          return null;
-        }
+        if (input.single['sent_at_ms'] == null) return;
         try {
           submitMessage(id: id, sessionId: input.single['session_id']! as String, role: 'assistant', text: words,
             characterId: input.single['character_id'] as String?, saidAtUtc: at,
@@ -63,8 +60,8 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
           }
         }
       }
-      return (table: 'completed_chat_replies', id: request, hostRequest: null, checksum: row['checksum']! as String);
+      _deleteReplayedReceipt(journal, deferLockedCleanup,
+          (table: 'completed_chat_replies', id: request, hostRequest: null, checksum: row['checksum']! as String));
     }
-    return null;
   }
 }
