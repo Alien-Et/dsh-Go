@@ -2447,6 +2447,17 @@ void main() {
       } finally {
         handle.closeSync();
       }
+      final probe = sqlite3.open(file.path, mode: OpenMode.readOnly);
+      try {
+        expect(() => probe.select('SELECT * FROM $table NOT INDEXED'),
+            throwsA(isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_CORRUPT)));
+        final siblings = probe.select("SELECT name FROM sqlite_schema WHERE type='table' AND name!=?", [table]);
+        for (final sibling in siblings) {
+          expect(() => probe.select('SELECT * FROM ${sibling['name']} NOT INDEXED'), returnsNormally);
+        }
+      } finally {
+        probe.close();
+      }
     }
 
     test('a damaged legacy Host table leaves both readable observation queues reachable', () {
@@ -2493,6 +2504,24 @@ void main() {
       } finally {
         cold.close();
       }
+    });
+
+    test('a screen receipt with a bad checksum cannot strand the newer Host usage journal', () {
+      final request = store.reserveRequest(category: 'chat', provider: 'p', model: 'm', inputTokens: 1, outputTokens: 1)!;
+      expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request, provider: 'p', model: 'm',
+        usage: {'terminal': 'complete', 'output_tokens': 7}), isTrue);
+      final mixed = File('${store.databasePath}.screen-usage.sqlite');
+      final db = sqlite3.open(mixed.path);
+      db.execute("UPDATE receipts SET checksum='damaged'");
+      db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+      db.close();
+      damageTable(mixed, 'host_chat_snapshots');
+      final next = delivery();
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: next['id']! as String,
+        snapshot: hostSnapshot(next, [hostReceipt(id: 'later-valid')]), delivery: next), isTrue);
+      store.retryDeferredHostChatUsage();
+      expect(store.requests().where((row) => row['receipt_id'] == 'later-valid'), hasLength(1));
+      expect(directory.listSync().where((f) => f.path.contains('.unreadable-')), isNotEmpty);
     });
 
     for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {

@@ -184,7 +184,7 @@ void main() {
       }
       retry();
       expect(broken.existsSync(), isFalse, reason: 'the isolation probe is the final live handle');
-      final saved = directory.listSync().whereType<File>().where((f) => f.path.startsWith('${broken.path}.unreadable-'));
+      final saved = directory.listSync().whereType<File>().where((f) => f.uri.pathSegments.last.startsWith('${broken.uri.pathSegments.last}.unreadable-'));
       expect(saved.single.readAsBytesSync(), original);
     }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
   }
@@ -214,7 +214,7 @@ void main() {
         IOOverrides.runZoned(owner.retryDeferredHostChatUsage, createFile: (path) {
           final file = parent.run(() => File(path));
           return path == broken.path ? _JournalWithoutDeleteSharing(file, beforeRename: () {
-            if (++attempts == 2) {
+            if (++attempts == (partial ? 1 : 2)) {
               beforeMove?.call();
             }
           }) : file;
@@ -232,9 +232,7 @@ void main() {
           saved = peer.deferShownScreenOriginal(line);
         });
       });
-      if (!partial) {
-        expect(attempted, isTrue);
-      }
+      expect(attempted, isTrue);
       if (!saved) {
         expect(peer.deferShownScreenOriginal(line), isTrue);
       }
