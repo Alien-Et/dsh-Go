@@ -11,7 +11,9 @@ import 'package:dsh_app/companion/companion_state.dart';
 import 'package:dsh_app/companion/companion_voice.dart';
 import 'package:dsh_app/companion/companion_voice_source.dart';
 import 'package:dsh_app/speech/deepseek_speech.dart';
-import 'package:dsh_client/dsh_client.dart' show DshConnection;
+import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_client/dsh_client.dart' show DshClient, DshConnection, DshHttpAbort, DshHttpCarrier;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -1054,6 +1056,72 @@ void main() {
         expect(calls.where((c) => c.method == 'play'), hasLength(1));
       });
     }
+
+    test('a stopped DeepSeek credential probe releases its GET and the next preview can resolve', () async {
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final connection = DshConnection(Uri.parse('http://127.0.0.1:${server.port}'));
+        final host = DshClient.withCarrier(DshHttpCarrier(connection));
+        final scope = ProviderContainer(overrides: [
+          activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: host, isLocal: true))),
+        ]);
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        final ended = Completer<void>();
+        var probes = 0;
+        final posted = <String>[];
+        server.listen((request) async {
+          try {
+            if (request.method == 'GET' && request.uri.path.endsWith('/speech')) {
+              if (probes++ == 0) {
+                entered.complete();
+                await release.future;
+              }
+              request.response.write('{"credential":"account"}');
+            } else if (request.method == 'POST') {
+              final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+              posted.add(body['text'] as String);
+              request.response.add([1, 0]);
+            }
+            await request.response.close();
+          } on IOException {
+            // The first capability request may have lost its client.
+          }
+        });
+        final original = scope.read(deepSeekSpeechProvider);
+        Future<DeepSeekSpeech?> observed({DshHttpAbort? abort}) async {
+          try {
+            if (original is Future<DeepSeekSpeech?> Function({DshHttpAbort? abort})) {
+              return await original(abort: abort);
+            }
+            return await original();
+          } finally {
+            if (!ended.isCompleted) ended.complete();
+          }
+        }
+        final speaker = CompanionSpeaker(CompanionVoice(), http.Client.new, () async => folder, observed);
+        try {
+          final first = speaker.preview(deepseekPreview, '不应合成。');
+          await entered.future.timeout(const Duration(seconds: 4));
+          speaker.stop();
+          final endedBeforeHeaders = await ended.future.then((_) => true)
+              .timeout(const Duration(seconds: 1), onTimeout: () => false);
+          release.complete();
+          expect(await first, 'cancelled');
+          expect(endedBeforeHeaders, isTrue);
+          expect(await speaker.preview(deepseekPreview, '仍可试听。'), isNull);
+          expect(probes, 2);
+          expect(posted, ['仍可试听。']);
+        } finally {
+          if (!release.isCompleted) release.complete();
+          speaker.dispose();
+          scope.dispose();
+          invalidateDeepSeekSpeech();
+          connection.close(force: true);
+          await server.close(force: true);
+        }
+      }, _PreviewLoopback());
+    });
 
     test('a stopped DeepSeek bridge preview ends the owned POST and keeps its Host connection', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
