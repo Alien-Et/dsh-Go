@@ -219,12 +219,14 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   // Only this DELETE follows a completed or superseded primary write. Keep
   // its key for later without treating a read-only journal as a failed chat.
   void _deleteReplayedReceipt(Database journal, bool deferLockedCleanup, _ReplayedReceipt receipt) {
+    final autocommit = journal.autocommit;
     try {
       _deleteReceiptCopy(journal, receipt);
       _settledReceiptCleanup.remove(receipt);
     } on SqliteException catch (error) {
       if (!deferLockedCleanup ||
-          !const {SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_READONLY}.contains(error.resultCode)) {
+          !(const {SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_READONLY}.contains(error.resultCode) ||
+              (autocommit && error.resultCode == SqlError.SQLITE_FULL))) {
         rethrow;
       }
       _settledReceiptCleanup.add(receipt);
