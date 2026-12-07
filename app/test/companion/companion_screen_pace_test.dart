@@ -480,6 +480,12 @@ void main() {
       '标题下面这行评论写着“尚未连接”。', '标题下面这行评论写着“未连接”。', true),
     ('an example reported by another person',
       '小李举例说，标题下面这个小按钮写着“未连接”。', '小李举例说，标题下面这个小按钮写着“已连接”。', true),
+    ('a confirmation question leaves clickability unsettled',
+      '右上角保存按钮现在可以点击了，对吗？界面还在加载，请稍候。', '右上角保存按钮现在不可以点击了，对吗？界面还在加载，请稍候。', true),
+    ('a question about loading follows a separate control statement',
+      '右上角保存按钮现在可以点击了。界面还在加载，对吗？', '右上角保存按钮现在不可以点击了。界面还在加载，对吗？', false),
+    ('a control statement ends before a decimal duration',
+      '按钮能点了. 剩余1.5秒。', '按钮不能点了. 剩余1.5秒。', false),
     ('a conditional example separated by a comma',
       '假设一种情形，标题下面这个小按钮写着“未连接”。', '假设一种情形，标题下面这个小按钮写着“已连接”。', true),
     ('a position inside the control name contains punctuation',
@@ -498,10 +504,13 @@ void main() {
     });
   }
 
-  for (final subject in ['标题下面这个小按钮', '按钮']) {
-    test('screen control changes use the last matching state of $subject', () {
-      final initial = '$subject写着“未连接”。';
-      final changed = '$subject写着“已连接”。';
+  for (final (initial, changed) in [
+    ('标题下面这个小按钮写着“未连接”。', '标题下面这个小按钮写着“已连接”。'),
+    ('按钮写着“未连接”。', '按钮写着“已连接”。'),
+    ('按钮写着“未连接”.', '按钮写着“已连接”.'),
+    ('按钮能点了.', '按钮不能点了.'),
+  ]) {
+    test('screen control changes use the last matching state of $initial', () {
       final history = [for (final line in [initial, changed]) (text: line, at: 0)];
       final pace = CompanionScreenPace();
       for (final line in history) {
