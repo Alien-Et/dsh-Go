@@ -13,7 +13,7 @@
 -		}
 +		if (event?.type === "message_start" || event?.type === "message_delta") {
 +			// Each cumulative Messages counter can be revised independently.
-+			if (raw.input_tokens != null) field("inputTokens", raw.input_tokens);
++			if (event.type === "message_start" || raw.input_tokens != null) field("inputTokens", raw.input_tokens);
 +			if (raw.cache_read_input_tokens != null) field("cacheReadTokens", raw.cache_read_input_tokens);
 +			if (raw.cache_creation_input_tokens != null) field("cacheWriteTokens", raw.cache_creation_input_tokens);
 +		} else if (Object.hasOwn(raw, "input_tokens")) evidence.hasNormalizedInput = true;

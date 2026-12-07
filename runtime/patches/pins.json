@@ -627,8 +627,8 @@
     "ohos-attachment-diagnostic.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "526e7fffb00817d7d6ac851313c158ae9f6fc4d2c4278f8250d1397e05766acf",
-          "before": "f360364faf79ac3783bb9e4fc2a90eaf80b933c7deaa4af6139e363ef7811075"
+          "after": "0b780d08db0fe9aa260ce7977261f26253ba386d478f3b2892f08e4c857e9f13",
+          "before": "7bd01bfa9bbe07ad678c4ba48163c369676fc8a0b46e5aa184f18d0484358e3e"
         }
       }
     },
@@ -775,8 +775,8 @@
     "ohos-piai-text-preabort.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "1bd690b5b194d8195834c5c184d22ddb778758dacd9a0d992284fb4862081160",
-          "before": "526e7fffb00817d7d6ac851313c158ae9f6fc4d2c4278f8250d1397e05766acf"
+          "after": "d039b58c32f6f0a661ad0405211ae674b8f1496f63b38954b577b93991fff248",
+          "before": "0b780d08db0fe9aa260ce7977261f26253ba386d478f3b2892f08e4c857e9f13"
         }
       }
     },
@@ -1043,7 +1043,7 @@
     "piai-anthropic-delta-input.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "f360364faf79ac3783bb9e4fc2a90eaf80b933c7deaa4af6139e363ef7811075",
+          "after": "7bd01bfa9bbe07ad678c4ba48163c369676fc8a0b46e5aa184f18d0484358e3e",
           "before": "e2850c78369320f74ee5c8bea51566701498da5a50c9584c2c46d30ff9719e36"
         }
       }
