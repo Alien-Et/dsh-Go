@@ -293,7 +293,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         journal = null;
         guard?.close();
         guard = null;
-        CompanionHostUsageJournal._isolateUnreadableUsageJournal(path, error.resultCode, originals: true);
+        _isolateUnreadableUsageJournal(path, error.resultCode, originals: true);
       }
       onFailure?.call(error);
       // The live owner still has its receipt. An existing durable entry
