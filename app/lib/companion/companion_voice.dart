@@ -604,7 +604,7 @@ final speechSpeakerProvider = Provider<CompanionSpeaker>((ref) {
 // Android 9 rejects even exactly getMaxSpeechInputLength() (4000 UTF-16 units).
 const _systemSpeechLimit = 3999;
 final companionSentenceEnd = RegExp(r'[。！？!?…~～]');
-final _speechBreaks = RegExp(r'[。！？!?…~～\n]+');
+final _speechBreaks = RegExp(r'[。！？!?…~～\n\v\f\u2028\u2029]+');
 final _clausePause = RegExp(r'[,，;；:：、]');
 
 /// Lossless, bounded text for the phone synthesizer. Keep a written character
