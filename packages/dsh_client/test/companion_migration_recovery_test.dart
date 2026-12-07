@@ -405,6 +405,53 @@ void main() {
     expect(store.migrationCleanup(), isEmpty);
   });
 
+  for (final keepSibling in [false, true]) {
+    test('a delayed full read cannot import an unmapped card absent from the newer list (sibling: $keepSibling)', () {
+      final removed = _card();
+      final sibling = _card(id: _otherCard, text: '另一个独立手记');
+      final stale = _read(cards: [removed, if (keepSibling) sibling]);
+      final latest = _read(revision: 3, cards: [if (keepSibling) sibling]);
+      store.importLegacy(latest);
+      store.finishMissingLegacyCleanup(latest);
+      reopen();
+
+      final saved = store.cards();
+      final before = store.archive;
+      expect(store.importLegacy(stale), isEmpty);
+      store.finishMissingLegacyCleanup(stale);
+      reopen();
+      expect(store.cards(), saved);
+      expect(store.archive, before);
+      expect(store.verifyLegacyImport(stale, [_oldCard]), isFalse);
+
+      // A genuinely later addition and another store with the same card id
+      // remain independent of this source's earlier absence.
+      final other = CompanionMigrationSnapshot.fromJson(_wire(cards: [removed])..['storeId'] = _otherCard);
+      expect(store.importLegacy(other), [_oldCard]);
+      expect(store.importLegacy(_read(revision: 4, cards: [removed])), [_oldCard]);
+      expect(store.cards().where((card) => card['text'] == _originalText), hasLength(2));
+    });
+  }
+
+  test('a full absence seen by cleanup also fences an older first import', () {
+    final stale = _read();
+    store.finishMissingLegacyCleanup(_read(revision: 3, cards: []));
+    reopen();
+    expect(store.importLegacy(stale), isEmpty);
+    expect(store.cards(), isEmpty);
+    expect(store.migrationCleanup(), isEmpty);
+  });
+
+  test('an older absent list cannot finish a card seen in newer full cleanup', () {
+    final initial = _read();
+    store.importLegacy(initial);
+    store.finishMissingLegacyCleanup(_read(revision: 4));
+    store.finishMissingLegacyCleanup(_read(revision: 3, cards: []));
+    expect(store.migrationCleanup().single['legacy_card_id'], _oldCard);
+    expect(store.importLegacy(_read(revision: 4)), [_oldCard]);
+    expect(store.verifyLegacyImport(_read(revision: 4), [_oldCard]), isTrue);
+  });
+
   test('a newer unchanged read fences a late previous proof without losing the new proof', () {
     final first = _read();
     store.importLegacy(first);
