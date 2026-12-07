@@ -569,6 +569,37 @@ void main() {
     }
   }
 
+  test('a reader holding the journal commit leaves settled originals available to chat', () {
+    const ids = ['screen::first', 'screen::second'];
+    for (final id in ids) {
+      deferScreen(id);
+    }
+    final sidePath = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final reader = sqlite3.open(sidePath);
+    try {
+      expect(reader.select('PRAGMA journal_mode=DELETE').single.values.single, 'delete');
+      reader.execute('BEGIN');
+      expect(reader.select('SELECT source_id FROM shown_screen_lines'), hasLength(2));
+      open();
+      expect(store.messages().map((row) => row['id']), ids);
+      say('user::reply', '两盏灯都亮了。', role: 'user');
+      expect(store.messages().map((row) => row['id']), [...ids, 'user::reply']);
+    } finally {
+      reader.close();
+    }
+    store.retryDeferredScreenUsage();
+    final journal = sqlite3.open(sidePath);
+    try {
+      expect(journal.select('SELECT source_id FROM shown_screen_lines'), isEmpty);
+    } finally {
+      journal.close();
+    }
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), [...ids, 'user::reply']);
+  });
+
   test('a partly recovered transcript retries the remaining original after storage frees up', () {
     deferScreen('screen::first');
     deferScreen('screen::second');
