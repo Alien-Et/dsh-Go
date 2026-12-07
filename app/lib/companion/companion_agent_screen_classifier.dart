@@ -168,11 +168,6 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       limit: 8,
       screenLimit: 1,
     );
-    final bounds = owner.store.screenHistoryTimeBounds(history);
-    int minutesAgo(MemoryRow row) {
-      final at = bounds[row['id']] ?? row['said_at_utc']! as int;
-      return now > at ? (now - at) ~/ 60000 : 0;
-    }
     final observation = Map<String, Object?>.of(context)..remove('element_texts');
     final input = jsonEncode({
       'screen_observation': observation,
@@ -181,7 +176,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
           {
             'role': row['role'],
             'text': row['text'],
-            'minutes_ago': minutesAgo(row),
+            'minutes_ago': now > (row['said_at_utc']! as int) ? (now - (row['said_at_utc']! as int)) ~/ 60000 : 0,
           },
       ],
       if (lately.isNotEmpty) 'your_recent_screen_lines': lately,
@@ -236,11 +231,10 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     ];
     const outputTokens = 220;
     final body = companionAgentRequestBody(system: system, messages: messages, maxTokens: outputTokens);
-    final source = ModelSelection(provider: route.provider, model: route.model);
     final id = owner.store.reserveRequest(
       category: 'chat',
-      provider: source.provider,
-      model: source.model,
+      provider: route.provider,
+      model: route.model,
       inputTokens: estimateTokens(jsonEncode(body)).ceil(),
       outputTokens: outputTokens,
     );
@@ -248,7 +242,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       if (id != null) owner.store.finishRequest(id, terminal: 'not_sent');
       return null;
     }
-    final request = _asideRequest = CompanionAgentModelRequest(id, lightModel: source.model);
+    final request = _asideRequest = CompanionAgentModelRequest(id);
     owner.retainReceipt(request.settled.future);
     var modelAttempted = false;
     var completeReceipt = false;
@@ -275,8 +269,8 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       journaled = owner.store.deferScreenUsage(
         archiveId: archive['id']! as String,
         requestId: id,
-        provider: source.provider,
-        model: source.model,
+        provider: route.provider,
+        model: route.model,
         usage: usage,
         observedSentAtMs: pendingHostSentAt,
       );
@@ -335,7 +329,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
         failed('request_failed');
         return null;
       }
-      final decoded = _screenJson(message.text, source);
+      final decoded = _screenJson(message.text, ModelSelection(provider: route.provider, model: route.model));
       if (decoded == null) {
         // A complete, empty message can pace this screen even when its adapter has no dispatch receipt.
         if (image == null && completeReceipt && message.stopReason == 'end_turn' &&
