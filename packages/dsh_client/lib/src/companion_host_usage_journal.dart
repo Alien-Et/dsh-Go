@@ -203,7 +203,8 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     // independently, and leave it with a peer that still has a write transaction.
     Database? recovery;
     Database? probe;
-    var locked = false, readableCatalog = false;
+    var locked = false;
+    ResultSet? usageTables;
     try {
       // The pathname must still refer to the damaged journal after a Windows
       // sharing violation makes us close our own probe. Only recovery opens
@@ -219,8 +220,8 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         probe.execute('PRAGMA locking_mode=EXCLUSIVE');
         probe.execute('BEGIN EXCLUSIVE');
         locked = true;
-        probe.select('SELECT name FROM sqlite_schema');
-        readableCatalog = true;
+        usageTables = probe.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
+          ('receipts','confirmed_receipts','unsent_receipts','host_chat_snapshots','observed_host_usage')""");
         if (path.endsWith('.screen-usage.sqlite')) {
           final tables = probe.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
             ('shown_screen_lines','completed_chat_replies','confirmed_host_replies','original_receipt_order')""");
@@ -250,9 +251,24 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         // writer lock. A peer may still be using the rollback journal or WAL.
         if (!locked && ['-journal', '-wal', '-shm'].any((suffix) => File('$path$suffix').existsSync())) return false;
       }
+      // Either recovery route can get here first in a mixed journal. A row
+      // owned by the other route still needs its ordinary replay opportunity.
+      if (usageTables != null) {
+        for (final row in usageTables) {
+          try {
+            if (probe!.select("SELECT 1 FROM ${row['name']} NOT INDEXED LIMIT 1").isNotEmpty) {
+              return false;
+            }
+          } on SqliteException catch (error) {
+            if (error.resultCode != SqlError.SQLITE_CORRUPT && error.resultCode != SqlError.SQLITE_NOTADB) {
+              return false;
+            }
+          }
+        }
+      }
       // With a readable catalog a peer can save a new row without recovering
       // anything. Keep our SQLite lock for the move or leave that file in place.
-      return _moveUnreadableUsageJournal(path, code, releaseProbe: readableCatalog ? null : () {
+      return _moveUnreadableUsageJournal(path, code, releaseProbe: usageTables != null ? null : () {
         probe?.close();
         probe = null;
       });
