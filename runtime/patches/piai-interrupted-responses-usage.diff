@@ -61,7 +61,17 @@
          // Map status to stop reason. For incomplete responses, retain the provider's
          // specific reason so max-output truncation and content filtering stay distinct.
          const status = response?.status;
-@@ -672,7 +675,7 @@
+@@ -600,6 +603,9 @@
+         async next() {
+             try { return await iterator.next(); }
+             catch (error) {
++                // Codex raises its typed error before yielding the failed frame.
++                if (model.api === "openai-codex-responses" && error?.name === "CodexApiError" && error.payload?.type === "response.failed")
++                    updateUsage(error.payload.response);
+                 if (completedBeforeDisconnect && error instanceof TypeError && error.cause?.code === "UND_ERR_SOCKET")
+                     return { done: true };
+                 throw error;
+@@ -672,7 +678,7 @@
              }
          }
          if (event.type === "response.created" || event.type === "response.in_progress") {
@@ -70,7 +80,7 @@
          }
          if (event.type === "response.created") {
              output.responseId = event.response.id;
-@@ -825,6 +828,7 @@
+@@ -825,6 +831,7 @@
              throw new Error(`Error Code ${event.code}: ${event.message}` || "Unknown error");
          }
          else if (event.type === "response.failed") {
@@ -80,12 +90,19 @@
              const error = event.response?.error;
 --- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
-@@ -1480,7 +1480,7 @@
+@@ -1475,12 +1475,13 @@
+ 	function field(key, value, counts = evidence) {
+ 		if (value !== undefined) counts[key] = Number.isSafeInteger(value) && value >= 0 ? value : -1;
+ 	}
+-	if (api === "openai-completions" || api === "openai-responses") {
++	if (api === "openai-completions" || api === "openai-responses" || api === "azure-openai-responses" || api === "openai-codex-responses") {
+ 		const chat = api === "openai-completions";
  		const id = chat ? event?.id : event?.response?.id;
++		const phase = api === "openai-codex-responses" && event?.type === "response.done" ? "response.completed" : event?.type;
  		// Named Chat chunks and Responses lifecycle events delimit snapshots.
  		// An anonymous Chat chunk without usage carries no such evidence.
 -		if (raw == null && (chat ? !id : !["response.created", "response.in_progress", "response.completed", "response.incomplete"].includes(event?.type))) return;
-+		if (raw == null && (chat ? !id : !["response.created", "response.in_progress", "response.completed", "response.incomplete", "response.failed"].includes(event?.type))) return;
++		if (raw == null && (chat ? !id : !["response.created", "response.in_progress", "response.completed", "response.incomplete", "response.failed"].includes(phase))) return;
  		if (!id || evidence.openAI?.id !== id) evidence.openAI = { id, counts: {} };
  		const counts = evidence.openAI.counts;
  		const input = chat ? raw?.prompt_tokens : raw?.input_tokens;
