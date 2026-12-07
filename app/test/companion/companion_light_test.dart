@@ -651,7 +651,7 @@ void main() {
         final started = await cancelling.future
             .then((_) => true)
             .timeout(const Duration(seconds: 2), onTimeout: () => false);
-        if (!started)
+        if (!started) {
           body.add(
             utf8.encode(
               _sse([
@@ -659,6 +659,7 @@ void main() {
               ]),
             ),
           );
+        }
         await Future<void>.delayed(Duration.zero);
         final receiptBeforeRelease = receipts.isNotEmpty || settled.isNotEmpty;
         release.complete();
@@ -744,7 +745,7 @@ void main() {
             .then((_) => true)
             .timeout(const Duration(seconds: 2), onTimeout: () => false);
         final bodyReleased = stopped.isCompleted;
-        if (!beforeEof)
+        if (!beforeEof) {
           body.add(
             utf8.encode(
               _sse([
@@ -752,6 +753,7 @@ void main() {
               ]),
             ),
           );
+        }
         await body.close();
         await cancellation;
         expect(beforeEof, isTrue);
