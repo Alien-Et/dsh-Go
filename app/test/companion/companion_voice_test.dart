@@ -260,13 +260,15 @@ void main() {
       expect(lines.read('丙乙丙丙。', steps: 2, running: true), (line: '丙。', say: '丙乙丙丙。'));
     });
 
-    test('a temporary prefix rollback preserves the boundary when the step returns', () {
-      final lines = CompanionPhoneLines();
-      lines.read('甲乙丙丁。', steps: 1, running: true);
-      lines.read('甲乙', steps: 1, running: true);
-      lines.read('甲乙丙丁。', steps: 1, running: true);
-      expect(lines.read('甲乙丙丁。后', steps: 1, running: true).line, '后');
-    });
+    for (final tail in ['', '后']) {
+      test('restoring a temporarily withdrawn prefix shows the returning words once (tail: "$tail")', () {
+        final lines = CompanionPhoneLines();
+        lines.read('甲乙丙丁。', steps: 1, running: true);
+        lines.read('甲乙', steps: 1, running: true);
+        expect(lines.read('甲乙丙丁。$tail', steps: 1, running: true), (line: '丙丁。$tail', say: '丙丁。'));
+        expect(lines.read('甲乙丙丁。${tail}再', steps: 1, running: true), (line: '${tail}再', say: ''));
+      });
+    }
 
     test('an interior replacement stop leaves an identifiable current tail intact', () {
       final lines = CompanionPhoneLines();
