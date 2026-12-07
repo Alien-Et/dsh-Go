@@ -97,6 +97,21 @@ void main() {
       }
     });
 
+    test('a legacy cumulative vector can prove a minimum above the whole day total', () {
+      for (final first in [row(1, 18, 7, calls: 1), row(2, 17, 6, calls: 2)]) {
+        final ledger = UsageV4Ledger()..engineSnapshot(midnight, 'prior', {today: first});
+        final larger = {today: row(2, 20, 10, calls: 2)};
+        final disk = jsonDecode(ledger.encode()) as Map<String, dynamic>;
+        disk['engineWatermark'] = {'epoch': 'A', 'rows': larger};
+        var restored = UsageV4Ledger.decode(jsonEncode(disk));
+        restored = UsageV4Ledger.decode(restored.encode());
+        restored.engineSnapshot(midnight, 'A', larger);
+        expect(credited(restored, today), [2, 20, 10, 2]);
+        restored.engineSnapshot(midnight, 'A', larger);
+        expect(credited(restored, today), [2, 20, 10, 2]);
+      }
+    });
+
     test('backfill includes day seven, and a sealed or expired date cannot reopen on replay', () {
       final seven = usageV4Day(midnight.subtract(const Duration(days: 7)));
       final eight = usageV4Day(midnight.subtract(const Duration(days: 8)));
