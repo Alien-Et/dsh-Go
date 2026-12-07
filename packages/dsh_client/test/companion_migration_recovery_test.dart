@@ -100,7 +100,7 @@ Future<List<String>> _overlap(String file, {bool newerWriter = false, SendPort? 
     await started.future.timeout(const Duration(seconds: 5));
     if (newerWriter) {
       gate.execute(
-        'CREATE TABLE future_marker(value INTEGER); INSERT INTO future_marker VALUES(41); PRAGMA user_version=25',
+        'CREATE TABLE future_marker(value INTEGER); INSERT INTO future_marker VALUES(41); PRAGMA user_version=26',
       );
     }
     if (committing != null) {
@@ -159,7 +159,7 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  for (final version in [0, 4, 16, 19, 23, 24]) {
+  for (final version in [0, 4, 16, 19, 23, 24, 25]) {
     test('overlapping opens of a v$version archive preserve one identity and its original messages', () async {
       final path = '${directory.path}/concurrent.sqlite';
       String? id;
@@ -174,13 +174,13 @@ void main() {
           saidAtUtc: 9000,
           offsetMinutes: 480,
         );
-        if (version < 24) restoreOldMemorySchema(db, version);
+        if (version < 25) restoreOldMemorySchema(db, version);
         previous.close();
       }
       final opened = await _overlap(path);
       final db = sqlite3.open(path);
       addTearDown(db.close);
-      expect(db.userVersion, 24);
+      expect(db.userVersion, 25);
       final archive = db.select('SELECT id FROM memory_archive').single['id'];
       expect(opened, [archive, archive]);
       if (id != null) {
@@ -191,17 +191,17 @@ void main() {
     });
   }
 
-  for (final version in [4, 24]) {
+  for (final version in [4, 25]) {
     test('a newer writer ahead of two v$version openers keeps its version and data', () async {
       final path = '${directory.path}/concurrent.sqlite';
       final db = sqlite3.open(path);
       final previous = CompanionMemoryStore(db, nowMilliseconds: () => 10000);
-      if (version < 24) restoreOldMemorySchema(db, version);
+      if (version < 25) restoreOldMemorySchema(db, version);
       previous.close();
       expect(await _overlap(path, newerWriter: true), ['companion/newer-store', 'companion/newer-store']);
       final after = sqlite3.open(path);
       addTearDown(after.close);
-      expect(after.userVersion, 25);
+      expect(after.userVersion, 26);
       expect(after.select('SELECT value FROM future_marker').single['value'], 41);
       if (version == 4) {
         expect(
@@ -216,7 +216,7 @@ void main() {
     final path = '${directory.path}/concurrent.sqlite';
     CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => 10000).close();
     final reader = sqlite3.open(path)..execute('BEGIN');
-    expect(reader.userVersion, 24);
+    expect(reader.userVersion, 25);
     final committing = ReceivePort();
     Future<void> releaseReader() async {
       try {
@@ -234,7 +234,7 @@ void main() {
     ]);
     final after = sqlite3.open(path);
     addTearDown(after.close);
-    expect(after.userVersion, 25);
+    expect(after.userVersion, 26);
     expect(after.select('SELECT value FROM future_marker').single['value'], 41);
   });
 
@@ -242,7 +242,7 @@ void main() {
     final path = '${directory.path}/concurrent.sqlite';
     final before = sqlite3.open(path);
     final previous = CompanionMemoryStore(before, nowMilliseconds: () => now);
-    restoreOldMemorySchema(before, 23);
+    restoreOldMemorySchema(before, 24);
     previous.close();
 
     final db = sqlite3.open(path);
@@ -251,10 +251,10 @@ void main() {
     var writes = 0;
     db.trace = SqliteTraceCallback((event) {
       if (event is SqliteTraceStatement && event.sql == 'BEGIN IMMEDIATE' && ++writes == 2) {
-        // v24 has committed. The peer wins the next lock, before normal startup writes.
+        // v25 has committed. The peer wins the next lock, before normal startup writes.
         peer.execute('BEGIN IMMEDIATE');
         peer.execute('DROP INDEX IF EXISTS memory_request_budget_clock');
-        peer.execute('PRAGMA user_version=25');
+        peer.execute('PRAGMA user_version=26');
         peer.execute('COMMIT');
       }
       return 0;
@@ -262,7 +262,7 @@ void main() {
 
     expect(() => CompanionMemoryStore(db, nowMilliseconds: () => now).close(),
         throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', 'companion/newer-store')));
-    expect(peer.userVersion, 25);
+    expect(peer.userVersion, 26);
     expect(peer.select("SELECT name FROM sqlite_master WHERE name='memory_request_budget_clock'"), isEmpty);
   });
 
@@ -283,7 +283,7 @@ void main() {
     expect(screenIndexes(), isEmpty);
 
     reopen();
-    expect(database.userVersion, 24);
+    expect(database.userVersion, 25);
     expect(screenIndexes(), current);
   });
 
@@ -452,6 +452,18 @@ void main() {
     expect(store.verifyLegacyImport(_read(revision: 4), [_oldCard]), isTrue);
   });
 
+  test('a v24 archive carries its latest proven full source read into the new store', () {
+    final survivor = _card(id: _otherCard);
+    store.importLegacy(_read(revision: 6, cards: [survivor]));
+    final cards = store.cards();
+    restoreOldMemorySchema(database, 24);
+    expect(database.select("SELECT 1 FROM sqlite_schema WHERE name='memory_legacy_reads'"), isEmpty);
+    reopen();
+    expect(store.importLegacy(_read(revision: 5)), isEmpty);
+    expect(store.cards(), cards);
+    expect(store.importLegacy(_read(revision: 6, cards: [survivor])), [_otherCard]);
+  });
+
   test('a newer unchanged read fences a late previous proof without losing the new proof', () {
     final first = _read();
     store.importLegacy(first);
@@ -580,7 +592,7 @@ void main() {
     final archive = store.archive;
     final card = store.cards().single;
     reopenFromV4();
-    expect(database.select('PRAGMA user_version').single['user_version'], 24);
+    expect(database.select('PRAGMA user_version').single['user_version'], 25);
     expect(store.archive, archive);
     expect(mapping()['source_fingerprint'], isNull);
     expect(mapping()['cleanup_read_revision'], 2);

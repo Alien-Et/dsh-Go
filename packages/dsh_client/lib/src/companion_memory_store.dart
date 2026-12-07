@@ -450,6 +450,18 @@ class CompanionMemoryStore {
           _db.execute('PRAGMA user_version = 24');
         });
       }
+      if (version < 25) {
+        _migrateTo(25, () {
+          _db.execute('''
+            CREATE TABLE memory_legacy_reads (
+              legacy_store_id TEXT PRIMARY KEY NOT NULL, read_revision INTEGER NOT NULL
+            );
+            INSERT INTO memory_legacy_reads(legacy_store_id,read_revision)
+              SELECT legacy_store_id,MAX(cleanup_read_revision) FROM memory_migrations GROUP BY legacy_store_id;
+            PRAGMA user_version = 25;
+          ''');
+        });
+      }
       _recoveringOnOpen = true;
       // Read a durable provider verdict before retiring an interrupted scope.
       _retryMaintenanceUsage();
@@ -994,11 +1006,27 @@ class CompanionMemoryStore {
     );
   }
 
+  // A complete list also speaks for entries that have never had a mapping.
+  // Record its generation in the same transaction as its import or absence check.
+  bool _acceptLegacyRead(CompanionMigrationSnapshot snapshot) {
+    final prior = _db.select(
+      'SELECT read_revision FROM memory_legacy_reads WHERE legacy_store_id=?',
+      [snapshot.storeId],
+    ).firstOrNull?['read_revision'] as int?;
+    if (prior != null && prior >= snapshot.revision) return prior == snapshot.revision;
+    _db.execute('''
+      INSERT INTO memory_legacy_reads(legacy_store_id,read_revision) VALUES(?,?)
+      ON CONFLICT(legacy_store_id) DO UPDATE SET read_revision=excluded.read_revision
+    ''', [snapshot.storeId, snapshot.revision]);
+    return true;
+  }
+
   /// Returns IDs whose original source fingerprint matches this complete read.
   /// A newer source revision can re-prove unchanged cards after partial cleanup.
   /// Reality needs separate evidence; a legacy manual/pinned label is not it.
   List<String> importLegacy(CompanionMigrationSnapshot snapshot, {Set<String> realityKnownIds = const {}}) =>
       _transaction(() {
+        if (!_acceptLegacyRead(snapshot)) return const <String>[];
         final cleanup = <String>[];
         final realIds = realityKnownIds.map((id) => id.toLowerCase()).toSet();
         var changed = false;
@@ -1098,6 +1126,8 @@ class CompanionMemoryStore {
         LEFT JOIN memory_cards c ON c.id = m.local_card_id
         WHERE m.legacy_store_id = ? AND m.legacy_card_id = ? AND m.cleanup_read_revision = ?
           AND m.cleanup_state = 'pending' AND m.source_fingerprint = ?
+          AND NOT EXISTS (SELECT 1 FROM memory_legacy_reads r
+            WHERE r.legacy_store_id=m.legacy_store_id AND r.read_revision>m.cleanup_read_revision)
       ''',
         [snapshot.storeId, id.toLowerCase(), snapshot.revision, _legacyFingerprint(snapshot.storeId, memory)],
       );
@@ -1120,6 +1150,8 @@ class CompanionMemoryStore {
         UPDATE memory_migrations SET cleanup_state = 'done'
         WHERE legacy_store_id = ? AND legacy_card_id = ? AND cleanup_read_revision = ?
           AND cleanup_state = 'pending' AND source_fingerprint IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM memory_legacy_reads r
+            WHERE r.legacy_store_id=memory_migrations.legacy_store_id AND r.read_revision>memory_migrations.cleanup_read_revision)
       ''',
             [legacyStoreId.toLowerCase(), id.toLowerCase(), expectedReadRevision],
           );
@@ -1129,6 +1161,7 @@ class CompanionMemoryStore {
   /// A complete source read can prove absence even for a pre-v5 mapping without
   /// a fingerprint. An older read cannot erase a more recent pending observation.
   void finishMissingLegacyCleanup(CompanionMigrationSnapshot snapshot) => _transaction(() {
+    if (!_acceptLegacyRead(snapshot)) return;
     final present = snapshot.memories.map((memory) => memory.id.toLowerCase()).toSet();
     final rows = _db.select(
       '''
@@ -5181,7 +5214,7 @@ class CompanionMemoryStore {
 
   int _supportedSchemaVersion() {
     final version = _db.userVersion;
-    if (version > 24) {
+    if (version > 25) {
       throw const DshRemoteException('companion/newer-store', 'This memory store needs a newer app', {'status': 409});
     }
     return version;
