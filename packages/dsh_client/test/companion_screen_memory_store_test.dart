@@ -1515,24 +1515,29 @@ void main() {
     });
   }
 
+  String saveDockFact() {
+    final seed = say('user::seed', '栈桥边的灯。', role: 'user');
+    final chat = store.beginAgentTurn(
+      messageId: seed['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+    );
+    final card = write(chat, 'save', 'remember', {'collection': 'our_story', 'text': '栈桥边的灯。'});
+    expect(card.applied, isTrue);
+    store.closeAgentTurn(chat['id']! as String);
+    return card.targetId!;
+  }
+
   for (final mark in ['[表情:开心]', '[动[表情:开心]作:点头]']) {
     for (final editAfter in [false, true]) {
       test('forgetting a displayed screen fact survives a direction edit: $mark after=$editAfter', () {
         const fact = '栈桥边的灯。', screen = 'screen::lamp';
         const left = '左岸🌉亮了，', right = '，右岸亮了。';
-        final seed = say('user::seed', fact, role: 'user');
-        final chat = store.beginAgentTurn(
-          messageId: seed['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
-        );
-        final card = write(chat, 'save', 'remember', {'collection': 'our_story', 'text': fact});
-        expect(card.applied, isTrue);
-        store.closeAgentTurn(chat['id']! as String);
-        final text = '${left}栈桥${mark}边的灯$right';
-        say(screen, '${left}栈桥边的灯$right');
+        final card = saveDockFact();
+        final text = '$left栈桥$mark边的灯$right';
+        say(screen, '$left栈桥边的灯$right');
         if (!editAfter) {
           store.editMessage(id: screen, expectedSourceRev: 1, text: text);
         }
-        store.deleteCard(id: card.targetId!, expectedRowRev: 1);
+        store.deleteCard(id: card, expectedRowRev: 1);
         if (editAfter) {
           store.editMessage(id: screen, expectedSourceRev: 1, text: text);
         }
@@ -1562,6 +1567,31 @@ void main() {
       });
     }
   }
+
+  test('a new spoken confirmation across a direction can restate a forgotten screen fact', () {
+    const fact = '栈桥边的灯。', old = 'screen::old', fresh = 'screen::fresh';
+    final card = saveDockFact();
+    say(old, '左岸亮了，栈桥边的灯，右岸亮了。');
+    store.deleteCard(id: card, expectedRowRev: 1);
+    say(fresh, '栈桥[表情:开心]边的灯。');
+    final turn = begin(claim(), role: character);
+    expect(write(turn, 'only-old', 'remember', {
+      'text': fact, 'collection': 'our_story', 'sources': [old],
+    }).code, 'source_fact_forgotten');
+    expect(write(turn, 'confirmed', 'remember', {
+      'text': fact, 'collection': 'our_story', 'sources': [old, fresh],
+    }).applied, isTrue);
+  });
+
+  test('a direction outside the forgotten screen fact does not become an extraction source', () {
+    final card = saveDockFact();
+    say('screen::only', '【动作：点头】栈桥[表情:开心]边的灯。');
+    store.deleteCard(id: card, expectedRowRev: 1);
+    store.close();
+    open();
+    expect(store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0,
+        estimateTokens: (text) => text.length, forceTail: true), isNull);
+  });
 
   for (final storage in ['original bytes', 'invalid bytes', 'shorter bytes']) {
     test('a repaired screen source keeps a previously forgotten fact excluded: $storage', () {
