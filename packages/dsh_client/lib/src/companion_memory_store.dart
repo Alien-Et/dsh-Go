@@ -2618,6 +2618,8 @@ class CompanionMemoryStore {
     return quotes;
   }
 
+  bool _hasEmptyExcludedQuotes(MemoryRow source) => (source['quote_parts'] as List?)?.isEmpty == true;
+
   MemoryRow _memorySourceView(MemoryRow source) {
     final excluded = _sourceExcludedFacts(source);
     if (excluded.isEmpty) return Map<String, Object?>.from(source);
@@ -2900,6 +2902,13 @@ class CompanionMemoryStore {
       final source = _memorySourceView(row)
         ..remove('queued_at_ms')
         ..remove('format_failures');
+      // An older writer may have queued a quotation that now has no evidence.
+      if (_hasEmptyExcludedQuotes(source)) {
+        _db.execute("UPDATE memory_events SET state='skipped',reason='history_cutoff',batch_id=NULL WHERE seq=?", [
+          source['event_seq'],
+        ]);
+        continue;
+      }
       if (size([source], const []) > memoryBatchInputTokens) {
         _db.execute("UPDATE memory_events SET state='skipped',reason='input_too_long' WHERE seq=?", [
           source['event_seq'],
@@ -2948,12 +2957,12 @@ class CompanionMemoryStore {
           row['scope'] != 'real') {
         return null;
       }
-      sources.add(
-        _memorySourceView(row)
-          ..remove('claim_state')
-          ..remove('claim_rev')
-          ..remove('claim_seq'),
-      );
+      final source = _memorySourceView(row)
+        ..remove('claim_state')
+        ..remove('claim_rev')
+        ..remove('claim_seq');
+      if (_hasEmptyExcludedQuotes(source)) return null;
+      sources.add(source);
     }
     return sources;
   }
