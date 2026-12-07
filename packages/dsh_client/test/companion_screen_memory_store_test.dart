@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,38 @@ import 'package:crypto/crypto.dart';
 import 'package:dsh_client/companion.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
+
+/// Windows SQLite handles do not share delete access. On Linux the same
+/// condition can be checked against the SQLite file descriptors in this process.
+class _JournalWithoutDeleteSharing implements File {
+  _JournalWithoutDeleteSharing(this.file);
+  final File file;
+
+  @override
+  String get path => file.path;
+
+  @override
+  bool existsSync() => file.existsSync();
+
+  @override
+  File renameSync(String newPath) {
+    for (final link in Directory('/proc/self/fd').listSync(followLinks: false).whereType<Link>()) {
+      String target;
+      try {
+        target = link.targetSync();
+      } on FileSystemException {
+        continue;
+      }
+      if (target == path) {
+        throw FileSystemException('A live handle does not share delete access', path, const OSError('Sharing violation', 32));
+      }
+    }
+    return file.renameSync(newPath);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   late Directory directory;
@@ -111,6 +144,45 @@ void main() {
     }
     writeHeader(0xa5);
     return () => writeHeader(header);
+  }
+
+  for (final legacy in [false, true]) {
+    test('damaged usage journal releases its own handle and respects a peer (legacy=$legacy)', () {
+      final broken = File('${store.databasePath}.${legacy ? 'screen' : 'host'}-usage.sqlite');
+      if (legacy) {
+        broken.writeAsBytesSync(List.filled(1024, 0x51));
+      } else {
+        final db = sqlite3.open(broken.path);
+        db.execute('CREATE TABLE previous(value)');
+        db.close();
+        final bytes = broken.readAsBytesSync()..[100] = 0;
+        broken.writeAsBytesSync(bytes);
+      }
+      final original = broken.readAsBytesSync();
+      final parent = Zone.current;
+      void retry() {
+        if (Platform.isLinux) {
+          IOOverrides.runZoned(store.retryDeferredHostChatUsage, createFile: (path) {
+            final file = parent.run(() => File(path));
+            return path == broken.path ? _JournalWithoutDeleteSharing(file) : file;
+          });
+        } else {
+          store.retryDeferredHostChatUsage();
+        }
+      }
+      final peer = sqlite3.open(broken.path, mode: OpenMode.readOnly);
+      try {
+        expect(() => peer.select('SELECT name FROM sqlite_schema'), throwsA(isA<SqliteException>()));
+        retry();
+        expect(broken.readAsBytesSync(), original, reason: 'the peer still owns a handle');
+      } finally {
+        peer.close();
+      }
+      retry();
+      expect(broken.existsSync(), isFalse, reason: 'the isolation probe is the final live handle');
+      final saved = directory.listSync().whereType<File>().where((f) => f.path.startsWith('${broken.path}.unreadable-'));
+      expect(saved.single.readAsBytesSync(), original);
+    }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
   }
 
   test('a damaged Host page keeps a readable Light reply available for later dispatch evidence', () {

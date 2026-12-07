@@ -4,7 +4,7 @@ library;
 import 'dart:async' show Timer;
 import 'dart:convert';
 import 'dart:developer' show log;
-import 'dart:io' show File, FileSystemEntity, FileSystemEntityType, FileSystemException, PathNotFoundException;
+import 'dart:io' show File, FileSystemEntity, FileSystemEntityType, FileSystemException, PathNotFoundException, Platform;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
