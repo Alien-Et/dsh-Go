@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixture, requestSystemText, textResponse } from './fixtures/companion-recall-engine.mjs';
+import { createUsage } from '../bridge/dsh-go-bridge/lib/usage.js';
 import { createCompanionRoutes } from '../bridge/dsh-go-bridge/lib/companion/routes.js';
 
 const integration = (name, run) => test(name, {
@@ -637,12 +638,8 @@ integration('full engine marks only a completed, content-free Anthropic Messages
   });
 });
 
-integration('a single empty Gemini candidate paces the next screen observation', async t => {
-  const provider = 'google', model = 'gemini-2.5-flash';
-  const packet = (candidates, extra = {}) => ({ candidates, ...extra });
-  const candidate = (parts, finishReason = 'STOP') => ({ index: 0, content: { role: 'model', parts }, finishReason });
-  const empty = packet([candidate([])]);
-  const usage = { promptTokenCount: 9, candidatesTokenCount: 3, totalTokenCount: 12 };
+async function geminiStreamFixture(t, provider) {
+  const model = 'gemini-2.5-flash';
   let chunks;
   const posts = [];
   const upstream = createServer(async (req, res) => {
@@ -671,6 +668,25 @@ integration('a single empty Gemini candidate paces the next screen observation',
   f.agent.model.select({ provider, model });
   const { input, ...base } = f.body;
   const request = { ...base, provider, model, kind: 'agent', messages: [{ role: 'user', content: input }], tools: [] };
+  return async (name, frames) => {
+    chunks = frames;
+    const count = posts.length;
+    const requestId = name.replaceAll(' ', '-');
+    const result = await f.http('POST', { ...request, requestId });
+    assert.equal(result.status, 200, name);
+    assert.equal(posts.length, count + 1, name);
+    assert.match(posts.at(-1).path, /\/models\/gemini-2\.5-flash:streamGenerateContent$/, name);
+    assert.ok(posts.at(-1).body.contents.length, name);
+    return result.body.at(-1);
+  };
+}
+
+integration('a single empty Gemini candidate paces the next screen observation', async t => {
+  const send = await geminiStreamFixture(t, 'google');
+  const packet = (candidates, extra = {}) => ({ candidates, ...extra });
+  const candidate = (parts, finishReason = 'STOP') => ({ index: 0, content: { role: 'model', parts }, finishReason });
+  const empty = packet([candidate([])]);
+  const usage = { promptTokenCount: 9, candidatesTokenCount: 3, totalTokenCount: 12 };
   const marked = [];
   for (const [name, stream, terminal, code] of [
     ['empty', [empty], 'provider_error', 'EMPTY_RESPONSE'],
@@ -700,18 +716,114 @@ integration('a single empty Gemini candidate paces the next screen observation',
     ['empty text part', [packet([candidate([{ text: '' }])])], 'complete', undefined],
     ['normal text', [packet([candidate([{ text: 'The page turned.' }])])], 'complete', undefined],
   ]) {
-    chunks = stream;
-    const count = posts.length;
-    const result = await f.http('POST', { ...request, requestId: name.replaceAll(' ', '-') });
-    assert.equal(result.status, 200, name);
-    assert.equal(posts.length, count + 1, name);
-    assert.match(posts.at(-1).path, /\/models\/gemini-2\.5-flash:streamGenerateContent$/, name);
-    assert.ok(posts.at(-1).body.contents.length, name);
-    const finish = result.body.at(-1);
+    const finish = await send(name, stream);
     assert.equal(finish.type, 'finish', name);
     assert.equal(finish.terminal, terminal, name);
     assert.equal(finish.error?.code, code, name);
     if (finish.emptyResponseCompleted === true) marked.push(name);
   }
   assert.deepEqual(marked, ['empty', 'reported usage', 'open then stop', 'final usage only', 'zero decoding steps']);
+});
+
+for (const provider of ['google', 'google-vertex']) {
+  integration(provider + ' keeps counters from the same Gemini response', async t => {
+    const send = await geminiStreamFixture(t, provider);
+    const full = { promptTokenCount: 30, cachedContentTokenCount: 8, candidatesTokenCount: 7,
+      thoughtsTokenCount: 2, totalTokenCount: 39 };
+    const reported = { inputTokens: 22, cacheReadTokens: 8, cacheWriteTokens: 0, outputTokens: 9 };
+    const cases = [
+      ['repeated snapshot', full, full, reported, 39],
+      ['split counts', { promptTokenCount: 30, cachedContentTokenCount: 8, candidatesTokenCount: 7 },
+        { thoughtsTokenCount: 2, totalTokenCount: 39 }, reported, 39],
+      ['output first', { candidatesTokenCount: 7, thoughtsTokenCount: 2, totalTokenCount: 39 },
+        { promptTokenCount: 30, cachedContentTokenCount: 8 }, reported, 39],
+      ['revised counts', full, { candidatesTokenCount: 5, cachedContentTokenCount: 4, totalTokenCount: 37 },
+        { ...reported, inputTokens: 26, cacheReadTokens: 4, outputTokens: 7 }, 37],
+      ['revised to zero', full, { candidatesTokenCount: 0, thoughtsTokenCount: 0, totalTokenCount: 30 },
+        { ...reported, outputTokens: 0 }, 30],
+      ['later null', full, { promptTokenCount: null, cachedContentTokenCount: null, thoughtsTokenCount: null },
+        reported, 39],
+      ['only cache observed', { cachedContentTokenCount: 8 }, {}, { cacheReadTokens: 8 }, 0],
+      ['response identity changed', full, { candidatesTokenCount: 1 }, { outputTokens: 1 }, 0, 'two'],
+      ['first observed zero', {}, { candidatesTokenCount: 0 }, { outputTokens: 0 }, 0],
+      ['absent', undefined, {}, {}, 0],
+    ];
+    for (const [name, early, late, expected, total, lastId = 'one'] of cases) await t.test(name, async () => {
+      const finish = await send(name, [
+        { responseId: 'one', candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'A bird.' }] } }],
+          usageMetadata: early },
+        { responseId: lastId, candidates: [{ index: 0, finishReason: 'STOP' }], usageMetadata: late },
+      ]);
+      assert.equal(finish.terminal, 'complete');
+      const [usage] = finish.usage.runtime_normalized_usage;
+      assert.deepEqual(usage.reported, expected);
+      assert.deepEqual([usage.inputTokens, usage.cacheReadTokens ?? 0, usage.outputTokens, usage.totalTokens],
+        [expected.inputTokens ?? 0, expected.cacheReadTokens ?? 0, expected.outputTokens ?? 0, total]);
+      assert.equal(finish.usage.output_tokens, null);
+    });
+  });
+}
+
+async function piAiScreenFixture(t, api) {
+  let wire;
+  const provider = 'compatible-screen', model = 'chosen-piai-model';
+  const f = await fixture(t, {
+    transport: () => new Response(wire, { headers: { 'content-type': 'text/event-stream' } }),
+    async configureLlm({ ctx, engine, providerOptions }) {
+      const plugin = await engine.load('dsh-llm-pi-ai');
+      ctx.provide('credentials', { resolve: async () => ({ value: 'local-test-credential' }) });
+      plugin.apply(ctx, plugin.Config({ providers: { [provider]: { api, baseURL: providerOptions.baseURL,
+        apiKeyEnv: 'FIXTURE_SCREEN', models: [{ id: model, input: ['text', 'image'], contextWindow: 8192, maxTokens: 256 }] } } }));
+    },
+  });
+  const image = { mediaType: 'image/jpeg', width: 1, height: 1, data: '/9j/wAALCAABAAEBAREA/9k=' };
+  return async (name, rows) => {
+    wire = rows.map(row => (api === 'anthropic-messages' ? 'event: ' + row.type + '\n' : '')
+      + `data: ${JSON.stringify(row)}\n\n`).join('') + (api === 'openai-completions' ? 'data: [DONE]\n\n' : '');
+    const before = f.requests.length;
+    const result = await f.http('POST', { v: 1, instanceId: f.body.instanceId, requestId: name.replaceAll(' ', '-'),
+      kind: 'screen', provider, model, system: 'Describe the picture.', input: 'What changed?', image, maxTokens: 128 }, path + '/screen');
+    assert.equal(f.requests.length, before + 1);
+    assert.equal(result.status, 200);
+    return result.body;
+  };
+}
+
+integration('Anthropic screen replies retain previously observed input across nullable message deltas', async t => {
+  const send = await piAiScreenFixture(t, 'anthropic-messages');
+  const start = { input_tokens: 11, cache_read_input_tokens: 7, cache_creation_input_tokens: 3, output_tokens: 1 };
+  const nullable = { input_tokens: null, cache_read_input_tokens: null, cache_creation_input_tokens: null };
+  for (const [name, early, late, input, read, write, billed] of [
+    ['omitted counters', start, {}, 11, 7, 3, 21],
+    ['nullable counters', start, nullable, 11, 7, 3, 21],
+    ['only cache reads revised', start, { ...nullable, cache_read_input_tokens: 9 }, 11, 9, 3, 23],
+    ['cache writes revised to zero', start, { cache_creation_input_tokens: 0 }, 11, 7, 0, 18],
+    ['explicit zeros', start, { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, 0, 0, 0, 0],
+    ['no previous cache counts', { input_tokens: 11, output_tokens: 1 }, nullable, 11, undefined, undefined, 11],
+    ['nullable starting cache counts', { ...start, cache_read_input_tokens: null, cache_creation_input_tokens: null },
+      nullable, 11, undefined, undefined, 11],
+    ['invalid starting input', { ...start, input_tokens: null }, nullable, -1, 7, 3, 0],
+    ['invalid cache count', start, { ...nullable, cache_read_input_tokens: -2 }, 11, -1, 3, 0],
+  ]) await t.test(name, async () => {
+    const frames = await send(name, [
+      { type: 'message_start', message: { type: 'message', id: 'msg_bird', role: 'assistant', model: 'chosen-piai-model',
+        content: [], stop_reason: null, stop_sequence: null, usage: early } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'A bird.' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { ...late, output_tokens: 5 } },
+      { type: 'message_stop' },
+    ]);
+    assert.equal(frames.filter(frame => frame.type === 'text').map(frame => frame.text).join(''), 'A bird.');
+    const finish = frames.at(-1);
+    assert.equal(finish.terminal, 'complete');
+    const [usage] = finish.usage.runtime_normalized_usage;
+    const ledger = createUsage(() => Date.parse('2026-12-07T12:00:00Z'));
+    ledger.pull(true);
+    ledger.observe({ type: 'assistant/message', data: { usage } });
+    const day = ledger.pull(true).days['2026-12-07'];
+    assert.deepEqual([day.values[0], day.values[1]], [billed, 5]);
+    assert.deepEqual([usage.reported.inputTokens, usage.reported.cacheReadTokens,
+      usage.reported.cacheWriteTokens, usage.reported.outputTokens], [input, read, write, 5]);
+  });
 });

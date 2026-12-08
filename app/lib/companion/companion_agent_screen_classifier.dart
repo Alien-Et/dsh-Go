@@ -168,6 +168,11 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       limit: 8,
       screenLimit: 1,
     );
+    final bounds = owner.store.screenHistoryTimeBounds(history);
+    int minutesAgo(MemoryRow row) {
+      final at = bounds[row['id']] ?? row['said_at_utc']! as int;
+      return now > at ? (now - at) ~/ 60000 : 0;
+    }
     final observation = Map<String, Object?>.of(context)..remove('element_texts');
     final input = jsonEncode({
       'screen_observation': observation,
@@ -176,7 +181,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
           {
             'role': row['role'],
             'text': row['text'],
-            'minutes_ago': now > (row['said_at_utc']! as int) ? (now - (row['said_at_utc']! as int)) ~/ 60000 : 0,
+            'minutes_ago': minutesAgo(row),
           },
       ],
       if (lately.isNotEmpty) 'your_recent_screen_lines': lately,
@@ -311,10 +316,15 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
           try {
             settleUsage(usage);
           } on SqliteException catch (error) {
-            if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+            final readOnly = error.resultCode == SqlError.SQLITE_READONLY;
+            if (!readOnly && error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) {
+              rethrow;
+            }
             // The model already replied. Keep the actual usage while its stream drains.
             pendingUsage = usage;
             preserveUsage(usage);
+            // Preserve the returned evidence before reporting the primary write failure.
+            if (readOnly) rethrow;
           }
           completeReceipt = usage['terminal'] == 'complete';
           hostTurnEnded = usage['terminal'] == 'provider_error' && usage['stop_reason'] == 'end_turn';
