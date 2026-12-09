@@ -3161,6 +3161,116 @@ void main() {
       });
     }
 
+    test('the same notice receipt is saved once when its damaged side table is isolated', () {
+      const model = 'deepseek-flash';
+      String reserve() {
+        final id = store.reserveRequest(category: 'notice', provider: 'deepseek', model: model,
+            inputTokens: 1, outputTokens: 1)!;
+        store.markRequestSent(id);
+        return id;
+      }
+      final earlier = reserve(), next = reserve();
+      final raw = usage(input: 12, read: 0, write: 0, output: 8);
+      expect(store.deferNoticeUsage(requestId: earlier, model: model, usage: raw), isTrue);
+      final journal = File('${store.databasePath}.screen-usage.sqlite');
+      damageTable(journal, 'notice_receipts');
+      expect(store.deferNoticeUsage(requestId: next, model: model, usage: raw), isTrue);
+      expect(store.deferNoticeUsage(requestId: next, model: model, usage: raw), isTrue);
+      final saved = sqlite3.open(journal.path, mode: OpenMode.readOnly);
+      try {
+        final entries = saved.select('SELECT request_id,model,raw_usage FROM notice_receipts');
+        expect(entries, hasLength(1));
+        expect([entries.single['request_id'], entries.single['model']], [next, model]);
+        expect(jsonDecode(entries.single['raw_usage'] as String), raw);
+      } finally {
+        saved.close();
+      }
+      store.retryDeferredScreenUsage();
+      final row = store.requests().singleWhere((row) => row['id'] == next);
+      expect([row['category'], row['terminal'], row['output_tokens']], ['notice', 'complete', 8]);
+    });
+
+    test('a retained screen receipt keeps its journal when a notice write meets damage', () {
+      const model = 'deepseek-flash';
+      final screen = store.reserveRequest(category: 'chat', provider: 'p', model: 'm',
+          inputTokens: 1, outputTokens: 1)!;
+      final notice = store.reserveRequest(category: 'notice', provider: 'deepseek', model: model,
+          inputTokens: 1, outputTokens: 1)!;
+      store.markRequestSent(screen);
+      store.markRequestSent(notice);
+      expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: screen, provider: 'p', model: 'm',
+          usage: {'terminal': 'complete', 'output_tokens': 6}), isTrue);
+      final raw = usage(input: 12, read: 0, write: 0, output: 8);
+      expect(store.deferNoticeUsage(requestId: 'old-notice', model: model, usage: raw), isTrue);
+      final path = File('${store.databasePath}.screen-usage.sqlite');
+      damageTable(path, 'notice_receipts');
+      database.execute('PRAGMA query_only=ON');
+      try {
+        expect(store.deferNoticeUsage(requestId: notice, model: model, usage: raw), isFalse);
+        expect(directory.listSync().where((entry) => entry.path.contains('.unreadable-')), isEmpty);
+        final readable = sqlite3.open(path.path, mode: OpenMode.readOnly);
+        try {
+          final only = readable.select('SELECT request_id,raw_usage FROM receipts').single;
+          expect(only['request_id'], screen);
+          expect(jsonDecode(only['raw_usage'] as String)['output_tokens'], 6);
+        } finally {
+          readable.close();
+        }
+      } finally {
+        database.execute('PRAGMA query_only=OFF');
+      }
+      store.retryDeferredScreenUsage();
+      final rows = {for (final row in store.requests()) row['id']: row};
+      expect([rows[screen]!['terminal'], rows[screen]!['output_tokens']], ['complete', 6]);
+      expect(rows[notice]!['raw_usage'], isNull);
+    });
+
+    for (final kind in ['valid', 'bad checksum', 'missing terminal', 'invalid usage semantics', 'valid after invalid']) {
+      test('a mixed journal retains only recoverable notice usage: $kind', () {
+        const model = 'deepseek-flash';
+        final id = store.reserveRequest(category: 'notice', provider: 'deepseek', model: model,
+            inputTokens: 1, outputTokens: 1)!;
+        store.markRequestSent(id);
+        final raw = usage(input: 12, read: 0, write: 0, output: 8);
+        if (kind == 'missing terminal' || kind == 'valid after invalid') raw.remove('terminal');
+        if (kind == 'invalid usage semantics') raw['usage_semantics'] = false;
+        expect(store.deferNoticeUsage(requestId: id, model: model, usage: raw), isTrue);
+        String? sibling;
+        if (kind == 'valid after invalid') {
+          sibling = store.reserveRequest(category: 'notice', provider: 'deepseek', model: model,
+              inputTokens: 1, outputTokens: 1)!;
+          store.markRequestSent(sibling);
+          expect(store.deferNoticeUsage(requestId: sibling, model: model,
+              usage: usage(input: 3, read: 0, write: 0, output: 2)), isTrue);
+        }
+        final mixed = File('${store.databasePath}.screen-usage.sqlite');
+        final db = sqlite3.open(mixed.path);
+        db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+        if (kind == 'bad checksum') {
+          db.execute("UPDATE notice_receipts SET checksum='incomplete' WHERE request_id=?", [id]);
+        }
+        db.close();
+        damageTable(mixed, 'host_chat_snapshots');
+        store.retryDeferredHostChatUsage();
+        expect(mixed.existsSync(), kind == 'valid' || sibling != null);
+        final cold = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
+        try {
+          final row = cold.requests().singleWhere((row) => row['id'] == id);
+          if (kind == 'valid') {
+            expect([row['category'], row['terminal'], row['output_tokens']], ['notice', 'complete', 8]);
+          } else {
+            expect(row['raw_usage'], isNull);
+          }
+          if (sibling != null) {
+            final other = cold.requests().singleWhere((row) => row['id'] == sibling);
+            expect([other['category'], other['terminal'], other['output_tokens']], ['notice', 'complete', 2]);
+          }
+        } finally {
+          cold.close();
+        }
+      });
+    }
+
     for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
       test('Host recovery keeps the last readable $table row in a mixed journal', () {
         final id = store.reserveRequest(category: 'chat', provider: 'p', model: 'm', inputTokens: 1, outputTokens: 1)!;
