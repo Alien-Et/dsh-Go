@@ -139,30 +139,39 @@ export class BlindMailbox {
     }
   }
 
-  private removeFrames(where: string, value: string | number): void {
+  private removeFrames(where: string, value: string | number): boolean {
     const { sql } = this.state.storage;
     let freed = 0;
+    let removed = false;
     for (const { bytes } of sql.exec<{ bytes: number }>('DELETE FROM frames WHERE ' + where + ' RETURNING bytes', value)) {
       freed += bytes;
+      removed = true;
     }
     if (this.frameBytes !== undefined) this.frameBytes -= freed;
+    return removed;
   }
 
   private expire(now: number): void {
+    // A known future minimum leaves no expired rows in either table.
+    if (this.scheduledAlarm !== undefined && this.scheduledAlarm > now) return;
     const sql = this.state.storage.sql;
     this.removeFrames('at <= ?', now - WEEK);
     sql.exec('DELETE FROM seen WHERE until <= ?', now);
   }
 
-  private async schedule(): Promise<void> {
+  private async schedule(now?: number, minLifetime = WINDOW + 1): Promise<void> {
+    const previous = this.scheduledAlarm;
+    // A future minimum survives when this request cannot add an earlier deadline.
+    if (now !== undefined && previous !== undefined && now < previous && previous <= now + minLifetime) return;
+    this.scheduledAlarm = undefined;
     const { next } = this.state.storage.sql.exec<{ next: number | null }>(
       'SELECT MIN(deadline) AS next FROM (SELECT MIN(at) + ? AS deadline FROM frames UNION ALL SELECT MIN(until) FROM seen)', WEEK,
     ).one();
     if (next !== null) {
-      if (next !== this.scheduledAlarm) {
+      if (next !== previous) {
         await this.state.storage.setAlarm(next);
-        this.scheduledAlarm = next;
       }
+      this.scheduledAlarm = next;
     } else if (this.state.storage.kv.get('card') === undefined) {
       // Dropping individual rows leaves billable SQLite metadata behind.
       this.initialized = false;
@@ -194,6 +203,7 @@ export class BlindMailbox {
     const data = method === 'PUT' || action === '/mail/ack' ? await request.text() : '';
     this.schema();
     const now = this.now();
+    let removedFrames = false;
     const result = this.transaction(() => {
       this.expire(now);
       const sql = storage.sql;
@@ -227,7 +237,7 @@ export class BlindMailbox {
         const ids = JSON.parse(data) as string[];
         // Keep each SQLite bound value well below its 2 MiB limit.
         for (let offset = 0; offset < ids.length; offset += 500) {
-          this.removeFrames('id IN (SELECT value FROM json_each(?))', JSON.stringify(ids.slice(offset, offset + 500)));
+          removedFrames = this.removeFrames('id IN (SELECT value FROM json_each(?))', JSON.stringify(ids.slice(offset, offset + 500))) || removedFrames;
         }
       } else {
         const frames = sql.exec('SELECT id, at, body FROM frames ORDER BY at, rowid').toArray();
@@ -235,7 +245,7 @@ export class BlindMailbox {
       }
       return done();
     });
-    await this.schedule();
+    await this.schedule(removedFrames ? undefined : now, body ? WEEK : WINDOW + 1);
     return result;
   }
 }
