@@ -86,7 +86,11 @@ class SocialClient {
       // A corrupt, identified entry should be discarded and acknowledged on its
       // own. Preserve the other frames even if this one's encoding is invalid.
       Uint8List bytes = Uint8List(0);
-      if (at is int && body is String && body.length <= (maxSocialMailBytes * 4 + 2) ~/ 3) {
+      if (at is int &&
+          at >= 0 &&
+          at <= 8640000000000000 &&
+          body is String &&
+          body.length <= (maxSocialMailBytes * 4 + 2) ~/ 3) {
         try {
           final decoded = base64Url.decode(base64Url.normalize(body));
           if (encodeSocialBase64(decoded) == body) bytes = decoded;
@@ -148,7 +152,9 @@ class SocialClient {
     bool binary = false,
     bool allowMissing = false,
   }) async {
-    final request = http.Request(method, origin.resolve(path))..followRedirects = false;
+    final abort = Completer<void>();
+    final request = http.AbortableRequest(method, origin.resolve(path), abortTrigger: abort.future)
+      ..followRedirects = false;
     if (body != null) {
       request.bodyBytes = body;
       request.headers['Content-Type'] = binary ? 'application/octet-stream' : 'application/json; charset=utf-8';
@@ -163,6 +169,7 @@ class SocialClient {
     try {
       response = await httpClient.send(request).then(http.Response.fromStream).timeout(const Duration(seconds: 15));
     } on TimeoutException {
+      abort.complete();
       throw const SocialClientException(SocialFailure.offline, 'timeout');
     } on IOException {
       throw const SocialClientException(SocialFailure.offline, 'offline');
