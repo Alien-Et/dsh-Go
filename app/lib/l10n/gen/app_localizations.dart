@@ -4369,6 +4369,18 @@ abstract class L10n {
   /// **'已恢复自动检测'**
   String get agentScanPathReset;
 
+  /// No description provided for @agentScanManualConfig.
+  ///
+  /// In zh, this message translates to:
+  /// **'手动配置引擎路径'**
+  String get agentScanManualConfig;
+
+  /// No description provided for @agentScanManualConfigHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'为 Claude、Codex 等指定主机上的可执行文件路径'**
+  String get agentScanManualConfigHint;
+
   /// No description provided for @agentWslTitle.
   ///
   /// In zh, this message translates to:
@@ -20477,6 +20489,12 @@ abstract class L10n {
   /// **'声音'**
   String get desktopSoundsSection;
 
+  /// No description provided for @desktopWindowTrayHardwareRender.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复硬件渲染并重启'**
+  String get desktopWindowTrayHardwareRender;
+
   /// No description provided for @desktopWindowTrayOpen.
   ///
   /// In zh, this message translates to:
@@ -20494,6 +20512,12 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'退出'**
   String get desktopWindowTrayQuit;
+
+  /// No description provided for @desktopWindowTraySoftwareRender.
+  ///
+  /// In zh, this message translates to:
+  /// **'使用软件渲染重启'**
+  String get desktopWindowTraySoftwareRender;
 
   /// No description provided for @desktopWindowTrayTip.
   ///
@@ -44494,6 +44518,30 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'私钥'**
   String get remotePrivateKey;
+
+  /// No description provided for @remotePrivateKeySavedKeep.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保存私钥（留空保持不变）'**
+  String get remotePrivateKeySavedKeep;
+
+  /// No description provided for @remotePasswordSavedKeep.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保存密码（留空保持不变）'**
+  String get remotePasswordSavedKeep;
+
+  /// No description provided for @remotePassphraseSavedKeep.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保存私钥密码（留空保持不变）'**
+  String get remotePassphraseSavedKeep;
+
+  /// No description provided for @remoteAttachTokenSavedKeep.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保存登录令牌（留空保持不变）'**
+  String get remoteAttachTokenSavedKeep;
 
   /// No description provided for @remoteShow.
   ///
