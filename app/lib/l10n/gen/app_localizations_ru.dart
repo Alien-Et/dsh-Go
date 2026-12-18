@@ -1266,7 +1266,7 @@ class L10nRu extends L10n {
   String get activityTraceOutputLimit => 'Достигнут лимит вывода';
 
   @override
-  String get activityTraceEngineRestarted => 'Прервано перезапуском движка';
+  String get activityTraceEngineRestarted => 'Ход прерван';
 
   @override
   String get activityTraceBlocked => 'Заблокировано';
@@ -2431,6 +2431,110 @@ class L10nRu extends L10n {
 
   @override
   String get agentLoginFailed => 'Не удалось выполнить вход';
+
+  @override
+  String get agentBackendChecking => 'Проверка…';
+
+  @override
+  String get agentBackendBroken => 'Ошибка проверки';
+
+  @override
+  String get agentBackendNeedsComponent => 'CLI найден · нужен компонент';
+
+  @override
+  String get agentScanRescan => 'Пересканировать';
+
+  @override
+  String get agentScanRescanning => 'Сканирование…';
+
+  @override
+  String get agentScanCliGroup => 'CLI и путь';
+
+  @override
+  String get agentScanExecutablePath => 'Путь к файлу';
+
+  @override
+  String get agentScanSourceOverride => 'Свой путь';
+
+  @override
+  String get agentScanSourceEnv => 'Переменная среды';
+
+  @override
+  String get agentScanSourceNative => 'Официальная установка';
+
+  @override
+  String get agentScanOffPathTag => 'Вне PATH';
+
+  @override
+  String get agentScanOffPathHint =>
+      'CLI найден в стандартной папке инструментов вне PATH терминала. DSH Go всё равно может запускать его напрямую.';
+
+  @override
+  String agentScanNeedsComponentHint(String name) {
+    return '$name CLI найден; установите компонент запуска, чтобы работать с ним в DSH Go.';
+  }
+
+  @override
+  String get agentScanInstallComponent => 'Установить компонент';
+
+  @override
+  String get agentScanBrokenFallback =>
+      'Файл найден, но проверка завершилась ошибкой. Повторите сканирование или укажите путь ниже.';
+
+  @override
+  String get agentScanCustomPath => 'Свой путь к CLI';
+
+  @override
+  String get agentScanAutoDetect => 'Автоопределение';
+
+  @override
+  String get agentScanCustomPathHint =>
+      'Укажите полный путь к исполняемому файлу. Оставьте пустым для автоопределения.';
+
+  @override
+  String get agentScanBrowseFile => 'Выбрать файл';
+
+  @override
+  String get agentScanSaveAndCheck => 'Сохранить и проверить';
+
+  @override
+  String get agentScanResetAuto => 'Вернуть автоопределение';
+
+  @override
+  String get agentScanPathSaved => 'Путь к CLI обновлён';
+
+  @override
+  String get agentScanPathReset => 'Возвращено автоопределение';
+
+  @override
+  String get agentWslTitle => 'WSL';
+
+  @override
+  String get agentWslScanToggle => 'Сканировать CLI в WSL';
+
+  @override
+  String get agentWslNoAutoWake =>
+      'Сканируются только запущенные дистрибутивы. Спящие показывают прошлый снимок и не запускаются автоматически.';
+
+  @override
+  String get agentWslRunning => 'Запущен';
+
+  @override
+  String get agentWslAsleep => 'Спит · снимок';
+
+  @override
+  String get agentWslNoClis => 'Agent CLI не найдены';
+
+  @override
+  String get agentWslNoDistros => 'Дистрибутивы WSL не найдены';
+
+  @override
+  String get agentWslFoundIn => 'Найдено в WSL';
+
+  @override
+  String agentWslToggleFailed(String detail) {
+    return 'Не удалось изменить: $detail';
+  }
 
   @override
   String get channelOfficial => 'Официальный вход';
@@ -7661,7 +7765,7 @@ class L10nRu extends L10n {
   String get chatTurnBlocked => 'Этот ход был заблокирован';
 
   @override
-  String get chatTurnEngineRestarted => 'Движок перезапустился, ход прерван';
+  String get chatTurnEngineRestarted => 'Ход прерван или всё ещё выполняется в другом процессе движка';
 
   @override
   String get chatSignInAgain => 'Войти снова';
@@ -30834,7 +30938,7 @@ class L10nRu extends L10n {
   String get stateAlertTurnBlocked => 'Этот ход был заблокирован';
 
   @override
-  String get stateAlertEngineRestarted => 'Прервано · Движок перезапустился';
+  String get stateAlertEngineRestarted => 'Прервано · Ход не завершился';
 
   @override
   String get stateAlertMissingKey => 'Ошибка · Не задан API-ключ';

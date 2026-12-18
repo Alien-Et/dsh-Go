@@ -1252,7 +1252,7 @@ class L10nJa extends L10n {
   String get activityTraceOutputLimit => '出力上限に到達';
 
   @override
-  String get activityTraceEngineRestarted => 'エンジン再起動により中断';
+  String get activityTraceEngineRestarted => 'このターンは中断されました';
 
   @override
   String get activityTraceBlocked => 'ブロック済み';
@@ -2264,6 +2264,106 @@ class L10nJa extends L10n {
 
   @override
   String get agentLoginFailed => 'ログインできませんでした';
+
+  @override
+  String get agentBackendChecking => '確認中…';
+
+  @override
+  String get agentBackendBroken => '検出エラー';
+
+  @override
+  String get agentBackendNeedsComponent => 'CLI 検出済 · コンポーネント未導入';
+
+  @override
+  String get agentScanRescan => '再スキャン';
+
+  @override
+  String get agentScanRescanning => 'スキャン中…';
+
+  @override
+  String get agentScanCliGroup => 'CLI とパス';
+
+  @override
+  String get agentScanExecutablePath => '実行パス';
+
+  @override
+  String get agentScanSourceOverride => 'カスタムパス';
+
+  @override
+  String get agentScanSourceEnv => '環境変数';
+
+  @override
+  String get agentScanSourceNative => '公式インストール';
+
+  @override
+  String get agentScanOffPathTag => 'PATH 外';
+
+  @override
+  String get agentScanOffPathHint => '通常のツールフォルダから見つかりましたが、端末の PATH には入っていません。DSH Go からは直接実行できます。';
+
+  @override
+  String agentScanNeedsComponentHint(String name) {
+    return '$name CLI は検出されました。ランタイムコンポーネントを入れると DSH Go で使えます。';
+  }
+
+  @override
+  String get agentScanInstallComponent => 'コンポーネントをインストール';
+
+  @override
+  String get agentScanBrokenFallback => '実行ファイルは見つかりましたが確認に失敗しました。再スキャンするか、下でパスを指定してください。';
+
+  @override
+  String get agentScanCustomPath => 'カスタム CLI パス';
+
+  @override
+  String get agentScanAutoDetect => '自動検出';
+
+  @override
+  String get agentScanCustomPathHint => '実行ファイルのフルパスを入力してください。空にすると自動検出に戻ります。';
+
+  @override
+  String get agentScanBrowseFile => 'ファイルを選択';
+
+  @override
+  String get agentScanSaveAndCheck => '保存して確認';
+
+  @override
+  String get agentScanResetAuto => '自動検出に戻す';
+
+  @override
+  String get agentScanPathSaved => 'CLI パスを更新しました';
+
+  @override
+  String get agentScanPathReset => '自動検出に戻しました';
+
+  @override
+  String get agentWslTitle => 'WSL 環境';
+
+  @override
+  String get agentWslScanToggle => 'WSL 内の CLI をスキャン';
+
+  @override
+  String get agentWslNoAutoWake => '実行中のディストリビューションのみスキャンします。休止中のものは前回のスナップショットを表示し、自動で起動しません。';
+
+  @override
+  String get agentWslRunning => '実行中';
+
+  @override
+  String get agentWslAsleep => '休止中 · キャッシュ';
+
+  @override
+  String get agentWslNoClis => 'Agent CLI は見つかりませんでした';
+
+  @override
+  String get agentWslNoDistros => 'スキャン可能な WSL ディストリビューションがありません';
+
+  @override
+  String get agentWslFoundIn => 'WSL で検出';
+
+  @override
+  String agentWslToggleFailed(String detail) {
+    return '切り替えに失敗しました：$detail';
+  }
 
   @override
   String get channelOfficial => '公式ログイン';
@@ -6954,7 +7054,7 @@ class L10nJa extends L10n {
   String get chatTurnBlocked => 'このターンはブロックされました';
 
   @override
-  String get chatTurnEngineRestarted => 'エンジン再起動のため、このターンは中断されました';
+  String get chatTurnEngineRestarted => 'このターンは中断されたか、別のエンジンプロセスで実行中です';
 
   @override
   String get chatSignInAgain => '再ログイン';
@@ -28241,7 +28341,7 @@ class L10nJa extends L10n {
   String get stateAlertTurnBlocked => 'このターンはブロックされました';
 
   @override
-  String get stateAlertEngineRestarted => '中断 · エンジンが再起動しました';
+  String get stateAlertEngineRestarted => '中断 · このターンは正常に終了しませんでした';
 
   @override
   String get stateAlertMissingKey => 'エラー · APIキーが未設定です';
