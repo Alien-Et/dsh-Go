@@ -22758,6 +22758,16 @@ class L10nRu extends L10n {
   String get phoneTawcUnavailable => 'Эта сборка не содержит tawcroot или версия Android ниже 10';
 
   @override
+  String get phoneChrootEngine => 'Запуск через chroot (нужен Root)';
+
+  @override
+  String get phoneChrootHint =>
+      'Только для устройств с Root; применится при следующем запуске. Прямой chroot в среду выполнения пропускает преобразование путей PRoot, поэтому запуск самый быстрый. При первом запуске запрашивается Root-доступ; если в нём отказано или происходит сбой, автоматически используется совместимый запуск. Взаимоисключающий выбор с «Прямым запуском» и tawcroot.';
+
+  @override
+  String get phoneChrootUnavailable => 'В этой сборке нет помощника chroot';
+
+  @override
   String get phoneLaunchTawcroot => 'tawcroot';
 
   @override

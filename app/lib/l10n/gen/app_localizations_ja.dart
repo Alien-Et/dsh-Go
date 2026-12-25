@@ -21023,6 +21023,16 @@ class L10nJa extends L10n {
   String get phoneTawcUnavailable => 'このビルドには tawcroot が含まれていないか、Android 10 未満です';
 
   @override
+  String get phoneChrootEngine => 'chroot 起動（Root 必要）';
+
+  @override
+  String get phoneChrootHint =>
+      'Root 化済みの端末のみ。次回起動時に適用されます。実行環境へ直接 chroot し、PRoot のパス変換を省略するため最も速く起動します。初回起動時に Root 権限を要求し、許可されない場合や失敗した場合は互換起動へ自動的に切り替わります。「直接起動」「tawcroot」とは三択の関係です。';
+
+  @override
+  String get phoneChrootUnavailable => 'このビルドには chroot ヘルパーが含まれていません';
+
+  @override
   String get phoneLaunchTawcroot => 'tawcroot';
 
   @override

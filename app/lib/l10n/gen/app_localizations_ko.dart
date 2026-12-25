@@ -21059,6 +21059,16 @@ class L10nKo extends L10n {
   String get phoneTawcUnavailable => '현재 설치 패키지에 tawcroot가 포함되어 있지 않거나 Android 10 미만이에요';
 
   @override
+  String get phoneChrootEngine => 'chroot 시작(Root 필요)';
+
+  @override
+  String get phoneChrootHint =>
+      'Root가 있는 기기만 사용할 수 있으며 다음 시작부터 적용됩니다. 실행 환경으로 바로 chroot해 PRoot의 경로 변환을 건너뛰므로 시작이 가장 빠릅니다. 첫 시작 시 Root 권한을 요청하고, 권한이 거부되거나 실패하면 호환 시작으로 자동 전환됩니다. \'직접 실행\'과 \'tawcroot\' 중 하나만 선택할 수 있습니다.';
+
+  @override
+  String get phoneChrootUnavailable => '현재 설치 패키지에 chroot 도우미가 포함되어 있지 않아요';
+
+  @override
   String get phoneLaunchTawcroot => 'tawcroot';
 
   @override
